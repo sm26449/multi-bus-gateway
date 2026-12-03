@@ -31,7 +31,7 @@
 # package, so it is now `error`: a stale ignore (one that matches no real import)
 # fails the gate and must be removed — the same discipline tools/check_imports.py
 # applies to KNOWN_UNRESOLVED. The forbidden contracts (only the web layer speaks
-# FastAPI; bms isolated) are in place; transports sub-layering is still a move
+# FastAPI; vbms isolated, ADR-0052) are in place; transports sub-layering is still a move
 # step away (see ADR-0034).
 
 [importlinter]
@@ -50,12 +50,11 @@ layers =
     multibus.routes
     multibus.lifecycle
     multibus.commissioning
-    multibus.control | multibus.outputs | multibus.devices
+    multibus.control | multibus.outputs | multibus.devices | multibus.vbms
     multibus.vendors
     multibus.transports | multibus.catalog
     multibus.core
     multibus.codec
-    multibus.bms
 ignore_imports =
     # §4: the core ports' lazy-bootstrap imports (the only up-edges left in
     # core; config.py/expressions.py themselves are catalog/devices/transports-free).
@@ -75,13 +74,21 @@ ignore_imports =
     multibus.routes.status_routes -> multibus.api
     multibus.vendors.backfill -> multibus.outputs.influxdb_publisher
 
-[importlinter:contract:bms-isolated]
-name = The virtual BMS reaches the bus only through transports and codec
+# ADR-0052: the Virtual BMS is an independent sibling of control/outputs/devices (the layers
+# contract above: no import either way, less its listed ignores). This contract names the layers above it.
+# NOT control/devices here: a forbidden contract checks indirect imports and does not take the
+# layers' ignores, and VBMS reaches both at run time through the core-port bootstraps
+# (core.catalog_port, core.host_port) — what it needs from them is injected instead.
+[importlinter:contract:vbms-isolated]
+name = The Virtual BMS never imports the web, lifecycle or commissioning layers
 type = forbidden
 source_modules =
-    multibus.bms
+    multibus.vbms
 forbidden_modules =
     multibus.api
+    multibus.routes
+    multibus.lifecycle
+    multibus.commissioning
 
 # ADR-0038: FastAPI/Starlette is the web layer's vocabulary alone. Only
 # multibus.api (composition + services) and multibus.routes (HTTP shape) may

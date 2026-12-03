@@ -34,7 +34,7 @@ import copy
 import logging
 from typing import Any, Dict, List, Optional   # noqa: F401 — verbatim bodies/helpers
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Request
 
 from multibus import write_guard as _etag_guard
 from multibus.core.config import (NETWORK_PROTOCOLS, SERIAL_PROTOCOLS,
@@ -53,7 +53,14 @@ def build(ctx) -> APIRouter:
     _es = ctx.es
     _dv = ctx.dv
     PROTOCOLS_BY_CONTEXT = ctx.protocols_by_context
-    _endpoint_entry = _es._endpoint_entry
+    _public = _es.public_endpoint_entry
+    from ._shared import secrets_visible as _secrets_visible
+
+    def _endpoint_entry(p, request=None):
+        """An installation for the API: secrets never, URLs redacted unless the
+        caller may see secrets (ADR-0056, A5-04)."""
+        return _public(_es._endpoint_entry(p), redact=not (
+            request is not None and _secrets_visible(request, ctx.auth_state, ctx.api_key)))
     _listening_template = _dv.listening_template
     _modbus_probe = ctx.modbus_probe
     _driver_of = ctx.driver_of
@@ -102,16 +109,16 @@ def build(ctx) -> APIRouter:
                 **_connection_matrix_extras()}
 
     @r.get("/api/endpoints")
-    def list_endpoints():
+    def list_endpoints(request: Request):
         """All endpoints with their materialized units and live status."""
-        return {"endpoints": [_endpoint_entry(p) for p in config.endpoints]}
+        return {"endpoints": [_endpoint_entry(p, request) for p in config.endpoints]}
 
     @r.get("/api/endpoints/{endpoint_id}")
-    def get_endpoint(endpoint_id: str):
+    def get_endpoint(endpoint_id: str, request: Request):
         p = config.get_raw_endpoint(endpoint_id)
         if p is None:
             raise HTTPException(status_code=404, detail="endpoint not found")
-        return _endpoint_entry(p)
+        return _endpoint_entry(p, request)
 
 
     @r.post("/api/endpoints/{endpoint_id}/test")
@@ -179,7 +186,7 @@ def build(ctx) -> APIRouter:
 
     @r.post("/api/endpoints")
     @ctx.serialized_mutation
-    def create_endpoint(payload: Dict = Body(...)):
+    def create_endpoint(request: Request, payload: Dict = Body(...)):
         """Create an endpoint: validate → persist → materialize N devices, seed
         each from the template and hot-start their pollers (no restart)."""
         raw = _validate_endpoint_payload(payload)
@@ -198,7 +205,7 @@ def build(ctx) -> APIRouter:
         _sync_device_discovery()
         logger.info(f"endpoint {raw['id']}: created with "
                     f"{len(made)} unit(s) (template={raw['template'] or '—'})")
-        return {"status": "created", "endpoint": _endpoint_entry(raw),
+        return {"status": "created", "endpoint": _endpoint_entry(raw, request),
                 "devices": devices_out}
 
     # exposed for tests: the restart-or-not contract is worth pinning
@@ -207,12 +214,16 @@ def build(ctx) -> APIRouter:
     # what an installation's own routes manage: an edit never changes them
     @r.put("/api/endpoints/{endpoint_id}")
     @ctx.serialized_mutation
-    def update_endpoint(endpoint_id: str, payload: Dict = Body(...)):
+    def update_endpoint(endpoint_id: str, request: Request, payload: Dict = Body(...)):
         """Update an endpoint. An edit that changes what the units are built from
         re-materializes them (stop → rebuild → start); an edit that only changes
         endpoint-level settings keeps every poller running and just refreshes the
         config behind it."""
-        return _update_endpoint_locked(endpoint_id, payload)
+        out = _update_endpoint_locked(endpoint_id, payload)
+        if isinstance(out, dict) and isinstance(out.get("endpoint"), dict):
+            out = dict(out, endpoint=_public(out["endpoint"], redact=not _secrets_visible(
+                request, ctx.auth_state, ctx.api_key)))
+        return out
 
     def _unit_write(fn):
         """A write to one unit of an installation, checked against the UNIT's

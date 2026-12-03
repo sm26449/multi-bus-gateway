@@ -34,6 +34,31 @@ from datetime import datetime, timezone
 from typing import Tuple
 
 SUNRISE_DEG = -0.833        # true (geometric) elevation at sunrise and sunset
+# "asleep, not missing": a PV unit quiet with the sun below this at its place is asleep
+# (provided it went quiet with the sun already that low, or it is night below NIGHT_BELOW_DEG);
+# the installation totals (devices.endpoint_aggregator) and the device alerts
+# (outputs.alerting.sun_sleep) share the rule
+ASLEEP_BELOW_DEG = 5.0
+NIGHT_BELOW_DEG = -1.0
+_place_provider = None       # (place id) -> the sun's elevation there, or None
+
+
+def set_place_provider(fn) -> None:
+    """How the gateway learns the sun's elevation at a place (an installation, a device: the
+    asset attributes' location). None: no location, no asleep handling."""
+    global _place_provider
+    _place_provider = fn
+
+
+def elevation_at(place: str):
+    """The sun's elevation at a place, or None: no provider, no location."""
+    fn = _place_provider
+    if fn is None:
+        return None
+    try:
+        return fn(place)
+    except Exception:  # noqa: BLE001 — no sun, no asleep handling
+        return None
 
 
 def _refraction(e: float) -> float:

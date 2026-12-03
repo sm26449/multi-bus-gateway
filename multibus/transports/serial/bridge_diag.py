@@ -38,6 +38,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 POLL_S = 30.0                # one /adapters + one /events per bridge per poll
+PORT_GONE_POLLS = 3          # answers in a row without a port (status ok) before it is gone
 WINDOW_S = 300.0             # rates and the diagnosis are over the last 5 minutes
 HISTORY_S = 900.0            # samples kept per bus
 TIMEOUT_S = 4.0
@@ -493,6 +494,7 @@ class BridgeDiag:
         self._lock = threading.Lock()
         self._bridges: Dict[str, Dict[str, Any]] = {}   # bridge id → state
         self._alerting: Dict[str, Dict[str, Any]] = {}  # alert key → hysteresis state
+        self._alert_lock = threading.Lock()             # _alerting: also read by the reconciler
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         BridgeDiag._instances.add(self)
@@ -565,8 +567,63 @@ class BridgeDiag:
     def _forget_alerts(self, bridge_id: str) -> None:
         """Drop a bridge's alert states without a "back to normal": it is gone,
         or its signal was switched off."""
-        for k in [k for k in self._alerting if k.startswith(f"bridge:{bridge_id}:")]:
-            self._alerting.pop(k, None)
+        with self._alert_lock:
+            for k in [k for k in self._alerting if k.startswith(f"bridge:{bridge_id}:")]:
+                self._alerting.pop(k, None)
+
+    # -- what the Klopot episode reconciler reads (ADR-0053 D7a) --
+    def monitored(self, bridge_id: str, port: Optional[int] = None) -> bool:
+        """The bridge is configured and polled (the same filter as the poller); with a
+        ``port``, the bridge also still reports it: not missing from its last
+        ``PORT_GONE_POLLS`` answers (KLOPOT-EP-12). An unreachable bridge keeps its ports."""
+        if not any(b.get("id") == bridge_id for b in self._api_bridges()):
+            return False
+        if port is None:
+            return True
+        with self._lock:
+            st = self._bridges.get(bridge_id)
+            return st is None or self._missing(st, int(port)) < PORT_GONE_POLLS
+
+    @staticmethod
+    def _missing(st: Dict[str, Any], port: int) -> int:
+        """Answers of the bridge since it last listed ``port`` with status ok."""
+        return st.get("answers", 0) - st.get("seen", {}).get(port, 0)
+
+    def _forget_gone_ports(self, bridge_id: str, st: Dict[str, Any]) -> None:
+        """A port the bridge stopped reporting (KLOPOT-EP-12): its alert states are dropped
+        without a "back to normal" (nobody judged the line), its view and its retained health
+        message go, like a removed bridge's. It starts fresh if it comes back."""
+        prefix = f"bridge:{bridge_id}:"
+        with self._alert_lock:
+            keys = [k for k in self._alerting if k.startswith(prefix)]
+        with self._lock:
+            ports = {int(k[len(prefix):].split(":", 1)[0]) for k in keys
+                     if k[len(prefix):].split(":", 1)[0].isdigit()} | set(st["ports"])
+            gone = {p for p in ports if self._missing(st, p) >= PORT_GONE_POLLS}
+            dropped = [p for p in gone if st["ports"].pop(p, None) is not None]
+        if not gone:
+            return
+        with self._alert_lock:
+            for k in keys:
+                port = k[len(prefix):].split(":", 1)[0]
+                if port.isdigit() and int(port) in gone:
+                    self._alerting.pop(k, None)
+        if dropped:
+            self._clear_published(bridge_id, {"ports": {p: None for p in dropped}})
+
+    def alert_evidence(self, bridge_id: str, port: int, kind: str) -> Optional[bool]:
+        """True once the alert's hysteresis has seen CLEAR_AFTER clean polls in a row (the bar
+        a clear needs), False while it has not, None when never judged."""
+        with self._alert_lock:
+            st = self._alerting.get(f"bridge:{bridge_id}:{port}:{kind}")
+            if st is None:
+                return None
+            return st.get("clean", 0) >= CLEAR_AFTER
+
+    def forget_alert(self, key: str) -> None:
+        """Its episode was closed without a clear: a line still bad fires again."""
+        with self._alert_lock:
+            self._alerting.pop(key, None)
 
     def _poll_bridge(self, b: Dict, now: float) -> None:
         bid = b["id"]
@@ -580,7 +637,9 @@ class BridgeDiag:
             with self._lock:
                 st["error"] = f"no answer from {b.get('host')}: {e}"
                 st["fetched_ts"] = now
-            for port in list(st["ports"]):
+            with self._lock:
+                ports = [p for p in st["ports"] if self._missing(st, p) < PORT_GONE_POLLS]
+            for port in ports:                    # a port already gone stays gone (KLOPOT-EP-12)
                 self._evaluate(b, port, now, reachable=False)
             return
         if not isinstance(data, dict):
@@ -609,6 +668,7 @@ class BridgeDiag:
             except Exception as e:  # noqa: BLE001 — the stats still count
                 logger.debug("bridge %s events: %s", bid, e)
         adapters = data.get("adapters") if isinstance(data.get("adapters"), list) else []
+        listed = []                                   # (port, adapter) served, status ok
         for a in adapters:
             if not isinstance(a, dict) or a.get("status", "ok") != "ok":
                 continue
@@ -616,7 +676,13 @@ class BridgeDiag:
             if isinstance(port, bool) or not isinstance(port, (int, str)) \
                     or not str(port).isdigit() or not 0 < int(port) < 65536:
                 continue
-            port = int(port)
+            listed.append((int(port), a))
+        with self._lock:                              # one step: the reconciler never sees an
+            st["answers"] = st.get("answers", 0) + 1  # answer counted without its ports
+            seen = st.setdefault("seen", {})
+            for port, _a in listed:
+                seen[port] = st["answers"]
+        for port, a in listed:
             if not isinstance(a.get("stats"), dict):
                 a = {**a, "stats": None}
             pairs = self._bus_pairs(b, port)
@@ -633,6 +699,7 @@ class BridgeDiag:
                 # a tapped bus's own counters, once (TAP-DIAG-2): the latest, not a window
                 ps["tap_bus"] = tap_bus_view(pairs)
             self._evaluate(b, port, now, reachable=True)
+        self._forget_gone_ports(bid, st)
 
     def _evaluate(self, b: Dict, port: int, now: float, reachable: bool) -> None:
         bid = b["id"]
@@ -652,7 +719,10 @@ class BridgeDiag:
         with self._lock:
             ps["window"], ps["diagnosis"], ps["rates"] = w, verdict, r
         if not self.is_active():
-            return                                   # a standby neither alerts nor publishes
+            # a standby neither alerts nor publishes; it forgets its alert state so that
+            # becoming active detects a still-bad line again (ADR-0053 D8)
+            self._forget_alerts(b["id"])
+            return
         self._alerts(b, port, w)
         self._publish(b, port, ps, w, verdict, r, now)
 
@@ -667,12 +737,14 @@ class BridgeDiag:
         name = b.get("name") or b["id"]
         for kind in ("line", "silent", "reconnects"):
             key = f"bridge:{b['id']}:{port}:{kind}"
-            state = self._alerting.setdefault(key, {})
-            move = step(state, levels.get(kind))
+            with self._alert_lock:
+                state = self._alerting.setdefault(key, {})
+                move = step(state, levels.get(kind))
             if move == "fire":
-                am.fire("warn", key, f"{name} :{port}", levels[kind][2], transition=True)
+                am.fire("warn", key, f"{name} :{port}", levels[kind][2], transition=True, episode=key)
             elif move == "clear":
-                am.fire("info", key, f"{name} :{port}", f"{kind}: back to normal", transition=True)
+                am.fire("info", key, f"{name} :{port}", f"{kind}: back to normal", transition=True,
+                        episode=key, resolves=True)
 
     # -- MQTT + InfluxDB --
     def health_payload(self, b: Dict, port: int, ps: Dict, w: Dict, verdict: Dict,

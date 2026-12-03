@@ -80,6 +80,7 @@ class RawDevicesMixin:
         # (which a later unrelated save would then persist — the device would
         # silently vanish from config.yaml).
         _snapshot = [dict(d) for d in self._raw_devices]
+        _gen = self.generation          # a rollback never crosses a reload (A5-08)
         try:
             self._raw_devices = [d for d in self._raw_devices if d.get('id') != did]
             self._raw_devices.append(raw)
@@ -90,8 +91,9 @@ class RawDevicesMixin:
             self.save_yaml_config()
             return built
         except Exception:
-            self._raw_devices = _snapshot
-            self._build_devices()
+            if self.generation == _gen:
+                self._raw_devices = _snapshot
+                self._build_devices()
             raise
 
     def upsert_raw_devices(self, raws: List[Dict]) -> List[DeviceConfig]:
@@ -103,6 +105,7 @@ class RawDevicesMixin:
             if why:
                 raise ValueError(why)
         _snapshot = [dict(d) for d in self._raw_devices]
+        _gen = self.generation          # a rollback never crosses a reload (A5-08)
         try:
             by = dict(zip(ids, raws))
             self._raw_devices = [by.pop(d.get('id'), d) for d in self._raw_devices] + list(by.values())
@@ -114,8 +117,9 @@ class RawDevicesMixin:
             self.save_yaml_config()
             return built
         except Exception:
-            self._raw_devices = _snapshot
-            self._build_devices()
+            if self.generation == _gen:
+                self._raw_devices = _snapshot
+                self._build_devices()
             raise
 
     def set_write_locked(self, device_id: str, locked: bool) -> None:
@@ -123,6 +127,7 @@ class RawDevicesMixin:
         security.primary_write_locked flag; devices[] entries → their dict;
         endpoint units → the ENDPOINT's flag (applies to every unit — an endpoint is one
         physical endpoint, its units lock together)."""
+        self._guard_apply()                   # before memory changes (A5-08)
         dev = self.get_device(device_id)
         if dev is None:
             raise ValueError(f"device {device_id!r} not found")
@@ -181,6 +186,7 @@ class RawDevicesMixin:
         own block; endpoint units → the ENDPOINT's block, applying to every unit (a
         endpoint is one endpoint, so its sinks are declared once — the same rule
         the write lock follows)."""
+        self._guard_apply()                   # before memory changes (A5-08)
         dev = self.get_device(device_id)
         if dev is None:
             raise ValueError(f"device {device_id!r} not found")
@@ -200,6 +206,7 @@ class RawDevicesMixin:
         discovery, and persist; None leaves a flag alone. Only a devices[]
         entry: the primary always routes, and an endpoint's units route as
         their installation says."""
+        self._guard_apply()                   # before memory changes (A5-08)
         dev = self.get_device(device_id)
         if dev is None:
             raise ValueError(f"device {device_id!r} not found")
@@ -218,6 +225,7 @@ class RawDevicesMixin:
         to the gateway's (Settings), a key left out stays. Endpoint units →
         their GROUP's block (one kind of device, one rhythm), or the
         endpoint's. The primary is the gateway's own: it follows Settings."""
+        self._guard_apply()                   # before memory changes (A5-08)
         dev = self.get_device(device_id)
         if dev is None:
             raise ValueError(f"device {device_id!r} not found")
@@ -239,6 +247,7 @@ class RawDevicesMixin:
         entries → their own block; endpoint units → their GROUP's block (a
         group is one template, so one choice of values for all its units), or
         the endpoint's when it has no groups."""
+        self._guard_apply()                   # before memory changes (A5-08)
         dev = self.get_device(device_id)
         if dev is None:
             raise ValueError(f"device {device_id!r} not found")
@@ -261,6 +270,7 @@ class RawDevicesMixin:
     def set_pq_recorder(self, device_id: str, cfg: Dict) -> None:
         """Set the PQ recorder config for a device and persist. Primary → flat
         `pq_recorder:` section; non-primary → their `pq_recorder` block."""
+        self._guard_apply()                   # before memory changes (A5-08)
         dev = self.get_device(device_id)
         if dev is None:
             raise ValueError(f"device {device_id!r} not found")
@@ -300,20 +310,24 @@ class RawDevicesMixin:
 
     def save_device_types(self, types: List[Dict]) -> None:
         """Replace the user device types and save (the API checked them)."""
+        self._guard_apply()                   # before memory changes (A5-08)
         before = self._raw_device_types
+        _gen = self.generation                # a rollback never crosses a reload (A5-08)
         self._raw_device_types = [dict(x) for x in types]
         catalog_port.set_user_types(self._raw_device_types)
         try:
             self.save_yaml_config()
         except Exception:
-            self._raw_device_types = before
-            catalog_port.set_user_types(before)
+            if self.generation == _gen:
+                self._raw_device_types = before
+                catalog_port.set_user_types(before)
             raise
 
     def set_device_kind(self, device_id: str, kind: Optional[str]) -> None:
         """An admin's word on what kind of equipment a device is (None or ''
         = derive it again), persisted on its own entry. Never restarts it:
         the kind is not something it runs on."""
+        self._guard_apply()                   # before memory changes (A5-08)
         dev = self.get_device(device_id)
         if dev is None:
             raise ValueError(f"device {device_id!r} not found")
@@ -332,6 +346,7 @@ class RawDevicesMixin:
 
     def set_energy_meter(self, device_id: str, link: Dict) -> None:
         """The device that measures this one's electricity ({} = none)."""
+        self._guard_apply()                   # before memory changes (A5-08)
         dev = self.get_device(device_id)
         if dev is None:
             raise ValueError(f"device {device_id!r} not found")
@@ -352,6 +367,7 @@ class RawDevicesMixin:
         is written as ``energy_meter``, as before ``meters`` existed.
         ``options`` (meter_links.check_options): None keeps what is stored,
         {} writes none (the defaults)."""
+        self._guard_apply()                   # before memory changes (A5-08)
         dev = self.get_device(device_id)
         if dev is None:
             raise ValueError(f"device {device_id!r} not found")
@@ -384,6 +400,7 @@ class RawDevicesMixin:
         """Set the REST push config for a device and persist. Primary → flat
         `rest_push:` section; devices[] entries → their own block; endpoint units
         → the ENDPOINT's block (one endpoint, one declaration)."""
+        self._guard_apply()                   # before memory changes (A5-08)
         dev = self.get_device(device_id)
         if dev is None:
             raise ValueError(f"device {device_id!r} not found")

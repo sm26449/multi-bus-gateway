@@ -207,6 +207,38 @@ class RuleDef:
             else ((self.normal or {}) if self.kind == 'steps' else None)
         return _f((rest or {}).get(self.param))
 
+    def output_values(self) -> List[float]:
+        """The values of its parameter this rule itself can ask for — its steps
+        and `normal`, a condition's `then`/`else`, a schedule's entries, plus
+        its fixed `params` (merged under every want), its stale value,
+        `off_value` and the command's safe value. A trim rule
+        asks for a continuum: none."""
+        if self.kind == 'trim':
+            return []
+        p = self.param
+        out = [self.off, _f((self.safe_params or {}).get(p)), _f((self.params or {}).get(p))]
+        if not isinstance(self.on_stale, str):
+            out.append(_f(self.on_stale))
+        out += [s.value for s in self.steps] + [_f((self.normal or {}).get(p))]
+        for o in (self.then, self.otherwise):
+            if isinstance(o, dict) and isinstance(o.get('params'), dict):
+                out.append(_f(o['params'].get(p)))
+        for e in self.schedule:
+            out.append(_f((e.get('params') or {}).get(p)) if 'params' in e else _f(e.get('value')))
+        return [v for v in out if v is not None]
+
+    def readback_tolerance(self, tolerance: float, allowed: Optional[list] = None) -> float:
+        """How far a read-back may sit from the want and still count as "the
+        device holds it" when the command declares no verify tolerance
+        (RULE-TOL-1, ADR-0055): the default, never as wide as half the gap
+        between two values the rule (or the parameter's allowed set) can ask
+        for. A declared tolerance is the device's resolution and is kept. A 0/1 command under the
+        default 1.0 read every want as already held — an armed on/off rule
+        never sent anything (prod 2026-11-26, hp-return-room)."""
+        vals = sorted(set(self.output_values() + [v for v in (_f(x) for x in (allowed or [])) if v is not None]))
+        gaps = [b - a for a, b in zip(vals, vals[1:])]
+        return min(tolerance, min(gaps) / 2) if gaps else tolerance
+
 
 def _f(x, default=None):
     """A finite float, or ``default`` — NaN and ±inf are not setpoints,
@@ -337,6 +369,32 @@ def tuning_of(raw: Optional[Dict]) -> Dict[str, Any]:
     out = {f'timing.{k}': t[k] for k in TUNING_TIMING_KEYS if k in t}
     out.update({k: raw[k] for k in TUNING_RULE_KEYS if k in raw})
     return out
+
+
+def _canon(v: Any) -> Any:
+    """A raw value as a save compares it: mappings by key, 10.0 == 10."""
+    if isinstance(v, dict):
+        return {str(k): _canon(x) for k, x in sorted(v.items(), key=lambda kv: str(kv[0]))}
+    if isinstance(v, (list, tuple)):
+        return [_canon(x) for x in v]
+    if isinstance(v, float) and v.is_integer():
+        return int(v)
+    return v
+
+
+def same_definition(a: Optional[Dict], b: Optional[Dict]) -> bool:
+    """Whether a save of ``b`` over ``a`` changes nothing at all (ADR-0051):
+    what the runtime reads (its parsed form and the tuning keys as written)
+    AND every other key as written — a `description`, a schedule entry's own
+    note. ``mode``/``enabled`` are compared as the rule reads them, so an
+    absent ``enabled`` equals ``enabled: true``."""
+    if a is None or b is None:
+        return False
+    pa, pb = parse_rule_def(a), parse_rule_def(b)
+    if pa.to_dict() != pb.to_dict() or tuning_of(a) != tuning_of(b):
+        return False
+    norm = lambda raw, p: _canon({**raw, 'mode': p.mode, 'enabled': p.enabled})   # noqa: E731
+    return norm(a, pa) == norm(b, pb)
 
 
 def parse_rule_def(raw: Dict) -> RuleDef:

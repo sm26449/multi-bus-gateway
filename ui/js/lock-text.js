@@ -12,7 +12,7 @@
 //                   is no key, or when the words need a value the lock does
 //                   not carry (an older gateway)
 // Every code the server can emit has a key in en and ro
-// (tests/test_l311c_lock_text.py reads them from the server's code).
+// (tests/ui/test_l311c_lock_text.py reads them from the server's code).
 // Also on the page as app._lockText(lock): the Setup's "Fixed, and why" and
 // the Edit modal's (app-device-edit.js _deLockText).
 (function (root, factory) {

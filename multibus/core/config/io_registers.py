@@ -137,6 +137,7 @@ class RegisterIoMixin:
         # take the lock; without it here a concurrent save could lose fields or
         # clobber the shared .tmp
         with self._file_lock:
+            self._guard_apply()               # under the lock: a bundle apply on another thread (A5-08)
             data = {
                 **self._kept_sections(self.registers_path),
                 "version": "1.0",

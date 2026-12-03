@@ -22,7 +22,7 @@ cross-device as ``device.register``), evaluating expressions each poll and
 injecting the results into the device's value store + routing them to its
 sinks. Extracted verbatim from ``create_api()`` (api.py) — behavior, synthetic
 addressing and routing are byte-identical to the closure version; the golden
-tests in tests/test_golden_routing.py pin that contract.
+tests in tests/endpoints/test_golden_routing.py pin that contract.
 
 Wiring notes (both matter for correctness, not style):
 

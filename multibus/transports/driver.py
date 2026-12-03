@@ -33,7 +33,7 @@ These are `typing.Protocol`s, not a base class: a client is a driver because it
 satisfies the contract, not because it inherits from anything (ADR-0033 §5,
 "no base class"). `runtime_checkable` lets a conformance test and the consumers
 check membership with ``isinstance``; that proves the members exist, and
-`tests/test_driver_protocol.py` additionally pins their call shapes and
+`tests/templates/test_driver_protocol.py` additionally pins their call shapes and
 behaviour.
 """
 from typing import Any, Callable, Dict, Optional, Protocol, runtime_checkable

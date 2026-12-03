@@ -712,6 +712,15 @@ body.ws-stale .dashboard-table-container {
     border: 1px solid var(--warning-text, #c77700);
 }
 
+/* ADR-0054: the banner names the device and its state; a device not
+   responding is critical (red), stale data a warning */
+.dev-state-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.dev-state-banner .dsb-live { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--text-primary); }
+.dev-state-banner .dsb-what { color: var(--text-secondary); }
+.dev-state-banner .dsb-age { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.dev-state-banner .dsb-open { margin-left: auto; }
+.dev-state-banner.dsb-down { background: var(--danger-tint); border-color: var(--danger-text); border-left-width: 4px; }
+
 /* ==================== FLEET OVERVIEW ==================== */
 /* One row per device, problems sorted to the top. Same flat geometry as the
    widget tiles: radius-sm, border accent on hover, numerals in mono. */
@@ -1057,3 +1066,4 @@ body.ws-stale .dashboard-table-container {
 /* an active-only section with something active says so in its header */
 .dev-section.sec-alert > summary { color: var(--warning-text); }
 .dev-section .ds-none td { color: var(--text-secondary); font-size: 12.5px; padding: 8px 12px; }
+.dsw-health[class*="st-lv-"] { color: var(--st-ink); }

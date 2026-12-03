@@ -108,8 +108,6 @@ Object.assign(JanitzaMonitor.prototype, {
             return;
         }
         if (findHost) findHost.hidden = false;
-        const healthColor = { ok: 'var(--success,#22c55e)', degraded: 'var(--warning,#f59e0b)',
-                              down: 'var(--danger,#ef4444)', idle: 'var(--text-secondary,var(--text-secondary))' };
         // Devices belonging to an endpoint render NESTED under their endpoint group
         // (expandable); only standalone devices render as top-level rows.
         // a device on a bridge is listed under its bus (an installation's unit
@@ -120,10 +118,10 @@ Object.assign(JanitzaMonitor.prototype, {
         devices.forEach(d => { if (d.endpoint_id) (byEndpoint[d.endpoint_id] ||= []).push(d); });
         devices.forEach(d => { if (d.component_of) (byParent[d.component_of] ||= []).push(d); });
         const html = (this._guardBannerHtml ? this._guardBannerHtml(guard, devices) : '')
-            + (this._bridgesSectionHtml ? this._bridgesSectionHtml(bridges, healthColor) : '')
-            + standalone.map(d => this._deviceRowHtml(d, healthColor)
-                + this._componentChildrenHtml(d, byParent[d.id] || [], healthColor)).join('')
-            + endpoints.map(p => this._endpointGroupHtml(p, byEndpoint[p.id] || [], healthColor)).join('');
+            + (this._bridgesSectionHtml ? this._bridgesSectionHtml(bridges) : '')
+            + standalone.map(d => this._deviceRowHtml(d)
+                + this._componentChildrenHtml(d, byParent[d.id] || [])).join('')
+            + endpoints.map(p => this._endpointGroupHtml(p, byEndpoint[p.id] || [])).join('');
         el.innerHTML = html;
         this._wireComponentToggles(el);
         // the bridge cards follow the gateway while the list is open (UI-LIVE-1)
@@ -157,7 +155,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // One endpoint as an expandable GROUP: header row (identity + unit census +
     // endpoint actions) + its unit devices nested underneath.
-    _endpointGroupHtml(p, units, healthColor) {
+    _endpointGroupHtml(p, units) {
         const open = this._endpointOpenState(p.id);
         const online = units.filter(u => u.connected).length;
         // the template's first headline total (a bank's power) when declared,
@@ -176,10 +174,11 @@ Object.assign(JanitzaMonitor.prototype, {
         // what it holds and how it is read — not the fallback connection
         const ways = [...new Set((p.read_via || []).map(r => r.id))];
         const holds = (p.groups || []).map(g => this._groupLabel ? this._groupLabel(g) : g.id);
-        const dot = p.enabled === false ? 'var(--text-secondary,#8a94a0)'
-            : online === units.length && units.length ? 'var(--success,#22c55e)'
-            : online ? 'var(--warning,#f59e0b)' : 'var(--danger,#ef4444)';
-        const rows = units.map(d => this._deviceRowHtml(d, healthColor, true)).join('')
+        // the group's marker: the worst state of its units (asleep at night
+        // is not red), by the same rule as every row (ADR-0054)
+        const gState = p.enabled === false ? 'disabled'
+            : units.length ? DeviceState.worst(units.map(u => DeviceState.of(u))) : 'idle';
+        const rows = units.map(d => this._deviceRowHtml(d, true)).join('')
             || `<div class="field-hint" style="margin:6px 0 6px 34px;">${this.t('endpoints.noUnits', 'No units materialized.')}</div>`;
         return `
         <div class="device-row endpoint-row" data-endpoint-toggle="${this._esc(p.id)}">
@@ -187,7 +186,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     aria-expanded="${open}" aria-controls="epUnits-${this._esc(p.id)}"
                     ${this._ib(this.t('endpoints.toggle', 'Show or hide the installation\'s units'), p.name || p.id)}><i aria-hidden="true" class="bi bi-chevron-right endpoint-chevron"
                style="transition:transform .15s;${open ? 'transform:rotate(90deg);' : ''}"></i></button>
-            <span class="status-dot" style="--dot:${dot}" title="${this._esc(stats)}"></span>
+            ${DeviceState.dot(gState, this.t.bind(this), { extra: stats })}
             <div class="device-row-main">
                 <div class="device-row-title"><i aria-hidden="true" class="bi bi-diagram-3"></i> <a class="device-row-name" href="#/installations/${encodeURIComponent(p.id)}">${this._esc(p.name || p.id)}</a>
                     <span class="dev-chip">${this._esc(p.id)}</span>${this._ubSlotHtml(p.id, 'installation')}
@@ -209,7 +208,7 @@ Object.assign(JanitzaMonitor.prototype, {
         </div>`;
     },
 
-    _deviceRowHtml(d, healthColor, nested = false) {
+    _deviceRowHtml(d, nested = false) {
         {
             const viaUnits = (d.read_via || []).length;
             const reach = this._reachWords(d);
@@ -233,8 +232,7 @@ Object.assign(JanitzaMonitor.prototype, {
             // into the row action, data-key-enter keeps Enter working on the div.
             return `<div class="device-row" data-f="${this._esc(d.id)}"
                  ${this._act('openDeviceDetail', [d.id], {guard: '.device-row-actions, .device-row-name'})}>
-                <span class="status-dot" style="--dot:${healthColor[d.data_health] || healthColor.idle}"
-                      title="${this._esc(this._verdictWord(d))}"></span>
+                ${this._verdictDot(d)}
                 <div class="device-row-main">
                     <div class="device-row-title">${this._kindIconHtml ? this._kindIconHtml(d.type || d.kind) : ''}<a class="device-row-name" href="#/devices/${encodeURIComponent(d.id)}">${this._esc(d.name || d.id)}</a>
                         <span class="dev-chip">${this._esc(d.id)}</span>${endpointChip}${this._ubSlotHtml(d.id)}</div>
@@ -646,7 +644,7 @@ Object.assign(JanitzaMonitor.prototype, {
             parent_name: dev.component_of ? ((this._devices || []).find(x => x.id === dev.component_of) || {}).name || '' : '',
             data: {
                 // name, template, enabled and outputs: as the model reads them
-                // (the PUT it builds is pinned by tests/test_connform_payloads.py)
+                // (the PUT it builds is pinned by tests/ui/test_connform_payloads.py)
                 ...window.ConnformModel.pageFields({ ...dev, id }),
                 protocol: dev.protocol || 'tcp',
                 host: c.host || dev.host || '', port: c.port || dev.port || 502,
@@ -1441,9 +1439,6 @@ Object.assign(JanitzaMonitor.prototype, {
     // the header's second line: health in words, how fresh, what measures it
     _ddvMetaHtml(id, e) {
         const t = (k, d, p) => this.t(k, d, p);
-        const health = e.enabled === false ? 'idle' : (e.data_health || (e.connected ? 'ok' : 'idle'));
-        const hColor = { ok: 'var(--success,#22c55e)', degraded: 'var(--warning,#f59e0b)',
-                         down: 'var(--danger,#ef4444)', idle: 'var(--text-secondary,#8a94a0)' };
         const ago = e.staleness_age_s != null ? t('ddv.readAgo', 'read {s} s ago', { s: e.staleness_age_s }) : '';
         const names = (e.measured_by || []).map(m => ((this._devices || []).find(x => x.id === m) || {}).name || m);
         const measured = e.protocol === 'none' && names.length
@@ -1451,9 +1446,8 @@ Object.assign(JanitzaMonitor.prototype, {
                 ? t('ddv.metersSilent', '{list}', { list: names.join(', ') })     // the verdict already says it
                 : t('ddv.measuredBy', 'measured by {list}', { list: names.join(', ') })) : '';
         return `<span class="dev-chip ddv-meta-id" aria-hidden="true">${this._esc(id)}</span>
-                <span class="status-dot" style="--dot:${hColor[health]}" aria-hidden="true"></span>
                 <a class="ddv-verdict ddv-verdict-link" href="#/devices/${encodeURIComponent(id)}/logs" ${this._act('_switchDeviceTab', ['logs'])}
-                   title="${this._esc(this.t('ddv.verdictLogs', 'What its acquisition has been doing: Logs'))}">${this._esc(this._verdictWord(e))}</a>${ago ? ` <span aria-hidden="true">·</span> <span>${this._esc(ago)}</span>` : ''}${measured ? ` <span aria-hidden="true">·</span> <span>${this._esc(measured)}</span>` : ''}`;
+                   title="${this._esc(this.t('ddv.verdictLogs', 'What its acquisition has been doing: Logs'))}">${this._verdictChip(e)}</a>${ago ? ` <span aria-hidden="true">·</span> <span>${this._esc(ago)}</span>` : ''}${measured ? ` <span aria-hidden="true">·</span> <span>${this._esc(measured)}</span>` : ''}`;
     },
 
     async _refreshDdvMeta(id) {
@@ -1652,7 +1646,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     // every protocol a device may speak, and its families — the same tuples
-    // as multibus/config.py (pinned by tests/test_unchanged_save.py)
+    // as multibus/config.py (pinned by tests/config/test_unchanged_save.py)
     _DEVICE_PROTOCOLS: ['tcp', 'udp', 'rtu-tcp', 'ascii-tcp', 'rtu', 'ascii', 'rtu_tap', 'seplos_v2', 'seplos_v2-tcp', 'http', 'mqtt'],
     _NET_PROTOCOLS: ['tcp', 'udp', 'rtu-tcp', 'ascii-tcp'],
     _SERIAL_PROTOCOLS: ['rtu', 'ascii', 'rtu_tap', 'seplos_v2'],
@@ -1738,17 +1732,22 @@ Object.assign(JanitzaMonitor.prototype, {
         };
     },
 
-    // the data's verdict, in words — the dot's colour said aloud
-    _verdictWord(e) {
-        const t = (k, d) => this.t(k, d);
-        if (e.enabled === false) return t('devices.verdict.disabled', 'Disabled');
-        // no protocol of its own: it is down when its meters are
-        if (e.protocol === 'none' && e.data_health === 'down') return t('devices.verdict.metersDown', 'Its meters are not reporting');
-        return ({
-            ok: t('devices.verdict.ok', 'Reading'),
-            degraded: t('devices.verdict.degraded', 'Degraded'),
-            down: t('devices.verdict.down', 'No answer'),
-        })[e.data_health] || t('devices.verdict.idle', 'Idle');
+    // the data's verdict, in words — the one state every page shows
+    // (ADR-0054, device-state.js); a device with no protocol of its own is
+    // down when its meters are, and says so
+    _verdictWord(e, st) {
+        st = st || DeviceState.of(e);
+        if (e.protocol === 'none' && st === 'down') return this.t('devices.verdict.metersDown', 'Its meters are not reporting');
+        return DeviceState.word(st, this.t.bind(this));
+    },
+    _verdictChip(e, st) {
+        st = st || DeviceState.of(e);
+        return DeviceState.chip(st, this.t.bind(this), { label: this._verdictWord(e, st), extra: e.health_reason || '' });
+    },
+    // decorative: the state's word is shown beside it (said once)
+    _verdictDot(e, st, decorative = false) {
+        st = st || DeviceState.of(e);
+        return DeviceState.dot(st, this.t.bind(this), { label: this._verdictWord(e, st), extra: e.health_reason || '', decorative });
     },
 
     // the list row's right column: how fresh, and how often where polled
@@ -1780,8 +1779,6 @@ Object.assign(JanitzaMonitor.prototype, {
     // cost and verdict — the same shape the installation page uses.
     _unitReadViaLines(rv) {
         const t = this.t.bind(this);
-        const hc = { ok: 'var(--success,#22c55e)', degraded: 'var(--warning,#f59e0b)',
-                     down: 'var(--danger,#ef4444)', idle: 'var(--text-secondary,#8a94a0)' };
         return (rv || []).map(r => {
             const bits = [
                 `${this._PROTO_LABEL[r.protocol] || this._esc(r.protocol)}${r.protocol === 'http' ? '' : ' ' + this._esc(r.address || '')}`,
@@ -1793,9 +1790,8 @@ Object.assign(JanitzaMonitor.prototype, {
                 `${t('devices.provides', 'provides')} ${r.provides} ${t('endpoints.srcFields', 'fields')}`,
             ].filter(Boolean);
             return `<div style="display:flex;gap:8px;align-items:baseline;font-size:12.5px;padding:2px 0;flex-wrap:wrap;" data-read-via="${this._esc(r.id)}">
-                <span class="status-dot" style="--dot:${hc[r.status] || hc.idle}" aria-hidden="true"></span>
+                ${DeviceState.chip(DeviceState.of({ health: r.status || 'idle' }), t)}
                 <b>${this._esc(r.id)}</b>
-                <span style="color:var(--text-secondary);">${this._esc(this.t('status.word.' + (r.status || 'idle'), r.status || 'idle'))}</span>
                 <span>${bits.join(' · ')}</span></div>`;
         }).join('');
     },
@@ -1843,9 +1839,7 @@ Object.assign(JanitzaMonitor.prototype, {
     // Read-only status view — what you see first, no forms.
     _deviceOverviewHtml(d, entry) {
         const t = this.t.bind(this);
-        const health = entry.data_health || (entry.connected ? 'ok' : 'idle');
-        const hColor = { ok: 'var(--success,#22c55e)', degraded: 'var(--warning,#f59e0b)',
-                         down: 'var(--danger,#ef4444)', idle: 'var(--text-secondary,#8a94a0)' };
+        const state = DeviceState.of(entry);
         if ((entry.read_via || []).length) {
             // a unit of an installation: what it shows now, how it is read,
             // where it publishes — no fallback connection, no template dash
@@ -1859,8 +1853,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <div style="display:flex;flex-wrap:wrap;gap:18px 36px;align-items:flex-start;">
                     <div style="min-width:150px;">
                         <div style="display:flex;align-items:center;gap:10px;">
-                            <span class="status-dot" style="width:12px;height:12px;border-radius:50%;--dot:${hColor[health]};background:var(--dot);box-shadow:0 0 0 3px color-mix(in srgb, var(--dot) 16%, transparent);" aria-hidden="true"></span>
-                            <span style="font-weight:600;font-size:15px;">${this._esc(this._verdictWord(entry))}</span>
+                            <span class="state-chip-lg">${this._verdictChip(entry, state)}</span>
                         </div>
                         <div style="color:var(--text-secondary);font-size:12px;margin-top:8px;">${t('devices.overview.lastRead', 'Last read')} ${entry.staleness_age_s != null ? entry.staleness_age_s + ' s ago' : '—'}</div>
                     </div>
@@ -1898,8 +1891,7 @@ Object.assign(JanitzaMonitor.prototype, {
         <div class="settings-card">
             <div class="settings-card-body">
                 <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;">
-                    <span class="status-dot" style="width:12px;height:12px;border-radius:50%;--dot:${hColor[health]};background:var(--dot);box-shadow:0 0 0 3px color-mix(in srgb, var(--dot) 16%, transparent);"></span>
-                    <span style="font-weight:600;font-size:15px;" data-verdict="${this._esc(entry.enabled === false ? 'disabled' : health)}">${this._esc(this._verdictWord(entry))}</span>
+                    <span class="state-chip-lg" data-verdict="${this._esc(state)}">${this._verdictChip(entry, state)}</span>
                 </div>
                 <div style="color:var(--text-secondary);font-size:12px;margin-bottom:14px;">${t('devices.overview.lastRead', 'Last read')} ${entry.staleness_age_s != null ? entry.staleness_age_s + 's ago' : '—'}</div>
                 <div id="ddvSnapshot"><span class="field-hint">${t('common.loading', 'Loading…')}</span></div>

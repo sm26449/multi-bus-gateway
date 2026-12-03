@@ -59,12 +59,11 @@ def build(ctx) -> APIRouter:
 
     def _would(rt, raw: Dict, rid: Optional[str]) -> Dict:
         # what a save would do, nothing stored, nothing released (?dry_run=true)
-        from multibus.control.rules import parse_rule_def, tuning_of
+        from multibus.control.rules import same_definition
         if rid is None:
             return {"status": "valid", "would": "create"}
         prev = rt.raw.get(rid)
-        same = prev is not None and rid not in rt.errors and \
-            parse_rule_def(raw).to_dict() == parse_rule_def(prev).to_dict() and tuning_of(raw) == tuning_of(prev)
+        same = prev is not None and rid not in rt.errors and same_definition(prev, raw)
         return {"status": "valid", "would": "unchanged" if same else "update"}
 
     def _fresh(rt, rule_id: str) -> Dict:
@@ -132,13 +131,60 @@ def build(ctx) -> APIRouter:
         want / commanded / clamp, the last decision and its reason."""
         return {"rules": _rt().list()}
 
+    # ── the editor's YAML view (ADR-0051): state-free helpers ──────────────
+    # Nothing is stored here: the YAML view saves through PUT/POST like the
+    # form. Neither helper is audited (middleware AUDIT_SKIP_ROUTES).
+    def _yaml_refusal(e) -> HTTPException:
+        return HTTPException(status_code=422, detail={
+            "errors": [f"yaml: {e}"], "fields": {"yaml": str(e)},
+            "line": getattr(e, 'line', None), "column": getattr(e, 'column', None)})
+
+    @r.post("/api/rules/yaml/load")
+    def yaml_load(payload: Dict = Body(...)):
+        """``{yaml, id?}`` → ``{rule}``: one rule from what a person typed.
+        ``id`` is the rule being edited (absent for a new one). The rule comes
+        back without ``mode``/``enabled``: equal to the rule's own they are
+        dropped, different they are refused — arming is said on the rule card."""
+        from multibus.control.rules_yaml import EDITOR_HIDDEN, RuleYamlError, load_text
+        try:
+            rule = load_text(str(payload.get("yaml") or ""))
+        except RuleYamlError as e:
+            raise _yaml_refusal(e)
+        rid = str(payload.get("id") or "").strip()
+        if rid:
+            if 'id' in rule and str(rule.get('id')) != rid:
+                msg = f"the rule here is '{rid}' — the id cannot change; to copy a rule, add a new one"
+                raise HTTPException(status_code=422, detail={"errors": [f"id: {msg}"], "fields": {"id": msg}})
+            rule['id'] = rid
+        stored = _rt().rules.get(rid) if rid else None
+        have = {'mode': stored.mode if stored else 'shadow', 'enabled': stored.enabled if stored else True}
+        for key in EDITOR_HIDDEN:
+            if key in rule:
+                if rule[key] != have[key]:
+                    msg = (f"{key} is {have[key]!r} — arm, disarm, enable or disable from the rule card, "
+                           f"not here (remove the `{key}:` line)")
+                    raise HTTPException(status_code=422, detail={"errors": [f"{key}: {msg}"], "fields": {key: msg}})
+                rule.pop(key)
+        return {"rule": rule}
+
+    @r.post("/api/rules/yaml/dump")
+    def yaml_dump(payload: Dict = Body(...)):
+        """``{rule}`` → ``{yaml}``: the rule as a person edits it (its key
+        order, unicode as written, no ``mode``/``enabled``)."""
+        from multibus.control.rules_yaml import dump_rule
+        rule = payload.get("rule")
+        if not isinstance(rule, dict):
+            raise HTTPException(status_code=422, detail={"errors": ["rule: a mapping"]})
+        return {"yaml": dump_rule(rule)}
+
     # ── moving rules between installations ─────────────────────────────────
     @r.get("/api/rules/export")
     def export_rules(ids: str = ""):
         """The rules as a YAML file (all, or ``?ids=a,b``): their definitions
         only — no live state, no history. ``mode`` is kept for the record, but
         an import always brings rules in as shadow."""
-        import yaml
+        # the strict loader reads the export back as it was (ADR-0051)
+        from multibus.control.rules_yaml import dump_rules
         rt = _rt()
         want = [x.strip() for x in ids.split(",") if x.strip()]
         raws = [dict(rt.raw[rid]) for rid in rt.raw if not want or rid in want]
@@ -148,7 +194,7 @@ def build(ctx) -> APIRouter:
         body = ("# Multi-Bus Gateway rules — import with Rules → Import\n"
                 "# Imported rules arrive in SHADOW: they decide and say so, they write\n"
                 "# nothing until someone arms them on the installation that runs them.\n"
-                + yaml.safe_dump({"rules": raws}, sort_keys=False, allow_unicode=True))
+                + dump_rules(raws))
         name = (want[0] if len(want) == 1 else "rules") + ".yaml"
         return Response(content=body, media_type="application/x-yaml",
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
@@ -161,23 +207,17 @@ def build(ctx) -> APIRouter:
         valid ones are saved. Imported rules ALWAYS arrive in shadow — arming
         is an explicit act on the installation that runs them — and a rule
         that is armed here is never replaced by an import (shadow it first)."""
-        import yaml
+        from multibus.control.rules_yaml import MAX_IMPORT_YAML, RuleYamlError, load_many
         who = _who(request)
         text = str(payload.get("yaml") or "")
-        if not text.strip():
-            raise HTTPException(status_code=422, detail={"errors": ["yaml is empty"]})
-        if len(text) > 1_000_000:
+        if len(text) > MAX_IMPORT_YAML:
             raise HTTPException(status_code=413, detail={"errors": ["yaml too large (max 1 MB)"]})
         try:
-            doc = yaml.safe_load(text)
-        except yaml.YAMLError as e:
-            raise HTTPException(status_code=422, detail={"errors": [f"invalid YAML: {e}"]})
-        items = doc.get("rules") if isinstance(doc, dict) and "rules" in doc else doc
-        if isinstance(items, dict):
-            items = [items]                      # one rule on its own
-        if not isinstance(items, list) or not items:
-            raise HTTPException(status_code=422, detail={"errors": [
-                "expected a list of rules (a `rules:` list, or one rule)"]})
+            # the strict loader (ADR-0051): `22:00` is a time, `on` a word,
+            # no anchors/aliases — what a person typed is read as typed
+            items = load_many(text)
+        except RuleYamlError as e:
+            raise HTTPException(status_code=422, detail={"errors": [str(e)]})
         apply, replace = flag(payload, "apply", False), flag(payload, "replace", False)
         rt = _rt()
         out, seen = [], set()
@@ -230,6 +270,9 @@ def build(ctx) -> APIRouter:
     def create_rule(request: Request, payload: Dict = Body(...), dry_run: bool = False):
         who = _gate(request, payload)
         rt = _rt()
+        # an editor never sends mode/enabled (ADR-0051): a new rule is shadow
+        # and enabled, written out in rules.yaml so the file says so
+        payload = {**payload, 'mode': payload.get('mode', 'shadow'), 'enabled': payload.get('enabled', True)}
         if str(payload.get('id', '')) in rt.rules:
             raise HTTPException(status_code=409, detail={"errors": [f"rule '{payload.get('id')}' already exists"]})
         if dry_run:

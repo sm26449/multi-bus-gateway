@@ -636,8 +636,6 @@ Object.assign(JanitzaMonitor.prototype, {
         const sort = st.sort || 'name';
         const desc = sort.startsWith('-');
         const key = sort.replace(/^-/, '');
-        const hc = { ok: 'var(--success,#22c55e)', degraded: 'var(--warning,#f59e0b)',
-                     down: 'var(--danger,#ef4444)', idle: 'var(--text-secondary,#8a94a0)' };
         const partOf = d => d.endpoint_id ? (st.epName[d.endpoint_id] || d.endpoint_id)
             : d.component_of ? (st.byId[d.component_of]?.name || d.component_of)
             : d.bridge ? `${d.bridge} :${d.bridge_port ?? ''}` : '';
@@ -660,11 +658,11 @@ Object.assign(JanitzaMonitor.prototype, {
             <thead><tr>${cols.map(([k, label]) => `<th scope="col" aria-sort="${ariaSort(k)}"><button type="button" class="find-sort" data-sort="${k}">${this._esc(label)}<i aria-hidden="true" class="bi ${k === key ? (desc ? 'bi-caret-down-fill' : 'bi-caret-up-fill') : 'bi-chevron-expand'}"></i></button></th>`).join('')}<th scope="col"><span class="sr-only">${this._esc(t('ddv.actionsShort', 'Actions'))}</span></th></tr></thead>
             <tbody>${rows.map(d => `
                 <tr data-f="${this._esc(d.id)}">
-                    <td><span class="status-dot" style="--dot:${hc[d.data_health] || hc.idle}" aria-hidden="true"></span>
+                    <td>${this._verdictDot(d, null, true)}
                         <a href="#/devices/${encodeURIComponent(d.id)}" class="find-open">${this._esc(d.name || d.id)}</a>
                         <span class="dev-chip">${this._esc(d.id)}</span></td>
                     <td>${this._kindCellHtml(d.type || d.kind)}</td>
-                    <td>${this._esc(this._verdictWord(d))}</td>
+                    <td>${this._verdictChip(d)}</td>
                     <td>${this._esc(this._devProtos(d).map(p => this._protoLabel(p)).join(' + '))}</td>
                     <td>${this._esc(d.template || '—')}</td>
                     <td class="num">${d.enabled === false ? '—' : d.staleness_age_s != null ? this._esc(t('find.ago', '{s} s ago', { s: d.staleness_age_s })) : '—'}</td>
@@ -691,27 +689,32 @@ Object.assign(JanitzaMonitor.prototype, {
         const list = document.getElementById('devicesList');
         if (!list || !statusDevices) return;
         const st = this._findState('devices');
-        const hc = { ok: 'var(--success,#22c55e)', degraded: 'var(--warning,#f59e0b)',
-                     down: 'var(--danger,#ef4444)', idle: 'var(--text-secondary,var(--text-secondary))' };
         const table = document.getElementById('devicesTable');
         for (const s of statusDevices) {
             const it = st.itemById && st.itemById.get(s.id);
             if (it) it.f.state = [this._devState(s)];
             const d = st.byId && st.byId[s.id];
-            if (d) Object.assign(d, { connected: s.connected, data_health: s.data_health, enabled: s.enabled, staleness_age_s: s.staleness_age_s });
-            const color = hc[s.data_health] || hc.idle;
-            const word = this._verdictWord(s);
+            // the gated word, its cause and the night (ADR-0054): one state
+            const live = { connected: s.connected, data_health: s.health || s.data_health, health: s.health,
+                           health_cause: s.health_cause, health_reason: s.health_reason, asleep: !!s.asleep,
+                           enabled: s.enabled, staleness_age_s: s.staleness_age_s };
+            if (d) Object.assign(d, live);
+            const e = Object.assign({}, d || {}, s, live);
+            const state = DeviceState.of(e);
             const sel = CSS.escape(s.id);
             const dots = [
-                list.querySelector(`.device-row[data-f="${sel}"] > .status-dot`),
-                list.querySelector(`.bridge-dev[data-f="${sel}"] > .status-dot`),
-                table && table.querySelector(`tr[data-f="${sel}"] .status-dot`),
+                list.querySelector(`.device-row[data-f="${sel}"] > .state-dot`),
+                list.querySelector(`.bridge-dev[data-f="${sel}"] .state-dot`),
+                table && table.querySelector(`tr[data-f="${sel}"] .state-dot`),
             ];
-            dots.forEach(dot => { if (dot) { dot.style.setProperty('--dot', color); dot.title = word; } });
+            // repainted only when the state changes: a focused row keeps its node
+            // the table's dot sits beside the state column's chip: decorative there
+            dots.forEach((dot, i) => { if (dot && dot.dataset.state !== state) dot.outerHTML = this._verdictDot(e, state, i === 2); });
             const tr = table && table.querySelector(`tr[data-f="${sel}"]`);
             if (tr) {
                 const cells = tr.children;
-                if (cells[2]) cells[2].textContent = word;
+                const chip = cells[2] && cells[2].querySelector('.state-chip');
+                if (cells[2] && (!chip || chip.dataset.state !== state)) cells[2].innerHTML = this._verdictChip(e, state);
                 if (cells[5]) cells[5].textContent = s.enabled === false ? '—'
                     : s.staleness_age_s != null ? this.t('find.ago', '{s} s ago', { s: s.staleness_age_s }) : '—';
             }

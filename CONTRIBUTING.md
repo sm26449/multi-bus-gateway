@@ -57,7 +57,7 @@ generated admin password in the logs (`docker compose logs multi-bus-gateway
    `data-action="method"` (static) or `${this._act('method', [args], opts)}`
    in template literals — `opts.el` passes the element, `opts.value` its
    value, `opts.on: 'change' | 'input'` picks the event. Escape every value
-   rendered into HTML with `this._esc()`. `tests/test_ui_csp.py` enforces it.
+   rendered into HTML with `this._esc()`. `tests/ui/test_ui_csp.py` enforces it.
 
 ## Commit messages
 

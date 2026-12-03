@@ -35,6 +35,14 @@ def secrets_visible(request, auth_state, api_key: str) -> bool:
         request.headers.get("X-API-Key", ""), api_key)
 
 
+def may_use_secrets(request, auth_state, api_key: str) -> bool:
+    """True when the caller may have the stored secrets used or handed over:
+    ``secrets_visible``, or a box with no login and no API key — it has
+    nothing to hide behind (anyone may save a new host and keep the password)."""
+    open_box = not (getattr(auth_state, "enabled", False) or api_key)
+    return open_box or secrets_visible(request, auth_state, api_key)
+
+
 def device_influx(config, device: str):
     """Resolve a device OR ENDPOINT id to its (bucket, device_tag) for InfluxDB
     reads. Primary / absent → (None, None) so queries hit the default bucket

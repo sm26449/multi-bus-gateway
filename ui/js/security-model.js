@@ -32,8 +32,11 @@
         else if (pending) add('warn', 'network', 'https-pending', { k: 'security.why.httpsPending', d: 'HTTPS is enabled but not active: restart the gateway, or check its certificate' });
         else if (!https) add('warn', 'network', 'no-https', { k: 'security.why.noHttps', d: 'Login without HTTPS: passwords travel unencrypted' });
         if (sec.allow_nonlan_http_devices) add('warn', 'writes', 'nonlan-http', { k: 'security.why.nonlanHttp', d: 'HTTP devices outside the LAN are allowed (an SSRF path)' });
-        const stale = tokens.filter(t => !t.last_used && t.created && now - t.created > UNUSED_TOKEN_DAYS * 86400);
-        if (stale.length) add('warn', 'access', 'unused-tokens', { k: 'security.why.unusedTokens', d: '{n} service token(s) never used in {d} days — revoke what nobody needs', p: { n: stale.length, d: UNUSED_TOKEN_DAYS } });
+        // not used for UNUSED_TOKEN_DAYS: never since it was made, or not since its last use (A5-06)
+        const idle = UNUSED_TOKEN_DAYS * 86400;
+        const stale = tokens.filter(t => t.last_used ? now - t.last_used > idle : (t.created && now - t.created > idle));
+        const staleAdmin = stale.filter(t => t.role === 'admin' || t.role === 'ha').length;
+        if (stale.length) add('warn', 'access', 'unused-tokens', { k: 'security.why.unusedTokens', d: '{n} service token(s) not used in {d} days ({admin} admin-level) — revoke what nobody needs', p: { n: stale.length, d: UNUSED_TOKEN_DAYS, admin: staleAdmin } });
 
         const tabSev = { network: 'ok', accounts: 'ok', access: 'ok', writes: 'ok', audit: 'ok' };
         issues.forEach(i => { tabSev[i.tab] = 'warn'; });

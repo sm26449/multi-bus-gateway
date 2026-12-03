@@ -192,7 +192,7 @@ log "run dir $RUN, image $IMAGE, tree $(git -C "$REPO" rev-parse --short HEAD), 
 for t in adddev_model_test bridge_diag_model_test bridge_ports_model_test cmd_binding_model_test \
          connform_can_model_test connform_model_test conn_step_model_test device_shell_model_test \
          device_store_model_test device_view_model_test lock_text_test security_model_test \
-         serial_ports_model_test status_model_test template_transports_test ui_g_findings_test; do
+         serial_ports_model_test status_model_test device_state_test template_transports_test ui_g_findings_test; do
   R $t 300 ''
 done
 
@@ -219,7 +219,7 @@ R new_user_e2e 1800 'fx safety --writes && own_net' MBG_URL=$URL CTR=$FX DOCKER_
 # (they once ran on a long-lived sandbox; a fresh safety --writes is that)
 for t in build_banner_e2e canonical_unit_e2e mqtt_commands_e2e mqtt_device_form_e2e paste_check_e2e \
          security_settings_e2e status_page_e2e ux_gaps_e2e linked_meter_e2e rule_presets_e2e \
-         template_advanced_e2e template_notes_e2e; do
+         template_advanced_e2e template_notes_e2e nav_slow_boot_e2e; do
   R $t "$TIMEOUT" 'fx safety --writes' MBG_URL=$URL CTR=$FX
 done
 R per_fc_e2e "$TIMEOUT" 'fx safety --writes' MBG_URL=$URL CTR=$FX
@@ -239,7 +239,7 @@ R device_types_e2e "$TIMEOUT" 'fx types' MBG_URL=$URL
 for t in rules_trim_e2e rules_schedule_e2e rules_timers_e2e device_outputs_e2e influx_heartbeat_e2e opcua_output_e2e; do
   R $t "$TIMEOUT" 'fx drive' MBG_URL=$URL
 done
-for t in rules_layers_e2e sequences_e2e role_e2e opcua_e2e; do
+for t in rules_layers_e2e rules_yaml_e2e sequences_e2e role_e2e opcua_e2e; do
   R $t "$TIMEOUT" 'fx drive --writes --login $PASS_QA' MBG_URL=$URL MBG_USER=admin MBG_PASS=$PASS_QA
 done
 R ws_session_gone_e2e "$TIMEOUT" 'fx drive --login $PASS_QA' MBG_URL=$URL MBG_USER=admin MBG_PASS=$PASS_QA MBG_CONTAINER=$FX
@@ -262,7 +262,7 @@ done
 for t in command_ownership_lead_e2e device_overview_order_e2e f20_disclosure_e2e fleet_attention_strip_e2e \
          fleet_stable_dom_e2e fleet_stale_values_e2e humanize_keys_e2e mobile_device_identity_e2e \
          rules_action_menu_e2e rules_armed_honesty_e2e settings_apply_feedback_e2e state_block_e2e \
-         status_issues_expand_e2e; do
+         status_issues_expand_e2e device_states_e2e; do
   R $t "$TIMEOUT" 'fx drive' MBG_URL=$URL
 done
 R tap_bus_diag_e2e "$TIMEOUT" 'fx safety --writes' MBG_URL=$URL

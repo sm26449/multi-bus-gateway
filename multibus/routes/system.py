@@ -27,7 +27,7 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import Response
 from ..payload import flag
 from multibus.transports.serial.bridge_diag import DEFAULT_THRESHOLDS as DEFAULT_BRIDGE_THRESHOLDS
-from multibus.outputs.vmeter_alerts import DEFAULT_VMETER_THRESHOLDS
+from multibus.outputs.alerting.vmeter_alerts import DEFAULT_VMETER_THRESHOLDS
 
 from ._shared import secrets_visible as _secrets_visible
 
@@ -41,20 +41,29 @@ def build(ctx) -> APIRouter:
     auth_state, api_key = ctx.auth_state, ctx.api_key
     _test_fire_gate = {"ts": 0.0}
 
+    def _stream(s: str) -> str:
+        from multibus.core.audit import STREAMS
+        if s not in STREAMS:
+            raise HTTPException(status_code=422, detail={"errors": [f"stream: one of {', '.join(STREAMS)}"]})
+        return s
+
     @r.get("/api/audit")
-    async def get_audit(request: Request, limit: int = 100, q: str = "", user: str = ""):
+    async def get_audit(request: Request, limit: int = 100, q: str = "", user: str = "",
+                        stream: str = "people"):
         """The audit trail (who changed what, when). With auth on this is
         ADMIN-only — it contains usernames, IPs and redacted change payloads,
-        none of a viewer's business."""
+        none of a viewer's business. ``stream``: ``people`` (default: configuration,
+        identity, everything a person does), ``machine`` (command runs, raw writes,
+        companion alerts) or ``all`` (ADR-0057, A5-07)."""
         if auth_state.enabled and getattr(request.state, "role", None) != "admin":
             raise HTTPException(status_code=403,
                                 detail="the audit trail requires the admin role")
         return {"entries": ctx.audit_log.recent(min(max(1, limit), 500),
-                                                q=q[:100], user=user[:40])}
+                                                q=q[:100], user=user[:40], stream=_stream(stream))}
 
     @r.get("/api/audit/export.csv")
-    async def export_audit_csv(request: Request):
-        """Full audit as CSV (same admin gate as the JSON view)."""
+    async def export_audit_csv(request: Request, stream: str = "people"):
+        """The audit as CSV (same admin gate and ``stream`` as the JSON view)."""
         if auth_state.enabled and getattr(request.state, "role", None) != "admin":
             raise HTTPException(status_code=403,
                                 detail="the audit trail requires the admin role")
@@ -72,7 +81,7 @@ def build(ctx) -> APIRouter:
         buf = _io.StringIO()
         w = csv.writer(buf)
         w.writerow(["time", "user", "ip", "action", "target", "status", "detail"])
-        for e in reversed(ctx.audit_log.recent(10000)):
+        for e in reversed(ctx.audit_log.recent(10000, stream=_stream(stream))):
             w.writerow([_dt.fromtimestamp(e.get("ts", 0)).isoformat(sep=" ", timespec="seconds"),
                         _safe(e.get("user", "")), _safe(e.get("ip", "")), _safe(e.get("action", "")),
                         _safe(e.get("target", "")), _safe(e.get("status", "")), _safe(e.get("detail", ""))])
@@ -135,6 +144,7 @@ def build(ctx) -> APIRouter:
                 "url": (a.get("alertd") or {}).get("url", "") or "",
                 "api_key": (_HDR_MASK if (a.get("alertd") or {}).get("api_key") else ""),
                 "source": (a.get("alertd") or {}).get("source", "") or "",
+                "timeout_s": (a.get("alertd") or {}).get("timeout_s", 8),
             },
             "min_interval_s": a.get("min_interval_s", 300),
             "latency_ms": a.get("latency_ms", 1000),
@@ -203,7 +213,7 @@ def build(ctx) -> APIRouter:
             else:
                 a["bridge"] = {k: float(v) for k, v in (bt or {}).items()}
         if "vmeter" in payload:
-            from multibus.outputs.vmeter_alerts import validate_thresholds as _vm_validate
+            from multibus.outputs.alerting.vmeter_alerts import validate_thresholds as _vm_validate
             vt = payload.get("vmeter")
             errs = _vm_validate(vt, "vmeter")
             if errs:
@@ -219,16 +229,29 @@ def build(ctx) -> APIRouter:
             # masked view never wipes the key.
             ad_in = payload.get("alertd") or {}
             ad_old = (config.alerts or {}).get("alertd") or {}
-            key_in = str(ad_in.get("api_key", "") or "")
             url = str(ad_in.get("url", ad_old.get("url", "")) or "").strip()
             if url and not (url.startswith("http://") or url.startswith("https://")):
                 errors.append("alertd.url must start with http:// or https://")
-            a["alertd"] = {
-                "enabled": flag(ad_in, "enabled", ad_old.get("enabled", False)),
-                "url": url,
-                "api_key": (ad_old.get("api_key", "") if key_in == _HDR_MASK else key_in),
-                "source": str(ad_in.get("source", ad_old.get("source", "")) or "").strip(),
-            }
+            # merge over the stored block: a key the form does not show
+            # (timeout_s, ALERTS-TO-1) survives a save, and so does the key when
+            # a payload leaves api_key out ("" still clears it)
+            ad = {**ad_old,
+                  "enabled": flag(ad_in, "enabled", ad_old.get("enabled", False)),
+                  "url": url,
+                  "source": str(ad_in.get("source", ad_old.get("source", "")) or "").strip()}
+            if "api_key" in ad_in:
+                key_in = str(ad_in.get("api_key") or "")
+                ad["api_key"] = ad_old.get("api_key", "") if key_in == _HDR_MASK else key_in
+            if "timeout_s" in ad_in:
+                try:
+                    t = float(ad_in["timeout_s"])
+                except (TypeError, ValueError):
+                    t = None
+                if t is None or not 0 < t <= 120:
+                    errors.append("alertd.timeout_s must be a number of seconds, more than 0 and at most 120")
+                else:
+                    ad["timeout_s"] = t
+            a["alertd"] = ad
         if errors:
             raise HTTPException(status_code=422, detail={"errors": errors})
         if "webhook_headers" in payload:
@@ -246,7 +269,7 @@ def build(ctx) -> APIRouter:
         """The MBG→alertd notification pack (ADR-0043 D6) as a YAML download. Carries no
         secrets — just this gateway's alert templates + routes, for the operator to import
         into alertd (POST /v1/config/import?apply=true)."""
-        from multibus.outputs.alertd_catalog import to_yaml
+        from multibus.outputs.alerting.alertd_catalog import to_yaml
         chans = [c.strip() for c in str(channels or "").split(",") if c.strip()]
         src = ((config.alerts or {}).get("alertd") or {}).get("source") or "multi-bus-gateway"
         text = to_yaml(channels=chans or None, source=src)

@@ -4,7 +4,7 @@ What the gateway writes to InfluxDB 2.x and how to query it: buckets,
 measurement naming, tags, fields, timestamps, write cadence, the
 store-and-forward buffer, and the feature measurements (`rule_event`,
 `endpoint`, `pq_*`). Everything below is derived from
-`multibus/influxdb_publisher.py` (the one line-protocol schema — the backfill
+`multibus/outputs/influxdb_publisher.py` (the one line-protocol schema — the backfill
 tool reuses its `build_point`, so offline writes land in byte-identical
 series) and the feature modules named per section. Configuration keys are in
 [config-reference.md](config-reference.md); the canonical field names in
@@ -113,7 +113,7 @@ confirmed), the `DailyCounterFilter` (a `daily: true` counter reading lower
 than the day's maximum — a Solar API `E_Day` that drops as inverters fall
 asleep — held until the midnight reset below 2 % of the maximum), a missing
 scale factor, an undecodable enum. The register is simply absent from that
-poll (`multibus/value_decode.py` `apply_corrections`; `multibus/counter_filter.py`).
+poll (`multibus/codec/value_decode.py` `apply_corrections`; `multibus/codec/counter_filter.py`).
 In InfluxDB this looks the same as change detection: the last written point
 stands until a new accepted value arrives. A day counter therefore shows its
 evening plateau as one point followed by nothing until the next morning; the
@@ -144,7 +144,7 @@ written again and the gap closes. Stats: `buffer_points`, `buffered_total`,
 
 ## `rule_event` — decisions of the rules engine
 
-Written by `multibus/rules_runtime.py` `_influx_event` into the **target
+Written by `multibus/control/rules_runtime.py` `_influx_event` into the **target
 unit's bucket**, on every state/want change and every command the rule sends
 (`run`, `reassert`).
 
@@ -157,7 +157,7 @@ unit's bucket**, on every state/want change and every command the rule sends
 
 ## `bridge_port` — health of a bus behind our serial bridge
 
-Written by `multibus/bridge_diag.py` into the default bucket, every 30 s for
+Written by `multibus/transports/serial/bridge_diag.py` into the default bucket, every 30 s for
 every served bus of every bridge of kind `mbg_serial_bridge` (active gateway
 only, only while the bridge answers, and never for a bridge older than
 diagnostics).
@@ -171,7 +171,7 @@ diagnostics).
 
 ## `endpoint` and aggregated measurements
 
-`multibus/endpoint_aggregator.py` writes an endpoint's combined values every
+`multibus/devices/endpoint_aggregator.py` writes an endpoint's combined values every
 10 s (on change only in `changed` mode; no `write_interval` gate) into the
 endpoint's bucket. An unchanged total is written again once it has been quiet
 for the installation's `influxdb.heartbeat_interval` (else the gateway's), so
@@ -201,7 +201,7 @@ replace those, nor a tag a register declares.
 
 ## PQ recorder measurements
 
-`multibus/pq_recorder.py` archives a Janitza/Jasic meter's on-device
+`multibus/vendors/pq_recorder.py` archives a Janitza/Jasic meter's on-device
 power-quality recorder into `pq_recorder.bucket` (else the device bucket),
 tag `device` = the device's tag. Timestamps are **millisecond** precision.
 

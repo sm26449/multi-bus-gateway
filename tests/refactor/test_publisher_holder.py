@@ -53,12 +53,12 @@ def test_the_holder_cannot_grow_stray_attributes():
 # that was OFF at boot is enabled through /api/config/apply — which BUILDS a new publisher
 # object rather than mutating one in place — the apply path must re-point those capturers,
 # or rules and sequences publish nothing until the next restart. ---
-from tests.test_endpoints import needs_tc  # noqa: E402
+from tests.endpoints.test_endpoints import needs_tc  # noqa: E402
 
 
 @needs_tc
 def test_apply_enabling_sinks_repoints_rules_and_sequences(tmp_path, monkeypatch):
-    from tests.test_commands_api import _app
+    from tests.commands.test_commands_api import _app
     import multibus.routes.config_apply as capply
 
     cfg, app, client = _app(tmp_path, {})                 # mqtt=None -> both sinks off at boot

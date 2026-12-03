@@ -10,7 +10,7 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 COPY supervisor.py /app/supervisor.py
 # the port enumerator shared with the gateway (a copy of multibus/serial_ports.py,
-# kept identical by tests/test_serial_ports.py — ADR-0028)
+# kept identical by tests/bus/test_serial_ports.py — ADR-0028)
 COPY serial_ports.py /app/serial_ports.py
 # Reported by GET /adapters and /health so a gateway can tell which bridge
 # build it talks to (release: --build-arg BRIDGE_VERSION=<tag>).

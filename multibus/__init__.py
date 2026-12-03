@@ -16,7 +16,7 @@
 #
 """Multi-Bus Gateway package."""
 
-__version__ = "3.101.0-rc3"
+__version__ = "3.101.0"
 __author__ = "sm26449"
 
 # No eager re-exports. Importing ``multibus`` (or any ``multibus.x``) must not
@@ -26,3 +26,8 @@ __author__ = "sm26449"
 # Import from the defining module instead: ``from multibus.core.config import Config``.
 # ``__version__`` stays a plain literal — tools/demo/demo_up.sh seds this line
 # and docs/releasing.md reads it with ``import multibus``.
+
+# Old import paths of moved modules (ADR-0049): one table, no shim files.
+from multibus import _moved as _moved_paths  # noqa: E402  (stdlib-only)
+
+_moved_paths.install()

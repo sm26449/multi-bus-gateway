@@ -29,5 +29,5 @@ echo "== can_vcan: tree $TREE ($(git -C "$TREE" rev-parse --short HEAD 2>/dev/nu
 docker run --rm --name "$NAME" --network none --cap-add NET_ADMIN --cpus=2 -u 0 \
   -e PYTHONDONTWRITEBYTECODE=1 -e MBG_VCAN=vcan0 -e MBG_VCAN_SPEED="${MBG_VCAN_SPEED:-10}" \
   -v "$TREE":/w:ro -w /w --entrypoint sh "$IMAGE" -c \
-  'python tools/e2e/can_vcan/vcan.py add vcan0 && exec python -m pytest -q -p no:cacheprovider -rs tests/test_can_vcan_e2e.py "$@"' \
+  'python tools/e2e/can_vcan/vcan.py add vcan0 && exec python -m pytest -q -p no:cacheprovider -rs tests/canbus/test_can_vcan_e2e.py "$@"' \
   can_vcan "$@"

@@ -5,8 +5,8 @@
   "name": "Schneider iEM3000 (3-phase)",
   "vendor": "Schneider Electric",
   "model": "iEM3155 / iEM3255 / iEM3455 / iEM3555",
-  "version": "1.0.0",
-  "description": "Schneider Electric iEM3000-series DIN-rail energy meter (Modbus models iEM3150/3155/3250/3255/3350/3355/3450/3455/3550/3555). HOLDING registers (FC03), big-endian / high-word-first. Instantaneous values are Float32; energy is INT64. Addresses are 0-based PDU (= Schneider register number − 1, e.g. Active power total register 3060 → address 3059). Schneider reports power float32 in kW and energy int64 in Wh; scales convert to canonical W / Wh (power /0.001; energy is already Wh, scale 1). Voltage/current/frequency float32 are already in V/A/Hz (scale 1). Register map verified register-for-register against the field-tested volkszaehler/mbmd iem3000 driver (which cites Schneider DOCA0005). Power factor is omitted (mbmd disables it as unreliable on this series). This is the verified CORE measurement set; the device also exposes many more registers (THD, min/max, demand, per-tariff energy) — add them via the Template Manager once you have your unit's full DOCA0005 register list.",
+  "version": "1.1.0",
+  "description": "Schneider Electric iEM3000-series DIN-rail energy meter (Modbus models iEM3150/3155/3250/3255/3350/3355/3450/3455/3550/3555). HOLDING registers (FC03), big-endian / high-word-first. Instantaneous values are Float32; energy is INT64. Addresses are 0-based PDU (= Schneider register number − 1, e.g. Active power total register 3060 → address 3059). Schneider reports power float32 in kW and energy int64 in Wh; scales convert to canonical W / Wh (power /0.001; energy is already Wh, scale 1). Voltage/current/frequency float32 are already in V/A/Hz (scale 1). The core rows are verified register-for-register against the field-tested volkszaehler/mbmd iem3000 driver (which cites Schneider DOCA0005). Since 1.1.0 the template carries the rest of DOCA0005EN-07 (line voltages, power factor, partial/tariff/phase energy, digital I/O, overload alarm, identification, communication settings) plus a few community rows marked as such; the core rows are the default selection, the rest are opt-in. Settings are read-only here. Not mapped: DATETIME registers and the float32 energy block at 45099 (it repeats the int64 counters).",
   "kind": "meter",
   "source_document": "volkszaehler/mbmd meters/rs485/iem3000.go (field-tested; cites Schneider DOCA0005). Official register list saved at docs/vendor/meters/schneider-iem3000-modbus-register-list.pdf (image-only PDF, not machine-parsed).",
   "protocol": {
@@ -24,7 +24,12 @@
     "register_type": "holding",
     "category": "voltage",
     "poll_group": "realtime",
-    "description": "L1–N RMS voltage"
+    "description": "L1–N RMS voltage",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3029,
@@ -36,7 +41,12 @@
     "register_type": "holding",
     "category": "voltage",
     "poll_group": "realtime",
-    "description": "L2–N RMS voltage"
+    "description": "L2–N RMS voltage",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3031,
@@ -48,7 +58,12 @@
     "register_type": "holding",
     "category": "voltage",
     "poll_group": "realtime",
-    "description": "L3–N RMS voltage"
+    "description": "L3–N RMS voltage",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3035,
@@ -60,7 +75,12 @@
     "register_type": "holding",
     "category": "voltage",
     "poll_group": "normal",
-    "description": "Average phase-to-neutral voltage"
+    "description": "Average phase-to-neutral voltage",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 2999,
@@ -72,7 +92,12 @@
     "register_type": "holding",
     "category": "current",
     "poll_group": "realtime",
-    "description": "L1 current"
+    "description": "L1 current",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3001,
@@ -84,7 +109,12 @@
     "register_type": "holding",
     "category": "current",
     "poll_group": "realtime",
-    "description": "L2 current"
+    "description": "L2 current",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3003,
@@ -96,7 +126,12 @@
     "register_type": "holding",
     "category": "current",
     "poll_group": "realtime",
-    "description": "L3 current"
+    "description": "L3 current",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3009,
@@ -108,7 +143,12 @@
     "register_type": "holding",
     "category": "current",
     "poll_group": "normal",
-    "description": "Average phase current"
+    "description": "Average phase current",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3053,
@@ -120,7 +160,12 @@
     "register_type": "holding",
     "category": "power_active",
     "poll_group": "realtime",
-    "description": "L1 active power"
+    "description": "L1 active power",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3055,
@@ -132,7 +177,12 @@
     "register_type": "holding",
     "category": "power_active",
     "poll_group": "realtime",
-    "description": "L2 active power"
+    "description": "L2 active power",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3057,
@@ -144,7 +194,12 @@
     "register_type": "holding",
     "category": "power_active",
     "poll_group": "realtime",
-    "description": "L3 active power"
+    "description": "L3 active power",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3059,
@@ -156,7 +211,12 @@
     "register_type": "holding",
     "category": "power_active",
     "poll_group": "realtime",
-    "description": "Total active power"
+    "description": "Total active power",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3067,
@@ -168,7 +228,12 @@
     "register_type": "holding",
     "category": "power_reactive",
     "poll_group": "normal",
-    "description": "Total reactive power"
+    "description": "Total reactive power",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3075,
@@ -180,7 +245,12 @@
     "register_type": "holding",
     "category": "power_apparent",
     "poll_group": "normal",
-    "description": "Total apparent power"
+    "description": "Total apparent power",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3109,
@@ -192,7 +262,12 @@
     "register_type": "holding",
     "category": "frequency",
     "poll_group": "realtime",
-    "description": "Grid frequency"
+    "description": "Grid frequency",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3203,
@@ -205,7 +280,12 @@
     "category": "energy_active",
     "poll_group": "slow",
     "description": "Total imported active energy",
-    "monotonic": true
+    "monotonic": true,
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3207,
@@ -218,7 +298,12 @@
     "category": "energy_active",
     "poll_group": "slow",
     "description": "Total exported active energy",
-    "monotonic": true
+    "monotonic": true,
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3517,
@@ -231,7 +316,12 @@
     "category": "energy_active",
     "poll_group": "slow",
     "description": "L1 imported active energy",
-    "monotonic": true
+    "monotonic": true,
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3521,
@@ -244,7 +334,12 @@
     "category": "energy_active",
     "poll_group": "slow",
     "description": "L2 imported active energy",
-    "monotonic": true
+    "monotonic": true,
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3525,
@@ -257,7 +352,12 @@
     "category": "energy_active",
     "poll_group": "slow",
     "description": "L3 imported active energy",
-    "monotonic": true
+    "monotonic": true,
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3219,
@@ -270,7 +370,12 @@
     "category": "energy_reactive",
     "poll_group": "slow",
     "description": "Total imported reactive energy",
-    "monotonic": true
+    "monotonic": true,
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 3223,
@@ -283,7 +388,703 @@
     "category": "energy_reactive",
     "poll_group": "slow",
     "description": "Total exported reactive energy",
+    "monotonic": true,
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 29,
+    "name": "meter_name",
+    "label": "Meter name",
+    "unit": "",
+    "data_type": "string:20",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 49,
+    "name": "meter_model",
+    "label": "Meter model",
+    "unit": "",
+    "data_type": "string:20",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 69,
+    "name": "manufacturer",
+    "label": "Manufacturer",
+    "unit": "",
+    "data_type": "string:20",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 129,
+    "name": "serial",
+    "label": "Serial number",
+    "unit": "",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 1636,
+    "name": "firmware_rev",
+    "label": "Firmware version",
+    "unit": "",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "DLF format X.Y.ZTT.",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 2003,
+    "name": "operation_timer",
+    "label": "Meter operation timer",
+    "unit": "s",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Not on iEM3150/3250/3350.",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 2013,
+    "name": "number_of_phases",
+    "label": "Number of phases",
+    "unit": "",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 2014,
+    "name": "number_of_wires",
+    "label": "Number of wires",
+    "unit": "",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 2015,
+    "name": "power_system",
+    "label": "Power system",
+    "unit": "",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here).",
+    "entity_category": "diagnostic",
+    "enum": {
+     "0": "1PH2W L-N",
+     "1": "1PH2W L-L",
+     "2": "1PH3W L-L with N",
+     "3": "3PH3W",
+     "11": "3PH4W",
+     "13": "1PH4W multi L with N"
+    }
+   },
+   {
+    "address": 2016,
+    "name": "nominal_frequency",
+    "label": "Nominal frequency",
+    "unit": "Hz",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here).",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 3019,
+    "name": "voltage_l1_l2",
+    "label": "Voltage L1-L2",
+    "unit": "V",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "voltage",
+    "poll_group": "normal",
+    "scale": 1
+   },
+   {
+    "address": 3021,
+    "name": "voltage_l2_l3",
+    "label": "Voltage L2-L3",
+    "unit": "V",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "voltage",
+    "poll_group": "normal",
+    "scale": 1
+   },
+   {
+    "address": 3023,
+    "name": "voltage_l3_l1",
+    "label": "Voltage L3-L1",
+    "unit": "V",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "voltage",
+    "poll_group": "normal",
+    "scale": 1
+   },
+   {
+    "address": 3025,
+    "name": "voltage_ll_avg",
+    "label": "Voltage L-L average",
+    "unit": "V",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "voltage",
+    "poll_group": "normal",
+    "scale": 1
+   },
+   {
+    "address": 3083,
+    "name": "power_factor_quadrant",
+    "label": "Power factor (quadrant form)",
+    "unit": "",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "power_factor",
+    "poll_group": "normal",
+    "description": "Schneider's 4-quadrant form: 0..1 Q1, 1..2 Q4, -1..0 Q2, -2..-1 Q3 — not a plain PF. volkszaehler/mbmd found it unreliable on this series.",
+    "scale": 1
+   },
+   {
+    "address": 3191,
+    "name": "power_factor_total",
+    "label": "Power factor total (IEC)",
+    "unit": "",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "power_factor",
+    "poll_group": "normal",
+    "description": "+1..-1, iEM3x55 firmware with the PF update.",
+    "scale": 1
+   },
+   {
+    "address": 3193,
+    "name": "power_factor_lead_lag",
+    "label": "Power factor total (lead/lag)",
+    "unit": "",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "power_factor",
+    "poll_group": "normal",
+    "description": "iEM3x55 firmware with the PF update.",
+    "scale": 1
+   },
+   {
+    "address": 3255,
+    "name": "energy_active_import_partial",
+    "label": "Partial active energy import",
+    "unit": "Wh",
+    "data_type": "int64",
+    "register_type": "holding",
+    "category": "energy_active",
+    "poll_group": "slow",
+    "description": "Resettable (command 2020).",
+    "scale": 1.0
+   },
+   {
+    "address": 3271,
+    "name": "energy_reactive_import_partial",
+    "label": "Partial reactive energy import",
+    "unit": "varh",
+    "data_type": "int64",
+    "register_type": "holding",
+    "category": "energy_reactive",
+    "poll_group": "slow",
+    "description": "Resettable. Not on iEM3150/3250/3350.",
+    "scale": 1.0
+   },
+   {
+    "address": 3557,
+    "name": "input_metering_count",
+    "label": "Input metering accumulation",
+    "unit": "",
+    "data_type": "int64",
+    "register_type": "holding",
+    "category": "other",
+    "poll_group": "slow",
+    "description": "Pulses counted on the digital input (input metering mode). Not on iEM3150/3250/3350.",
+    "scale": 1.0
+   },
+   {
+    "address": 4190,
+    "name": "tariff_active",
+    "label": "Active tariff",
+    "unit": "",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "normal",
+    "description": "Multi-tariff models only (iEM3155/3255/3355).",
+    "entity_category": "diagnostic",
+    "enum": {
+     "0": "multi-tariff off",
+     "1": "A",
+     "2": "B",
+     "3": "C",
+     "4": "D"
+    }
+   },
+   {
+    "address": 4195,
+    "name": "energy_active_import_rate_a",
+    "label": "Active energy import, rate A",
+    "unit": "Wh",
+    "data_type": "int64",
+    "register_type": "holding",
+    "category": "energy_active",
+    "poll_group": "slow",
+    "description": "Multi-tariff models only (iEM3155/3255/3355).",
+    "scale": 1.0,
     "monotonic": true
+   },
+   {
+    "address": 4199,
+    "name": "energy_active_import_rate_b",
+    "label": "Active energy import, rate B",
+    "unit": "Wh",
+    "data_type": "int64",
+    "register_type": "holding",
+    "category": "energy_active",
+    "poll_group": "slow",
+    "description": "Multi-tariff models only (iEM3155/3255/3355).",
+    "scale": 1.0,
+    "monotonic": true
+   },
+   {
+    "address": 4203,
+    "name": "energy_active_import_rate_c",
+    "label": "Active energy import, rate C",
+    "unit": "Wh",
+    "data_type": "int64",
+    "register_type": "holding",
+    "category": "energy_active",
+    "poll_group": "slow",
+    "description": "Multi-tariff models only (iEM3155/3255/3355).",
+    "scale": 1.0,
+    "monotonic": true
+   },
+   {
+    "address": 4207,
+    "name": "energy_active_import_rate_d",
+    "label": "Active energy import, rate D",
+    "unit": "Wh",
+    "data_type": "int64",
+    "register_type": "holding",
+    "category": "energy_active",
+    "poll_group": "slow",
+    "description": "Multi-tariff models only (iEM3155/3255/3355).",
+    "scale": 1.0,
+    "monotonic": true
+   },
+   {
+    "address": 45127,
+    "name": "energy_reactive_import_l1",
+    "label": "Reactive energy import L1",
+    "unit": "varh",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "energy_reactive",
+    "poll_group": "slow",
+    "description": "iEM3x55 firmware with the 1PH4W multi-LN update; float kVARh.",
+    "scale": 0.001,
+    "monotonic": true
+   },
+   {
+    "address": 45129,
+    "name": "energy_reactive_import_l2",
+    "label": "Reactive energy import L2",
+    "unit": "varh",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "energy_reactive",
+    "poll_group": "slow",
+    "description": "iEM3x55 firmware with the 1PH4W multi-LN update; float kVARh.",
+    "scale": 0.001,
+    "monotonic": true
+   },
+   {
+    "address": 45131,
+    "name": "energy_reactive_import_l3",
+    "label": "Reactive energy import L3",
+    "unit": "varh",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "energy_reactive",
+    "poll_group": "slow",
+    "description": "iEM3x55 firmware with the 1PH4W multi-LN update; float kVARh.",
+    "scale": 0.001,
+    "monotonic": true
+   },
+   {
+    "address": 7273,
+    "name": "digital_input_mode",
+    "label": "Digital input mode",
+    "unit": "",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "entity_category": "diagnostic",
+    "enum": {
+     "0": "input status",
+     "2": "multi-tariff control",
+     "3": "input metering",
+     "5": "all energy reset"
+    }
+   },
+   {
+    "address": 8904,
+    "name": "digital_input_status",
+    "label": "Digital input",
+    "unit": "",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "normal",
+    "description": "Only bit 1 is used.",
+    "mask": 2,
+    "shift": 1,
+    "enum": {
+     "0": "open",
+     "1": "closed"
+    }
+   },
+   {
+    "address": 9672,
+    "name": "digital_output_mode",
+    "label": "Digital output mode",
+    "unit": "",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "entity_category": "diagnostic",
+    "enum": {
+     "2": "alarm",
+     "3": "energy pulse",
+     "65535": "disabled"
+    }
+   },
+   {
+    "address": 2128,
+    "name": "pulse_duration",
+    "label": "Energy pulse duration",
+    "unit": "ms",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here).",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 2131,
+    "name": "pulse_weight",
+    "label": "Energy pulse weight",
+    "unit": "pulse/kWh",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here).",
+    "entity_category": "diagnostic",
+    "scale": 1
+   },
+   {
+    "address": 6500,
+    "name": "modbus_address",
+    "label": "Modbus address",
+    "unit": "",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here).",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 6501,
+    "name": "baud_rate",
+    "label": "Baud rate",
+    "unit": "",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here).",
+    "entity_category": "diagnostic",
+    "enum": {
+     "0": "9600",
+     "1": "19200",
+     "2": "38400"
+    }
+   },
+   {
+    "address": 6502,
+    "name": "parity",
+    "label": "Parity",
+    "unit": "",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here). 1 stop bit.",
+    "entity_category": "diagnostic",
+    "enum": {
+     "0": "even",
+     "1": "odd",
+     "2": "none"
+    }
+   },
+   {
+    "address": 45000,
+    "name": "overload_alarm_setup",
+    "label": "Overload alarm",
+    "unit": "",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "entity_category": "diagnostic",
+    "enum": {
+     "0": "disabled",
+     "256": "enabled"
+    }
+   },
+   {
+    "address": 45001,
+    "name": "overload_alarm_pickup",
+    "label": "Overload alarm pickup",
+    "unit": "W",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "entity_category": "diagnostic",
+    "scale": 0.001
+   },
+   {
+    "address": 45004,
+    "name": "overload_alarm_active",
+    "label": "Overload alarm active",
+    "unit": "",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "status",
+    "poll_group": "normal",
+    "enum": {
+     "0": "inactive",
+     "256": "active"
+    }
+   },
+   {
+    "address": 45005,
+    "name": "overload_alarm_unacknowledged",
+    "label": "Overload alarm unacknowledged",
+    "unit": "",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "status",
+    "poll_group": "slow",
+    "enum": {
+     "0": "acknowledged",
+     "256": "unacknowledged"
+    }
+   },
+   {
+    "address": 45010,
+    "name": "overload_alarm_last_value",
+    "label": "Overload alarm last value",
+    "unit": "W",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "power_active",
+    "poll_group": "slow",
+    "scale": 0.001
+   },
+   {
+    "address": 57000,
+    "name": "phase1_name",
+    "label": "Phase 1 name",
+    "unit": "",
+    "data_type": "string:5",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "iEM3x55 firmware with the 1PH4W multi-LN update.",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 57005,
+    "name": "phase2_name",
+    "label": "Phase 2 name",
+    "unit": "",
+    "data_type": "string:5",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "iEM3x55 firmware with the 1PH4W multi-LN update.",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 57010,
+    "name": "phase3_name",
+    "label": "Phase 3 name",
+    "unit": "",
+    "data_type": "string:5",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "iEM3x55 firmware with the 1PH4W multi-LN update.",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 3005,
+    "name": "current_n",
+    "label": "Neutral current",
+    "unit": "A",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "current",
+    "poll_group": "normal",
+    "description": "Community map (modbusconnect.com), not in DOCA0005EN-07 — verify on your unit; a model without it answers with an exception. iEM3555 only.",
+    "scale": 1
+   },
+   {
+    "address": 3061,
+    "name": "power_reactive_l1",
+    "label": "Reactive power L1",
+    "unit": "var",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "power_reactive",
+    "poll_group": "normal",
+    "description": "Community map (modbusconnect.com), not in DOCA0005EN-07 — verify on your unit; a model without it answers with an exception.",
+    "scale": 0.001
+   },
+   {
+    "address": 3063,
+    "name": "power_reactive_l2",
+    "label": "Reactive power L2",
+    "unit": "var",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "power_reactive",
+    "poll_group": "normal",
+    "description": "Community map (modbusconnect.com), not in DOCA0005EN-07 — verify on your unit; a model without it answers with an exception.",
+    "scale": 0.001
+   },
+   {
+    "address": 3065,
+    "name": "power_reactive_l3",
+    "label": "Reactive power L3",
+    "unit": "var",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "power_reactive",
+    "poll_group": "normal",
+    "description": "Community map (modbusconnect.com), not in DOCA0005EN-07 — verify on your unit; a model without it answers with an exception.",
+    "scale": 0.001
+   },
+   {
+    "address": 3069,
+    "name": "power_apparent_l1",
+    "label": "Apparent power L1",
+    "unit": "VA",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "power_apparent",
+    "poll_group": "normal",
+    "description": "Community map (modbusconnect.com), not in DOCA0005EN-07 — verify on your unit; a model without it answers with an exception.",
+    "scale": 0.001
+   },
+   {
+    "address": 3071,
+    "name": "power_apparent_l2",
+    "label": "Apparent power L2",
+    "unit": "VA",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "power_apparent",
+    "poll_group": "normal",
+    "description": "Community map (modbusconnect.com), not in DOCA0005EN-07 — verify on your unit; a model without it answers with an exception.",
+    "scale": 0.001
+   },
+   {
+    "address": 3073,
+    "name": "power_apparent_l3",
+    "label": "Apparent power L3",
+    "unit": "VA",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "power_apparent",
+    "poll_group": "normal",
+    "description": "Community map (modbusconnect.com), not in DOCA0005EN-07 — verify on your unit; a model without it answers with an exception.",
+    "scale": 0.001
+   },
+   {
+    "address": 3077,
+    "name": "power_factor_l1_quadrant",
+    "label": "Power factor L1 (quadrant form)",
+    "unit": "",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "power_factor",
+    "poll_group": "normal",
+    "description": "Community map (modbusconnect.com), not in DOCA0005EN-07 — verify on your unit; a model without it answers with an exception. Quadrant form like 3083.",
+    "scale": 1
+   },
+   {
+    "address": 3079,
+    "name": "power_factor_l2_quadrant",
+    "label": "Power factor L2 (quadrant form)",
+    "unit": "",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "power_factor",
+    "poll_group": "normal",
+    "description": "Community map (modbusconnect.com), not in DOCA0005EN-07 — verify on your unit; a model without it answers with an exception. Quadrant form like 3083.",
+    "scale": 1
+   },
+   {
+    "address": 3081,
+    "name": "power_factor_l3_quadrant",
+    "label": "Power factor L3 (quadrant form)",
+    "unit": "",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "power_factor",
+    "poll_group": "normal",
+    "description": "Community map (modbusconnect.com), not in DOCA0005EN-07 — verify on your unit; a model without it answers with an exception. Quadrant form like 3083.",
+    "scale": 1
    }
   ],
   "canonical": true

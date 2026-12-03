@@ -245,7 +245,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     // ── the Devices page section ────────────────────────────────────────────
-    _bridgesSectionHtml(bridges, healthColor) {
+    _bridgesSectionHtml(bridges) {
         if (!bridges.length) return '';
         const t = (k, d, p) => this.t(k, d, p);
         const bar = `<div class="bridges-bar"><span class="field-hint"><i aria-hidden="true" class="bi bi-hdd-network"></i> ${t('bridges.title', 'Bridges')}</span>
@@ -281,7 +281,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     return `
                     <div class="bridge-dev" data-f="${this._esc(d.id)}">
                       <button type="button" class="bridge-dev-open" ${this._act(d.endpoint_id ? 'openEndpointDetail' : 'openDeviceDetail', [d.endpoint_id || d.id])}>
-                        <span class="status-dot" style="--dot:${healthColor[d.health] || healthColor.idle}"></span>
+                        ${this._verdictDot(d)}
                         <span class="dev-chip">${this._esc(this.t('common.unitN', 'unit {n}', { n: d.unit_id }))}</span>
                         ${d.tap ? `<span class="dev-chip" title="${this._esc(t('bridges.tapDevHint', 'listen-only'))}"><i aria-hidden="true" class="bi bi-ear"></i></span>` : ''}
                         <span>${this._esc(d.name || d.id)}</span>

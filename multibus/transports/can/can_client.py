@@ -28,6 +28,7 @@ Carriers (``connection.carrier``):
 """
 from __future__ import annotations
 
+import weakref
 import logging
 import re
 import socket
@@ -257,8 +258,13 @@ class CanClient:
 
     REOPEN_S = 3.0
 
+    # every one made, so a test can stop the threads of the ones it left running
+    # (TEST-THREADS-1)
+    _instances: "weakref.WeakSet[CanClient]" = weakref.WeakSet()
+
     def __init__(self, can_cfg: Dict[str, Any], registers: list, poll_groups: dict = None,
                  stale_after_s: float = 30.0, device_id: str = '', carrier=None):
+        CanClient._instances.add(self)
         self.can_cfg = dict(can_cfg or {})
         self.carrier_name = str(self.can_cfg.get('carrier') or 'socketcan').lower()
         self.channel = str(self.can_cfg.get('channel') or 'can0')

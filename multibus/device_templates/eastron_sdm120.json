@@ -5,8 +5,8 @@
   "name": "Eastron SDM120 (single-phase)",
   "vendor": "Eastron",
   "model": "SDM120 Modbus",
-  "version": "0.9.0",
-  "description": "Eastron SDM120 single-phase energy meter (also SDM220). Measurements are 32-bit IEEE-754 floats in INPUT registers (FC4), big-endian — same base addresses as the SDM630 phase 1. Community-sourced canonical map — verify against your unit's manual.",
+  "version": "0.10.0",
+  "description": "Eastron SDM120 single-phase energy meter (also SDM220). Measurements are 32-bit IEEE-754 floats in INPUT registers (FC4), big-endian — same base addresses as the SDM630 phase 1. Community-sourced canonical map — verify against your unit's manual. The full map (demand values, reactive energy, phase angle, configuration) is included; the core rows are the default selection and the rest are opt-in. Configuration rows (FC03) are read-only here.",
   "kind": "meter",
   "source_document": "Eastron SDM120/SDM220 Modbus Protocol (input registers, FC04, float32)",
   "protocol": {
@@ -24,7 +24,12 @@
     "register_type": "input",
     "category": "voltage",
     "poll_group": "realtime",
-    "description": "L1–N RMS voltage"
+    "description": "L1–N RMS voltage",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 6,
@@ -35,7 +40,12 @@
     "register_type": "input",
     "category": "current",
     "poll_group": "realtime",
-    "description": "L1 current"
+    "description": "L1 current",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 12,
@@ -46,7 +56,12 @@
     "register_type": "input",
     "category": "power_active",
     "poll_group": "realtime",
-    "description": "Total active power"
+    "description": "Total active power",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 18,
@@ -57,7 +72,12 @@
     "register_type": "input",
     "category": "power_apparent",
     "poll_group": "normal",
-    "description": "Total apparent power"
+    "description": "Total apparent power",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 24,
@@ -68,7 +88,12 @@
     "register_type": "input",
     "category": "power_reactive",
     "poll_group": "normal",
-    "description": "Total reactive power"
+    "description": "Total reactive power",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 30,
@@ -79,7 +104,12 @@
     "register_type": "input",
     "category": "power_factor",
     "poll_group": "normal",
-    "description": "System power factor"
+    "description": "System power factor",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 70,
@@ -90,7 +120,12 @@
     "register_type": "input",
     "category": "frequency",
     "poll_group": "realtime",
-    "description": "Grid frequency"
+    "description": "Grid frequency",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 72,
@@ -103,7 +138,12 @@
     "poll_group": "slow",
     "description": "Total imported active energy",
     "monotonic": true,
-    "scale": 0.001
+    "scale": 0.001,
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 74,
@@ -116,7 +156,12 @@
     "poll_group": "slow",
     "description": "Total exported active energy",
     "monotonic": true,
-    "scale": 0.001
+    "scale": 0.001,
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
    },
    {
     "address": 342,
@@ -129,7 +174,342 @@
     "poll_group": "slow",
     "description": "Total active energy (import + export)",
     "monotonic": true,
+    "scale": 0.001,
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 36,
+    "name": "phase_angle",
+    "label": "Phase angle",
+    "unit": "°",
+    "data_type": "float",
+    "register_type": "input",
+    "category": "other",
+    "poll_group": "normal"
+   },
+   {
+    "address": 76,
+    "name": "energy_reactive_import",
+    "label": "Import reactive energy",
+    "unit": "varh",
+    "data_type": "float",
+    "register_type": "input",
+    "category": "energy_reactive",
+    "poll_group": "slow",
+    "monotonic": true,
     "scale": 0.001
+   },
+   {
+    "address": 78,
+    "name": "energy_reactive_export",
+    "label": "Export reactive energy",
+    "unit": "varh",
+    "data_type": "float",
+    "register_type": "input",
+    "category": "energy_reactive",
+    "poll_group": "slow",
+    "monotonic": true,
+    "scale": 0.001
+   },
+   {
+    "address": 84,
+    "name": "power_active_demand_total",
+    "label": "Total demand power (active)",
+    "unit": "W",
+    "data_type": "float",
+    "register_type": "input",
+    "category": "power_active",
+    "poll_group": "normal",
+    "description": "Demand = the meter's own sliding-window average (window = demand_period); max values are reset only from the meter."
+   },
+   {
+    "address": 86,
+    "name": "power_active_demand_total_max",
+    "label": "Maximum total demand power (active)",
+    "unit": "W",
+    "data_type": "float",
+    "register_type": "input",
+    "category": "power_active",
+    "poll_group": "slow",
+    "description": "Demand = the meter's own sliding-window average (window = demand_period); max values are reset only from the meter."
+   },
+   {
+    "address": 88,
+    "name": "power_active_demand_import",
+    "label": "Import demand power (active)",
+    "unit": "W",
+    "data_type": "float",
+    "register_type": "input",
+    "category": "power_active",
+    "poll_group": "normal",
+    "description": "Demand = the meter's own sliding-window average (window = demand_period); max values are reset only from the meter."
+   },
+   {
+    "address": 90,
+    "name": "power_active_demand_import_max",
+    "label": "Maximum import demand power (active)",
+    "unit": "W",
+    "data_type": "float",
+    "register_type": "input",
+    "category": "power_active",
+    "poll_group": "slow",
+    "description": "Demand = the meter's own sliding-window average (window = demand_period); max values are reset only from the meter."
+   },
+   {
+    "address": 92,
+    "name": "power_active_demand_export",
+    "label": "Export demand power (active)",
+    "unit": "W",
+    "data_type": "float",
+    "register_type": "input",
+    "category": "power_active",
+    "poll_group": "normal",
+    "description": "Demand = the meter's own sliding-window average (window = demand_period); max values are reset only from the meter."
+   },
+   {
+    "address": 94,
+    "name": "power_active_demand_export_max",
+    "label": "Maximum export demand power (active)",
+    "unit": "W",
+    "data_type": "float",
+    "register_type": "input",
+    "category": "power_active",
+    "poll_group": "slow",
+    "description": "Demand = the meter's own sliding-window average (window = demand_period); max values are reset only from the meter."
+   },
+   {
+    "address": 258,
+    "name": "current_demand_total",
+    "label": "Total demand current",
+    "unit": "A",
+    "data_type": "float",
+    "register_type": "input",
+    "category": "current",
+    "poll_group": "normal",
+    "description": "Demand = the meter's own sliding-window average (window = demand_period); max values are reset only from the meter."
+   },
+   {
+    "address": 264,
+    "name": "current_demand_total_max",
+    "label": "Maximum total demand current",
+    "unit": "A",
+    "data_type": "float",
+    "register_type": "input",
+    "category": "current",
+    "poll_group": "slow",
+    "description": "Demand = the meter's own sliding-window average (window = demand_period); max values are reset only from the meter."
+   },
+   {
+    "address": 344,
+    "name": "energy_reactive_total",
+    "label": "Total reactive energy",
+    "unit": "varh",
+    "data_type": "float",
+    "register_type": "input",
+    "category": "energy_reactive",
+    "poll_group": "slow",
+    "monotonic": true,
+    "scale": 0.001
+   },
+   {
+    "address": 0,
+    "name": "demand_time",
+    "label": "Demand time",
+    "unit": "s",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here).",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 2,
+    "name": "demand_period",
+    "label": "Demand period",
+    "unit": "min",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here). Window of the demand values: 0/5/8/10/15/20/30/60 min.",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 12,
+    "name": "relay_pulse_width",
+    "label": "Pulse output width",
+    "unit": "ms",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here): 60/100/200 ms.",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 18,
+    "name": "network_parity_stop",
+    "label": "Serial parity / stop bits",
+    "unit": "",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here). Changing it cuts communication.",
+    "entity_category": "diagnostic",
+    "enum": {
+     "0": "none, 1 stop",
+     "1": "even, 1 stop",
+     "2": "odd, 1 stop",
+     "3": "none, 2 stop"
+    }
+   },
+   {
+    "address": 20,
+    "name": "meter_id",
+    "label": "Modbus address",
+    "unit": "",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here). Changing it cuts communication.",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 28,
+    "name": "baud_rate",
+    "label": "Baud rate",
+    "unit": "",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here). Changing it cuts communication.",
+    "entity_category": "diagnostic",
+    "enum": {
+     "0": "2400",
+     "1": "4800",
+     "2": "9600",
+     "5": "1200"
+    }
+   },
+   {
+    "address": 86,
+    "name": "pulse1_output_mode",
+    "label": "Pulse 1 output mode",
+    "unit": "",
+    "data_type": "float",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here).",
+    "entity_category": "diagnostic",
+    "enum": {
+     "1": "import active energy",
+     "2": "import + export active energy",
+     "4": "export active energy",
+     "5": "import reactive energy",
+     "6": "import + export reactive energy",
+     "8": "export reactive energy"
+    }
+   },
+   {
+    "address": 63744,
+    "name": "display_scroll_time",
+    "label": "Display scroll time",
+    "unit": "s",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here). Eastron 'Hex' parameter: the value sits in the first (high) word of the pair.",
+    "entity_category": "diagnostic",
+    "scale": 65536
+   },
+   {
+    "address": 63760,
+    "name": "pulse1_divisor",
+    "label": "Pulse 1 constant",
+    "unit": "",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here). Eastron 'Hex' parameter: the value sits in the first (high) word of the pair.",
+    "entity_category": "diagnostic",
+    "shift": 16,
+    "enum": {
+     "0": "0.001 kWh/imp",
+     "1": "0.01 kWh/imp",
+     "2": "0.1 kWh/imp",
+     "3": "1 kWh/imp"
+    }
+   },
+   {
+    "address": 63776,
+    "name": "measurement_mode",
+    "label": "Total energy mode",
+    "unit": "",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here): what Total energy (342) counts. Eastron 'Hex' parameter: the value sits in the first (high) word of the pair.",
+    "entity_category": "diagnostic",
+    "shift": 16,
+    "enum": {
+     "1": "total = import",
+     "2": "total = import + export",
+     "3": "total = import − export"
+    }
+   },
+   {
+    "address": 63792,
+    "name": "pulse_led_mode",
+    "label": "Pulse/LED indicator mode",
+    "unit": "",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Configuration (read-only here). Eastron 'Hex' parameter: the value sits in the first (high) word of the pair.",
+    "entity_category": "diagnostic",
+    "shift": 16,
+    "enum": {
+     "0": "import + export active",
+     "1": "import active",
+     "2": "export active"
+    }
+   },
+   {
+    "address": 64512,
+    "name": "serial",
+    "label": "Serial number",
+    "unit": "",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "entity_category": "diagnostic"
+   },
+   {
+    "address": 64514,
+    "name": "software_version",
+    "label": "Software version (hex)",
+    "unit": "",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "diagnostic",
+    "poll_group": "slow",
+    "description": "Read as hex: 0x0105 = v1.05. Eastron 'Hex' parameter: the value sits in the first (high) word of the pair.",
+    "entity_category": "diagnostic",
+    "scale": 65536
    }
   ],
   "canonical": true

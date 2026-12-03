@@ -27,7 +27,7 @@ ok/degraded/down ladder and a listen-only client's ok/stale/down ladder mean
 different things and stay the responsibility of each client. ``health()`` only
 assembles the dict — every field is optional and omitted unless supplied, so a
 client keeps emitting exactly the keys it always did (pinned by
-``tests/test_health_golden.py``).
+``tests/bus/test_health_golden.py``).
 """
 from __future__ import annotations
 

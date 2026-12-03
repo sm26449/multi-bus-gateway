@@ -31,7 +31,7 @@ try {
   check('down+stale: clock-history icon present', /bi-clock-history/.test(down));
   check('down+stale: a visually-hidden "last known" labels the value', /class="sr-only">\s*last known/i.test(down));
   check('down+stale: the last-known value is still shown (not hidden)', /233\.5/.test(down));
-  check('down+stale: the age flag still reads No answer · 21m', /No answer/.test(down) && /21m/.test(down));
+  check('down+stale: the age flag reads Not responding · 21m (ADR-0054)', /Not responding/.test(down) && /21m/.test(down));
 
   // ok (fresh) → no last-known decoration at all
   const ok = await row({ id: 'inv2', name: 'Inverter 2', health: 'ok', staleness_age_s: 3,

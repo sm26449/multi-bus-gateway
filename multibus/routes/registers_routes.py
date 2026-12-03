@@ -26,6 +26,7 @@ import copy
 import time
 import json
 import logging
+from multibus.core.config import ConfigSaveBlocked
 from datetime import datetime
 
 from multibus.transports.driver import DeviceDriver
@@ -744,6 +745,8 @@ def build(ctx) -> APIRouter:
             # identity-collision rejections (audit DP-9) are the caller's to
             # fix — a 400 with the exact collision, not a 500
             raise HTTPException(status_code=400, detail=str(e))
+        except ConfigSaveBlocked:
+            raise                             # 409: a restore/import runs (A5-08)
         except Exception as e:
             logger.exception("selected-registers save failed")
             raise HTTPException(status_code=500, detail=f"internal error ({type(e).__name__}) — see the server log")

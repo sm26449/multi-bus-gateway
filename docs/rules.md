@@ -775,6 +775,25 @@ changing the device ids in the file first.
 API: `GET /api/rules/export[?ids=a,b]`,
 `POST /api/rules/import {yaml, apply, replace}` ([API.md](API.md)).
 
+### Editing one rule as YAML
+
+The rule editor has two tabs, **Form** and **YAML (advanced)**. The YAML
+tab shows the whole rule — every key it holds, the ones the form does not
+show too (a `description`, a step's own note, `target.param`). Edit it and
+press **Check**: it runs exactly the checks **Save** runs (nothing is
+stored) and shows what the rule would want now. **Save** works the same
+from both tabs, with the same confirmation for an armed rule.
+
+- `mode` and `enabled` are not in the YAML: arm, disarm, enable or disable
+  from the rule card. A pasted `mode:` that differs from the rule's is
+  refused; one that matches is dropped.
+- The id cannot change here; to copy a rule, add a new one.
+- Times are read as written (`at: 22:00`), and words such as `on` stay
+  words; anchors and aliases (`&`, `*`) are not accepted. The same applies
+  to Import.
+- Back to **Form** only when the form can show the rule whole; otherwise
+  the editor stays on YAML and says which key the form would drop.
+
 ## 5. When a rule does not do what you expect
 
 | On the card | Why | What to do |

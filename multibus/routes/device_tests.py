@@ -28,12 +28,14 @@ from __future__ import annotations
 import threading
 from typing import Dict   # noqa: F401 — verbatim route bodies
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Request
 
 from multibus.devices.device_validation import _vmap_mode_missing
 from multibus.core.config import (CAN_PROTOCOLS, NETWORK_PROTOCOLS, SERIAL_PROTOCOLS,
                                   VIRTUAL_MAP_PROTOCOLS)
 from multibus.devices.save_merge import MASKED, BridgeConflict, merge_connection
+
+from ._shared import may_use_secrets
 
 
 def build(ctx) -> APIRouter:
@@ -55,12 +57,15 @@ def build(ctx) -> APIRouter:
     _virtual_map_probe = ctx.virtual_map_probe
 
     @r.post("/api/devices/test")
-    def test_device_adhoc(payload: Dict = Body(...)):
+    def test_device_adhoc(request: Request, payload: Dict = Body(...)):
         """Probe a connection that is not saved (yet): the wizard's step 1, or
         a device page whose connection was edited. With ``device_id`` the
         stored connection is merged under the form's, as a save would — so a
         password left blank, the headers, the rest of a serial line are the
-        stored ones (used here, never echoed)."""
+        stored ones (used here, never echoed). A caller who may not see the
+        secrets gets them only for the same peer: an operator cannot aim the
+        test at a broker of their own and receive the stored password
+        (ADR-0056 §4)."""
         conn = payload.get('connection', payload) or {}
         _did = str(payload.get('device_id') or '').strip()
         _stored = config.get_raw_device(_did) if _did else None
@@ -69,7 +74,8 @@ def build(ctx) -> APIRouter:
             if conn.get('password') in ('', MASKED):
                 conn.pop('password')
             try:
-                conn = merge_connection(conn, _stored.get('connection'), config.bridges)
+                conn = merge_connection(conn, _stored.get('connection'), config.bridges,
+                                        same_peer_only=not may_use_secrets(request, ctx.auth_state, ctx.api_key))
             except BridgeConflict as e:
                 return {"ok": False, "message": str(e)}
         if conn.get('bridge'):

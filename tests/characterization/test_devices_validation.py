@@ -6,14 +6,14 @@
 This pins what that consolidation must preserve: the accept/reject status and
 the exact error body (``errors`` list + ``fields`` map) for a representative
 set of payloads, driven through the real HTTP route. The ADR-0030 etag write
-path is already golden-pinned by tests/test_device_write_etag.py (a route-table
+path is already golden-pinned by tests/devices/test_device_write_etag.py (a route-table
 walk), so it is not re-pinned here.
 """
 from __future__ import annotations
 
 import pytest
 
-from tests.test_devices_api import make_app
+from tests.devices.test_devices_api import make_app
 
 EXISTING = """
 devices:

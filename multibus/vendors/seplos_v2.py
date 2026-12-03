@@ -1628,7 +1628,7 @@ class SeplosV2Client:
                 return health('stale', reason='no answer heard yet' + (f" — {warn}" if warn else ''))
             age = time.monotonic() - last
             if age > max(1.0, bound):
-                return health('stale', reason=f'no 0x{cmd:02X} answer for {int(age)}s')
+                return health('stale', reason=f'no 0x{cmd:02X} answer for {int(age)}s', staleness_age_s=round(age, 1))
             return health('ok')
         if self.last_rx_mono is None:
             if self.last_fail_mono is not None:
@@ -1636,7 +1636,7 @@ class SeplosV2Client:
             return health('ok')
         age = time.monotonic() - self.last_rx_mono
         if age > max(1.0, bound):
-            return health('down', reason=f'no answer for {int(age)}s')
+            return health('down', reason=f'no answer for {int(age)}s', staleness_age_s=round(age, 1))
         return health('ok')
 
     def snapshot(self) -> Dict[int, int]:

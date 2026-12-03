@@ -12,7 +12,37 @@
 //   await openPage(page, 'rules');      // Configuration ▾ → Rules
 //   await openPage(page, 'dashboard');  // a top-level link: one click
 
+// The app wires its menus and data-action buttons only after it has loaded the
+// languages and checked the login (two requests after `load`). Under the load
+// of a full run a click before that lands on a dead button: the submenu never
+// opens and the link stays hidden (E2E-FLAKE-3). Wait for the app's marker.
+// 60 s: a fixture that has just started may spend 30 s connecting to devices
+// that are not there, and the page boots slowly meanwhile (bridges_p3_e2e).
+export async function appReady(page, timeout = 60000) {
+  try {
+    await page.waitForFunction(() => document.documentElement.dataset.uiWired === 'true', null, { timeout });
+  } catch (e) {
+    const st = await page.evaluate(() => ({ app: !!window.app, ready: document.readyState, hash: location.hash }))
+      .catch(() => ({}));
+    throw new Error(`the app never wired its menus within ${timeout / 1000} s ${JSON.stringify(st)}`);
+  }
+}
+
+// Click a submenu trigger until its menu is open: one dead click (a re-render,
+// a slow frame) must not cost the whole script.
+async function openSubmenu(page, menuId) {
+  const trigger = page.locator(`#mainNav [aria-controls="${menuId}"]`);
+  for (let i = 0; i < 3; i++) {
+    if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
+    try {
+      await page.waitForFunction(id => !document.getElementById(id)?.hidden, menuId, { timeout: 3000 });
+      return;
+    } catch { /* try once more */ }
+  }
+}
+
 export async function openPage(page, name) {
+  await appReady(page);
   const link = page.locator(`#mainNav [data-page="${name}"]`).first();
   if (!(await link.isVisible())) {
     const disclosure = page.locator('#navDisclosure');
@@ -23,7 +53,7 @@ export async function openPage(page, name) {
   if (!(await link.isVisible())) {
     // its submenu: the trigger that controls the menu holding the link
     const menuId = await link.evaluate(a => a.closest('[role="menu"]')?.id || '');
-    if (menuId) await page.click(`#mainNav [aria-controls="${menuId}"]`);
+    if (menuId) await openSubmenu(page, menuId);
   }
   await link.click();
   await page.waitForFunction(n => (location.hash || '').replace(/^#\/?/, '').split('/')[0] === n

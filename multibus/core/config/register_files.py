@@ -39,6 +39,7 @@ class RegisterFilesMixin:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(path.suffix + '.tmp')   # atomic: crash-safe write
         with self._file_lock:
+            self._guard_apply()               # under the lock: a bundle apply on another thread (A5-08)
             # ``replace``: a fresh map (a device seeded anew from a template) —
             # nothing of what an earlier device at this id kept may survive
             kept = {} if replace else self._kept_sections(path)
@@ -115,6 +116,7 @@ class RegisterFilesMixin:
                                  f"(got {iv}) — 0 would flood the bus")
         path = self.device_registers_path(device_id)
         with self._file_lock:                  # serialize the read-modify-write
+            self._guard_apply()               # under the lock: a bundle apply on another thread (A5-08)
             if path.exists():
                 with open(path) as f:
                     data = json.load(f)
@@ -183,6 +185,7 @@ class RegisterFilesMixin:
         (a top-level ``calculated`` list, next to registers/poll_groups)."""
         path = self.device_registers_path(device_id)
         with self._file_lock:                  # serialize the read-modify-write
+            self._guard_apply()               # under the lock: a bundle apply on another thread (A5-08)
             if path.exists():
                 with open(path) as f:
                     data = json.load(f)
@@ -212,6 +215,7 @@ class RegisterFilesMixin:
         """Persist the user's reusable calculated presets (atomic)."""
         p = self.config_path.parent / "calculated_templates.json"
         with self._file_lock:                  # load()+save() cycles race otherwise
+            self._guard_apply()               # under the lock: a bundle apply on another thread (A5-08)
             p.parent.mkdir(parents=True, exist_ok=True)
             tmp = p.with_suffix(p.suffix + '.tmp')
             with open(tmp, 'w') as f:
@@ -227,6 +231,7 @@ class RegisterFilesMixin:
             raise ValueError("no device: this gateway has no primary device")
         path = self.device_registers_path(device_id)
         with self._file_lock:                  # serialize the read-modify-write
+            self._guard_apply()               # under the lock: a bundle apply on another thread (A5-08)
             if path.exists():
                 with open(path) as f:
                     data = json.load(f)

@@ -36,7 +36,8 @@ from multibus.core import role as gateway_role
 from multibus.control.arbiter import COMBINE, Candidate, ChannelState, beats
 from multibus.control.commands import assign_channels, normalize_params, turns_on
 from multibus.control.rules import (LAYERS, MANUAL, MAX_FORCE_S, NORMAL, PACE_KEYS, STALE, TUNING_RULE_KEYS, TUNING_TIMING_KEYS, Decision,
-                    RuleDef, RuleState, parse_rule_def, tuning_errors, tuning_of, validate_rule_def)
+                    RuleDef, RuleState, parse_rule_def, same_definition, tuning_errors, tuning_of,
+                    validate_rule_def)
 
 logger = logging.getLogger(__name__)
 
@@ -378,12 +379,14 @@ class RulesRuntime:
         if rule.param not in cd.params:
             return f"target.param: '{rule.param}' is not a parameter of '{cname}'"
         rule.safe_params = dict(cd.safe or {})
-        tol = 1.0
+        tol = None
         for v in cd.verify or []:
             if v.get('read') and v.get('tolerance') is not None:
                 tol = float(v['tolerance'])
                 break
-        rule.tolerance = tol
+        # a declared tolerance is the device's resolution; the default 1.0 must
+        # not merge two of the rule's own values (RULE-TOL-1, ADR-0055)
+        rule.tolerance = tol if tol is not None else rule.readback_tolerance(1.0, cd.params[rule.param].allowed)
         rb = next((v['read'] for v in (cd.verify or []) if v.get('read')), None) \
             or (cd.writes[0]['register'] if cd.writes else None)
         rule.target['_readback'] = rb
@@ -488,6 +491,9 @@ class RulesRuntime:
         if self._thread is not None:
             return
         self._stop.clear()
+        # the stall watchdog measures from here until a tick completes: a first tick that
+        # hangs is a stall too (RULES-STALL-1)
+        self.__dict__['_started_mono'] = self._mono()
         self._thread = threading.Thread(target=self._loop, name='rules', daemon=True)
         self._thread.start()
         self._watchdog = threading.Thread(target=self._watch, name='rules-watchdog', daemon=True)
@@ -519,19 +525,27 @@ class RulesRuntime:
         30 s) while some rule is enabled; say when it is back."""
         now = self._mono() if now is None else now
         last = self.__dict__.get('_last_tick_mono')
+        started = self.__dict__.get('_started_mono')
+        # the later of the last completed tick and the last start (a restart must not be
+        # judged by the previous run's tick); neither = never started, nothing to judge
+        since = max((t for t in (last, started) if t is not None), default=None)
         live = any(r.enabled for r in self.rules.values())
         limit = max(30.0, STALL_TICKS * self._period())
-        stalled = live and last is not None and now - last > limit
+        stalled = live and since is not None and now - since > limit
         was = self.__dict__.get('_stall_alerted', False)
         if stalled and not was:
             self._stall_alerted = True
-            why = f"the rules engine has not run for {int(now - last)} s — no rule is deciding"
+            why = (f"the rules engine has not run for {int(now - last)} s — no rule is deciding"
+                   if since == last else
+                   f"the rules engine has not completed a tick since it started {int(now - since)} s"
+                   f" ago — no rule is deciding")
             logger.error(why)
-            self._alert('error', 'rules:stalled', why)
+            self._alert('error', 'rules:stalled', why, episode='rules:stalled')
             return why
         if not stalled and was:
             self._stall_alerted = False
-            self._alert('info', 'rules:stalled', 'the rules engine runs again')
+            self._alert('info', 'rules:stalled', 'the rules engine runs again',
+                        episode='rules:stalled', resolves=True)
         return None
 
     def _period(self) -> float:
@@ -1313,10 +1327,21 @@ class RulesRuntime:
         except Exception as e:  # noqa: BLE001 — history must never stall a decision
             logger.debug("rule %s: influx event not written: %s", rule.id, e)
 
-    def _alert(self, severity: str, key: str, message: str) -> None:
+    @property
+    def started(self) -> bool:
+        """The rules thread was started (the Klopot episode reconciler reads it, ADR-0053)."""
+        return self.__dict__.get('_thread') is not None
+
+    @property
+    def last_tick_mono(self) -> Optional[float]:
+        return self.__dict__.get('_last_tick_mono')
+
+    def _alert(self, severity: str, key: str, message: str, **episode) -> None:
+        """``episode``: the stall pair's Klopot episode kwargs (ADR-0053); other alerts keep
+        the plain call."""
         if self.alert_mgr is not None:
             try:
-                self.alert_mgr.fire(severity, key, 'rules', message)
+                self.alert_mgr.fire(severity, key, 'rules', message, **episode)
             except Exception:  # noqa: BLE001
                 pass
         if self.event_log is not None:
@@ -1483,32 +1508,47 @@ class RulesRuntime:
         and follows its on_stale. Called outside the lock: the names may come
         from disk, and the armed rules' tick must not wait for them."""
         out: List[Dict[str, str]] = []
+        for key, refs in self._refs_by_input(raw):
+            out += [{'in': key, **p} for p in input_check.problems(refs, self._fields_of)]
+        return out
+
+    @staticmethod
+    def _refs_by_input(raw: Optional[Dict]) -> List[tuple]:
+        """``[(input key, [device.field refs])]`` of a rule's formulas."""
         if not isinstance(raw, dict):
-            return out
+            return []
+        out = []
         for key in _INPUT_KEYS:
             expr = str(raw.get(key) or '').strip()
             if expr:
-                out += [{'in': key, **p} for p in input_check.problems(input_check.refs_of(expr), self._fields_of)]
+                out.append((key, input_check.refs_of(expr)))
         return out
 
     def _view(self, rid: str, r: RuleDef) -> Dict:
         return {**r.to_dict(), 'safe_params': dict(r.safe_params or {}), 'live': self.live(rid),
                 'raw': self.raw.get(rid)}
 
+    def _annotate(self, d: Dict) -> Dict:
+        """``inputs`` (what it reads that is missing) and ``reads`` (the
+        device ids its formulas reference, as written, sorted — so a page can
+        tie a rule to the device it depends on, ADR-0054); the formulas parsed
+        once."""
+        by_input = self._refs_by_input(d['raw'])
+        d['inputs'] = [{'in': key, **p} for key, refs in by_input
+                       for p in input_check.problems(refs, self._fields_of)]
+        d['reads'] = sorted({ref.split('.', 1)[0] for _k, refs in by_input for ref in refs})
+        return d
+
     def list(self) -> List[Dict]:
         with self._lock:
             out = [self._view(rid, r) for rid, r in self.rules.items()]
-        for d in out:
-            d['inputs'] = self.input_problems(d['raw'])
-        return out
+        return [self._annotate(d) for d in out]
 
     def get(self, rid: str) -> Optional[Dict]:
         with self._lock:
             r = self.rules.get(rid)
             d = None if r is None else self._view(rid, r)
-        if d is not None:
-            d['inputs'] = self.input_problems(d['raw'])
-        return d
+        return None if d is None else self._annotate(d)
 
     def validate(self, raw: Dict, *, existing: Optional[str] = None) -> List[str]:
         errs = validate_rule_def(raw, validate_expr=_validate_expr)
@@ -1654,10 +1694,12 @@ class RulesRuntime:
         with self._lock:
             prev = self.rules.get(rid)
             if prev is not None and rid in self.raw and rid not in self.errors and \
-                    parse_rule_def(raw).to_dict() == parse_rule_def(self.raw[rid]).to_dict() and \
-                    tuning_of(raw) == tuning_of(self.raw[rid]):
+                    same_definition(self.raw[rid], raw):
                 # an unchanged save: nothing to store, no state to reset (a rule
-                # in error is re-bound instead — its cause may be fixed now)
+                # in error is re-bound instead — its cause may be fixed now).
+                # A key the runtime does not read (a description) is a change:
+                # stored and audited, the state kept — _shape_changed decides
+                # a reset, not this (ADR-0051)
                 same = self._view(rid, prev)
             else:
                 same = None

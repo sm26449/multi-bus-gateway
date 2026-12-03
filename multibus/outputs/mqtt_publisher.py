@@ -16,6 +16,7 @@
 #
 """MQTT Publisher for Janitza UMG 512-PRO with change detection and custom topics."""
 
+import weakref
 import math
 import time
 import json
@@ -140,9 +141,14 @@ class MQTTPublisher:
     - Automatic reconnection
     """
 
+    # every one made, so a test can stop the threads of the ones it left running
+    # (TEST-THREADS-1)
+    _instances: "weakref.WeakSet[MQTTPublisher]" = weakref.WeakSet()
+
     def __init__(self, config: MQTTConfig, registers: List[SelectedRegister],
                  publish_mode: str = 'changed', heartbeat_interval: int = 0,
                  has_primary: bool = True):
+        MQTTPublisher._instances.add(self)
         self.config = config
         # Is there a device #1 (the legacy Janitza primary)? Its HA device is
         # what the other devices and the virtual meters hang under; a gateway

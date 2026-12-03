@@ -27,6 +27,7 @@
     --success-text: #5ec488;
     --warning-text: #e3b341;
     --warning-tint: rgba(227, 179, 65, 0.14);
+    --danger-tint: rgba(240, 133, 127, 0.14);
     --purple-text: #d0a9ee;
     --danger: #d4635d;
     /* -text variant = AA-contrast ink for TEXT on the theme's grounds; the
@@ -76,6 +77,7 @@
     --warning: #b58414;
     --warning-text: #8a5a00;
     --warning-tint: rgba(181, 132, 20, 0.12);
+    --danger-tint: rgba(192, 57, 43, 0.09);
     --purple-text: #7c3aed;
     /* was missing (a11y audit): the dark #ff9f0a bled through at 2.06:1 on
        white — .btn-warning text/border was illegible in light mode */
@@ -1507,3 +1509,59 @@ h1[tabindex="-1"]:focus:not(:focus-visible), h2[tabindex="-1"]:focus:not(:focus-
 .tpl-notes-fold > summary { cursor: pointer; padding: 8px 12px; font-size: 13px; color: var(--text-secondary); display: flex; gap: 8px; align-items: center; }
 .tpl-notes-fold.warn > summary i { color: var(--warning-text); }
 .tpl-notes-fold > .tpl-notes { padding: 0 12px 12px; }
+
+/* ── rule editor (ADR-0051): sections, formulas shown whole, the YAML view ── */
+#ruleModal .rl-section {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: .02em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+    margin: 18px 0 8px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-light);
+}
+#ruleModal .rl-section:first-of-type { margin-top: 0; padding-top: 0; border-top: 0; }
+#ruleModal textarea.rl-formula {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+    resize: vertical;
+    min-height: 0;
+    line-height: 1.45;
+    overflow-y: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+#ruleModal textarea.rl-yaml {
+    width: 100%;
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+    font-size: 13px;
+    line-height: 1.5;
+    tab-size: 2;
+    resize: vertical;
+    white-space: pre;
+    overflow: auto;
+}
+
+/* ── One device state (ADR-0054, ui/js/device-state.js) ──────────────────
+   The level is the colour, the icon is the shape, the word is the text:
+   critical = octagon, warning = triangle/arrows/hourglass, neutral = moon,
+   dash, pause, ring; ok = filled circle. */
+.st-lv-critical { --st-ink: var(--danger-text); --st-tint: var(--danger-tint); }
+.st-lv-warning  { --st-ink: var(--warning-text); --st-tint: var(--warning-tint); }
+.st-lv-neutral  { --st-ink: var(--text-secondary); --st-tint: var(--bg-hover); }
+.st-lv-ok       { --st-ink: var(--success-text); --st-tint: color-mix(in srgb, var(--success) 14%, transparent); }
+.state-chip { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px 1px 6px;
+              border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 18px;
+              white-space: nowrap; color: var(--st-ink); background: var(--st-tint);
+              border: 1px solid color-mix(in srgb, var(--st-ink) 35%, transparent); vertical-align: middle; }
+.state-chip i { font-size: 11px; }
+.state-chip.st-lv-critical { font-weight: 700; }
+.state-dot { display: inline-block; flex: none; font-size: 11px; line-height: 1; color: var(--st-ink);
+             width: 12px; text-align: center; vertical-align: middle; }
+.state-dot.st-lv-critical { font-size: 12px; }
+.state-badge { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 0 6px;
+               border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 16px;
+               color: var(--st-ink); background: var(--st-tint); }
+.state-badge[hidden] { display: none; }
+.state-chip-lg .state-chip { font-size: 14px; padding: 3px 12px 3px 9px; line-height: 20px; }
+.state-chip-lg .state-chip i { font-size: 13px; }

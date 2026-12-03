@@ -271,7 +271,7 @@ def build(ctx) -> APIRouter:
             raise HTTPException(status_code=403, detail={"errors": ["the command history is the audit log — admin only"]})
         rows = []
         try:
-            for rec in audit_log.recent(limit=max(limit * 10, 500), q='"command"'):
+            for rec in audit_log.recent(limit=max(limit * 10, 500), q='"command"', stream="all"):
                 if rec.get('action') != 'command':
                     continue
                 if device and not str(rec.get('target', '')).startswith(device + ' '):

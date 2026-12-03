@@ -8,10 +8,18 @@
 (function (root) {
     'use strict';
 
+    // the one device state (ADR-0054): Node requires it, the page has it loaded first
+    const DS = (typeof module !== 'undefined' && module.exports)
+        ? require('./device-state.js') : root.DeviceState;
     const RANK = { error: 3, warn: 2, info: 1, ok: 0 };
+    const LEVEL_SEV = { critical: 'error', warning: 'warn' };
+    // what an issue is about, from its key's prefix — the row's kind tag
+    const KIND = { dev: 'device', lane: 'device', inst: 'installation', bridge: 'bridge', broker: 'broker',
+                   rule: 'rule', seq: 'rule', rules: 'rule', mqtt: 'output', influx: 'output',
+                   vm: 'output', opcua: 'output', config: 'gateway' };
+    const kindOf = key => KIND[String(key).split(/[:.]/)[0]] || 'gateway';
     const worst = (a, b) => ((RANK[a] || 0) >= (RANK[b] || 0) ? a : b);
     const TABS = ['devices', 'installations', 'outputs', 'automation', 'gateway'];
-    const WORD_SEV = { down: 'error', degraded: 'warn', stale: 'warn' };
     const SEQ_RECENT_S = 3600;          // an aborted sequence matters for an hour
     const GROWTH_HOLD_S = 60;           // a counter that grew stays a warning this long
     const OPCUA_GRACE_S = 30;           // OPC UA starts after the web server
@@ -68,7 +76,7 @@
         const standby = roleInfo.role === 'standby';
         const issues = [];
         const add = (sev, tab, key, name, what, extra) =>
-            issues.push(Object.assign({ sev, tab, key, name, what }, extra || {}));
+            issues.push(Object.assign({ sev, tab, key, name, what, kind: kindOf(key) }, extra || {}));
         const tabSev = { devices: 'ok', installations: 'ok', outputs: 'ok', automation: 'ok', gateway: 'ok' };
         const mark = (tab, sev) => { tabSev[tab] = worst(tabSev[tab], sev); };
 
@@ -88,8 +96,9 @@
             }
             if (newSample) memo.lat[d.id] = over ? (memo.lat[d.id] || 0) + 1 : 0;
             const slow = memo.lat[d.id] >= 2;              // one slow answer is noise
-            const sev = WORD_SEV[word] || (slow ? 'warn' : 'ok');
-            return Object.assign({}, d, { word, slow, sev });
+            const state = DS.of(d, { standby, slow });
+            const sev = LEVEL_SEV[DS.level(state)] || 'ok';
+            return Object.assign({}, d, { word, slow, state, sev });
         });
         const byId = new Map(devices.map(d => [d.id, d]));
         Object.keys(memo.lat).forEach(id => { if (!byId.has(id)) delete memo.lat[id]; });
@@ -176,11 +185,13 @@
             if (folded.has(d.id)) return;
             const fails = Object.entries(d.device_error_counts || d.error_counts || {}).sort((a, b) => b[1] - a[1])
                 .slice(0, 2).map(([k, n]) => `${k.replace(/^exception_/, 'exc ')} ${n}`).join(' · ');
+            // the state chip says what; the text adds what is known beyond it
             const what = d.word === 'ok'                     // ok and slow: the latency is the news
                 ? { k: 'status.why.slow', d: 'slow · {ms} ms', p: { ms: Math.round(d.last_latency_ms) } }
-                : { k: 'status.word.' + d.word, d: d.word, extra: fails };
+                : { k: 'state.' + d.state, d: DS.word(d.state), extra: [d.health_reason, fails].filter(Boolean).join(' · ') };
             add(d.sev, 'devices', 'dev:' + d.id, d.name || d.id, what,
-                { since: d.up_since_s, open: { method: 'openDeviceDetail', args: [d.id] } });
+                { since: d.up_since_s, state: d.state, lastReadAge: d.staleness_age_s,
+                  open: { method: 'openDeviceDetail', args: [d.id] } });
         });
 
         // ── outputs ──
@@ -323,6 +334,30 @@
         });
         Object.keys(memo.first).forEach(k => { if (!seenNow.has(k)) delete memo.first[k]; });
         issues.sort((a, b) => (RANK[b.sev] - RANK[a.sev]) || ((b.since || 0) - (a.since || 0)) || String(a.name).localeCompare(String(b.name)));
+
+        // ── a consequence beside its cause (annotated, never removed) ──
+        // a rule with a problem that writes or reads a device with its own
+        // critical row is drawn under that row; its own text and the counts
+        // stay as they are
+        const byKey = new Map(issues.map(i => [i.key, i]));
+        rules.forEach(r => {
+            const i = byKey.get('rule:' + r.id);
+            if (!i) return;
+            const ids = [(r.target || {}).device, ...Object.keys((r.live || {}).units || {}), ...(r.reads || [])];
+            const cause = ids.map(id => id && byKey.get('dev:' + id)).find(c => c && c.sev === 'error');
+            if (cause) { i.causedBy = cause.key; i.causeName = cause.name; }
+        });
+        const kids = new Map();
+        issues.forEach(i => { if (i.causedBy) (kids.get(i.causedBy) || kids.set(i.causedBy, []).get(i.causedBy)).push(i); });
+        const threaded = [];
+        issues.forEach(i => {
+            if (i.causedBy) return;
+            i.group = i.sev;
+            threaded.push(i);
+            (kids.get(i.key) || []).forEach(k => { k.group = i.sev; threaded.push(k); });
+        });
+        issues.length = 0;
+        threaded.forEach(i => issues.push(i));
 
         devices.sort((a, b) => (RANK[b.sev] - RANK[a.sev]) || String(a.name || a.id).localeCompare(String(b.name || b.id)));
 

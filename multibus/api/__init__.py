@@ -17,6 +17,7 @@
 """REST API and WebSocket server for Janitza Monitor."""
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -57,7 +58,7 @@ from multibus.api.validation import (  # noqa: E402
 from multibus.api.probe import ProbeService  # noqa: E402 — probe/test seam (P0.8b squeeze)
 from multibus.api.discovery import DiscoveryService  # noqa: E402 — attr-meta + HA-discovery seam (P0.8b squeeze)
 from multibus.api.reload import ReloadService  # noqa: E402 — config reload/restore tail (P0.8b squeeze)
-from multibus.outputs.alert_harvest import EventHarvester  # noqa: E402 — event/alert harvester (P0.8b squeeze)
+from multibus.outputs.alerting.alert_harvest import EventHarvester  # noqa: E402 — event/alert harvester (P0.8b squeeze)
 from multibus.api.command_exec import CommandExec  # noqa: E402 — command write-path seam (P0.8b squeeze)
 from multibus.api.rules_seq import RulesSeq  # noqa: E402 — rules-reload + sequence-run seam (P0.8b squeeze)
 from multibus.api.device_service import DeviceService  # noqa: E402 — device CRUD/lifecycle seam (P0.8b squeeze)
@@ -173,6 +174,9 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         hs = getattr(app.state, 'harvester_stop', None)
         if hs is not None:
             hs.set()                               # let the event harvester exit its loop
+        am = getattr(app.state, 'alert_mgr', None)
+        if am is not None and hasattr(am, 'stop'):
+            am.stop()                              # the Klopot episode sender (ADR-0053)
         al = getattr(app.state, 'audit_log', None)
         for co in (getattr(al, 'repeats', None), getattr(al, 'login_failures', None)):
             if co is not None:
@@ -364,7 +368,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     from multibus.outputs.rest_push import RestPushManager
     rest_push_manager = RestPushManager()
     app.state.rest_push_manager = rest_push_manager
-    _REST_HDR_MASK = "••••••"
+    from multibus.core.redact import HEADER_MASK as _REST_HDR_MASK
 
 
 
@@ -419,15 +423,20 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
 
     # ── Persisted cross-subsystem event log + alerting hooks (Status page) ──
     from multibus.core.event_log import EventLog
-    from multibus.outputs.alerts import AlertManager
+    from multibus.outputs.alerting.alerts import AlertManager
     event_log = EventLog(str(config.config_path.parent / "events.jsonl"))
     app.state.event_log = event_log
-    alert_mgr = AlertManager(getattr(config, 'alerts', {}), _pub.mqtt, event_log)
+    # paired alerts are Klopot episodes (ADR-0053): their ledger sits beside config.yaml and
+    # their key is scoped by the gateway id (read live: an edit applies to new episodes)
+    alert_mgr = AlertManager(getattr(config, 'alerts', {}), _pub.mqtt, event_log,
+                             state_dir=config.config_path.parent,
+                             scope=lambda: getattr(config, 'gateway_id', '') or '')
+    app.state.alert_mgr = alert_mgr
     # a device block a hand edit left unreadable was ignored at load (the
     # device kept): said where the operator looks, not only in the log
     for _where, _why in sorted((getattr(config, 'ignored_blocks', None) or {}).items()):
         event_log.add("warn", "config", f"{_where.split('.', 1)[0]}: {_why}")
-    from multibus.outputs.threshold_engine import ThresholdEngine
+    from multibus.outputs.alerting.threshold_engine import ThresholdEngine
     threshold_engine = ThresholdEngine(
         deadband_pct=alert_mgr.threshold_deadband_pct,
         alert_on_start=alert_mgr.threshold_alert_on_start)
@@ -439,7 +448,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     harvester_stop = threading.Event()
     app.state.harvester_stop = harvester_stop
     _HARVESTER_STOPS.add(harvester_stop)
-    # event/alert harvester → outputs/alert_harvest.py (EventHarvester, P0.8b
+    # event/alert harvester → outputs/alerting/alert_harvest.py (EventHarvester, P0.8b
     # squeeze). _display_of/_unit_alarms are bound later (endpoint facades), so
     # they are passed as late-bound thunks, exactly as the original closure.
     _harvester = EventHarvester(
@@ -464,7 +473,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     # Virtual BMS executor (ADR-0037): instances from config.virtual_bms (none by default →
     # nothing transmits). Built disarmed; a thread starts only on an explicit
     # /api/vbms/<id>/arm, so a reboot never auto-transmits to an inverter.
-    from multibus.outputs.vbms_wiring import (VbmsCommandBridge, VbmsStatePublisher,
+    from multibus.vbms.vbms_wiring import (VbmsCommandBridge, VbmsStatePublisher,
                                               build_vbms_manager)
     def _vbms_gate() -> Optional[str]:
         """Why a Virtual BMS may not transmit right now, or None (WK7-SAFE-1). The same two
@@ -492,7 +501,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     # not an instance is armed; started/stopped in the lifespan below.
     # its retained-topic inventory lives beside the other state files, so an instance deleted
     # while the gateway was down is still taken back off the broker (R2D-TELE-1)
-    from multibus.outputs.vbms_registry import config_device_ids, taken_by_vbms
+    from multibus.vbms.vbms_registry import config_device_ids, taken_by_vbms
     app.state.vbms_state_publisher = VbmsStatePublisher(
         app.state.vbms_manager, lambda: _pub.mqtt, topic_pattern=_vbms_topic_pattern,
         inventory_path=config.config_path.parent / "vbms_retained.json",
@@ -824,7 +833,16 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     # Stays in the api layer (raises HTTPException). Forward-defined collaborators
     # _write_rate_ok is passed as a late-bound thunk (RP-12);
     # the device-mutation lock is created here so the service can hold the same one.
-    _device_mutation_lock = threading.Lock()
+    # an RLock: a bundle apply holds it for its whole run (A5-08) and the reload's device
+    # reconcile takes it again on the same thread
+    _device_mutation_lock = threading.RLock()
+
+    @contextlib.contextmanager
+    def _bundle_guard():
+        """Held by an import/restore from its pre-op snapshot to the end of its reload
+        (ADR-0057): device mutators wait for it, every other config writer gets a 409."""
+        with _device_mutation_lock, config.applying():
+            yield
     from multibus.api.command_service import CommandService
     _cs = CommandService(
         config=config, registry=registry, template_registry=template_registry,
@@ -1548,7 +1566,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         ip_allowed=_ip_allowed,   # WS routes enforce the allowlist themselves
         rule_fields_changed=_fields_cache.clear,
         dependents_of=_ds.dependents,
-        mutation_lock=_device_mutation_lock, entry_lock=_entry_lock,
+        mutation_lock=_device_mutation_lock, entry_lock=_entry_lock, bundle_guard=_bundle_guard,
         device_write=_device_write, device_runtime=_device_runtime,
         device_write_query=_rm.device_write_query,
         validate_connection=_ds.dry_run_connection,

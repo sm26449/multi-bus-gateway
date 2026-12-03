@@ -163,6 +163,7 @@ class ComponentsMixin:
 
     def update_component(self, parent_id: str, component_id: str, changes: Dict) -> "DeviceConfig":
         """Rename or switch a component; its type and instance never change."""
+        self._guard_apply()                   # before memory changes (A5-08)
         e = self._component_entry(parent_id, component_id)
         if e is None:
             raise ValueError(f"no component {component_id!r} on {parent_id!r}")

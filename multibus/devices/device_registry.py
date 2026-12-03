@@ -226,15 +226,64 @@ def client_health(client) -> str:
     not contradict the connection text, and ``data_health()`` answers ``ok`` on
     a cold start. The device list has always applied this rule; sharing it here
     keeps the endpoint page from disagreeing with it."""
+    return client_verdict(client)[0]
+
+
+def health_verdict(hv: Optional[dict], connected) -> Tuple[str, Optional[str]]:
+    """``(word, cause)`` from one ``data_health()`` answer (ADR-0054).
+
+    The word is the client's, gated on the connection (an ``ok`` that is not
+    connected reads ``degraded``). ``cause`` says why a ``degraded`` is
+    degraded, so the operator can tell three different things apart:
+
+    - ``reconnecting`` — the transport is not connected (a Modbus/MQTT
+      session, or an HTTP fetch that failed and is retried);
+    - ``partial`` — some of it still delivers and some does not: one source
+      of a multi-source unit (or one meter of a meter-only device) is down or
+      stale, or some — not all — of a client's poll groups stopped;
+    - ``slow`` — otherwise: the last success is late (past half the staleness
+      threshold) but within it.
+
+    ``sources`` values are words (``multi_source``, ``meter_only``); a dict
+    ``{status: …}`` is read too. A multi-source unit's answer is its best
+    source's, so when every source is degraded the best one's own fields
+    decide. Any other word has no cause (``None``)."""
+    hv = hv or {}
+    word = str(hv.get('status') or 'idle')
+    if word == 'ok' and not connected:
+        word = 'degraded'
+    if word != 'degraded':
+        return word, None
+    if not connected:
+        return word, 'reconnecting'
+
+    def _w(v):
+        return str((v.get('status') if isinstance(v, dict) else v) or 'idle')
+    words = [w for w in (_w(v) for v in (hv.get('sources') or {}).values()) if w != 'idle']
+    # a source lost, or one fine beside one that is not (a Modbus side
+    # reconnecting while HTTP still delivers): only part of it is collected
+    if any(w in ('down', 'stale') for w in words) or ('ok' in words and any(w != 'ok' for w in words)):
+        return word, 'partial'
+    stale = hv.get('stale_groups') or []
+    running = hv.get('groups_running')
+    if stale and (running is None or len(stale) < running):
+        return word, 'partial'
+    return word, 'slow'
+
+
+def client_verdict(client) -> Tuple[str, Optional[str], dict]:
+    """``(word, cause, data_health answer)`` for ``client``, asking it once.
+    No client: ``idle``. A client that cannot answer is judged by its
+    transport flag (``ok`` / ``idle``) — never raises."""
     if client is None:
-        return 'idle'
+        return 'idle', None, {}
+    connected = bool(getattr(client, 'connected', False))
     try:
-        status = str(client.data_health().get('status') or 'idle')
+        hv = client.data_health() or {}
     except Exception:  # noqa: BLE001
-        return 'ok' if getattr(client, 'connected', False) else 'idle'
-    if status == 'ok' and not getattr(client, 'connected', False):
-        return 'degraded'
-    return status
+        return ('ok' if connected else 'idle'), None, {}
+    word, cause = health_verdict(hv, connected)
+    return word, cause, hv
 
 
 def purge_deselected(store: dict, registers) -> int:

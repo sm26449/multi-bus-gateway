@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.test_endpoints import ENDPOINT_BODY, make_app
+from tests.endpoints.test_endpoints import ENDPOINT_BODY, make_app
 
 
 @pytest.fixture

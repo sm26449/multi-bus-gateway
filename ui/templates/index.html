@@ -90,6 +90,7 @@
                     <button class="status-item clickable" id="statusDevices" title="Devices online / total — click to open" data-i18n-title="status.devicesTip" aria-label="Devices online" data-i18n-aria="a11y.devicesOnline">
                         <span class="status-dot"></span>
                         <span class="status-label"><span class="status-word" data-i18n="status.devices">Devices</span><span class="status-abbr" data-i18n="status.devicesShort">Dev</span> <span id="devicesOnlineCount">0/0</span></span>
+                        <span class="state-badge st-lv-critical" id="devicesDownCount" hidden aria-hidden="true"><i class="bi bi-x-octagon-fill"></i><span></span></span>
                     </button>
                     <button class="status-item clickable" id="statusMqtt" title="MQTT — click for details" data-i18n-title="a11y.mqttTip" aria-label="MQTT status" data-i18n-aria="a11y.mqttStatus">
                         <span class="status-dot"></span>
@@ -1187,7 +1188,7 @@
                                                         <option value="viewer" data-i18n="tokens.roleViewer">viewer (reads)</option>
                                                         <option value="operator" data-i18n="tokens.roleOperator">operator (live actions)</option>
                                                         <option value="admin" data-i18n="tokens.roleAdmin">admin (configuration)</option>
-                                                        <option value="ha" data-i18n="tokens.roleHa">ha (high-availability service: sets the role)</option>
+                                                        <option value="ha" data-i18n="tokens.roleHa">ha (the HA partner gateway only — admin-equivalent: reads every secret, installs its configuration and logins)</option>
                                                     </select>
                                                 </div>
                                                 <div class="form-group" style="flex:0 0 auto;">
@@ -1238,12 +1239,13 @@
                       <div class="st-toolbar">
                         <input type="search" id="auditFilter" class="st-search" placeholder="Search…" data-i18n-placeholder="audit.filter" aria-label="Search" data-i18n-aria="audit.filter" data-action="_auditSearchInput" data-on="input">
                         <select id="auditUser" class="st-search st-select" aria-label="User" data-i18n-aria="audit.colUser" data-action="_auditUserChange" data-on="change"><option value="" data-i18n="audit.allUsers">All users</option></select>
+                        <select id="auditStream" class="st-search st-select" aria-label="Source" data-i18n-aria="audit.stream" data-action="_auditUserChange" data-on="change"><option value="people" data-i18n="audit.streamPeople">People and configuration</option><option value="machine" data-i18n="audit.streamMachine">Commands and writes</option><option value="all" data-i18n="audit.streamAll">Everything</option></select>
                         <div class="st-seg" role="group" id="auditResult" aria-label="Status" data-i18n-aria="audit.colStatus">
                           <button type="button" data-v="all" aria-pressed="true" data-action="auditResult" data-args="[&quot;all&quot;]"><span data-i18n="status.f.all">All</span> <span class="st-seg-n" id="auditN-all"></span></button><button type="button" data-v="ok" aria-pressed="false" data-action="auditResult" data-args="[&quot;ok&quot;]"><span data-i18n="audit.ok">OK</span> <span class="st-seg-n" id="auditN-ok"></span></button><button type="button" data-v="failed" aria-pressed="false" data-action="auditResult" data-args="[&quot;failed&quot;]"><span data-i18n="audit.failed">Failed</span> <span class="st-seg-n" id="auditN-failed"></span></button><button type="button" data-v="denied" aria-pressed="false" data-action="auditResult" data-args="[&quot;denied&quot;]"><span data-i18n="audit.denied">Denied</span> <span class="st-seg-n" id="auditN-denied"></span></button>
                         </div>
                         <span class="st-count" id="auditCount"></span>
                         <div style="display:flex;gap:8px;align-items:center;">
-                                    <a class="btn btn-ghost btn-sm" href="/api/audit/export.csv" download="audit.csv">
+                                    <a class="btn btn-ghost btn-sm" href="/api/audit/export.csv" id="auditCsv" download="audit.csv">
                                         <i aria-hidden="true" class="bi bi-filetype-csv"></i> CSV</a>
                                     <button class="btn btn-ghost btn-sm" data-action="loadAudit">
                                         <i aria-hidden="true" class="bi bi-arrow-repeat"></i> <span data-i18n="common.refresh">Refresh</span></button>
@@ -2536,6 +2538,7 @@
          (instantiates). All augment JanitzaMonitor.prototype. ?v= is rewritten
          from each file's mtime at serve time. -->
     <script src="/static/js/app-core.js?v=0"></script>
+    <script src="/static/js/device-state.js?v=0"></script>
     <script src="/static/js/device-store.js?v=0"></script>
     <script src="/static/js/app-dialogs.js?v=0"></script>
     <script src="/static/js/app-usedby.js?v=0"></script>

@@ -330,24 +330,41 @@ Object.assign(JanitzaMonitor.prototype, {
     _syncDeviceStaleBadge(grid) {
         const dev = this._dashDeviceId();
         const s = (this.status?.devices || []).find(d => d.id === dev) || {};
-        const h = s.data_health;
+        // ADR-0054: the state every page shows — an asleep unit has no banner
+        const state = window.DeviceState ? DeviceState.of(s) : (s.data_health || 'idle');
         let b = document.getElementById('devStaleBadge');
-        const show = (h === 'stale' || h === 'down') && !document.body.classList.contains('ws-stale');
+        const show = (state === 'down' || state === 'stale') && !document.body.classList.contains('ws-stale');
         if (!show) { if (b) b.remove(); return; }
+        const t = this.t.bind(this);
         if (!b) {
             b = document.createElement('div');
             b.id = 'devStaleBadge';
-            b.className = 'stale-badge';
-            b.setAttribute('role', 'status');
+            b.className = 'stale-badge dev-state-banner';
+            // the live part says who and what — once per change; the age sits
+            // beside it, so a screen reader is not told every minute
+            b.innerHTML = `<span class="dsb-live" role="status"></span><span class="dsb-age"></span>
+                <button type="button" class="btn btn-ghost btn-sm dsb-open"></button>`;
             (grid?.parentElement || document.body).insertBefore(b, grid || null);
         }
+        const name = s.name || dev;
+        const live = b.querySelector('.dsb-live');
+        const key = `${dev}|${state}`;
+        if (live.dataset.key !== key) {
+            live.dataset.key = key;
+            live.innerHTML = `${window.DeviceState ? DeviceState.chip(state, t) : ''} <b>${this._esc(name)}</b>
+                <span class="dsb-what">${this._esc(state === 'down'
+                    ? t('dash.devDownBanner2', 'not responding — the values shown are the last received')
+                    : t('dash.devStaleBanner2', 'its values are not updating — the values shown are the last received'))}</span>`;
+            const open = b.querySelector('.dsb-open');
+            // the visible text starts the accessible name (voice control: WCAG 2.5.3)
+            open.innerHTML = `${this._esc(t('dash.openDevice', 'Open device'))}<span class="sr-only"> ${this._esc(name)}</span> <i class="bi bi-arrow-right" aria-hidden="true"></i>`;
+            open.setAttribute('data-action', 'openDeviceDetail');
+            open.setAttribute('data-args', JSON.stringify([dev]));
+            b.classList.toggle('dsb-down', state === 'down');
+        }
         const age = typeof s.staleness_age_s === 'number' ? s.staleness_age_s : null;
-        const ageTxt = age == null ? '' : ' · ' + this.t('dash.devLastUpdate', 'last update') + ' '
-            + (age < 120 ? `${Math.round(age)} s` : age < 7200 ? `${Math.round(age / 60)} min` : `${Math.round(age / 3600)} h`)
-            + ' ' + this.t('dash.ago', 'ago');
-        b.textContent = (h === 'down'
-            ? this.t('dash.devDownBanner', 'This device is not responding — the values shown are the last received')
-            : this.t('dash.devStaleBanner', 'This device’s values are not updating')) + ageTxt;
+        b.querySelector('.dsb-age').textContent = age == null ? ''
+            : t('dash.forSinceRead', 'for {d} · last read {t}', { d: this._stDur(age), t: this._agoClock(age) });
     },
 
     async loadValueHistory() {
@@ -398,7 +415,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const dashRegs = this._dashRegs();
         if (!dashRegs.length && !this._dashIsPrimary()) {
             const dev = this._dashDeviceId();
-            const h = (this.status?.devices || []).find(d => d.id === dev)?.data_health;
+            const h = DeviceState.of((this.status?.devices || []).find(d => d.id === dev));
             if (grid) grid.innerHTML = `
                 <div class="empty-state">
                     <div class="empty-state-icon"><i class="bi ${h === 'down' ? 'bi-wifi-off' : 'bi-bar-chart'}" aria-hidden="true"></i></div>
@@ -1139,26 +1156,21 @@ Object.assign(JanitzaMonitor.prototype, {
         this._dashDevList = devices;
         if (devices.length < 2) { wrap.hidden = true; return; }   // one device → no switcher
         // button face: where am I, and is it healthy
+        // ADR-0054: each device's one state, as every page says it
         const health = {};
-        (this.status?.devices || []).forEach(d => { health[d.id] = d.data_health; });
+        (this.status?.devices || []).forEach(d => { health[d.id] = DeviceState.of(d); });
         const active = this._dashDeviceId();
         const cur = devices.find(d => d.id === active);
         const dot = document.getElementById('deviceSwitcherDot');
         const name = document.getElementById('deviceSwitcherName');
         if (dot) {
             const h = health[active] || 'idle';
-            dot.style.background = this._healthDot(h);
-            dot.title = h;
+            dot.className = `state-dot bi ${DeviceState.icon(h)} st-lv-${DeviceState.level(h)}`;
+            dot.title = DeviceState.word(h, this.t.bind(this));
         }
         if (name) name.textContent = (cur && (cur.name || cur.id)) || active;
         this._wireDeviceSwitcher(wrap);
         this._renderDeviceSwitchList(devices, health, active);
-    },
-
-    _healthDot(h) {
-        const map = { ok: 'var(--success)', degraded: 'var(--warning)',
-                      stale: 'var(--warning)', down: 'var(--danger)' };
-        return map[h] || 'var(--text-tertiary)';
     },
 
     _renderDeviceSwitchList(devices, health, active) {
@@ -1179,10 +1191,10 @@ Object.assign(JanitzaMonitor.prototype, {
                     role="option" aria-selected="${d.id === active}" data-id="${this._esc(d.id)}"${off ? ` aria-disabled="true" title="${this._esc(this.t('pick.disabledNothing', 'Disabled — nothing live to show'))}"` : ''}
                    ${depth > 1 ? ` style="padding-left:${12 + depth * 14}px"` : ''}
                     data-search="${this._esc(words(d))}">
-                <span class="dot" style="background:${off ? 'transparent' : this._healthDot(h)}"></span>
+                ${DeviceState.dot(off ? 'disabled' : (h || 'idle'), this.t.bind(this), { decorative: off || (!!h && h !== 'ok') })}
                 ${this._kindIconHtml(d.type || d.kind)}<span class="dsw-name">${this._esc(label)}</span>
                 ${off ? `<span class="dsw-health">${this._esc(this.t('pick.disabled', 'disabled'))}</span>`
-                    : (h && h !== 'ok') ? `<span class="dsw-health">${this._esc(h)}</span>` : ''}
+                    : (h && h !== 'ok') ? `<span class="dsw-health st-lv-${DeviceState.level(h)}">${this._esc(DeviceState.word(h, this.t.bind(this)))}</span>` : ''}
             </button>`;
         };
         // a device's parts under it; disabled ones there too, greyed

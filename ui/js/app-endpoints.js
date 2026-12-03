@@ -176,8 +176,6 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = (k, d) => this.t(k, d);
         const rows = p.read_via || [];
         if (!rows.length) return '';
-        const hc = { ok: 'var(--success,#22c55e)', degraded: 'var(--warning,#f59e0b)',
-                     down: 'var(--danger,#ef4444)', idle: 'var(--text-secondary,#8a94a0)' };
         const proto = { http: 'HTTP', tcp: 'Modbus TCP', 'rtu-tcp': 'Modbus RTU/TCP',
                         rtu: 'Modbus RTU', mqtt: 'MQTT',
                         rtu_tap: 'Modbus RTU tap (listen-only)' };
@@ -192,9 +190,8 @@ Object.assign(JanitzaMonitor.prototype, {
                     `${r.units_ok}/${r.units_total} ${t('endpoints.units', 'units')}`,
                 ].filter(Boolean);
                 return `<div style="display:flex;gap:8px;align-items:baseline;font-size:12.5px;padding:2px 0;flex-wrap:wrap;" data-read-via="${this._esc(r.id)}">
-                    <span class="status-dot" style="--dot:${hc[r.status] || hc.idle}" aria-hidden="true"></span>
+                    ${DeviceState.chip(DeviceState.of({ health: r.status || 'idle' }), this.t.bind(this))}
                     <b>${this._esc(r.id)}</b>
-                    <span style="color:var(--text-secondary);">${this._esc(this.t('status.word.' + (r.status || 'idle'), r.status || 'idle'))}</span>
                     <span>${bits.join(' · ')}</span>
                 </div>`;
             }).join('');
@@ -1294,22 +1291,20 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     _endpointUnitRowsHtml(p, cols = ['power_active_total']) {
-        const hc = { ok: 'var(--success,#22c55e)', degraded: 'var(--warning,#f59e0b)',
-                     down: 'var(--danger,#ef4444)', idle: 'var(--text-secondary,#8a94a0)' };
         const t = this.t.bind(this);
         const meta = p.fields || {};
         return (p.units || []).map(u => {
             const age = u.staleness_age_s != null ? `${u.staleness_age_s} s` : '—';
             const live = u.live || {};
             const via = Object.entries(u.sources || {}).map(([sid, st]) =>
-                `<span class="dev-chip" title="${this._esc(sid)}: ${this._esc(this.t('status.word.' + st, st))}"><span class="status-dot" style="--dot:${hc[st] || hc.idle};width:7px;height:7px;margin-right:4px;" aria-hidden="true"></span>${this._esc(sid)}&nbsp;<span style="color:var(--text-secondary);">${this._esc(this.t('status.word.' + st, st))}</span></span>`).join(' ');
+                `<span class="dev-chip">${DeviceState.dot(DeviceState.of({ health: st }), t, { decorative: true })} ${this._esc(sid)}&nbsp;<span style="color:var(--text-secondary);">${this._esc(DeviceState.word(DeviceState.of({ health: st }), t))}</span></span>`).join(' ');
             return `<tr data-unit="${this._esc(u.device_id)}">
                 <td style="white-space:nowrap;">${u.unit_id} <span class="dev-chip col-wide">${this._esc(u.device_id)}</span></td>
                 <td data-unit-name class="col-wide">${this._esc(u.name || '')}</td>
                 ${cols.map((c, i) => `<td ${i > 1 ? 'class="col-wide"' : ''} style="text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;">${
                     live[c] == null ? '<span style="color:var(--text-tertiary,#8a94a0);">—</span>'
                                     : this._endpointValue(live[c], (meta[c] || {}).unit || '')}</td>`).join('')}
-                <td style="white-space:nowrap;" title="${this._esc(this.t('status.word.' + (u.health || 'idle'), u.health || 'idle'))}"><span class="status-dot" style="--dot:${hc[u.health] || hc.idle}" aria-hidden="true"></span> <span class="col-wide-text">${this._esc(this.t('status.word.' + (u.health || 'idle'), u.health || 'idle'))}</span>${this._unitAlarmPill(u.alarms)}</td>
+                <td style="white-space:nowrap;">${this._verdictChip(u)}${this._unitAlarmPill(u.alarms)}</td>
                 <td class="col-wide" title="${this._esc(u.last_seen || '')}">${age}</td>
                 <td class="col-wide">${via || '—'}</td>
                 <td class="unit-acts"><span class="unit-acts-in">

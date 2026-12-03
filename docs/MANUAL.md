@@ -1422,7 +1422,7 @@ malformed points (400/422) are ever discarded, and `writes_confirmed` /
 `last_confirm_age_s` prove data is actually landing (the old failure mode
 was `connected: true` with 100 % loss). Outages longer than the window drop
 the oldest points; for the Janitza's voltages the meter's onboard recording
-can backfill those via `python -m multibus.backfill` — the backfill derives
+can backfill those via `python -m multibus.vendors.backfill` — the backfill derives
 its point schema (tags, fields, measurement) **from the live register
 selection**, so repaired points land in byte-identical series, and a
 deselected address is skipped rather than written with a guessed schema.
@@ -1844,9 +1844,14 @@ or sink down/up, an InfluxDB auth or drop, a template alarm, a bus-health
 or virtual-meter alert, a configuration or gateway event) is posted once as
 `{type, context, source}` — `type` such as `mbg_device`, `mbg_device_alarm`,
 `mbg_bridge`, `mbg_vmeter`; `context` with the severity, message, key, host,
-time and, where there is one, the device, field and value. The gateway does
-not retry: Klopot's outbox owns delivery once it accepted the event, and a
-failed post is written to the event log. **Conditions** (latency, buffer
+time and, where there is one, the device, field and value. A **paired**
+alert — a device or sink down and back, a template alarm, a bus-health or
+virtual-meter condition, the rules engine stopped — is a Klopot *episode*:
+the recovery closes it and arrives as an info notice (`mbg_device_ok`, …),
+and the gateway retries those posts until Klopot answers, across its own
+restarts (they wait in `alertd_episodes.json` beside `config.yaml`). Other
+events are posted once: Klopot's outbox owns delivery once it accepted the
+event, and a failed post is written to the event log. **Conditions** (latency, buffer
 backlog, value thresholds) are not posted: they stay on MQTT for Klopot
 rules to evaluate. **Download Klopot config pack** (`GET
 /api/alerts/alertd-pack`, a YAML file with no secrets) gives Klopot a

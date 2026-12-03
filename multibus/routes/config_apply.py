@@ -30,6 +30,7 @@ from __future__ import annotations
 import logging
 import threading
 
+from multibus.core.config import ConfigSaveBlocked
 from fastapi import APIRouter, HTTPException
 
 from multibus.outputs.influxdb_publisher import InfluxDBPublisher
@@ -165,6 +166,8 @@ def build(ctx) -> APIRouter:
                 "results": results,
                 "message": "Configuration applied"
             }
+        except ConfigSaveBlocked:
+            raise                             # 409: a restore/import runs (A5-08)
         except Exception as e:
             logger.exception("Error applying config")
             raise HTTPException(status_code=500,
@@ -196,6 +199,8 @@ def build(ctx) -> APIRouter:
                 "count": len(config.selected_registers),
                 "message": "Registers reloaded"
             }
+        except ConfigSaveBlocked:
+            raise                             # 409: a restore/import runs (A5-08)
         except Exception as e:
             logger.exception("Error reloading registers")
             raise HTTPException(status_code=500,

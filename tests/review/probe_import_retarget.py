@@ -6,8 +6,8 @@ import io
 import zipfile
 import yaml
 import pytest
-from tests.test_commands_api import _app
-from tests.test_commands import _Inverter
+from tests.commands.test_commands_api import _app
+from tests.commands.test_commands import _Inverter
 
 
 @pytest.mark.parametrize("apply", [False, True])

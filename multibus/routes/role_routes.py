@@ -195,6 +195,12 @@ def build(ctx) -> APIRouter:
             zf = None
         if errs:
             raise HTTPException(status_code=422, detail={"errors": errs})
+        # the import route's input guards (A5-05): a ZIP that is large, or expands past
+        # 50 MB, is refused before anything reads or writes it
+        # (the 8 MB JSON body cap bounds the compressed size already)
+        if sum(getattr(zi, 'file_size', 0) for zi in zf.infolist()) > 50 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail={"errors": [
+                "bundle: expands past 50 MB (ZIP bomb?)"]})
         their_hash = bundle_hash(data)
         if payload.get('hash') and payload['hash'] != their_hash:
             raise HTTPException(status_code=422, detail={"errors": ["bundle: its hash does not match (damaged?)"]})
@@ -206,25 +212,31 @@ def build(ctx) -> APIRouter:
                                 namespace="off")
         if verrs:
             raise HTTPException(status_code=422, detail={"errors": verrs})
-        cfg_dir = ctx.config.config_path.parent
-        theirs = yaml.safe_load(zf.read('config.yaml')) or {}
-        mine = yaml.safe_load((cfg_dir / 'config.yaml').read_text()) or {}
-        merged, kept = keep_local(theirs, mine, list(DEFAULT_KEEP_LOCAL) + [k for k in keep if k not in DEFAULT_KEEP_LOCAL])
-        from multibus.outputs.vbms_registry import namespace_errors
-        nerrs = namespace_errors(merged)          # what is kept local is judged with theirs (R2D-NAMESPACE-1)
-        if nerrs:
-            raise HTTPException(status_code=422, detail={"errors": nerrs})
-        data = replace_config_yaml(data, yaml.safe_dump(merged, sort_keys=False, allow_unicode=True))
-        try:
-            ctx.app.state.snapshot_store.create("pre-partner-config", user=_who(request),
-                                                note=f"before the partner's configuration {their_hash[:12]}")
-        except Exception:  # noqa: BLE001 — the copy goes on; the log says it
-            logger.exception("pre-partner-config snapshot failed")
-        with zipfile.ZipFile(io.BytesIO(data)) as z:
-            summary = write_bundle_files(z, cfg_dir=cfg_dir,
-                                         user_tpl_dir=Path(getattr(ctx.template_registry, 'user_dir', USER_DIR)),
-                                         registers_path_for=ctx.config.device_registers_path, replace_config=True)
-            summary['opcua_certificate'] = write_opcua_identity(z, cfg_dir)
+        # A5-08: from reading its own config for the keep-local merge to the restart, no
+        # other writer may change it — device mutators wait, every other save gets a 409;
+        # once the partner's files are written saves stay refused until the restart
+        with ctx.bundle_guard():
+            cfg_dir = ctx.config.config_path.parent
+            theirs = yaml.safe_load(zf.read('config.yaml')) or {}
+            mine = yaml.safe_load((cfg_dir / 'config.yaml').read_text()) or {}
+            merged, kept = keep_local(theirs, mine, list(DEFAULT_KEEP_LOCAL) + [k for k in keep if k not in DEFAULT_KEEP_LOCAL])
+            from multibus.vbms.vbms_registry import namespace_errors
+            nerrs = namespace_errors(merged)          # what is kept local is judged with theirs (R2D-NAMESPACE-1)
+            if nerrs:
+                raise HTTPException(status_code=422, detail={"errors": nerrs})
+            data = replace_config_yaml(data, yaml.safe_dump(merged, sort_keys=False, allow_unicode=True))
+            try:
+                ctx.app.state.snapshot_store.create("pre-partner-config", user=_who(request),
+                                                    note=f"before the partner's configuration {their_hash[:12]}")
+            except Exception:  # noqa: BLE001 — the copy goes on; the log says it
+                logger.exception("pre-partner-config snapshot failed")
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                summary = write_bundle_files(z, cfg_dir=cfg_dir,
+                                             user_tpl_dir=Path(getattr(ctx.template_registry, 'user_dir', USER_DIR)),
+                                             registers_path_for=ctx.config.device_registers_path, replace_config=True)
+                summary['opcua_certificate'] = write_opcua_identity(z, cfg_dir)
+            ctx.config.block_saves("this gateway is installing its partner's configuration and restarts "
+                                   "to run it — nothing was changed")
         mark = {'hash': their_hash, 'at': time.time(), 'from': str(payload.get('from') or ''), 'kept': kept}
         (cfg_dir / 'config_mirror.json').write_text(json.dumps(mark))
         ctx.audit_log.append(user=_who(request), ip=request.client.host if request.client else '-',

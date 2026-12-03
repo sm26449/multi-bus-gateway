@@ -373,7 +373,7 @@ check('review m9: a name over 80 characters — refused (unit, component)',
       && !!S.localErrors(S.set(S.draft(S.fieldsOf(comp, {}, {})), 'identity.name', 'x'.repeat(81)), comp)['identity.name']);
 check('review m9: nothing changed — nothing refused', !Object.keys(S.localErrors(S.draft(S.fieldsOf(unit, {}, {})), unit)).length);
 // R2-6: the page's REST push check is the server's (one table for both:
-// tests/fixtures/rest_push_rule_cases.json, tests/test_rest_push_rule.py)
+// tests/fixtures/rest_push_rule_cases.json, tests/devices/test_rest_push_rule.py)
 {
   const fs = require('fs');
   const cases = JSON.parse(fs.readFileSync(new URL('../../tests/fixtures/rest_push_rule_cases.json', import.meta.url), 'utf8')).cases;

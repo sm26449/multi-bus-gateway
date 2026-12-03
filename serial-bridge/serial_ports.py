@@ -6,7 +6,7 @@ One enumerator for the gateway (``GET /api/serial-ports``) and the serial
 bridge (``GET /adapters``), so the two lists show the same thing. The bridge
 image builds from ``serial-bridge/`` alone, so it carries a byte-identical
 copy of this file (``serial-bridge/serial_ports.py``, kept identical by
-``tests/test_serial_ports.py``): edit this one, then copy it. Standard
+``tests/bus/test_serial_ports.py``): edit this one, then copy it. Standard
 library only, and nothing from ``multibus``.
 
 It walks ``<root>/sys/class/tty`` and never opens a port: it reads sysfs,

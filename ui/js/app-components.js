@@ -16,7 +16,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     // the nested rows under a parent on the Devices list
-    _componentChildrenHtml(parent, kids, healthColor) {
+    _componentChildrenHtml(parent, kids) {
         if (!kids.length) return '';
         const open = this._componentOpenState(parent.id);
         const online = kids.filter(k => k.connected).length;
@@ -29,7 +29,7 @@ Object.assign(JanitzaMonitor.prototype, {
         </div>
         <div data-component-units="${this._esc(parent.id)}" id="compUnits-${this._esc(parent.id)}" style="display:${open ? '' : 'none'};
              margin-left:22px;border-left:2px solid var(--border,#e5e7eb);padding-left:8px;">
-            ${kids.map(k => this._deviceRowHtml(k, healthColor, true)).join('')}
+            ${kids.map(k => this._deviceRowHtml(k, true)).join('')}
         </div>`;
     },
 
@@ -119,15 +119,13 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!this._compTypes.length && !(d.components || []).length) { box.innerHTML = ''; return; }
         const t = this.t.bind(this);
         const typeName = k => (this._compTypes.find(x => x.type === k) || {}).name || k;
-        const dot = h => ({ ok: 'var(--success,#22c55e)', degraded: 'var(--warning,#f59e0b)',
-                            down: 'var(--danger,#ef4444)' })[h] || 'var(--text-secondary,#8a94a0)';
         const rows = (d.components || []).map(c => `
             <tr data-comp="${this._esc(c.id)}" data-comp-key="${this._esc(c.type + '|' + c.instance)}">
-                <td><span class="status-dot" style="--dot:${c.enabled ? dot(c.data_health) : 'var(--text-secondary,#8a94a0)'}" title="${this._esc(c.enabled ? (c.data_health || 'idle') : t('devices.disabled', 'disabled'))}"></span>
+                <td>${this._verdictDot(c, null, true)}
                     <a href="#" ${this._act('openDeviceDetail', [c.id])}>${this._esc(c.name)}</a> <span class="dev-chip">${this._esc(c.id)}</span></td>
                 <td>${this._esc(typeName(c.type))}</td>
                 <td style="font-variant-numeric:tabular-nums;">${this._esc(c.instance)}</td>
-                <td>${c.enabled ? this._esc(c.data_health || 'idle') : t('devices.disabled', 'disabled')}</td>
+                <td>${this._verdictChip(c)}</td>
                 <td style="white-space:nowrap;text-align:right;">
                     <button data-admin class="btn btn-ghost btn-sm" ${this._act('renameComponentUi', [c.id, c.name])} title="${t('components.rename', 'Rename')}" aria-label="${t('components.rename', 'Rename')}"><i aria-hidden="true" class="bi bi-pencil"></i></button>
                     <button data-admin class="btn btn-ghost btn-sm" ${this._act('switchComponentUi', [c.id, !c.enabled])} title="${c.enabled ? t('components.disable', 'Disable') : t('components.enable', 'Enable')}" aria-label="${c.enabled ? t('components.disable', 'Disable') : t('components.enable', 'Enable')}"><i aria-hidden="true" class="bi bi-${c.enabled ? 'pause' : 'play'}-circle"></i></button>

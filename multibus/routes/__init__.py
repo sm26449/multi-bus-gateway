@@ -65,6 +65,8 @@ class ApiCtx:
                          device, an installation or a template (dependents.py)
       mutation_lock      the device-mutation lock: a delete that must not
                          interleave with a device create or edit takes it
+      bundle_guard       callable() -> context manager: held by an import/restore from
+                         its pre-op snapshot to the end of its reload (A5-08)
       entry_lock         callable(device id) -> threading.Lock|None — the lock a
                          checked device write holds (ADR-0030); a bus-wide
                          edit tries every one of its devices' without waiting

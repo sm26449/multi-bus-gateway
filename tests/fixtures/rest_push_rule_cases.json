@@ -1,5 +1,5 @@
 {
- "about": "The REST push rule, said once for both sides (L3.11b second review, R2-6): multibus/device_patch.py rest_push_clean (POST /api/devices/{id}/rest-push) and ui/js/device-shell.js localErrors (a unit's Edit dialog, before any write). tests/test_rest_push_rule.py and tools/e2e/device_shell_model_test.mjs read these cases; each side must give the same verdict.",
+ "about": "The REST push rule, said once for both sides (L3.11b second review, R2-6): multibus/device_patch.py rest_push_clean (POST /api/devices/{id}/rest-push) and ui/js/device-shell.js localErrors (a unit's Edit dialog, before any write). tests/devices/test_rest_push_rule.py and tools/e2e/device_shell_model_test.mjs read these cases; each side must give the same verdict.",
  "cases": [
   {"enabled": true,  "url": "",                 "interval_s": 30,    "url_ok": false, "interval_ok": true},
   {"enabled": true,  "url": "   ",              "interval_s": 30,    "url_ok": false, "interval_ok": true},

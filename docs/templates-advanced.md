@@ -716,8 +716,8 @@ A save refuses, naming the row or block and the reason:
 - display fields that do not exist, too many glance fields, a tiles pattern
   that does not compile;
 - a recognition register without a condition;
-- a `protocol.line`, `protocol.http.path`, `protocol.master_hint` or
-  `protocol.sunspec` out of shape (see [device-templates.md](device-templates.md), *How the device is
+- a `protocol.line`, `protocol.http.path`, `protocol.master_hint`,
+  `protocol.sunspec` or `protocol.sleeps_with_sun` out of shape (see [device-templates.md](device-templates.md), *How the device is
   read*).
 
 A template file already on disk that breaks one of the checks added in 3.91

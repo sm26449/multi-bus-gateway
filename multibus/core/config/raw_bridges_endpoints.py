@@ -55,6 +55,7 @@ class RawBridgesEndpointsMixin:
         snap = [dict(b) for b in self._raw_bridges]
         snap_dev = _copy.deepcopy(self._raw_devices)
         snap_ep = _copy.deepcopy(self._raw_endpoints)
+        _gen = self.generation                # a rollback never crosses a reload (A5-08)
         try:
             if port_moves:
                 self._move_bridge_ports(bid, port_moves)
@@ -62,8 +63,9 @@ class RawBridgesEndpointsMixin:
             self._build_devices()
             self.save_yaml_config()
         except Exception:
-            self._raw_bridges, self._raw_devices, self._raw_endpoints = snap, snap_dev, snap_ep
-            self._build_devices()
+            if self.generation == _gen:
+                self._raw_bridges, self._raw_devices, self._raw_endpoints = snap, snap_dev, snap_ep
+                self._build_devices()
             raise
 
     def _move_bridge_ports(self, bridge_id: str, moves: Dict[int, int]) -> None:
@@ -132,6 +134,7 @@ class RawBridgesEndpointsMixin:
         if not pid:
             raise ValueError("endpoint id is required")
         _snapshot = [dict(p) for p in self._raw_endpoints]
+        _gen = self.generation          # a rollback never crosses a reload (A5-08)
         try:
             self._raw_endpoints = ([p for p in self._raw_endpoints
                                  if p.get('id') != pid] + [raw])
@@ -144,8 +147,9 @@ class RawBridgesEndpointsMixin:
             self.save_yaml_config()
             return made
         except Exception:
-            self._raw_endpoints = _snapshot
-            self._build_devices()
+            if self.generation == _gen:
+                self._raw_endpoints = _snapshot
+                self._build_devices()
             raise
 
     def delete_endpoint(self, endpoint_id: str) -> List[str]:

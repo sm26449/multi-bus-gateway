@@ -15,7 +15,9 @@ recognise it, and three optional ``protocol`` keys a template may declare:
 - ``protocol.sunspec``: true for a SunSpec map (whose rows sit after the
   marker, so the map alone does not show it).
 
-:func:`protocol_hint_errors` validates the four on a template save.
+:func:`protocol_hint_errors` validates the four on a template save, and
+``protocol.sleeps_with_sun`` (the device is read through a datalogger that sleeps at night; see
+``multibus.outputs.alerting.sun_sleep``).
 """
 from __future__ import annotations
 
@@ -168,7 +170,7 @@ def http_path_errors(proto: Any) -> List[str]:
 
 def protocol_hint_errors(proto: Any) -> List[str]:
     """``protocol.line``, ``protocol.http``, ``protocol.master_hint`` and
-    ``protocol.sunspec`` as a save checks them (each optional)."""
+    ``protocol.sunspec`` and ``protocol.sleeps_with_sun`` as a save checks them (each optional)."""
     if not isinstance(proto, dict):
         return []
     out: List[str] = []
@@ -186,6 +188,9 @@ def protocol_hint_errors(proto: Any) -> List[str]:
     out += http_path_errors(proto)
     if 'sunspec' in proto and not isinstance(proto['sunspec'], bool):
         out.append("protocol.sunspec: true or false (a SunSpec map: a scan recognises it by the SunS marker)")
+    if 'sleeps_with_sun' in proto and not isinstance(proto['sleeps_with_sun'], bool):
+        out.append("protocol.sleeps_with_sun: true or false (read through a datalogger that "
+                   "sleeps at night: quiet in the dark is asleep, not down)")
     if 'master_hint' in proto:
         h = proto['master_hint']
         if not isinstance(h, str) or not h.strip() or len(h) > MASTER_HINT_MAX:

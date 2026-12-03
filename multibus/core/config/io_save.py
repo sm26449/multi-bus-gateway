@@ -19,6 +19,7 @@ logger = logging.getLogger("multibus.core.config")
 class ConfigWriterMixin:
     def save_yaml_config(self):
         """Save current configuration to YAML file."""
+        self._guard_apply()                   # a bundle apply on another thread (A5-08)
         if getattr(self, '_load_failed', False):
             if getattr(self, '_reload_refused', False):
                 raise ConfigSaveBlocked(
@@ -211,6 +212,9 @@ class ConfigWriterMixin:
         # vanished tmp.
         tmp = self.config_path.with_suffix(self.config_path.suffix + '.tmp')
         with self._file_lock:
+            # again under the lock: an apply that began while this data was built has waited
+            # for the lock (Config.applying) and now refuses it (A5-08)
+            self._guard_apply()
             fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, 'w') as f:
                 yaml.dump(data, f, default_flow_style=False, allow_unicode=True, sort_keys=False)

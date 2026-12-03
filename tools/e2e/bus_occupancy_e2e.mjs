@@ -5,7 +5,7 @@
 // number the gateway measured, never above 100 %, and "over capacity" said
 // in words — not "1031 % busy" (D21). The bridges answer is served by a
 // route so the values are known; the server side is pinned in
-// tests/test_bus_occupancy.py.
+// tests/bus/test_bus_occupancy.py.
 //
 //   CHROMIUM_PATH=… MBG_URL=http://127.0.0.1:18087 node tools/e2e/bus_occupancy_e2e.mjs
 import { chromium } from 'playwright';

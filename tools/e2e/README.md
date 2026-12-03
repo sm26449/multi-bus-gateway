@@ -18,7 +18,7 @@ before running.** The `*_model_test.mjs` files are logic/DOM-model checks (no br
   kept away from the scripts, a few of which read `ONLY` as their own filter). A script that
   exits 0 without one `PASS`/`✓` line is a FAIL. **Every new script is registered in
   `run_all.sh`** (`R` with its fixture, or `S` with why it is not run): a full run fails an
-  unregistered one, and `tests/test_e2e_registered.py` says it in the normal suite. `cmd_dispatch_live/run.sh` and
+  unregistered one, and `tests/meta/test_e2e_registered.py` says it in the normal suite. `cmd_dispatch_live/run.sh` and
   `can_vcan/run.sh` run through their **own** `run.sh` and hold `/tmp/mbg-pytest.lock` — don't
   wrap those in `flock`.
 
@@ -496,7 +496,7 @@ One form says how a device is reached, in Add Device and on a device's
 connection editor, ⋯ → Edit connection… (`ui/js/app-connform.js`); its model and what it
 sends are `ui/js/connform-model.js`. Three checks, chained:
 
-- `tests/test_connform_payloads.py` serves every way a device is reached
+- `tests/ui/test_connform_payloads.py` serves every way a device is reached
   (`tests/fixtures/connform_shapes.yaml` plus the primary) and keeps the rows
   the form opens from in `tests/fixtures/connform_rows.json`;
 - `node tools/e2e/connform_model_test.mjs` runs the model over those rows

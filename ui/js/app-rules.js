@@ -448,19 +448,10 @@ Object.assign(JanitzaMonitor.prototype, {
         // what the form starts from: the stored rule, or the preset's — the
         // keys the form does not show come from it
         this._ruleEdit = { id: r ? r.id : '', targets: await this._ruleTargets(),
-                           base: raw ? JSON.parse(JSON.stringify(raw)) : {} };
-        const tg = raw?.target || {};
-        const curKey = tg.device ? `d:${tg.device}` : tg.endpoint ? `g:${tg.endpoint}/${tg.group}` : '';
-        // the rule's own target, when nothing offers its command now: kept and
-        // said, never silently swapped for the first target listed
-        const cur = this._ruleEdit.targets.find(x => x.key === curKey);
-        let notOffered = '';
-        if (curKey && (!cur || (tg.command && !cur.commands.includes(tg.command)))) {
-            notOffered = tg.command || '';
-            const label = `${tg.device || `${tg.endpoint} / ${tg.group}`} · ${tg.command || '?'} — ${t('rules.notOfferedNow', 'not offered now')}`;
-            if (cur) { cur.commands = [...cur.commands, tg.command]; cur.notOffered = tg.command; }
-            else this._ruleEdit.targets.unshift({ key: curKey, label, commands: tg.command ? [tg.command] : [], target: { ...tg }, stale: true, notOffered: tg.command });
-        }
+                           base: raw ? JSON.parse(JSON.stringify(raw)) : {}, view: 'form' };
+        // the rule's own target is listed even when nothing offers its command
+        // now (kept and said) — before the "nothing offers a command" check
+        this._ruleEnsureTarget(raw?.target || {});
         const saveBtn = document.querySelector('#ruleModal [data-rule-save]');
         if (saveBtn) saveBtn.style.display = '';            // .btn's display beats [hidden]
         if (!this._ruleEdit.targets.length) {
@@ -478,9 +469,6 @@ Object.assign(JanitzaMonitor.prototype, {
             this.openModal('ruleModal');
             return;
         }
-        const kind = raw?.kind || 'steps';
-        const tm = raw?.timing || {};
-        const kv = o => Object.entries(o || {}).map(([k, v]) => `${k}=${v}`).join(', ');
         document.getElementById('ruleModalTitle').textContent = r ? t('rules.editTitle', 'Edit rule') : t('rules.addTitle', 'Add rule');
         const presetPick = presets.length ? `
             <div class="form-group"><label class="form-label" for="rlPreset">${t('rules.fromPreset', 'Start from')}</label>
@@ -490,6 +478,55 @@ Object.assign(JanitzaMonitor.prototype, {
                 </select>
                 <div class="field-hint">${this._esc(fromPreset?.description || t('rules.presetHint', 'Examples from the templates of your devices. A rule always starts in shadow: it decides and logs, it writes nothing until you arm it.'))}</div>
             </div>` : '';
+        // two views of one rule (ADR-0051): the form, and the rule as YAML —
+        // one footer, one save path
+        document.getElementById('ruleModalBody').innerHTML = `
+            <div class="st-tabs rl-views" id="rlViews" aria-label="${this._esc(t('rules.views', 'How to edit the rule'))}" style="margin:0 0 14px;">
+                <button type="button" role="tab" class="st-tab active" id="rlViewForm" data-panel-id="rlFormPane" ${this._act('_ruleView', ['form'])}><i aria-hidden="true" class="bi bi-ui-checks"></i> ${t('rules.viewForm', 'Form')}</button>
+                <button type="button" role="tab" class="st-tab" id="rlViewYaml" data-panel-id="rlYamlPane" ${this._act('_ruleView', ['yaml'])}><i aria-hidden="true" class="bi bi-code-slash"></i> ${t('rules.viewYaml', 'YAML (advanced)')}</button>
+            </div>
+            <div id="rlFormPane" role="tabpanel" aria-labelledby="rlViewForm">${presetPick}<div id="rlFormBody">${this._ruleFormHtml(raw, r)}</div></div>
+            <div id="rlYamlPane" role="tabpanel" aria-labelledby="rlViewYaml" hidden>${this._ruleYamlPaneHtml(r)}</div>`;
+        document.getElementById('ruleFeedback').textContent = '';
+        this._tabAria('#rlViews');
+        this._ruleWireForm(raw, r);
+        const modal = document.getElementById('ruleModal');
+        // unsaved = the rule the editor would send differs from what it opened
+        // with (a YAML → Form redraw is not an edit by itself)
+        if (modal) modal._dirty = () => this._ruleDirty();
+        this.openModal('ruleModal');
+        let last = '';
+        try { last = localStorage.getItem('mbg.rules.view') || ''; } catch (e) { last = ''; }
+        if (last === 'yaml') this._ruleView('yaml', { quiet: true });
+    },
+
+    // The rule's target in the picker list: a target that does not offer the
+    // command now is kept and said, never silently swapped for the first one
+    // listed. Idempotent (the form is redrawn from YAML with the same target).
+    _ruleEnsureTarget(tg) {
+        const t = (k, d) => this.t(k, d);
+        const curKey = tg.device ? `d:${tg.device}` : tg.endpoint ? `g:${tg.endpoint}/${tg.group}` : '';
+        const cur = this._ruleEdit.targets.find(x => x.key === curKey);
+        let notOffered = '';
+        if (curKey && (!cur || (tg.command && !cur.commands.includes(tg.command)))) {
+            notOffered = tg.command || '';
+            const label = `${tg.device || `${tg.endpoint} / ${tg.group}`} · ${tg.command || '?'} — ${t('rules.notOfferedNow', 'not offered now')}`;
+            if (cur) { cur.commands = [...cur.commands, tg.command]; cur.notOffered = tg.command; }
+            else this._ruleEdit.targets.unshift({ key: curKey, label, commands: tg.command ? [tg.command] : [], target: { ...tg }, stale: true, notOffered: tg.command });
+        } else if (cur && cur.notOffered && cur.notOffered === tg.command) {
+            notOffered = tg.command;
+        }
+        return { curKey, notOffered };
+    },
+
+    // the form for `raw` (the stored rule, a preset, or what the YAML view holds)
+    _ruleFormHtml(raw, r) {
+        const t = (k, d) => this.t(k, d);
+        const tg = raw?.target || {};
+        const { curKey, notOffered } = this._ruleEnsureTarget(tg);
+        const kind = raw?.kind || 'steps';
+        const tm = raw?.timing || {};
+        const kv = o => Object.entries(o || {}).map(([k, v]) => `${k}=${v}`).join(', ');
         const staleLine = curKey && this._ruleEdit.targets.find(x => x.key === curKey)?.stale || notOffered
             ? `<p class="field-error" data-rule-not-offered style="margin:0 0 10px;">${this._esc(r
                 ? this.t('rules.notOfferedLine',
@@ -498,12 +535,11 @@ Object.assign(JanitzaMonitor.prototype, {
                 : this.t('rules.notOfferedNew',
                     'This example\'s target does not offer {command} here: enable the command on the device, or pick another target.',
                     { command: tg.command || '?' }))}</p>` : '';
-        document.getElementById('ruleModalBody').innerHTML = `${presetPick}${staleLine}
+        return `${staleLine}
+            <h4 class="rl-section">${t('rules.sec.identity', 'Rule')}</h4>
             <div class="form-row">
                 <div class="form-group"><label class="form-label" for="rlId">${t('rules.id', 'Rule ID')}</label>
                     <input id="rlId" class="input" value="${this._esc(raw?.id || '')}" ${r ? 'disabled' : ''} placeholder="ov-u1"></div>
-                <div class="form-group flex-2"><label class="form-label" for="rlLabel">${t('rules.label', 'Name')}</label>
-                    <input id="rlLabel" class="input" value="${this._esc(raw?.label || '')}" placeholder="${t('rules.labelPh', 'Over-voltage protection · inverter 1')}"></div>
                 <div class="form-group"><label class="form-label" for="rlKind">${t('rules.kind', 'Kind')}</label>
                     <select id="rlKind" class="input" data-action="_ruleKindChanged" data-on="change">
                         <option value="steps" ${kind === 'steps' ? 'selected' : ''}>${t('rules.kindSteps', 'Steps (thresholds → value)')}</option>
@@ -512,12 +548,15 @@ Object.assign(JanitzaMonitor.prototype, {
                         <option value="schedule" ${kind === 'schedule' ? 'selected' : ''}>${t('rules.kindSchedule', 'Schedule (days and times → value)')}</option>
                     </select></div>
             </div>
+            <div class="form-group"><label class="form-label" for="rlLabel">${t('rules.label', 'Name')}</label>
+                <input id="rlLabel" class="input" value="${this._esc(raw?.label || '')}" placeholder="${t('rules.labelPh', 'Over-voltage protection · inverter 1')}"></div>
+            <h4 class="rl-section">${t('rules.sec.drives', 'What it drives')}</h4>
             <div class="form-row">
                 <div class="form-group"><label class="form-label" for="rlLayer">${t('rules.layer', 'Layer')}</label>
-                    <select id="rlLayer" class="input">${['safety', 'manual', 'schedule', 'optimize'].map(l => `<option value="${l}" ${(raw?.layer || 'schedule') === l ? 'selected' : ''}>${t('rules.layer_' + l, l)} (${{ safety: 90, manual: 70, schedule: 50, optimize: 30 }[l]})</option>`).join('')}</select>
+                    <select id="rlLayer" class="input">${['safety', 'manual', 'schedule', 'optimize'].map(l => `<option value="${this._esc(l)}" ${(raw?.layer || 'schedule') === l ? 'selected' : ''}>${t('rules.layer_' + l, l)} (${{ safety: 90, manual: 70, schedule: 50, optimize: 30 }[l]})</option>`).join('')}</select>
                     <div class="field-hint">${t('rules.layerFieldHint', 'When several rules drive one target, the higher layer wins; a rule with no opinion lets the next one act.')}</div></div>
                 <div class="form-group"><label class="form-label" for="rlPriority">${t('rules.priority', 'Priority (optional)')}</label>
-                    <input id="rlPriority" class="input" type="number" min="0" max="100" value="${raw?.priority ?? ''}" placeholder="${t('rules.priorityPh', 'the layer\'s')}"></div>
+                    <input id="rlPriority" class="input" type="number" min="0" max="100" value="${this._esc(raw?.priority ?? '')}" placeholder="${t('rules.priorityPh', 'the layer\'s')}"></div>
             </div>
             <div class="form-row">
                 <div class="form-group flex-2"><label class="form-label" for="rlTarget">${t('rules.target', 'Target')}</label>
@@ -528,9 +567,10 @@ Object.assign(JanitzaMonitor.prototype, {
                 <div class="form-group"><label class="form-label" for="rlCommand">${t('commands.which', 'Command')}</label>
                     <select id="rlCommand" class="input"></select></div>
             </div>
+            <h4 class="rl-section">${t('rules.sec.logic', 'What it decides')}</h4>
             <div data-rl-kind="steps" ${kind === 'steps' ? '' : 'hidden'}>
                 <div class="form-group"><label class="form-label" for="rlSignal">${t('rules.signal', 'Signal')}</label>
-                    <input id="rlSignal" class="input" value="${this._esc(raw?.signal || '')}" placeholder="max(pv-u1.voltage_l1_n, pv-u1.voltage_l2_n, pv-u1.voltage_l3_n)" style="font-family:monospace;">
+                    <textarea id="rlSignal" class="input rl-formula" rows="1" spellcheck="false" autocomplete="off" placeholder="max(pv-u1.voltage_l1_n, pv-u1.voltage_l2_n, pv-u1.voltage_l3_n)">${this._esc(raw?.signal || '')}</textarea>
                     <div class="field-hint">${t('rules.signalHint', 'An expression over live values, written device.register — the same grammar as calculated registers (min, max, avg, abs, + - * /).')} ${t('rules.timeHint', 'Time: hour(), weekday() (1 = Monday), between("10:00", "16:00"); counters: run_today_h("rule-id"), starts_today("rule-id").')}</div></div>
                 <div class="form-group"><label class="form-label" for="rlSignalUnit">${t('rules.signalUnit', 'What the signal means')}</label>
                     <input id="rlSignalUnit" class="input" maxlength="40" value="${this._esc(kind === 'steps' ? (raw?.signal_unit || '') : '')}" placeholder="${t('rules.signalUnitPh', 'W under the cap')}">
@@ -542,7 +582,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     <div class="field-hint">${t('rules.stepsHint', 'The highest matching step wins. An immediate step skips the debounce — the emergency path.')}</div></div>
                 <div class="form-row">
                     <div class="form-group"><label class="form-label" for="rlRelease">${t('rules.release', 'Normal again under')}</label>
-                        <input id="rlRelease" class="input" type="number" step="any" value="${raw?.release_below ?? ''}">
+                        <input id="rlRelease" class="input" type="number" step="any" value="${this._esc(raw?.release_below ?? '')}">
                         <div class="field-hint">${t('rules.releaseHint', 'Between this and the first step the rule holds what it has — the dead band.')}</div></div>
                     <div class="form-group"><label class="form-label" for="rlNormal">${t('rules.normal', 'Normal asks for')}</label>
                         <input id="rlNormal" class="input" value="${this._esc(raw && raw.normal === null ? '' : kv(raw?.normal || { value: 100 }))}" placeholder="value=100" ${raw && raw.normal === null ? 'disabled' : ''}>
@@ -550,7 +590,7 @@ Object.assign(JanitzaMonitor.prototype, {
                             <input type="checkbox" id="rlNormalNone" ${raw && raw.normal === null ? 'checked' : ''} ${this._act('_ruleNoOpinion', ['rlNormal'], { el: true, on: 'change' })}>
                             ${t('rules.noOpinion', 'No opinion — a lower layer decides')}</label></div>
                     <div class="form-group"><label class="form-label" for="rlValidMin">${t('rules.valid', 'Valid signal range')}</label>
-                        <div style="display:flex;gap:6px;"><input id="rlValidMin" class="input" type="number" step="any" placeholder="min" value="${raw?.signal_valid?.min ?? ''}" aria-label="${this._esc(this.t('rules.validMin', 'Lowest valid value'))}"><input id="rlValidMax" class="input" type="number" step="any" placeholder="max" value="${raw?.signal_valid?.max ?? ''}" aria-label="${this._esc(this.t('rules.validMax', 'Highest valid value'))}"><input id="rlValidStep" class="input" type="number" step="any" min="0" placeholder="${t('rules.validStep', 'max step')}" value="${raw?.signal_valid?.max_step ?? ''}" aria-label="${t('rules.validStepLabel', 'largest plausible change between two samples')}"></div>
+                        <div style="display:flex;gap:6px;"><input id="rlValidMin" class="input" type="number" step="any" placeholder="min" value="${this._esc(kind === 'steps' ? (raw?.signal_valid?.min ?? '') : '')}" aria-label="${this._esc(this.t('rules.validMin', 'Lowest valid value'))}"><input id="rlValidMax" class="input" type="number" step="any" placeholder="max" value="${this._esc(kind === 'steps' ? (raw?.signal_valid?.max ?? '') : '')}" aria-label="${this._esc(this.t('rules.validMax', 'Highest valid value'))}"><input id="rlValidStep" class="input" type="number" step="any" min="0" placeholder="${t('rules.validStep', 'max step')}" value="${this._esc(kind === 'steps' ? (raw?.signal_valid?.max_step ?? '') : '')}" aria-label="${t('rules.validStepLabel', 'largest plausible change between two samples')}"></div>
                         <div class="field-hint">${t('rules.validHint', 'A sample outside it is ignored as sensor garbage. A change larger than the max step is held until the next sample confirms it — a one-sample artefact never reaches a step.')}</div></div>
                 </div>
                 <details class="form-group" data-admin data-rl-tuning ${this._ruleHasTuning(raw) ? 'open' : ''}>
@@ -577,10 +617,10 @@ Object.assign(JanitzaMonitor.prototype, {
             </div>
             <div data-rl-kind="condition" ${kind === 'condition' ? '' : 'hidden'}>
                 <div class="form-group"><label class="form-label" for="rlWhen">${t('rules.when', 'When')}</label>
-                    <input id="rlWhen" class="input" value="${this._esc(raw?.when || '')}" placeholder="pv-meter.frequency < 45 or pv-meter.voltage_ln_avg < 100" style="font-family:monospace;">
+                    <textarea id="rlWhen" class="input rl-formula" rows="1" spellcheck="false" autocomplete="off" placeholder="pv-meter.frequency &lt; 45 or pv-meter.voltage_ln_avg &lt; 100">${this._esc(raw?.when || '')}</textarea>
                     <div class="field-hint">${t('rules.timeHint', 'Time: hour(), weekday() (1 = Monday), between("10:00", "16:00"); counters: run_today_h("rule-id"), starts_today("rule-id").')}</div></div>
                 <div class="form-group"><label class="form-label" for="rlUntil">${t('rules.untilField', 'Until (optional)')}</label>
-                    <input id="rlUntil" class="input" value="${this._esc(raw?.release || '')}" placeholder="heat-pump.iu0_water_in_temperature > 35" style="font-family:monospace;">
+                    <textarea id="rlUntil" class="input rl-formula" rows="1" spellcheck="false" autocomplete="off" placeholder="heat-pump.iu0_water_in_temperature &gt; 35">${this._esc(raw?.release || '')}</textarea>
                     <div class="field-hint">${t('rules.untilHint', 'Hysteresis: once "When" holds, the rule stays on "True asks for" until this holds. Empty: "False asks for" follows as soon as "When" turns false.')}</div></div>
                 <div class="form-row">
                     <div class="form-group"><label class="form-label" for="rlThen">${t('rules.then', 'True asks for')}</label>
@@ -596,67 +636,72 @@ Object.assign(JanitzaMonitor.prototype, {
                     <button type="button" class="btn btn-ghost btn-sm" data-action="_ruleAddSched"><i aria-hidden="true" class="bi bi-plus-lg"></i> ${t('rules.addEntry', 'Add entry')}</button>
                     <div class="field-hint">${t('rules.schedHint', 'Days: Mon-Fri, Sat,Sun, 1-5 (1 = Monday) or all. The last entry already reached is in force, looking back up to a week.')}</div></div>
                 <div class="form-group"><label class="form-label" for="rlSchedWhen">${t('rules.schedWhen', 'Only when (optional)')}</label>
-                    <input id="rlSchedWhen" class="input" value="${this._esc(kind === 'schedule' ? (raw?.when || '') : '')}" placeholder="tank.temperature < 60" style="font-family:monospace;">
+                    <textarea id="rlSchedWhen" class="input rl-formula" rows="1" spellcheck="false" autocomplete="off" placeholder="tank.temperature &lt; 60">${this._esc(kind === 'schedule' ? (raw?.when || '') : '')}</textarea>
                     <div class="field-hint">${t('rules.schedWhenHint', 'While it is false the rule asks for the off value (under Timers).')}</div></div>
             </div>
             <div data-rl-kind="trim" ${kind === 'trim' ? '' : 'hidden'}>
                 <div class="form-group"><label class="form-label" for="rlTrimSignal">${t('rules.signal', 'Signal')}</label>
-                    <input id="rlTrimSignal" class="input" value="${this._esc(kind === 'trim' ? (raw?.signal || '') : '')}" placeholder="-site-meter.power_active_total" style="font-family:monospace;">
+                    <textarea id="rlTrimSignal" class="input rl-formula" rows="1" spellcheck="false" autocomplete="off" placeholder="-site-meter.power_active_total">${this._esc(kind === 'trim' ? (raw?.signal || '') : '')}</textarea>
                     <div class="field-hint">${t('rules.trimSignalHint', 'Write it so that more means "more of the value": export as a positive number, for example.')}</div></div>
                 <div class="form-group"><label class="form-label" for="rlTrimSignalUnit">${t('rules.signalUnit', 'What the signal means')}</label>
                     <input id="rlTrimSignalUnit" class="input" maxlength="40" value="${this._esc(kind === 'trim' ? (raw?.signal_unit || '') : '')}" placeholder="${t('rules.signalUnitPh', 'W under the cap')}">
                     <div class="field-hint">${t('rules.signalUnitHint', 'Shown next to the number on the card and in the decisions, so a sum such as 20000 + meter.power reads as what it is.')}</div></div>
                 <div class="form-row">
                     <div class="form-group"><label class="form-label" for="rlTrimAbove">${t('rules.trimAbove', 'Raise while over')}</label>
-                        <input id="rlTrimAbove" class="input" type="number" step="any" value="${raw?.above ?? 500}"></div>
+                        <input id="rlTrimAbove" class="input" type="number" step="any" value="${this._esc(raw?.above ?? 500)}"></div>
                     <div class="form-group"><label class="form-label" for="rlTrimBelow">${t('rules.trimBelow', 'Lower while under')}</label>
-                        <input id="rlTrimBelow" class="input" type="number" step="any" value="${raw?.below ?? 100}">
+                        <input id="rlTrimBelow" class="input" type="number" step="any" value="${this._esc(raw?.below ?? 100)}">
                         <div class="field-hint">${t('rules.trimBandHint', 'Between the two it holds.')}</div></div>
                     <div class="form-group"><label class="form-label" for="rlTrimStep">${t('rules.trimStep', 'Step')}</label>
-                        <input id="rlTrimStep" class="input" type="number" step="any" min="0" value="${raw?.step ?? 2}"></div>
+                        <input id="rlTrimStep" class="input" type="number" step="any" min="0" value="${this._esc(raw?.step ?? 2)}"></div>
                     <div class="form-group"><label class="form-label" for="rlTrimGain">${t('rules.trimGain', 'Gain (optional)')}</label>
-                        <input id="rlTrimGain" class="input" type="number" step="any" min="0" value="${raw?.gain ?? ''}">
+                        <input id="rlTrimGain" class="input" type="number" step="any" min="0" value="${this._esc(raw?.gain ?? '')}">
                         <div class="field-hint">${t('rules.trimGainHint', 'Proportional: gain × the distance past the threshold, at most the step. Empty = always the step.')}</div></div>
                 </div>
                 <div class="form-row">
                     <div class="form-group"><label class="form-label" for="rlTrimMin">${t('rules.trimMin', 'Min')}</label>
-                        <input id="rlTrimMin" class="input" type="number" step="any" value="${raw?.min ?? 15}"></div>
+                        <input id="rlTrimMin" class="input" type="number" step="any" value="${this._esc(raw?.min ?? 15)}"></div>
                     <div class="form-group"><label class="form-label" for="rlTrimMax">${t('rules.trimMax', 'Max')}</label>
-                        <input id="rlTrimMax" class="input" type="number" step="any" value="${raw?.max ?? 50}"></div>
+                        <input id="rlTrimMax" class="input" type="number" step="any" value="${this._esc(raw?.max ?? 50)}"></div>
                     <div class="form-group"><label class="form-label" for="rlTrimStart">${t('rules.trimStart', 'Start at')}</label>
-                        <input id="rlTrimStart" class="input" type="number" step="any" value="${raw?.start ?? ''}" placeholder="min"></div>
+                        <input id="rlTrimStart" class="input" type="number" step="any" value="${this._esc(raw?.start ?? '')}" placeholder="min"></div>
                     <div class="form-group"><label class="form-label" for="rlTrimOff">${t('rules.trimOff', 'Off value (optional)')}</label>
-                        <input id="rlTrimOff" class="input" type="number" step="any" value="${raw?.off_value ?? ''}">
+                        <input id="rlTrimOff" class="input" type="number" step="any" value="${this._esc(raw?.off_value ?? '')}">
                         <div class="field-hint">${t('rules.trimOffHint', 'Asked for under min (e.g. 0 = stop); from off it starts again at "Start at".')}</div></div>
                 </div>
+                <div class="form-group"><label class="form-label" for="rlTrimValidMin">${t('rules.valid', 'Valid signal range')}</label>
+                    <div style="display:flex;gap:6px;"><input id="rlTrimValidMin" class="input" type="number" step="any" placeholder="min" value="${this._esc(kind === 'trim' ? (raw?.signal_valid?.min ?? '') : '')}" aria-label="${this._esc(this.t('rules.validMin', 'Lowest valid value'))}"><input id="rlTrimValidMax" class="input" type="number" step="any" placeholder="max" value="${this._esc(kind === 'trim' ? (raw?.signal_valid?.max ?? '') : '')}" aria-label="${this._esc(this.t('rules.validMax', 'Highest valid value'))}"><input id="rlTrimValidStep" class="input" type="number" step="any" min="0" placeholder="${t('rules.validStep', 'max step')}" value="${this._esc(kind === 'trim' ? (raw?.signal_valid?.max_step ?? '') : '')}" aria-label="${t('rules.validStepLabel', 'largest plausible change between two samples')}"></div>
+                    <div class="field-hint">${t('rules.validHint', 'A sample outside it is ignored as sensor garbage. A change larger than the max step is held until the next sample confirms it — a one-sample artefact never reaches a step.')}</div></div>
             </div>
+            <h4 class="rl-section">${t('rules.sec.sends', 'What it sends, and when its signal is stale')}</h4>
             <div class="form-row">
                 <div class="form-group"><label class="form-label" for="rlParams">${t('rules.params', 'Sent with every want')}</label>
-                    <input id="rlParams" class="input" value="${this._esc(kv(raw?.params))}" placeholder="revert_s=0, ramp_s=10">
-                    <div class="field-hint">${t('rules.paramsHint', 'Fixed parameters of the command, name=value.')}</div></div>
+                    <input id="rlParams" class="input" value="${this._esc(kv(raw?.params))}" placeholder="${t('rules.paramsPh', 'empty = none')}">
+                    <div class="field-hint">${t('rules.paramsHint2', 'Fixed parameters of the command, name=value, e.g. revert_s=0, ramp_s=10.')}</div></div>
                 <div class="form-group"><label class="form-label" for="rlStale">${t('rules.staleAfter', 'Signal stale after (s)')}</label>
-                    <input id="rlStale" class="input" type="number" min="1" value="${raw?.stale_after_s ?? 60}"></div>
+                    <input id="rlStale" class="input" type="number" min="1" value="${this._esc(raw?.stale_after_s ?? 60)}"></div>
                 <div class="form-group"><label class="form-label" for="rlOnStale">${t('rules.onStale', 'When stale')}</label>
-                    <select id="rlOnStale" class="input" ${this._act('_ruleOnStaleChanged', [], {value: true, on: 'change'})}><option value="hold" ${(raw?.on_stale || 'hold') === 'hold' ? 'selected' : ''}>${t('rules.hold', 'hold the last want')}</option><option value="safe" ${raw?.on_stale === 'safe' ? 'selected' : ''}>${t('rules.safe', 'ask for the safe values')}</option><option value="value" ${(typeof raw?.on_stale === 'number') ? 'selected' : ''}>${t('rules.staleValue', 'ask for a fixed value (fail closed)')}</option></select>
-                    <span id="rlStaleValueWrap" ${(typeof raw?.on_stale === 'number') ? '' : 'hidden'}><input id="rlStaleValue" class="input" type="number" step="any" value="${(typeof raw?.on_stale === 'number') ? raw.on_stale : 80}" aria-label="${t('rules.staleValueLabel', 'value while stale')}"></span></div>
+                    <select id="rlOnStale" class="input" ${this._act('_ruleOnStaleChanged', [], {value: true, on: 'change'})}><option value="hold" ${(this._ruleIsNum(raw?.on_stale) ? '' : (raw?.on_stale || 'hold')) === 'hold' ? 'selected' : ''}>${t('rules.hold', 'hold the last want')}</option><option value="safe" ${raw?.on_stale === 'safe' ? 'selected' : ''}>${t('rules.safe', 'ask for the safe values')}</option><option value="value" ${this._ruleIsNum(raw?.on_stale) ? 'selected' : ''}>${t('rules.staleValue', 'ask for a fixed value (fail closed)')}</option></select>
+                    <span id="rlStaleValueWrap" ${this._ruleIsNum(raw?.on_stale) ? '' : 'hidden'}><input id="rlStaleValue" class="input" type="number" step="any" value="${this._esc(this._ruleIsNum(raw?.on_stale) ? raw.on_stale : 80)}" aria-label="${t('rules.staleValueLabel', 'value while stale')}"></span></div>
                 <div class="form-group"><label class="form-label" for="rlOnDisable">${t('rules.onDisable', 'When disabled')}</label>
                     <select id="rlOnDisable" class="input"><option value="safe" ${(raw?.on_disable || 'safe') === 'safe' ? 'selected' : ''}>${t('rules.safe', 'ask for the safe values')}</option><option value="hold" ${raw?.on_disable === 'hold' ? 'selected' : ''}>${t('rules.holdLeave', 'leave the device as it is')}</option></select></div>
             </div>
+            <h4 class="rl-section">${t('rules.sec.pace', 'Pace')}</h4>
             <div class="form-row">
-                <div class="form-group"><label class="form-label" for="rlEvery">${t('rules.every', 'Evaluate every (s)')}</label><input id="rlEvery" class="input" type="number" step="any" min="0.5" value="${tm.every_s ?? 2}"></div>
-                <div class="form-group"><label class="form-label" for="rlDebounce">${t('rules.debounce', 'Debounce (evaluations)')}</label><input id="rlDebounce" class="input" type="number" min="1" value="${tm.debounce ?? 3}"></div>
-                <div class="form-group"><label class="form-label" for="rlMinInt">${t('rules.minInterval', 'Min. between commands (s)')}</label><input id="rlMinInt" class="input" type="number" min="0" value="${tm.min_interval_s ?? 30}"></div>
-                <div class="form-group"><label class="form-label" for="rlReassert">${t('rules.reassert', 'Re-command after drift (s)')}</label><input id="rlReassert" class="input" type="number" min="0" value="${tm.reassert_s ?? 120}"><div class="field-hint">${t('rules.reassertHint', '0 = never')}</div></div>
+                <div class="form-group"><label class="form-label" for="rlEvery">${t('rules.every', 'Evaluate every (s)')}</label><input id="rlEvery" class="input" type="number" step="any" min="0.5" value="${this._esc(tm.every_s ?? 2)}"></div>
+                <div class="form-group"><label class="form-label" for="rlDebounce">${t('rules.debounce', 'Debounce (evaluations)')}</label><input id="rlDebounce" class="input" type="number" min="1" value="${this._esc(tm.debounce ?? 3)}"></div>
+                <div class="form-group"><label class="form-label" for="rlMinInt">${t('rules.minInterval', 'Min. between commands (s)')}</label><input id="rlMinInt" class="input" type="number" min="0" value="${this._esc(tm.min_interval_s ?? 30)}"></div>
+                <div class="form-group"><label class="form-label" for="rlReassert">${t('rules.reassert', 'Re-command after drift (s)')}</label><input id="rlReassert" class="input" type="number" min="0" value="${this._esc(tm.reassert_s ?? 120)}"><div class="field-hint">${t('rules.reassertHint', '0 = never')}</div></div>
             </div>
             <details class="form-group" ${['for_s', 'min_on_s', 'min_off_s', 'max_on_s', 'max_starts_per_h'].some(k => tm[k]) ? 'open' : ''}>
                 <summary class="form-label" style="cursor:pointer;">${t('rules.timers', 'Timers: wait, minimum run and stop, maximum run, starts per hour')}</summary>
                 <div class="form-row" style="margin-top:8px;">
-                    <div class="form-group"><label class="form-label" for="rlForS">${t('rules.forS', 'Wait before acting (s)')}</label><input id="rlForS" class="input" type="number" min="0" value="${tm.for_s ?? 0}"><div class="field-hint">${t('rules.forSHint', 'A change must be wanted this long, e.g. 300 = "for 5 minutes".')}</div></div>
-                    <div class="form-group"><label class="form-label" for="rlMinOn">${t('rules.minOn', 'Minimum run (s)')}</label><input id="rlMinOn" class="input" type="number" min="0" value="${tm.min_on_s ?? 0}"></div>
-                    <div class="form-group"><label class="form-label" for="rlMinOff">${t('rules.minOff', 'Minimum stop (s)')}</label><input id="rlMinOff" class="input" type="number" min="0" value="${tm.min_off_s ?? 0}"></div>
-                    <div class="form-group"><label class="form-label" for="rlMaxOn">${t('rules.maxOn', 'Maximum run (s)')}</label><input id="rlMaxOn" class="input" type="number" min="0" value="${tm.max_on_s ?? 0}"><div class="field-hint">${t('rules.maxOnHint', 'Then it stops and rests for the minimum stop.')}</div></div>
-                    <div class="form-group"><label class="form-label" for="rlMaxStarts">${t('rules.maxStarts', 'Starts per hour, at most')}</label><input id="rlMaxStarts" class="input" type="number" min="0" value="${tm.max_starts_per_h ?? 0}"></div>
-                    <div class="form-group" data-rl-notrim ${kind === 'trim' ? 'hidden' : ''}><label class="form-label" for="rlOff">${t('rules.offValue', 'Off value')}</label><input id="rlOff" class="input" type="number" step="any" value="${kind !== 'trim' ? (raw?.off_value ?? '') : ''}" placeholder="${t('rules.offPh', 'from "False asks for"')}"><div class="field-hint">${t('rules.offHint', 'What the command asks for when the target is stopped (e.g. 0). Empty: a condition takes "False asks for", steps take "Normal".')}</div></div>
+                    <div class="form-group"><label class="form-label" for="rlForS">${t('rules.forS', 'Wait before acting (s)')}</label><input id="rlForS" class="input" type="number" min="0" value="${this._esc(tm.for_s ?? 0)}"><div class="field-hint">${t('rules.forSHint', 'A change must be wanted this long, e.g. 300 = "for 5 minutes".')}</div></div>
+                    <div class="form-group"><label class="form-label" for="rlMinOn">${t('rules.minOn', 'Minimum run (s)')}</label><input id="rlMinOn" class="input" type="number" min="0" value="${this._esc(tm.min_on_s ?? 0)}"></div>
+                    <div class="form-group"><label class="form-label" for="rlMinOff">${t('rules.minOff', 'Minimum stop (s)')}</label><input id="rlMinOff" class="input" type="number" min="0" value="${this._esc(tm.min_off_s ?? 0)}"></div>
+                    <div class="form-group"><label class="form-label" for="rlMaxOn">${t('rules.maxOn', 'Maximum run (s)')}</label><input id="rlMaxOn" class="input" type="number" min="0" value="${this._esc(tm.max_on_s ?? 0)}"><div class="field-hint">${t('rules.maxOnHint', 'Then it stops and rests for the minimum stop.')}</div></div>
+                    <div class="form-group"><label class="form-label" for="rlMaxStarts">${t('rules.maxStarts', 'Starts per hour, at most')}</label><input id="rlMaxStarts" class="input" type="number" min="0" value="${this._esc(tm.max_starts_per_h ?? 0)}"></div>
+                    <div class="form-group" data-rl-notrim ${kind === 'trim' ? 'hidden' : ''}><label class="form-label" for="rlOff">${t('rules.offValue', 'Off value')}</label><input id="rlOff" class="input" type="number" step="any" value="${this._esc(kind !== 'trim' ? (raw?.off_value ?? '') : '')}" placeholder="${t('rules.offPhAuto', 'empty = automatic')}"><div class="field-hint">${t('rules.offHint', 'What the command asks for when the target is stopped (e.g. 0). Empty: a condition takes "False asks for", steps take "Normal".')}</div></div>
                 </div>
                 <div class="field-hint">${t('rules.timersHint', '0 = off. A stale signal asking for the safe values never waits for a timer.')}</div>
             </details>
@@ -665,15 +710,215 @@ Object.assign(JanitzaMonitor.prototype, {
                 <span id="rlPreview" class="field-hint" role="status" aria-live="polite">${t('rules.previewHint', 'What the rule would see and want right now, nothing kept.')}</span>
             </div>
             ${r ? '' : `<p class="field-hint" style="margin:10px 0 0;">${t('rules.newShadow', 'A new rule is saved in shadow: it decides and says so, but writes nothing until you arm it.')}</p>`}`;
-        document.getElementById('ruleFeedback').textContent = '';
-        this._ruleTargetChanged(tg.command || '');
+    },
+
+    // after the form is drawn: command list, pickers, tuning, auto-growing
+    // formulas, and what an untouched form sends ("loaded")
+    _ruleWireForm(raw, r) {
+        this._ruleTargetChanged((raw?.target || {}).command || '');
         this._ruleWirePickers();
         this._ruleWireTuning();
+        this._ruleWireFormulas();
         // what the form sends untouched, its defaults included: a Save that
         // sends the same is no change (no confirmation, no request)
-        this._ruleEdit.loaded = r ? this._ruleCanon(this._ruleFromForm()) : null;
+        this._ruleEdit.loaded = this._ruleCanon(this._ruleFromForm());
+        this._ruleEdit.isNew = !r;
         this._ruleFormErrors = [];
-        this.openModal('ruleModal');
+    },
+
+    // a formula is one line of text, shown whole: the box grows with it (up
+    // to 8 lines, then scrolls); Enter adds no line break (the pickers still
+    // take Enter for a suggestion)
+    _ruleWireFormulas() {
+        document.querySelectorAll('#ruleModal textarea.rl-formula').forEach(el => {
+            const fit = () => {
+                el.style.height = 'auto';
+                const line = parseFloat(getComputedStyle(el).lineHeight) || 20;
+                const pad = el.offsetHeight - el.clientHeight + (parseFloat(getComputedStyle(el).paddingTop) || 0)
+                    + (parseFloat(getComputedStyle(el).paddingBottom) || 0);
+                el.style.height = `${Math.min(el.scrollHeight + (el.offsetHeight - el.clientHeight), line * 8 + pad)}px`;
+                el.style.overflowY = el.scrollHeight > el.clientHeight ? 'auto' : 'hidden';
+            };
+            if (!el._rlFormula) {
+                el._rlFormula = true;
+                el.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
+                el.addEventListener('input', fit);
+            }
+            fit();
+        });
+    },
+
+    _ruleYamlPaneHtml(r) {
+        const t = (k, d) => this.t(k, d);
+        return `
+            <div class="field-hint" style="margin:0 0 8px;">${t('rules.yamlIntro', 'The whole rule as YAML — every key it holds, the ones the form does not show too. Check runs the same checks as Save and shows what the rule would want now; nothing is stored until Save.')}</div>
+            <p class="field-hint" data-rl-yaml-mode style="margin:0 0 8px;">${this._esc(r
+                ? this.t('rules.yamlMode', 'Mode: {mode}. Arm, disarm, enable or disable it from the rule card — not here.', { mode: `${r.mode}${r.enabled === false ? ', ' + t('rules.disabled', 'disabled') : ''}` })
+                : t('rules.newShadow', 'A new rule is saved in shadow: it decides and says so, but writes nothing until you arm it.'))}</p>
+            <label class="form-label" for="rlYaml">${t('rules.yamlLabel', 'Rule (YAML)')}</label>
+            <textarea id="rlYaml" class="input rl-yaml" rows="22" spellcheck="false" autocomplete="off" autocapitalize="off"
+                aria-describedby="rlYamlHint rlYamlCheck"></textarea>
+            <div class="field-hint" id="rlYamlHint">${t('rules.yamlHint', 'Indent with spaces. Times as 22:00 and words such as on are read as written. Tab moves to the next field.')}</div>
+            <div style="display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;margin-top:8px;">
+                <button type="button" class="btn btn-secondary btn-sm" data-rl-yaml-check ${this._act('checkRuleYaml', [])}><i aria-hidden="true" class="bi bi-check2-circle"></i> ${t('rules.yamlCheck', 'Check')}</button>
+                <div id="rlYamlCheck" class="field-hint" role="status" aria-live="polite" style="flex:1;min-width:200px;"></div>
+            </div>`;
+    },
+
+    // ── the two views ──────────────────────────────────────────────────────
+    async _ruleView(which, { quiet = false } = {}) {
+        const ed = this._ruleEdit;
+        if (!ed || ed.view === which) return;
+        const fb = document.getElementById('ruleFeedback');
+        if (which === 'yaml') {
+            // untouched: the stored rule as it is (a rule the form cannot show
+            // faithfully is still reachable); edited: what the form says
+            let rule;
+            const prev = ed.id ? (this._rules || []).find(x => x.id === ed.id) : null;
+            const body = this._ruleFromForm();
+            ed.formEdited = this._ruleCanon(body) !== ed.loaded;
+            if (prev && !ed.formEdited) rule = prev.raw || {};
+            else {
+                if (this._ruleFormErrors.length) {
+                    if (!quiet) fb.textContent = this._ruleFormErrors.join(' · ');
+                    return;
+                }
+                rule = body;
+            }
+            let text;
+            try {
+                text = (await this._ruleYamlCall('/api/rules/yaml/dump', { rule })).yaml;
+            } catch (e) {
+                if (!quiet) this._ruleFeedbackErrors(e.errors || [e.message]);
+                return;
+            }
+            const box = document.getElementById('rlYaml');
+            box.value = text;
+            ed.yamlFrom = text;
+            document.getElementById('rlYamlCheck').textContent = '';
+        } else {
+            // back to the form: only when the form can show this rule whole
+            let rule;
+            try { rule = await this._ruleYamlRule(); } catch (e) { return; }
+            const pane = document.getElementById('rlFormBody');
+            // the form as it is (live values, wiring) is set aside, not
+            // re-rendered: a refused switch puts it back untouched
+            const keep = document.createDocumentFragment();
+            while (pane.firstChild) keep.appendChild(pane.firstChild);
+            const baseBefore = ed.base, loaded = ed.loaded;
+            const targetsBefore = JSON.parse(JSON.stringify(ed.targets));
+            ed.base = JSON.parse(JSON.stringify(rule));
+            pane.innerHTML = this._ruleFormHtml(rule, ed.id ? { id: ed.id } : null);
+            this._ruleWireForm(rule, ed.id ? { id: ed.id } : null);
+            ed.loaded = loaded;                     // "unchanged" still means: as it opened
+            const back = this._ruleFromForm();
+            const why = this._ruleFormErrors.length ? this._ruleFormErrors : this._ruleFormLosses(rule, back);
+            if (why.length) {
+                // the form would change what the YAML says: stay here
+                pane.replaceChildren(keep);
+                ed.base = baseBefore;
+                ed.targets = targetsBefore;
+                ed.loaded = loaded;
+                this._ruleFormErrors = [];
+                document.getElementById('rlYamlCheck').innerHTML = `<span style="color:var(--danger,#c0392b);">${this._esc(
+                    this.t('rules.yamlFormCannot', 'The form cannot show this rule as it is ({why}) — keep editing it here, or change it so the form can.', { why: why.join(' · ') }))}</span>`;
+                return;
+            }
+            ed.formEdited = false;
+        }
+        ed.view = which;
+        try { localStorage.setItem('mbg.rules.view', which); } catch (e) { /* a private window */ }
+        document.getElementById('rlFormPane').hidden = which !== 'form';
+        document.getElementById('rlYamlPane').hidden = which !== 'yaml';
+        document.getElementById('rlViewForm').classList.toggle('active', which === 'form');
+        document.getElementById('rlViewYaml').classList.toggle('active', which === 'yaml');
+        this._tabAria('#rlViews');
+        fb.textContent = '';
+    },
+
+    async _ruleYamlCall(url, body) {
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) {
+            const det = d.detail || {};
+            const err = new Error((det.errors || [typeof det === 'string' ? det : r.statusText]).join(' · '));
+            err.errors = det.errors; err.line = det.line; err.column = det.column; err.fields = det.fields;
+            throw err;
+        }
+        return d;
+    },
+
+    // the YAML view's rule, or the refusal said under the box (and thrown)
+    async _ruleYamlRule() {
+        const box = document.getElementById('rlYaml');
+        const out = document.getElementById('rlYamlCheck');
+        try {
+            return (await this._ruleYamlCall('/api/rules/yaml/load', { yaml: box.value, id: this._ruleEdit?.id || undefined })).rule;
+        } catch (e) {
+            out.innerHTML = `<span style="color:var(--danger,#c0392b);">${this._esc((e.errors || [e.message]).map(x => this._ruleErrText(x)).join(' · '))}</span>`;
+            if (e.line && box.setSelectionRange) {
+                // put the caret on the line the parser named
+                const lines = box.value.split('\n');
+                const at = lines.slice(0, e.line - 1).reduce((n, l) => n + l.length + 1, 0) + Math.max(0, (e.column || 1) - 1);
+                box.focus();
+                box.setSelectionRange(at, at);
+            }
+            throw e;
+        }
+    },
+
+    // the rule the active view holds, for Save / Check (null: refused, said)
+    async _ruleBodyFromView() {
+        if (this._ruleEdit?.view === 'yaml') {
+            try { return await this._ruleYamlRule(); } catch (e) { return null; }
+        }
+        const body = this._ruleFromForm();
+        if (this._ruleFormErrors.length) {
+            document.getElementById('ruleFeedback').textContent = this._ruleFormErrors.join(' · ');
+            return null;
+        }
+        return body;
+    },
+
+    _ruleDirty() {
+        const ed = this._ruleEdit;
+        if (!ed) return false;
+        if (ed.view === 'yaml') {
+            const box = document.getElementById('rlYaml');
+            return !!ed.formEdited || (!!box && box.value !== ed.yamlFrom);
+        }
+        return this._ruleCanon(this._ruleFromForm()) !== ed.loaded;
+    },
+
+    // What a form drawn from `rule` would lose when it is saved (`back` is
+    // what it sends): a key the YAML sets that comes back empty, a timer, a
+    // range bound, a step or entry. The default layer and an off flag are
+    // not losses (the form writes them out by leaving them out).
+    _ruleFormLosses(rule, back) {
+        const none = v => v === undefined || v === null || v === '' || v === false;
+        const lost = [];
+        for (const [k, v] of Object.entries(rule || {})) {
+            if (['mode', 'enabled', 'id'].includes(k) || none(v)) continue;
+            if (k === 'layer' && v === 'schedule') continue;
+            if (none(back[k])) { lost.push(k); continue; }
+            if (Array.isArray(v) && (!Array.isArray(back[k]) || back[k].length !== v.length)) lost.push(k);
+        }
+        for (const grp of ['timing', 'signal_valid']) {
+            for (const [k, v] of Object.entries((rule || {})[grp] || {})) {
+                if (!none(v) && v !== 0 && none((back[grp] || {})[k])) lost.push(`${grp}.${k}`);
+            }
+        }
+        return lost.length ? [this.t('rules.yamlFormLoses', 'the form would drop {keys}', { keys: lost.join(', ') })] : [];
+    },
+
+    // "7:00" → "07:00" (what an <input type=time> shows); anything else as it is
+    _ruleHHMM(at) {
+        const m = /^\s*(\d{1,2}):(\d{2})\s*$/.exec(String(at ?? ''));
+        return m ? `${m[1].padStart(2, '0')}:${m[2]}` : String(at ?? '');
+    },
+
+    _ruleIsNum(v) {
+        return typeof v === 'number' || (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
     },
 
     // the target picked from a searchable list; the formulas complete
@@ -681,11 +926,14 @@ Object.assign(JanitzaMonitor.prototype, {
     _ruleWirePickers() {
         this._pickDevice('rlTarget');
         if (document.getElementById('rlPreset')) this._pickPlain('rlPreset');
-        ['rlSignal', 'rlWhen', 'rlUntil', 'rlTrimSignal'].forEach(id => this._pickFormula(id));
+        ['rlSignal', 'rlWhen', 'rlUntil', 'rlSchedWhen', 'rlTrimSignal'].forEach(id => this._pickFormula(id));
     },
 
     _ruleCanon(o) {
-        return JSON.stringify(o, (k, v) => (v && typeof v === 'object' && !Array.isArray(v))
+        // mode/enabled are never part of an editor's rule (ADR-0051): arming
+        // is said on the rule card, and a save without them keeps them
+        const { mode: _m, enabled: _e, ...rest } = o || {};
+        return JSON.stringify(rest, (k, v) => (v && typeof v === 'object' && !Array.isArray(v))
             ? Object.fromEntries(Object.keys(v).sort().map(x => [x, v[x]])) : v);
     },
 
@@ -721,9 +969,11 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     _ruleStepRow(s = {}) {
-        return `<tr>
-            <td><input class="input" type="number" step="any" value="${s.at ?? ''}" data-st="at" aria-label="${this._esc(this.t('rules.stepAt', 'Signal at or above'))}"></td>
-            <td><input class="input" type="number" step="any" value="${s.value ?? ''}" data-st="value" aria-label="${this._esc(this.t('rules.stepValue', 'Ask for'))}"></td>
+        // what the row cannot show (a key a hand-written step carries) rides along
+        const extra = Object.fromEntries(Object.entries(s).filter(([k]) => !['at', 'value', 'label', 'fast'].includes(k)));
+        return `<tr data-extra="${this._esc(JSON.stringify(extra))}">
+            <td><input class="input" type="number" step="any" value="${this._esc(s.at ?? '')}" data-st="at" aria-label="${this._esc(this.t('rules.stepAt', 'Signal at or above'))}"></td>
+            <td><input class="input" type="number" step="any" value="${this._esc(s.value ?? '')}" data-st="value" aria-label="${this._esc(this.t('rules.stepValue', 'Ask for'))}"></td>
             <td><input class="input" value="${this._esc(s.label || '')}" data-st="label" aria-label="${this._esc(this.t('rules.stepLabel', 'Label'))}"></td>
             <td style="text-align:center;"><input type="checkbox" ${s.fast ? 'checked' : ''} data-st="fast" aria-label="${this._esc(this.t('rules.stepFast', 'Immediate'))}"></td>
             <td><button type="button" class="btn btn-ghost btn-sm" data-action="_removeRow" data-with-el aria-label="${this.t('common.delete', 'Delete')}"><i aria-hidden="true" class="bi bi-x-lg"></i></button></td></tr>`;
@@ -737,7 +987,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const shown = e.params ? Object.entries(e.params).map(([k, v]) => `${k}=${v}`).join(', ') : (none ? '' : (e.value ?? ''));
         return `<tr data-extra="${this._esc(JSON.stringify(extra))}">
             <td><input class="input" value="${this._esc(days)}" data-sc="days" aria-label="${this.t('rules.schedDays', 'Days')}" placeholder="Mon-Fri"></td>
-            <td><input class="input" type="time" value="${this._esc(e.at || '')}" data-sc="at" aria-label="${this.t('rules.schedAt', 'From')}"></td>
+            <td><input class="input" type="time" value="${this._esc(this._ruleHHMM(e.at))}" data-sc="at" aria-label="${this.t('rules.schedAt', 'From')}"></td>
             <td><input class="input" value="${this._esc(String(shown))}" data-sc="value" ${none ? 'disabled' : ''} aria-label="${this.t('rules.stepValue', 'Ask for')}" placeholder="25 ${this._esc(this.t('rules.orParams', 'or value=25, ramp_s=10'))}"></td>
             <td style="text-align:center;"><input type="checkbox" data-sc="none" ${none ? 'checked' : ''} ${this._act('_ruleRowNoOpinion', [], { el: true, on: 'change' })} aria-label="${this._esc(this.t('rules.noOpinion', 'No opinion — a lower layer decides'))}"></td>
             <td><input class="input" value="${this._esc(e.label || '')}" data-sc="label" aria-label="${this.t('rules.stepLabel', 'Label')}"></td>
@@ -947,11 +1197,17 @@ Object.assign(JanitzaMonitor.prototype, {
     // this._ruleFormErrors (the caller shows them and sends nothing).
     _ruleFromForm() {
         const t = (k, d) => this.t(k, d);
-        const v = id => (document.getElementById(id) || {}).value;
+        // a formula box may hold a pasted line break: a formula is one line
+        const v = id => {
+            const el = document.getElementById(id);
+            if (!el) return undefined;
+            return el.tagName === 'TEXTAREA' ? el.value.replace(/\s*[\r\n]+\s*/g, ' ') : el.value;
+        };
         const errors = [];
         const lbl = id => (document.querySelector(`label[for="${id}"], label[data-for-select="${id}"]`)?.textContent || id).trim();
         const prev = this._ruleEdit?.id ? (this._rules || []).find(x => x.id === this._ruleEdit.id) : null;
         const raw = JSON.parse(JSON.stringify(this._ruleEdit?.base || prev?.raw || {}));
+        const orig = this._ruleEdit?.base || prev?.raw || {};
         const kind = v('rlKind');
         // a kind change leaves the old kind's own keys behind
         if (raw.kind && raw.kind !== kind) {
@@ -960,7 +1216,7 @@ Object.assign(JanitzaMonitor.prototype, {
             }
         }
         for (const k of this._RULE_FORM_KEYS) delete raw[k];
-        if (kind === 'steps') delete raw.signal_valid;            // the steps form shows it
+        if (kind === 'steps' || kind === 'trim') delete raw.signal_valid;   // the form shows it for both
         const timing = { ...(raw.timing || {}) };
         for (const k of this._RULE_TIMING_KEYS) delete timing[k];
 
@@ -996,7 +1252,9 @@ Object.assign(JanitzaMonitor.prototype, {
             if ((v('rlSignalUnit') || '').trim()) out.signal_unit = v('rlSignalUnit').trim();
             out.steps = [...document.querySelectorAll('#rlSteps tbody tr')].map((tr, i) => {
                 const row = `${t('rules.steps', 'Steps')} ${i + 1}`;
-                const st = { at: this._ruleNum(tr.querySelector('[data-st="at"]').value, `${row} · ${t('rules.stepAt', 'Signal at or above')}`, errors),
+                let extra = {};
+                try { extra = JSON.parse(tr.dataset.extra || '{}'); } catch (e) { extra = {}; }
+                const st = { ...extra, at: this._ruleNum(tr.querySelector('[data-st="at"]').value, `${row} · ${t('rules.stepAt', 'Signal at or above')}`, errors),
                              value: this._ruleNum(tr.querySelector('[data-st="value"]').value, `${row} · ${t('rules.stepValue', 'Ask for')}`, errors) };
                 const l = tr.querySelector('[data-st="label"]').value.trim();
                 if (l) st.label = l;
@@ -1045,27 +1303,70 @@ Object.assign(JanitzaMonitor.prototype, {
                 out[k] = this._ruleNum(v(id), lbl(id), errors);
             for (const [k, id] of [['gain', 'rlTrimGain'], ['start', 'rlTrimStart'], ['off_value', 'rlTrimOff']])
                 if ((v(id) || '').trim() !== '') out[k] = this._ruleNum(v(id), lbl(id), errors);
+            const tmin = v('rlTrimValidMin'), tmax = v('rlTrimValidMax'), tstep = v('rlTrimValidStep');
+            if (tmin !== '' || tmax !== '' || tstep !== '') out.signal_valid = {
+                ...(tmin !== '' ? { min: Number(tmin) } : {}), ...(tmax !== '' ? { max: Number(tmax) } : {}),
+                ...(tstep !== '' ? { max_step: Number(tstep) } : {}) };
         } else {
             out.when = v('rlWhen');
             if (v('rlUntil').trim()) out.release = v('rlUntil').trim();
             // a condition's empty side is its documented "nothing" (placeholder says so)
-            out.then = v('rlThen').trim() ? { params: this._ruleKv(v('rlThen'), lbl('rlThen'), errors) } : null;
-            out.else = v('rlElse').trim() ? { params: this._ruleKv(v('rlElse'), lbl('rlElse'), errors) } : null;
+            // (an empty box over `{params: {}}` keeps it: "send with no
+            // parameters" is not "nothing")
+            const side = (id, key) => v(id).trim() ? { params: this._ruleKv(v(id), lbl(id), errors) }
+                : (orig[key] && typeof orig[key] === 'object' && orig[key].params && !Object.keys(orig[key].params).length
+                    ? JSON.parse(JSON.stringify(orig[key])) : null);
+            out.then = side('rlThen', 'then');
+            out.else = side('rlElse', 'else');
         }
-        out.mode = prev ? prev.mode : 'shadow';
-        out.enabled = prev ? prev.enabled : true;
+        // never mode/enabled (ADR-0051): a save without them keeps what the
+        // rule has (PUT), a new rule is created in shadow (POST) — a stale
+        // list on this page can no longer arm or disarm a rule
+        delete out.mode;
+        delete out.enabled;
         this._ruleFormErrors = errors;
         return out;
     },
 
     async previewRule() {
-        const t = (k, d) => this.t(k, d);
         const out = document.getElementById('rlPreview');
         const body = this._ruleFromForm();
         if (this._ruleFormErrors.length) {
             out.innerHTML = `<span style="color:var(--danger,#c0392b);">${this._esc(this._ruleFormErrors.join(' · '))}</span>`;
             return;
         }
+        await this._ruleCheckInto(out, body);
+    },
+
+    // the YAML view's Check: the same as the form's preview, on the YAML
+    async checkRuleYaml() {
+        const out = document.getElementById('rlYamlCheck');
+        let body;
+        try { body = await this._ruleYamlRule(); } catch (e) { return; }
+        await this._ruleCheckInto(out, body);
+    },
+
+    // Check = the save's own checks with nothing stored (?dry_run=true: the
+    // armed-target lock, the command's bounds, the tuning ranges — exactly
+    // what Save would refuse), then what the rule would see and want now
+    async _ruleCheckInto(out, body) {
+        const t = (k, d) => this.t(k, d);
+        const id = this._ruleEdit?.id;
+        let would;
+        try {
+            would = id ? await this._ruleOp(`/api/rules/${encodeURIComponent(id)}?dry_run=true`, body, 'PUT')
+                       : await this._ruleOp('/api/rules?dry_run=true', body);
+        } catch (e) {
+            const errs = Array.isArray(e.detail?.errors) ? e.detail.errors : [e.message];
+            out.innerHTML = `<span style="color:var(--danger,#c0392b);">${this._esc(errs.map(x => this._ruleErrText(x)).join(' · '))}</span>`;
+            return;
+        }
+        // an untouched editor is the saved rule, whatever defaults the form
+        // writes out (Save sends nothing then)
+        if (would && would.would === 'update' && this._ruleCanon(body) === this._ruleEdit?.loaded) would = { ...would, would: 'unchanged' };
+        const verdict = { unchanged: t('rules.checkUnchanged', 'Valid — the same as the saved rule.'),
+                          update: t('rules.checkUpdate', 'Valid — Save will change the rule.'),
+                          create: t('rules.checkCreate', 'Valid — Save will add the rule (in shadow).') }[would?.would] || '';
         try {
             const p = await this._ruleOp('/api/rules/validate', body);
             if (p.errors) { out.innerHTML = `<span style="color:var(--danger,#c0392b);">${this._esc(p.errors.map(e => this._ruleErrText(e)).join(' · '))}</span>`; return; }
@@ -1075,15 +1376,18 @@ Object.assign(JanitzaMonitor.prototype, {
             const sig = p.signal == null
                 ? (ins.length ? `${t('rules.noSignal', 'no signal')}: ${this._ruleInputText(ins[0])}` : t('rules.noSignal', 'no signal'))
                 : this._fmtSig(p.signal);
-            out.innerHTML = this._ruleInputsHtml(ins, 'warn') + this._esc(`${t('rules.now', 'Now')}: ${sig} → ${p.state}, ${t('rules.want', 'Want')} ${this._fmtWant(p.want)}${units ? ` · ${t('rules.actual', 'Actual')} ${units}` : ''}${p.stale ? ` · ${t('rules.staleNow', 'stale')}` : ''}`);
+            out.innerHTML = (verdict ? `<span data-rl-check-ok style="display:block;color:var(--success-text,#1e7e34);">${this._esc(verdict)}</span>` : '')
+                + this._ruleInputsHtml(ins, 'warn') + this._esc(`${t('rules.now', 'Now')}: ${sig} → ${p.state}, ${t('rules.want', 'Want')} ${this._fmtWant(p.want)}${units ? ` · ${t('rules.actual', 'Actual')} ${units}` : ''}${p.stale ? ` · ${t('rules.staleNow', 'stale')}` : ''}`);
         } catch (e) { out.innerHTML = `<span style="color:var(--danger,#c0392b);">${this._esc(this._ruleErrText(e.message))}</span>`; }
     },
 
+    // Save, from either view: one path (ADR-0051) — the same "nothing
+    // changed", armed confirmation, PUT/POST, release toast and inputs warning
     async saveRule() {
         const fb = document.getElementById('ruleFeedback');
-        const body = this._ruleFromForm();
+        const body = await this._ruleBodyFromView();
+        if (!body) return;                          // refused, said where it was typed
         if (!body.id) { fb.textContent = this.t('rules.needId', 'Rule ID is required.'); return; }
-        if (this._ruleFormErrors.length) { fb.textContent = this._ruleFormErrors.join(' · '); return; }
         this._ruleTuneErrors(null);
         const prev = this._ruleEdit?.id ? (this._rules || []).find(x => x.id === this._ruleEdit.id) : null;
         const canon = o => this._ruleCanon(o);

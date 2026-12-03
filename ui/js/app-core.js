@@ -855,6 +855,9 @@ Object.assign(JanitzaMonitor.prototype, {
         // Setup event listeners
         this.setupEventListeners();
         this._wireDashboardClicks();
+        // the menus and every data-action button answer from here on; a
+        // script (e2e) waits for this before its first click (E2E-FLAKE-3)
+        document.documentElement.dataset.uiWired = 'true';
 
         // Connect WebSocket
         this.connectWebSocket();

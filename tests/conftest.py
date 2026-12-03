@@ -157,6 +157,8 @@ def stop_app_threads() -> None:
         ev.set()
     for bd in list(BridgeDiag._instances):
         bd.stop()
+    from multibus.outputs.alerting.episodes import EpisodeSender
+    EpisodeSender.stop_all(timeout=2)              # the Klopot episode senders (ADR-0053)
     for srv in list(OpcUaServer._instances):
         if srv._thread is not None:
             srv.stop()
@@ -181,11 +183,25 @@ def _stop_leaked_app_threads():
     the rest of the run: ~90 pairs by 6 % of a random-order suite, over a
     thousand threads by a third of it — the GIL so contended that a plain
     test took over 120 s, an OPC UA server missed its start window, and the
-    process still burned 175 % CPU after the last test, its summary unwritten."""
+    process still burned 175 % CPU after the last test, its summary unwritten.
+
+    Then every other gateway thread the test started (pollers, MQTT/InfluxDB loops, CAN and
+    RTU-tap readers, MQTT-in links, socketserver fakes) is told to stop (TEST-THREADS-1): after
+    the dedicated stops above, so the sweep only meets what they do not know."""
+    from tests import thread_sweep
+    try:
+        snap = thread_sweep.snapshot()
+    except Exception:  # noqa: BLE001 — setup must never fail a test either
+        snap = None
     yield
     try:
         stop_app_threads()
     except Exception:  # noqa: BLE001 — teardown must never fail a test
+        pass
+    try:
+        if snap is not None:
+            thread_sweep.sweep(snap)
+    except Exception:  # noqa: BLE001
         pass
 
 
@@ -196,6 +212,17 @@ def pytest_sessionfinish(session, exitstatus):
         stop_app_threads()                    # the last test's leftovers, before the summary
     except Exception:  # noqa: BLE001
         pass
+    from tests import thread_sweep
+    try:
+        thread_sweep.sweep(thread_sweep.snapshot_empty())
+        alive = thread_sweep.census()
+    except Exception:  # noqa: BLE001
+        alive = []
+    if alive:                                 # named, not failed: a census can flake (TEST-THREADS-1)
+        tr1 = session.config.pluginmanager.get_plugin("terminalreporter")
+        if tr1 is not None:
+            tr1.write_line(f"gateway threads still alive at the end ({len(alive)}): "
+                           + ", ".join(alive[:40]) + (" …" if len(alive) > 40 else ""), yellow=True)
     from multibus.outputs.rest_push import RestPusher
     still = [t.name for t in threading.enumerate() if isinstance(t, RestPusher) and t.is_alive()]
     if still:
@@ -210,3 +237,56 @@ def pytest_sessionfinish(session, exitstatus):
         msg = "non-daemon threads still alive at the end: " + ", ".join(t.name for t in left)
         if tr is not None:
             tr.write_line(msg, yellow=True)
+
+
+# ── GATE-FLAKE-1: a quiet interpreter exit ───────────────────────────────────
+def quiet_exit() -> None:
+    """Silence every stderr writer a leftover thread has: logging (pytest's handlers are gone,
+    so a warning lands on ``logging.lastResort`` = stderr) and the thread excepthook (a fake
+    server's socket closed under it). A daemon thread caught writing to stderr while CPython
+    finalizes kills the process with exit 139 after a green suite (GATE-FLAKE-1)."""
+    import logging
+    import sys
+    logging.disable(logging.CRITICAL)
+    logging.lastResort = None
+    logging.raiseExceptions = False
+    threading.excepthook = lambda args: None
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def pytest_addoption(parser):
+    parser.addoption("--thread-census", default=None, metavar="FILE",
+                     help="write every thread still alive at the end of the session, and every "
+                          "thread's stack if the interpreter dies at shutdown, to FILE "
+                          "(GATE-FLAKE-1 diagnostics)")
+
+
+_CENSUS = {}
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_unconfigure(config):
+    """The session's very last word: the optional thread census, then a quiet exit."""
+    path = config.getoption("--thread-census", default=None)
+    if path:
+        import faulthandler
+        import sys
+        import traceback
+        f = _CENSUS["f"] = open(path, "w", buffering=1)   # kept open for faulthandler
+        frames = sys._current_frames()
+        alive = [t for t in threading.enumerate() if t is not threading.main_thread()]
+        f.write(f"== threads alive at the end of the session: {len(alive)}\n")
+        for t in alive:
+            tgt = getattr(t, "_target", None)
+            f.write(f"-- {t.name} daemon={t.daemon} class={type(t).__module__}.{type(t).__qualname__} "
+                    f"target={getattr(tgt, '__module__', '')}.{getattr(tgt, '__qualname__', tgt)}\n")
+            fr = frames.get(t.ident)
+            if fr is not None:
+                f.write("".join(traceback.format_stack(fr)[-8:]))
+        f.write("== faulthandler armed (all threads) for the interpreter shutdown\n")
+        faulthandler.enable(file=f, all_threads=True)
+    quiet_exit()

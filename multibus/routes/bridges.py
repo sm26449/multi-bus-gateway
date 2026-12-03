@@ -17,13 +17,14 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
+from multibus.core.redact import same_address
 from multibus.transports.serial.bridges import (FRAMING_PROTOCOL, TYPES, _crc16, _exchange, _mbap_ok,  # noqa: F401 — _crc16 is used by tests
                        _mbap_read, _rtu_ok, _rtu_read, public_view, validate_bridge)
 from multibus.transports.serial import bridge_diag, bridge_guard
 from multibus.transports.modbus import modbus_client
 from multibus.transports.serial import bridges as bridge_api
 from ..payload import flag
-from ._shared import secrets_visible
+from ._shared import may_use_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -295,8 +296,7 @@ def build(ctx) -> APIRouter:
         with no login and no API key) — anyone holding one drives that bridge."""
         import yaml
         from fastapi import Response
-        open_box = not (getattr(ctx.auth_state, "enabled", False) or ctx.api_key)
-        keep = open_box or secrets_visible(request, ctx.auth_state, ctx.api_key)
+        keep = may_use_secrets(request, ctx.auth_state, ctx.api_key)
         out = [{k: v for k, v in b.items() if keep or k != "token"} for b in config.bridges]
         body = ("# Multi-Bus Gateway bridges — import with Devices → Import bridges\n"
                 + ("" if keep else "# tokens left out: re-enter them, or export as an admin\n")
@@ -343,7 +343,7 @@ def build(ctx) -> APIRouter:
                 continue
             if apply:
                 try:
-                    _save(dict(raw), here)
+                    _save(dict(raw), here, imported=True)
                 except HTTPException as e:
                     out.append({**entry, "status": "invalid",
                                 "errors": (e.detail or {}).get("errors", [str(e.detail)])})
@@ -381,7 +381,7 @@ def build(ctx) -> APIRouter:
     def get_bridge(bridge_id: str):
         return _view(_bridge(bridge_id))
 
-    def _save(raw: Dict, existing: Optional[Dict]) -> Dict:
+    def _save(raw: Dict, existing: Optional[Dict], imported: bool = False) -> Dict:
         raw = {k: v for k, v in raw.items() if k not in ("state", "devices", "has_token",
                                                         "type_name", "protocol")}
         # what _view adds to a port is the gateway's own runtime view, never
@@ -389,8 +389,14 @@ def build(ctx) -> APIRouter:
         # them, and these must not land in config.yaml (FINDINGS BR-E1b-1)
         raw["ports"] = [{k: v for k, v in (p or {}).items() if k not in _PORT_VIEW_KEYS}
                         for p in (raw.get("ports") or [])]
-        if existing and not raw.get("token") and existing.get("token"):
-            raw["token"] = existing["token"]          # the form never sees it
+        if (existing and not raw.get("token") and existing.get("token")
+                and (not imported or (same_address(raw, existing)
+                                      and str(raw.get("control_port", existing.get("control_port")))
+                                      == str(existing.get("control_port"))))):
+            # the form never sees it; the token is the bridge's own secret, so
+            # it follows the bridge (by id) when its IP changes. An imported
+            # file keeps the same-peer rule: it may move the bridge (ADR-0056 §4)
+            raw["token"] = existing["token"]
         if existing:
             # which adapter each bus is (bridge_guard.py): the form never
             # carries it, an edit must not drop it; a bus whose port is
@@ -448,7 +454,8 @@ def build(ctx) -> APIRouter:
                 raise HTTPException(status_code=409, detail={"errors": [
                     f"bus :{p} is used by {', '.join(ids)} — move or delete those devices, "
                     f"or keep the bus" for p, ids in orphan.items()]})
-        config.upsert_raw_bridge(raw, port_moves=moves)
+        with ctx.mutation_lock:                 # never inside a restore's reload (A5-08)
+            config.upsert_raw_bridge(raw, port_moves=moves)
         _health_cache.pop(raw["id"], None)
         # devices on it follow a changed host / port / connection limit now
         moved = [d.id for d in config.bridge_devices(raw["id"])]
@@ -603,8 +610,7 @@ def build(ctx) -> APIRouter:
         if t.get("serial_config") == "api":
             # the token goes to an admin only — anyone holding it drives the
             # bridge (a box with no login and no API key has nothing to hide behind)
-            _open_box = not (getattr(ctx.auth_state, "enabled", False) or ctx.api_key)
-            if not (_open_box or secrets_visible(request, ctx.auth_state, ctx.api_key)):
+            if not may_use_secrets(request, ctx.auth_state, ctx.api_key):
                 b = {**b, "token": "<ask an admin>"}
             img = "ghcr.io/sm26449/multi-bus-gateway-serial-bridge:latest"
             ctrl = int(b.get("control_port") or 7000)

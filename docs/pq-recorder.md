@@ -31,7 +31,7 @@ curl -X POST 'http://gateway:8080/api/pq/config?device=<id>' \
 ```
 
 Only devices whose template is in the Jasic family accept it
-(`multibus/pq_recorder.py: JASIC_PQ_TEMPLATES`).
+(`multibus/vendors/pq_recorder.py: JASIC_PQ_TEMPLATES`).
 
 ## Device endpoints used (Jasic web firmware, no auth)
 

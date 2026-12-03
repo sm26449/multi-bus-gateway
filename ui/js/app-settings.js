@@ -1275,11 +1275,15 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!body) return;
         const q = document.getElementById('auditFilter')?.value?.trim() || '';
         const user = document.getElementById('auditUser')?.value || '';
+        // people / machine traffic / both (ADR-0057): commands never push a person's change out of view
+        const stream = document.getElementById('auditStream')?.value || 'people';
+        const csv = document.getElementById('auditCsv');
+        if (csv) csv.href = `/api/audit/export.csv?stream=${encodeURIComponent(stream)}`;
         const seq = this._auditSeq = (this._auditSeq || 0) + 1;      // the last request wins
         try {
             // the user filter is the server's too: 500 rows of junk failed
             // logins must not push an admin's own entries out of reach
-            const r = await fetch(`/api/audit?limit=500${q ? '&q=' + encodeURIComponent(q) : ''}${user ? '&user=' + encodeURIComponent(user) : ''}`);
+            const r = await fetch(`/api/audit?limit=500&stream=${encodeURIComponent(stream)}${q ? '&q=' + encodeURIComponent(q) : ''}${user ? '&user=' + encodeURIComponent(user) : ''}`);
             if (seq !== this._auditSeq) return;
             if (r.status === 403) {
                 this._auditRows = null;

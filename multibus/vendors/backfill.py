@@ -40,10 +40,10 @@ of those — plus ``influxdb_client`` and the meter network path — are present
 
 Modes::
 
-    python -m multibus.backfill                 # auto: detect trailing gap and heal it
-    python -m multibus.backfill --window A B     # explicit UTC ISO window (past incident)
-    python -m multibus.backfill --dry-run        # fetch + report, write nothing
-    python -m multibus.backfill --verbose        # per-series logging
+    python -m multibus.vendors.backfill                 # auto: detect trailing gap and heal it
+    python -m multibus.vendors.backfill --window A B     # explicit UTC ISO window (past incident)
+    python -m multibus.vendors.backfill --dry-run        # fetch + report, write nothing
+    python -m multibus.vendors.backfill --verbose        # per-series logging
 
 Idempotent: points land on exact minute boundaries keyed by
 (measurement, tagset, field, timestamp); re-running overwrites identically.

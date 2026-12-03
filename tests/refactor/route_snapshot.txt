@@ -255,6 +255,8 @@ POST /api/registers/selected update_selected_registers
 POST /api/rules create_rule
 POST /api/rules/import import_rules
 POST /api/rules/validate validate_rule
+POST /api/rules/yaml/dump yaml_dump
+POST /api/rules/yaml/load yaml_load
 POST /api/rules/{rule_id}/clamp set_clamp
 POST /api/rules/{rule_id}/enable set_enabled
 POST /api/rules/{rule_id}/force force

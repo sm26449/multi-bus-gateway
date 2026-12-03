@@ -262,9 +262,9 @@ still refuses an interface that can transmit.
 
 ## 7. Tests
 
-- `tests/test_can_signal.py` — the decoder on captured bytes and on
+- `tests/canbus/test_can_signal.py` — the decoder on captured bytes and on
   cantools-decoded vectors (Intel and Motorola), the template checks.
-- `tests/test_can_client.py` — the driver with a fake carrier: the whole
+- `tests/canbus/test_can_client.py` — the driver with a fake carrier: the whole
   capture through `pylontech_can_inverter`, counters, freshness, reconnects,
   no transmit path, config → client.
 - `tools/e2e/can_vcan/run.sh` — the same capture replayed on a real `vcan0`

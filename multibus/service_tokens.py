@@ -43,8 +43,10 @@ from typing import Dict, List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 PREFIX = "mbgst_"
-# "ha": a high-availability companion service — reads, sets the gateway's
-# role and raises alerts, nothing else
+# "ha": the partner gateway of a high-availability pair. It is admin-equivalent
+# (ADR-0057, A5-05): it reads the full-secret bundle, installs its own
+# configuration — logins and passkeys included — on a standby, sets the
+# gateway's role and raises alerts. Give it only to the partner gateway.
 ROLES = ("viewer", "operator", "admin", "ha")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,39}$")
 MAX_TOKENS = 32

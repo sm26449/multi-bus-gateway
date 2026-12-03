@@ -41,7 +41,7 @@ from multibus.codec.encoder import RegisterEncoder
 from multibus.codec.register_parser import RegisterParser
 from multibus.core.role import is_active
 from .virtual_meter import VirtualMeter, _parse_source, load_template
-from .vmeter_alerts import overrides_from
+from multibus.outputs.alerting.vmeter_alerts import overrides_from
 
 logger = logging.getLogger(__name__)
 
@@ -537,6 +537,19 @@ class VirtualMeterManager:
             except Exception as e:  # noqa: BLE001
                 logger.error("virtual meter instance %s failed to start: %s",
                              inst.get("template"), e)
+
+    def configured(self) -> Optional[dict]:
+        """``{meter id: enabled}`` from virtual_meters.yaml, or None when the file cannot be
+        read (unknown is not "removed": the Klopot episode reconciler, ADR-0053, closes a
+        meter's episode only on a readable configuration)."""
+        if not self.config_path.exists():
+            return {}
+        try:
+            cfg = yaml.safe_load(self.config_path.read_text()) or {}
+        except Exception:  # noqa: BLE001
+            return None
+        return {str(i.get("template")): self._inst_enabled(i)
+                for i in (cfg.get("instances") or []) if isinstance(i, dict) and i.get("template")}
 
     def _load_cfg(self) -> dict:
         if not self.config_path.exists():

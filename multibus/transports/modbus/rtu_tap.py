@@ -932,7 +932,7 @@ class RtuTapClient:
             return health('stale', reason='no traffic observed yet')
         age = time.monotonic() - self.last_rx_mono
         if age > max(1, bound):
-            return health('stale', reason=f'no traffic for {int(age)}s')
+            return health('stale', reason=f'no traffic for {int(age)}s', staleness_age_s=round(age, 1))
         return health('ok')
 
     def recent_frames(self, limit: int = 50) -> List[Dict]:

@@ -23,6 +23,7 @@ except Exception:  # noqa: BLE001
 from multibus.config import Config
 
 GOLDEN = Path(__file__).resolve().parent / "route_snapshot.txt"
+REPO = Path(__file__).resolve().parents[2]
 
 
 class _Pub:

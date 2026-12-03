@@ -2162,4 +2162,7 @@ class ModbusClient:
                       last_success_ts=last, connected=connected,
                       threshold_s=round(threshold, 1),
                       stale_groups=stale_groups,
+                      # how many groups poll: some stale is "partial", all is
+                      # the whole device late (ADR-0054)
+                      groups_running=sum(1 for p in self.pollers if p.running),
                       batch_failures=self.connection.batch_failures)

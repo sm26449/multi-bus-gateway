@@ -27,13 +27,15 @@ the place where the MQTT password leaks.
 """
 from __future__ import annotations
 
+import heapq
 import json
 import logging
 import os
+import re
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List
 
 from .redact import _is_secret_key, redact_url
 
@@ -41,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 _MAX_DETAIL = 2000          # chars of redacted payload per entry
 _ROTATE_BYTES = 2 << 20     # 2 MB per file
-_KEEP_FILES = 5             # audit.jsonl + audit.jsonl.1..5 (≈ 12 MB in all)
+_KEEP_FILES = 5             # per stream: audit.jsonl + .1..5 (≈ 12 MB), the same for audit-machine.jsonl
 # AUD-RET-1: an unchanged fact repeated (an EMS re-sending a setpoint the
 # device already holds) is written once when the streak starts, then as one
 # summary per hour / when it ends — never as a line per repeat
@@ -85,12 +87,30 @@ def redact_obj(obj: Any, depth: int = 0) -> Any:
         return "<unredactable>"
 
 
+# A5-07 (ADR-0057): machine traffic has its own stream, so the EMS's commands and the
+# companion's alerts never rotate a person's configuration change out of the audit.
+_MACHINE_ACTIONS = frozenset({"command", "modbus write", "POST /api/alerts/fire"})
+_MACHINE_ROUTE = re.compile(
+    r"^POST /api/(devices/[^/]+/(write|commands/.+|actions/power_limit)"
+    r"|endpoints/[^/]+/groups/[^/]+/(commands/.+|actions/power_limit))$")
+STREAMS = ("people", "machine", "all")
+
+
+def is_machine(action: str) -> bool:
+    """A command run, a raw write or a companion's alert: machine traffic (A5-07)."""
+    a = str(action or "")
+    return a in _MACHINE_ACTIONS or bool(_MACHINE_ROUTE.match(a))
+
+
 class AuditLog:
-    """Thread-safe JSONL audit file with size-based rotation."""
+    """Thread-safe JSONL audit, two files with size-based rotation each:
+    ``audit.jsonl`` (people, configuration, identity) and ``audit-machine.jsonl``
+    (commands, raw writes, companion alerts — :func:`is_machine`)."""
 
     def __init__(self, path: str = "config/audit.jsonl",
                  rotate_bytes: int = _ROTATE_BYTES, keep: int = _KEEP_FILES):
         self.path = Path(path)
+        self.machine_path = self.path.with_name(self.path.stem + "-machine" + self.path.suffix)
         self.rotate_bytes = rotate_bytes
         self.keep = keep
         self._lock = threading.Lock()
@@ -100,13 +120,16 @@ class AuditLog:
         self.login_failures = AuditCoalescer(self, every_s=_LOGIN_FAIL_SUMMARY_S)
         # tighten an already-existing file (and its rotated archives) that a
         # pre-0600 build left world-readable — new files are created 0600
-        for _p in (self.path, *(self.path.with_name(f"{self.path.name}.{i}")
-                                for i in range(1, keep + 1))):
-            try:
-                if _p.exists():
-                    os.chmod(_p, 0o600)
-            except OSError:
-                pass
+        for base in (self.path, self.machine_path):
+            for _p in self._archives(base):
+                try:
+                    if _p.exists():
+                        os.chmod(_p, 0o600)
+                except OSError:
+                    pass
+
+    def _archives(self, base: Path) -> List[Path]:
+        return [base, *(base.with_name(f"{base.name}.{i}") for i in range(1, self.keep + 1))]
 
     def append(self, *, user: str, ip: str, action: str, target: str = "",
                status: str = "ok", detail: Any = None) -> None:
@@ -124,12 +147,15 @@ class AuditLog:
                 s = json.dumps(redact_obj(detail), ensure_ascii=False)
                 entry["detail"] = s[:_MAX_DETAIL]
             line = json.dumps(entry, ensure_ascii=False)
+            # a refused call to a command/write route is someone probing: people's stream
+            denied = str(status).startswith("denied")
+            path = self.machine_path if is_machine(action) and not denied else self.path
             with self._lock:
-                self._rotate_if_needed(len(line) + 1)
-                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self._rotate_if_needed(path, len(line) + 1)
+                path.parent.mkdir(parents=True, exist_ok=True)
                 # audit trail carries identities/IPs/actions — keep it 0600
                 # (mode applies only when this call creates the file).
-                fd = os.open(str(self.path),
+                fd = os.open(str(path),
                              os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
                 with os.fdopen(fd, "a", encoding="utf-8") as f:
                     f.write(line + "\n")
@@ -140,37 +166,28 @@ class AuditLog:
         except Exception:  # noqa: BLE001
             logger.exception("audit append failed")
 
-    def _rotate_if_needed(self, incoming: int) -> None:
+    def _rotate_if_needed(self, path: Path, incoming: int) -> None:
         try:
-            size = self.path.stat().st_size if self.path.exists() else 0
+            size = path.stat().st_size if path.exists() else 0
             if size + incoming <= self.rotate_bytes:
                 return
-            oldest = self.path.with_suffix(self.path.suffix + f".{self.keep}")
+            oldest = path.with_suffix(path.suffix + f".{self.keep}")
             oldest.unlink(missing_ok=True)
             for i in range(self.keep - 1, 0, -1):
-                src = self.path.with_suffix(self.path.suffix + f".{i}")
+                src = path.with_suffix(path.suffix + f".{i}")
                 if src.exists():
-                    os.replace(src, self.path.with_suffix(self.path.suffix + f".{i + 1}"))
-            os.replace(self.path, self.path.with_suffix(self.path.suffix + ".1"))
+                    os.replace(src, path.with_suffix(path.suffix + f".{i + 1}"))
+            os.replace(path, path.with_suffix(path.suffix + ".1"))
         except OSError:
             logger.exception("audit rotation failed")
 
     # ── read side ────────────────────────────────────────────────────────────
 
-    def _files_newest_first(self) -> List[Path]:
-        out = [self.path] if self.path.exists() else []
-        for i in range(1, self.keep + 1):
-            p = self.path.with_suffix(self.path.suffix + f".{i}")
-            if p.exists():
-                out.append(p)
-        return out
-
-    def recent(self, limit: int = 100, *, q: str = "",
-               user: str = "") -> List[Dict]:
-        """Newest entries first, optionally filtered by substring / user."""
-        ql = q.lower()
-        out: List[Dict] = []
-        for path in self._files_newest_first():
+    def _entries(self, base: Path) -> Iterator[Dict]:
+        """One stream's entries, newest first, file by file (lazily)."""
+        for path in self._archives(base):
+            if not path.exists():
+                continue
             try:
                 lines = path.read_text(encoding="utf-8").splitlines()
             except OSError:
@@ -178,15 +195,30 @@ class AuditLog:
             for line in reversed(lines):
                 try:
                     e = json.loads(line)
-                except ValueError:
+                    float(e.get("ts") or 0)       # a damaged line must not break the merge
+                except (ValueError, TypeError, AttributeError):
                     continue
-                if user and e.get("user") != user:
-                    continue
-                if ql and ql not in json.dumps(e, ensure_ascii=False).lower():
-                    continue
-                out.append(e)
-                if len(out) >= limit:
-                    return out
+                yield e
+
+    def recent(self, limit: int = 100, *, q: str = "",
+               user: str = "", stream: str = "all") -> List[Dict]:
+        """Newest entries first, optionally filtered by substring / user.
+        ``stream``: ``people`` (audit.jsonl), ``machine`` or ``all`` (both,
+        merged by time)."""
+        ql = q.lower()
+        bases = {"people": [self.path], "machine": [self.machine_path]}.get(
+            stream, [self.path, self.machine_path])
+        merged = heapq.merge(*(self._entries(b) for b in bases),
+                             key=lambda e: -float(e.get("ts") or 0))
+        out: List[Dict] = []
+        for e in merged:
+            if user and e.get("user") != user:
+                continue
+            if ql and ql not in json.dumps(e, ensure_ascii=False).lower():
+                continue
+            out.append(e)
+            if len(out) >= limit:
+                break
         return out
 
 

@@ -113,7 +113,7 @@ Consumed by `docker-compose.yml` for the bundled services — set them in `.env`
 | `BRIDGE_EXCLUDE` | *(empty)* | serial adapters the bridge must never expose (`rtu-bridge` profile) |
 | `SERIAL_BRIDGE_URL` | `http://mbg-serial-bridge:7000` | where the gateway reaches the bridge's control API |
 
-### Backfill utility (`multibus/backfill.py`)
+### Backfill utility (`multibus/vendors/backfill.py`)
 
 A standalone gap-backfill tool for InfluxDB; it reads its own environment:
 
@@ -251,7 +251,7 @@ its interval — the two numbers an interval is chosen from.
 What a read preview may cost: Add Device → **Check**, and **Preview** on a
 device's page. Set in Settings → Modbus → **Read preview budget**, or with
 `GET/POST /api/config/preview`. Defaults: `PREVIEW_BUDGET` in
-`multibus/config.py`.
+`multibus/core/config/__init__.py`.
 
 | Key | Default | Notes |
 |-----|---------|-------|
@@ -372,7 +372,7 @@ keys it sets to a new value, each in its range: `retry_attempts`
 `endpoint_min_gap_s` 0..60, `connect_settle_s` 0..30, and the switches
 `drop_all_zero`, `serialize_endpoint`, `share_transport` as true/false. A
 value already stored (written by hand) is not judged again until a save
-changes it. The ranges and defaults live in `multibus/conn_advanced.py`.
+changes it. The ranges and defaults live in `multibus/devices/conn_advanced.py`.
 
 `energy_counter_resets: [{at, ts, reason}]` is written by **Replace hardware**
 (`PATCH /api/devices/{id}?intent=replace`): when a meter's counter started
@@ -742,7 +742,7 @@ file, and its devices fall back to their derived kind.
 | `alertd.url` | `""` | Klopot's fire endpoint, e.g. `http://klopot:5090/v1/fire`; must be `http(s)://`; redirects are refused |
 | `alertd.api_key` | `""` | sent as `X-API-Key`; masked in the UI and the API |
 | `alertd.source` | `multi-bus-gateway` | the `source` of every event; also used in the config pack (`GET /api/alerts/alertd-pack`) |
-| `alertd.timeout_s` | `8` | seconds per post (no retry: Klopot owns delivery once it accepted the event). File only: a save from Settings → Alerts rewrites the block without it |
+| `alertd.timeout_s` | `8` | seconds per post, more than 0 and at most 120 (a paired alert's open/close is retried from `alertd_episodes.json`; other events are posted once and Klopot owns delivery once it accepted them). Not on the Settings form; a save from Settings → Alerts keeps it, and `POST /api/config/alerts` sets it |
 
 See [alerts-webhooks.md](alerts-webhooks.md) for payloads, the event types sent to Klopot and examples.
 

@@ -45,7 +45,7 @@ prefix forces a reconnect and clears the old `<gw>/status`
 | Retained / QoS | yes / **1** (hard-wired) |
 | Payload | `online` or `offline` |
 | When | `online` on every (re)connect; `offline` on clean shutdown (flushed before the loop stops) and by the broker's LWT on an unclean drop |
-| Code | `multibus/mqtt_publisher.py` — `_setup_client`, `_on_connect`, `disconnect` |
+| Code | `multibus/outputs/mqtt_publisher.py` — `_setup_client`, `_on_connect`, `disconnect` |
 
 This is the `availability_topic` of the primary's HA sensors and of every
 virtual-meter and connectivity entity.
@@ -60,7 +60,7 @@ virtual-meter and connectivity entity.
 | Payload | bare value: a number (floats rounded to 3 decimals, `1234.5`), or decoded text for enum/bitfield/status registers (`Running`). Never `nan`/`inf` — non-finite values are dropped |
 | When | after each poll group read, per `mqtt.publish_mode` (+ heartbeat). Calculated registers (`status/text`, `status/alarm`, energy deltas…) follow the same path |
 | Off switch | `devices[].mqtt.enabled: false` (whole device), per-register `mqtt.enabled: false` |
-| Code | `multibus/mqtt_publisher.py` — `_build_topic`, `publish_register_data`, `publish_if_changed`; routed from `multibus/api.py` (`_on_poll_data`, ~line 626) and `multibus/calc_engine.py` |
+| Code | `multibus/outputs/mqtt_publisher.py` — `_build_topic`, `publish_register_data`, `publish_if_changed`; routed from `multibus/api.py` (`_on_poll_data`, ~line 626) and `multibus/devices/calc_engine.py` |
 
 A **held** sample — a monotonic-counter glitch, a day counter dipping at
 sunset (`DailyCounterFilter`), a missing scale factor, an undecodable enum —
@@ -92,7 +92,7 @@ Direction: gateway publishes. Retained `true` (hard-wired), QoS `mqtt.qos`.
 Evaluated every **5 s** by the health harvester, published **only on
 change**; the verdict is data freshness (`ok`/`degraded` = online, `down` =
 offline), not socket state. The primary publishes these too, under `<gw>`.
-Code: `multibus/mqtt_publisher.py` — `publish_device_availability`,
+Code: `multibus/outputs/mqtt_publisher.py` — `publish_device_availability`,
 `publish_device_runtime`; caller `multibus/api.py` (~line 855).
 
 ## Endpoint aggregates — `mbg/endpoints/<endpoint>/…`
@@ -105,7 +105,7 @@ Code: `multibus/mqtt_publisher.py` — `publish_device_availability`,
 | Retained / QoS | `mqtt.retain` / `mqtt.qos` |
 | When | every **10 s**, through the same change detection as device values (so census leaves republish only on change, plus heartbeat); nothing is published for a group with fewer than 2 enabled units |
 | Off switch | `endpoints[].aggregates: false` |
-| Code | `multibus/endpoint_aggregator.py` — `aggregate_topic`, `EndpointAggregator._publish_mqtt` |
+| Code | `multibus/devices/endpoint_aggregator.py` — `aggregate_topic`, `EndpointAggregator._publish_mqtt` |
 
 Sum/average/counter rules and the withheld-counter behaviour are described in
 [config-reference.md](config-reference.md#endpoints--n-units-of-the-same-device-behind-one-endpoint).
@@ -123,7 +123,7 @@ Sum/average/counter rules and the withheld-counter behaviour are described in
 | Topics | `<dev>/meta`; `<installation totals root>/meta` (`mbg/endpoints/<id>/meta` by default, `aggregate_prefix` overrides); `<gw>/site/meta` |
 | When | when a place's content changes; all after a (re)connect, a restore or an import, and when the gateway becomes active; **only the active gateway publishes**; a topic no longer published (prefix renamed, device MQTT off) is cleared |
 | Reserved | a register may not be named `meta` |
-| Code | `multibus/attributes.py` (`meta`), `api.py` (`_publish_attribute_meta`); [attributes.md](attributes.md) |
+| Code | `multibus/catalog/attributes.py` (`meta`), `api.py` (`_publish_attribute_meta`); [attributes.md](attributes.md) |
 
 ## Virtual meters — `<gw>/vmeter/<id>/state`, `<gw>/data_health`
 
@@ -134,7 +134,7 @@ Sum/average/counter rules and the withheld-counter behaviour are described in
 | Retained / QoS | yes / `mqtt.qos` |
 | Payload | JSON health of the served Modbus TCP meter — no electrical data: `{"id": "site_meter", "name": "Site meter", "bind": "0.0.0.0", "port": 1502, "unit_id": 1, "registers": 42, "enabled": true, "running": true, "state": "serving", "connections": ["192.168.1.20:51234"], "conn_count": 1, "peers": "192.168.1.20", "requests": 18234, "req_rate": 2.1, "errors": 0, "bytes_rx": 1, "bytes_tx": 1, "last_fresh": 1758630131.2, "freshness_age_s": 0.8, "uptime_s": 86400, "last_error": null, "on_stale": "hold", "stale_after_s": 30, "max_hold_s": 300, "quality": {}, "failover": [], "ts": 1758630132}` |
 | When | every **10 s**, unconditionally (no change detection). Cleared with an empty retained payload when the meter is removed or disabled |
-| Code | `multibus/virtual_meter_manager.py` — `_publish_states`, `remove`, `set_enabled` |
+| Code | `multibus/outputs/virtual_meter_manager.py` — `_publish_states`, `remove`, `set_enabled` |
 
 `<gw>/data_health` is published on the same tick: the **primary** device's
 acquisition health as JSON (`{"status": "ok", "stale": false,
@@ -151,11 +151,11 @@ acquisition health as JSON (`{"status": "ok", "stale": false,
 | Payload | JSON: `{"bridge": "pi-garage", "port": 7001, "adapter": "B0045K08", "diagnosis": "wiring", "severity": "warn", "confidence": "high", "client": "192.168.1.10:40312", "connects_10min": 0, "silent_s": 0.0, "line": {"frame": 41, "parity": 3, "overrun": 0, "brk": 0, "buf_overrun": 0, "rx": 918233, "tx": 402112}, "line_note": "", "rates": {"window_s": 300, "line_errors_per_min": 8.8, "frame_per_min": 8.2, …, "mbg_timeouts_per_min": 2.8}, "window_s": 300, "ts": 1761400000.0}`. `line` is `null` when the adapter counts no line errors; a counter it does not keep is `null` |
 | `diagnosis` | `ok`, `line_noise`, `timeouts`, `network`, `device_silent`, `wiring`, `host_overrun`, `collecting`, `no_data`, `unsupported` (a bridge older than diagnostics: nothing is known about the line) |
 | When | every served bus of every bridge of kind `mbg_serial_bridge`, every 30 s; by the active gateway only. Cleared with an empty retained payload when the bridge is removed |
-| Code | `multibus/bridge_diag.py` — `BridgeDiag._publish` |
+| Code | `multibus/transports/serial/bridge_diag.py` — `BridgeDiag._publish` |
 
 ## Commands — `<dev>/cmd/<name>`
 
-The command faces of a device's template (`multibus/commands.py`). Only
+The command faces of a device's template (`multibus/control/commands.py`). Only
 commands whose binding has `faces.mqtt: true` (default) get a topic.
 
 | Topic | Direction | Retained / QoS | Payload |
@@ -184,7 +184,7 @@ a command still waiting after the channel's `max_age_s` (default 30 s) is
 is not enabled has no topic, so nothing answers it.
 
 Code: `multibus/api.py` — `_sync_command_topics`, `_mqtt_command`,
-`_publish_command_result`, `_group_cmd_prefix`; `multibus/mqtt_publisher.py`
+`_publish_command_result`, `_group_cmd_prefix`; `multibus/outputs/mqtt_publisher.py`
 — `register_command`, `_on_message`.
 
 ## Home Assistant write entities — `<dev>/<topic>/set`
@@ -223,7 +223,7 @@ commands are ignored and cleared. Code: `multibus/api/command_exec.py`
 | `mbg/rules/<id>/event` | gateway publishes | no / **1** | `{"rule": "ov_limit", "device": "fronius-u1", "state": "step1", "signal": 253.4, "want": {"value": 60}, "actual": 100, "action": "run", "reason": "…", "ts": 1758630132.418}` — on every per-unit state change |
 | `mbg/rules/<id>/set` | gateway **subscribes** | — | `{"enabled": false}` (a controller taking over: an armed rule returns its target to the safe values, in the background), `{"clamp": {"max": 50, "expires_s": 3600}}`, `{"clamp": null}`, `{"override_s": 900}`, optional `"source"`. Arming (`mode`) is API/UI only |
 
-Code: `multibus/rules_runtime.py` — `MQTT_ROOT`, `_publish_state`, `_event`,
+Code: `multibus/control/rules_runtime.py` — `MQTT_ROOT`, `_publish_state`, `_event`,
 `_sync_mqtt`, `_mqtt_set`, `delete`. The InfluxDB side of the same decisions
 is the `rule_event` measurement ([influxdb-schema.md](influxdb-schema.md)).
 
@@ -236,7 +236,7 @@ is the `rule_event` measurement ([influxdb-schema.md](influxdb-schema.md)).
 | Payload | `{"start": 1758630131.42, "end": 1758630131.61, "duration_ms": 190.0, "bound": 207.0, "vmax": 231.2, "vmin": 188.4, "vavg": 210.7, "causes": [{"cause": "under_voltage_ln", "channel": "L1"}]}` |
 | When | once per **new** event found in the meter's recorder ring (`pq_recorder.poll_s`); the retained topic always shows the latest event |
 | Knob | `pq_recorder.enabled` (per device; Janitza/Jasic firmware only) |
-| Code | `multibus/pq_recorder.py` — `_announce` |
+| Code | `multibus/vendors/pq_recorder.py` — `_announce` |
 
 ## Alerts — `<gw>/alert`
 
@@ -247,7 +247,7 @@ is the `rule_event` measurement ([influxdb-schema.md](influxdb-schema.md)).
 | Payload | `{"ts": 1758630132.4, "severity": "warn", "source": "Garage SDM630", "message": "device down", "key": "dev:sdm630_garage", "host": "gateway"}` — `severity` is `info` / `warn` / `error` |
 | When | on each alert (device down/recovered, sink lost, latency, buffer backlog, thresholds, rule failures, PQ events), rate-limited per `key` by `alerts.min_interval_s` |
 | Knobs | `alerts.enabled`, `alerts.mqtt` |
-| Code | `multibus/alerts.py` — `AlertManager.fire`, `_publish_mqtt` |
+| Code | `multibus/outputs/alerting/alerts.py` — `AlertManager.fire`, `_publish_mqtt` |
 
 ## Home Assistant discovery — `<ha>/…/config`
 
@@ -283,7 +283,7 @@ later names new devices only: no existing entity is renamed. Never edit
 gateway has the legacy primary device (a fresh install has none). `device_class`
 / `state_class` come from the register's explicit HA typing or from the unit
 heuristic (`apply_ha_typing`); text registers carry neither.
-Code: `multibus/mqtt_publisher.py` — `publish_ha_discovery`,
+Code: `multibus/outputs/mqtt_publisher.py` — `publish_ha_discovery`,
 `publish_device_discovery`, `publish_vmeter_discovery`.
 
 ## What the gateway subscribes to
@@ -291,11 +291,11 @@ Code: `multibus/mqtt_publisher.py` — `publish_ha_discovery`,
 | Subscription | Purpose | Code |
 |---|---|---|
 | `<dev>/cmd/<name>`, `<group>/cmd/<name>` | template commands (above) | `multibus/api.py` |
-| `<dev>/<topic>/set` | HA write entities (above) | `multibus/mqtt_publisher.py` |
-| `mbg/rules/<id>/set` | rule control (above) | `multibus/rules_runtime.py` |
-| MQTT **device sources** (`connection.protocol: mqtt`) | a separate paho client per device, on `connection.broker`: subscribes to `connection.topic` and to every register's own `topic` (`+`/`#` wildcards allowed). A register with `json_path` extracts from a JSON payload; without one the whole payload must be a number. **Retained deliveries are dropped** unless `accept_retained: true` — a retained value has no trustworthy measurement time — or the source declares **`availability`** (`{topic, online, offline}`, in the template's `protocol` or the connection): then its retained values are taken while it says online, wait while it has said nothing, and are dropped while offline, and its health follows what it says instead of the age of its last message (`stale_after_s`, default 30, without availability). `broker: "@gateway"` reads from the gateway's own broker | `multibus/mqtt_input.py` |
-| `mbg/nodes/+/announce`, `tasmota/discovery/+/config`, your rules' topics | devices announcing themselves, listed under Devices → Found on MQTT; nothing is added by itself ([mqtt-discovery.md](mqtt-discovery.md)) | `multibus/mqtt_discovery.py` |
-| commissioning probes | short-lived subscriptions while the UI samples a topic or discovers a source | `multibus/discovery.py`, `multibus/routes/diagnostics.py` |
+| `<dev>/<topic>/set` | HA write entities (above) | `multibus/outputs/mqtt_publisher.py` |
+| `mbg/rules/<id>/set` | rule control (above) | `multibus/control/rules_runtime.py` |
+| MQTT **device sources** (`connection.protocol: mqtt`) | a separate paho client per device, on `connection.broker`: subscribes to `connection.topic` and to every register's own `topic` (`+`/`#` wildcards allowed). A register with `json_path` extracts from a JSON payload; without one the whole payload must be a number. **Retained deliveries are dropped** unless `accept_retained: true` — a retained value has no trustworthy measurement time — or the source declares **`availability`** (`{topic, online, offline}`, in the template's `protocol` or the connection): then its retained values are taken while it says online, wait while it has said nothing, and are dropped while offline, and its health follows what it says instead of the age of its last message (`stale_after_s`, default 30, without availability). `broker: "@gateway"` reads from the gateway's own broker | `multibus/transports/mqtt/mqtt_input.py` |
+| `mbg/nodes/+/announce`, `tasmota/discovery/+/config`, your rules' topics | devices announcing themselves, listed under Devices → Found on MQTT; nothing is added by itself ([mqtt-discovery.md](mqtt-discovery.md)) | `multibus/commissioning/mqtt_discovery.py` |
+| commissioning probes | short-lived subscriptions while the UI samples a topic or discovers a source | `multibus/commissioning/discovery.py`, `multibus/routes/diagnostics.py` |
 
 ## Compatibility aliases
 

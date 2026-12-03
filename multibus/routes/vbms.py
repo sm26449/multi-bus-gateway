@@ -15,6 +15,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 
 # the fields a Virtual BMS instance persists (ADR-0037 + ADR-0045); `armed` is runtime, never config
 _FIELDS = ("id", "name", "profile", "channel", "packs", "bounds", "floor",
@@ -54,7 +55,7 @@ def build(ctx) -> APIRouter:
         return out
 
     def _registry(exclude_id: Optional[str] = None) -> List[Dict[str, Any]]:
-        from ..outputs.vbms_registry import port_registry
+        from ..vbms.vbms_registry import port_registry
         from ..transports.can import can_interfaces
         try:
             itfs = can_interfaces.interfaces(devices=can_interfaces.devices_by_channel(config))
@@ -86,7 +87,7 @@ def build(ctx) -> APIRouter:
         return str(can.get("channel") or "can0")
 
     def _sources() -> List[Dict[str, Any]]:
-        from ..outputs.vbms_registry import eligible_sources
+        from ..vbms.vbms_registry import eligible_sources
         channel = {dev.id: _device_channel(dev) for dev in (config.devices or [])}
         return [{**s, "channel": channel.get(s["id"])} for s in eligible_sources(_source_devices())]
 
@@ -135,7 +136,7 @@ def build(ctx) -> APIRouter:
                 for t in (treg.all() if hasattr(treg, "all") else []) if _tpl_is_emulator(t)]
 
     def _validate(body: Dict[str, Any], editing: Optional[str] = None) -> List[str]:
-        from ..outputs.vbms_registry import config_device_ids, validate_instance
+        from ..vbms.vbms_registry import config_device_ids, validate_instance
         return validate_instance(
             body, existing_ids=[i.get("id") for i in (config.virtual_bms or [])],
             registry=_registry(exclude_id=editing), sources=_sources(),
@@ -178,7 +179,7 @@ def build(ctx) -> APIRouter:
         """Construct the instance from ``cfg`` WITHOUT keeping it: whatever the field checks
         missed must fail here — a 422, before memory, disk or the running manager change
         (WK7-CFG-1: a config that crashes the constructor used to be saved first)."""
-        from ..outputs.vbms_manager import VbmsInstance
+        from ..vbms.vbms_manager import VbmsInstance
         m = _mgr(request)
         try:
             VbmsInstance(cfg, m.load_profile(cfg["profile"]))
@@ -187,16 +188,34 @@ def build(ctx) -> APIRouter:
                 f"this configuration cannot be built: {type(e).__name__}: {e}"]})
 
     def _commit(request: Request, new_list: List[Dict[str, Any]], *,
-                apply: Optional[Dict[str, Any]] = None, remove: Optional[str] = None) -> None:
+                apply: Optional[Dict[str, Any]] = None, remove: Optional[str] = None,
+                based_on: Any = None) -> None:
         """One CRUD change, all or nothing (WK7-CFG-4): the new list is put in memory, saved,
         and only THEN does the running manager change. A save that fails puts the old list
         back — memory, disk and runtime never disagree about which instances exist."""
-        before = config.virtual_bms
-        config.virtual_bms = new_list
-        try:
-            config.save_yaml_config()
-        except Exception as e:
-            config.virtual_bms = before
+        # under the device-mutation lock (a restore holds it from its snapshot to the end of
+        # its reload — A5-08), so memory is never set beside a reload; callers run this off
+        # the event loop
+        with ctx.mutation_lock:
+            config._guard_apply()
+            if config.virtual_bms is not based_on:
+                # a restore/import (or another edit) replaced the list this change was built on
+                raise HTTPException(status_code=409, detail={"errors": [
+                    "the Virtual BMS list changed meanwhile (a restore or another edit) — reload and try again"]})
+            before = config.virtual_bms
+            config.virtual_bms = new_list
+            try:
+                config.save_yaml_config()
+            except Exception as e:
+                config.virtual_bms = before
+                from multibus.core.config import ConfigSaveBlocked
+                if isinstance(e, ConfigSaveBlocked):
+                    raise                     # 409: the file is broken (or a partner config is installed)
+                _save_failed = e
+            else:
+                _save_failed = None
+        if _save_failed is not None:
+            e = _save_failed
             logger.error("virtual BMS: the configuration could not be saved (%s) — nothing changed", e)
             raise HTTPException(status_code=503, detail={"errors": [
                 f"the configuration could not be saved ({type(e).__name__}) — nothing was changed"]})
@@ -257,13 +276,15 @@ def build(ctx) -> APIRouter:
             raise HTTPException(status_code=422, detail={"errors": errs})
         cfg = _clean(payload)
         _buildable(request, cfg)
-        _commit(request, list(config.virtual_bms or []) + [cfg], apply=cfg)
+        base = config.virtual_bms
+        await run_in_threadpool(lambda: _commit(request, list(base or []) + [cfg], apply=cfg, based_on=base))
         return {"status": "created", "instance": cfg["id"]}
 
     @r.patch("/api/vbms/{instance_id}")
     async def vbms_edit(instance_id: str, request: Request, payload: Dict = Body(...)):
         """Edit a Virtual BMS. Refused while armed (disarm first). The merged instance is
         re-validated and rebuilt disarmed."""
+        base = config.virtual_bms
         i, cur = _find(instance_id)
         if cur is None:
             raise HTTPException(status_code=404, detail=f"no virtual BMS {instance_id!r}")
@@ -274,21 +295,22 @@ def build(ctx) -> APIRouter:
             raise HTTPException(status_code=422, detail={"errors": errs})
         cfg = _clean(merged)
         _buildable(request, cfg)
-        lst = list(config.virtual_bms or [])
+        lst = list(base or [])
         lst[i] = cfg
-        _commit(request, lst, apply=cfg)
+        await run_in_threadpool(lambda: _commit(request, lst, apply=cfg, based_on=base))
         return {"status": "updated", "instance": instance_id}
 
     @r.delete("/api/vbms/{instance_id}")
     async def vbms_delete(instance_id: str, request: Request):
         """Delete a Virtual BMS. Refused while armed (disarm first)."""
+        base = config.virtual_bms
         i, cur = _find(instance_id)
         if cur is None:
             raise HTTPException(status_code=404, detail=f"no virtual BMS {instance_id!r}")
         _refuse_if_armed(request, instance_id)
-        lst = list(config.virtual_bms or [])
+        lst = list(base or [])
         del lst[i]
-        _commit(request, lst, remove=instance_id)
+        await run_in_threadpool(lambda: _commit(request, lst, remove=instance_id, based_on=base))
         return {"status": "deleted", "instance": instance_id}
 
     # ── arm / disarm (ADR-0037) ──────────────────────────────────────────
@@ -313,7 +335,7 @@ def build(ctx) -> APIRouter:
                                 prereq.can_bitrate(channel, itfs.get(channel), expected)])
         if missing:
             raise HTTPException(status_code=409, detail=prereq.detail(missing))
-        from ..outputs.vbms_manager import VbmsGateClosed
+        from ..vbms.vbms_manager import VbmsGateClosed
         try:
             m.arm(instance_id)
         except VbmsGateClosed as e:                  # e.g. this gateway is standby

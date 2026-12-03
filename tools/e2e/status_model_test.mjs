@@ -212,5 +212,56 @@ const run = (snap, memo = {}) => M.assess({ now: 1000, ...snap }, memo);
   check('titlebar: answering or asleep, of the enabled', c.online === 2 && c.total === 3, c);
 }
 
+// ADR-0054: every issue says its kind; a device issue carries its state, the
+// cause of a degraded verdict and the age of its last read
+{
+  const m = run({ status: { devices: [dev('hp', { name: 'Heat pump', health: 'down', staleness_age_s: 23100, health_reason: 'timed out' }),
+                                      dev('m', { health: 'degraded', health_cause: 'partial' }),
+                                      dev('r', { health: 'degraded', health_cause: 'reconnecting' })] } });
+  const by = Object.fromEntries(m.issues.map(i => [i.key, i]));
+  check('state: down', by['dev:hp'].state === 'down' && by['dev:hp'].kind === 'device', by['dev:hp']);
+  check('state: the cause names it', by['dev:m'].state === 'partial' && by['dev:r'].state === 'reconnecting');
+  check('state: a partial device is a warning, a down one an error', by['dev:m'].sev === 'warn' && by['dev:hp'].sev === 'error');
+  check('state: the last read age rides along', by['dev:hp'].lastReadAge === 23100);
+  check('state: the driver reason is in the detail', String(by['dev:hp'].what.extra).includes('timed out'), by['dev:hp'].what);
+}
+// the evidence of 2026-11-24: two rules blocked by the heat pump are drawn
+// under it, nothing is hidden, the counts do not move
+{
+  const rules = [
+    { id: 'hp-pv-surplus', label: 'HP PV surplus', enabled: true, mode: 'armed', target: { device: 'hp', command: 'water_out_set' },
+      live: { state: 'normal', error: 'the device did not answer the pre-write read' }, reads: ['umg'] },
+    { id: 'hp-floor', label: 'Floor on PV', enabled: true, mode: 'shadow', target: { device: 'relay' },
+      live: { state: 'normal', error: 'x' }, reads: ['hp', 'umg'] },
+    { id: 'other', label: 'Other', enabled: true, mode: 'armed', target: { device: 'pv-u1' },
+      live: { state: 'normal', error: 'bad param' }, reads: [] },
+  ];
+  const m = run({ status: { devices: [dev('hp', { name: 'Heat pump', health: 'down' }), dev('umg'), dev('relay'), dev('pv-u1')] }, rules });
+  const k = keys(m);
+  const at = k.indexOf('dev:hp');
+  check('causes: the device first, both its rules right after it',
+        [k[at + 1], k[at + 2]].sort().join() === 'rule:hp-floor,rule:hp-pv-surplus', k);
+  const kids = m.issues.filter(i => i.causedBy === 'dev:hp').map(i => i.key).sort();
+  check('causes: a rule writing it and a rule reading it', kids.join() === 'rule:hp-floor,rule:hp-pv-surplus', kids);
+  check('causes: an unrelated rule stands alone', !m.issues.find(i => i.key === 'rule:other').causedBy);
+  check('causes: nothing hidden, the counts unchanged', m.issues.length === 4 && m.errors === 3 && m.warnings === 1, { n: m.issues.length, e: m.errors, w: m.warnings });
+  check('causes: a shadow rule under a critical device is grouped with it', m.issues.find(i => i.key === 'rule:hp-floor').group === 'error');
+  check('causes: its own text stays', m.issues.find(i => i.key === 'rule:hp-pv-surplus').what.extra.includes('pre-write read'));
+  check('causes: the automation tab is still marked', m.pills.automation.sev === 'error');
+}
+// a rule on an installation target: its units are what it writes
+{
+  const rules = [{ id: 'ov', enabled: true, mode: 'armed', target: { endpoint: 'pv', group: 'g' },
+                   live: { state: 'normal', error: 'x', units: { 'pv-u2': {} } }, reads: [] }];
+  const m = run({ status: { devices: [dev('pv-u2', { health: 'down' })] }, rules });
+  check('causes: live.units count as written', m.issues.find(i => i.key === 'rule:ov').causedBy === 'dev:pv-u2');
+}
+// a device that is not down does not adopt rules
+{
+  const rules = [{ id: 'r', enabled: true, mode: 'armed', target: { device: 'm' }, live: { error: 'x' }, reads: [] }];
+  const m = run({ status: { devices: [dev('m', { health: 'degraded', health_cause: 'slow' })] }, rules });
+  check('causes: only a critical device', !m.issues.find(i => i.key === 'rule:r').causedBy);
+}
+
 console.log(`${n - failed}/${n} passed`);
 process.exit(failed ? 1 : 0);

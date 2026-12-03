@@ -218,5 +218,5 @@ class ConfigSectionsMixin:
 
         # Optional Virtual BMS instances (ADR-0037). Off/disarmed unless
         # configured. Kept as a raw list — VbmsManager reads it. See
-        # multibus/outputs/vbms_manager.py.
+        # multibus/vbms/vbms_manager.py.
         self.virtual_bms = data.get('virtual_bms', []) or []

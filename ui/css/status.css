@@ -65,6 +65,22 @@ details.st-card[open] > summary { margin-bottom: 8px; }
 .st-issue-icon { width: 18px; text-align: center; font-weight: 700; flex: none; }
 .st-issue.st-error .st-issue-icon { color: var(--danger-text); }
 .st-issue.st-warn .st-issue-icon { color: var(--warning-text); }
+/* ADR-0054: grouped by level; a critical row is tinted with a bar on its left
+   (position + shape + colour, never colour alone); a consequence is indented
+   under its cause */
+.st-attn-gh { font-size: 11.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+              padding: 6px 14px; border-bottom: 1px solid var(--border-light); }
+.st-attn-error .st-attn-gh { color: var(--danger-text); background: var(--danger-tint); }
+.st-attn-warn .st-attn-gh { color: var(--warning-text); }
+.st-attn-group + .st-attn-group { border-top: 1px solid var(--border); }
+.st-issue { border-left: 3px solid transparent; }
+.st-attn-error .st-issue { background: color-mix(in srgb, var(--danger-tint) 55%, transparent); border-left-color: var(--danger-text); }
+.st-attn-warn .st-issue { border-left-color: color-mix(in srgb, var(--warning-text) 60%, transparent); }
+.st-issue.st-issue-child { padding-left: 34px; }
+.st-issue-child .st-issue-icon { color: var(--text-tertiary); font-weight: 400; }
+.st-because { color: var(--text-primary); }
+.st-kind { flex: none; font-size: 11px; color: var(--text-tertiary); border: 1px solid var(--border);
+           border-radius: 4px; padding: 0 5px; line-height: 16px; white-space: nowrap; }
 .st-issue-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30%; }
 .st-issue-what { flex: 1; min-width: 0; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st-issue-since { color: var(--text-tertiary); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }

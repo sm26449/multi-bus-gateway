@@ -67,6 +67,7 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from multibus.core import role as gateway_role
+from multibus.core import sun as _sun
 from multibus.catalog.canonical_fields import mqtt_topic_for
 from multibus.catalog.device_types import role_is
 
@@ -74,8 +75,8 @@ logger = logging.getLogger(__name__)
 
 # Monotonic counters — combined from last-known values, never freshness-gated.
 _COUNTER_PREFIXES = ("energy_",)
-ASLEEP_BELOW_DEG = 5.0
-NIGHT_BELOW_DEG = -1.0
+ASLEEP_BELOW_DEG = _sun.ASLEEP_BELOW_DEG
+NIGHT_BELOW_DEG = _sun.NIGHT_BELOW_DEG
 _sun_elevation = None        # (endpoint id) -> the sun's elevation there, or None
 _last_fresh_elev: Dict[str, float] = {}     # unit → the sun's elevation when it last answered
 # which units the last computation of an endpoint counted asleep, keyed by
@@ -103,6 +104,8 @@ def set_sun_provider(fn) -> None:
     asset attributes' location). None: no asleep handling."""
     global _sun_elevation
     _sun_elevation = fn
+    _sun.set_place_provider(fn)        # the device alerts read the same place (sun_sleep)
+
 _SUM_PREFIXES = ("power_", "current_")
 # Site ratios (autonomy, self-consumption) are averaged rather than summed: two
 # installations that are each 100 % autonomous are not 200 % autonomous. A site
@@ -444,7 +447,7 @@ class EndpointAggregator(threading.Thread):
         self._get_mqtt = get_mqtt
         self._get_influx = get_influx
         self._interval = interval_s
-        self._stop = threading.Event()
+        self._stop_evt = threading.Event()   # not `_stop`: Thread._stop() is a method join() calls
         # per-endpoint {name: last written value} — InfluxDB honours the same
         # change-detection contract as every other sink, so an endpoint standing
         # still overnight does not write 8 640 identical points per field
@@ -471,21 +474,21 @@ class EndpointAggregator(threading.Thread):
         return not (hb > 0 and at is not None and now - at >= hb)
 
     def stop(self):
-        self._stop.set()
+        self._stop_evt.set()
 
     def run(self):
         logger.info("endpoint aggregator started (interval %.0fs)", self._interval)
         # small startup delay so the first cycle sees warmed-up stores
-        self._stop.wait(self._interval)
+        self._stop_evt.wait(self._interval)
         n = 0
-        while not self._stop.is_set():
+        while not self._stop_evt.is_set():
             try:
                 if gateway_role.is_active():            # a standby publishes no totals
                     self._publish_all(log=(n % 60 == 0))
             except Exception as e:  # noqa: BLE001 — the loop must survive anything
                 logger.warning("endpoint aggregator cycle failed: %s", e, exc_info=True)
             n += 1
-            self._stop.wait(self._interval)
+            self._stop_evt.wait(self._interval)
 
     def _publish_all(self, log: bool = False):
         for p in self._config.endpoints:

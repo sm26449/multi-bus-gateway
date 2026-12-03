@@ -204,16 +204,41 @@ compatibility.
 - Event types: `mbg_device` (a device down/up), `mbg_sink` (MQTT or
   InfluxDB down/up), `mbg_influx_auth`, `mbg_influx_dropped`,
   `mbg_device_alarm` (template alarms), `mbg_bridge` (serial bus health),
-  `mbg_vmeter`, `mbg_config` (config load, downgrade), `mbg_gateway` (role,
-  services, a rule that failed), `mbg_event` (anything else), `mbg_test`.
+  `mbg_vmeter`, `mbg_rules_engine` (the rules engine stopped deciding),
+  `mbg_config` (config load, downgrade), `mbg_gateway` (role, services, a
+  rule that failed), `mbg_event` (anything else), `mbg_test`.
+- **Paired alerts are Klopot episodes.** A device or sink down/up, a
+  template alarm (per value), a bus-health alert, a virtual-meter condition
+  and the rules-engine stall each open an episode with an `idempotency_key`
+  (`mbg:<gateway id>:<what>`) and a `resolved_type` (`mbg_device_ok`,
+  `mbg_sink_ok`, `mbg_device_alarm_ok`, `mbg_bridge_ok`, `mbg_vmeter_ok`,
+  `mbg_rules_engine_ok`, all `info`); the recovery closes it with
+  `status: "resolved"`, so "back up" arrives as an info notice and both are
+  one incident in Klopot. A new alarm code closes the old code's episode and
+  opens its own. An episode is also closed — with the reason as its message —
+  when its device, meter, bridge or sink leaves the configuration or is
+  disabled, when its signal is switched off, or when the gateway becomes
+  standby. Without a `gateway.id` the key uses an instance id the gateway
+  keeps in `alertd_episodes.json` beside `config.yaml`.
 - **Conditions are not posted:** latency (`mbg_latency`), InfluxDB buffer
   backlog (`mbg_influx_buffer`) and value thresholds (`mbg_threshold`) stay
   on MQTT for a Klopot rule to evaluate over the gateway's values; the pack
   ships their templates.
-- **No retry from the gateway.** A 2xx (Klopot answers 202) is delivered;
-  Klopot's outbox owns delivery from there. A failed post (non-2xx,
-  network) is written to the event log. Redirects are refused, so the API
+- **Retries.** An episode's posts (open, close) are kept in
+  `alertd_episodes.json` and retried, in order, until Klopot answers — so an
+  outage and its recovery survive a Klopot restart, a network blip and a
+  gateway restart (an episode left open by a restart is closed once the
+  gateway sees the device read, the sink connected, the alarm cleared…). A
+  `400`/`403`/`404`/`422` is not retried. Other events are posted once: a 2xx
+  (Klopot answers 202) is delivered and Klopot's outbox owns it from there; a
+  failed post is written to the event log. Redirects are refused, so the API
   key cannot be replayed to another host.
+- **Import the new pack before upgrading** a gateway that posts to Klopot:
+  without the `*_ok` templates Klopot sends no recovery notice. An API key
+  limited to some types (`allowed_types`) must allow them (`mbg_*`).
+- **Downgrading:** an older gateway never closes the episodes a newer one
+  opened: resolve them on Klopot's *Incidents* page (source `fire`, key
+  `mbg:…`), and delete `alertd_episodes.json` before upgrading again.
 - The Status page's *Outputs* tab shows the destination and the last
   delivery.
 

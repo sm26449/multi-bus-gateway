@@ -97,7 +97,52 @@ class Config(BuildMixin, ComponentsMixin, EndpointsMixin, RawDevicesMixin,
         # serializes config-file writes so two concurrent saves (FastAPI runs handlers in a
         # threadpool) can't interleave their tmp/rename dance — set ONCE, never reset on reload
         self._file_lock = __import__("threading").Lock()
+        # A5-08 (ADR-0057): while a bundle apply (import, restore) runs, only its own thread
+        # may write config files; "blocked" = a partner configuration is installed and the
+        # process restarts. ``_generation`` rises with every published load, so a save that
+        # failed puts its pre-change copy back only when no reload landed in between.
+        self._apply_owner = None
+        self._apply_reason = ""
+        self._generation = 0
         self.load()
+
+    _APPLY_BUSY = "a configuration restore or import is running — nothing was changed; try again in a moment"
+
+    @__import__("contextlib").contextmanager
+    def applying(self):
+        """Name this thread the only config writer while a bundle is applied (A5-08). Any
+        other thread's save raises ConfigSaveBlocked at once (409) instead of writing the
+        pre-apply state over the bundle."""
+        import threading
+        prev = self._apply_owner
+        self._apply_owner = threading.get_ident()
+        try:
+            # a write that passed its check before the line above finishes first; every later
+            # one sees the owner under the same lock and is refused
+            with self._file_lock:
+                pass
+            yield self
+        finally:
+            if self._apply_owner != "blocked":
+                self._apply_owner = prev
+
+    def block_saves(self, reason: str) -> None:
+        """Refuse every save from now until the process exits (a standby installing its
+        partner's configuration restarts to run it)."""
+        self._apply_reason = reason
+        self._apply_owner = "blocked"
+
+    def _guard_apply(self) -> None:
+        import threading
+        owner = getattr(self, '_apply_owner', None)
+        if owner is None or owner == threading.get_ident():
+            return
+        raise ConfigSaveBlocked(self._apply_reason if owner == "blocked" and self._apply_reason
+                                else self._APPLY_BUSY)
+
+    @property
+    def generation(self) -> int:
+        return getattr(self, '_generation', 0)
 
     def _init_config_state(self):
         """Every config-DATA field at its cold-boot default. __init__ and the top of load() both
@@ -248,6 +293,9 @@ class Config(BuildMixin, ComponentsMixin, EndpointsMixin, RawDevicesMixin,
         state = dict(staging.__dict__)
         state.pop('_staging', None)
         state['_loaded'] = True
+        state['_generation'] = self.generation + 1     # a rollback must not cross this (A5-08)
+        for _k in ('_apply_owner', '_apply_reason'):   # the live guard, never the staging copy's
+            state.pop(_k, None)
         self.__dict__.update(state)           # the publication: one step, the same object
         self._publish_bridge_guard()          # its recorder is bound to the LIVE object
         self._refresh_good()
@@ -323,6 +371,7 @@ class Config(BuildMixin, ComponentsMixin, EndpointsMixin, RawDevicesMixin,
     def set_identity(self, *, scope: Optional[str] = None, gateway_id: Optional[str] = None) -> None:
         """Change the scope and / or the gateway id (validated by the
         caller), in memory; the caller saves."""
+        self._guard_apply()                   # before memory changes (A5-08)
         if scope is not None:
             self.identity_scope = scope
         if gateway_id is not None:
@@ -348,6 +397,7 @@ class Config(BuildMixin, ComponentsMixin, EndpointsMixin, RawDevicesMixin,
 
     def update_preview(self, **fields) -> None:
         """Set the read preview's budget (checked by the caller)."""
+        self._guard_apply()                   # before memory changes (A5-08)
         for k in PREVIEW_BUDGET:
             if fields.get(k) is not None:
                 setattr(self, f"preview_{k}", int(fields[k]))
@@ -451,6 +501,7 @@ class Config(BuildMixin, ComponentsMixin, EndpointsMixin, RawDevicesMixin,
 
     def update_modbus(self, **fields):
         """Update Modbus configuration (non-None fields only)."""
+        self._guard_apply()                   # before memory changes (A5-08)
         self._apply_updates(self.modbus, fields)
 
     def apply_primary(self, *, modbus: Optional[Dict[str, Any]] = None, ha_discovery: Optional[bool] = None,
@@ -467,6 +518,7 @@ class Config(BuildMixin, ComponentsMixin, EndpointsMixin, RawDevicesMixin,
         back in memory and raises; a rebuild that fails after the save raises
         PrimaryRebuildError (the file is new)."""
         import dataclasses
+        _gen = self.generation
         snap = (copy.copy(self.modbus), self.mqtt.ha_discovery_enabled, self.http_output_primary_enabled,
                 copy.deepcopy(self.opcua_primary), copy.deepcopy(self.rest_push_primary))
         try:
@@ -482,6 +534,8 @@ class Config(BuildMixin, ComponentsMixin, EndpointsMixin, RawDevicesMixin,
                 self.rest_push_primary = primary_rest_push_kept(rest_push)
             self.save_yaml_config()
         except Exception:
+            if self.generation != _gen:
+                raise                         # a reload landed: its state stays (A5-08)
             # the same ModbusConfig object (the primary's connection, the
             # client's config): its fields put back in place
             for f in dataclasses.fields(snap[0]):
@@ -500,6 +554,7 @@ class Config(BuildMixin, ComponentsMixin, EndpointsMixin, RawDevicesMixin,
         topic pattern equal to a scope's default (or empty) is the default:
         it follows the scope (ADR-0026 §3) — a form loaded before a scope
         switch cannot pin the other scope's."""
+        self._guard_apply()                   # before memory changes (A5-08)
         from multibus.core.identity import BUILTIN_TOPIC_PATTERNS
         pat = fields.pop('default_topic_pattern', None)
         fields.pop('identity_scope', None)
@@ -513,6 +568,7 @@ class Config(BuildMixin, ComponentsMixin, EndpointsMixin, RawDevicesMixin,
     def update_influxdb(self, **fields):
         """Update InfluxDB configuration (non-None fields only); the
         default bucket pattern as update_mqtt's topic pattern."""
+        self._guard_apply()                   # before memory changes (A5-08)
         from multibus.core.identity import BUILTIN_BUCKET_PATTERNS
         pat = fields.pop('default_bucket_pattern', None)
         self._apply_updates(self.influxdb, fields)

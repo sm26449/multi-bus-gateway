@@ -16,6 +16,7 @@
 #
 """InfluxDB Publisher for Janitza UMG 512-PRO with change detection and custom measurements."""
 
+import weakref
 import json
 import math
 import os
@@ -58,8 +59,13 @@ class InfluxDBPublisher:
       timestamp), so replay is idempotent — no duplicates by construction.
     """
 
+    # every one made, so a test can stop the threads of the ones it left running
+    # (TEST-THREADS-1)
+    _instances: "weakref.WeakSet[InfluxDBPublisher]" = weakref.WeakSet()
+
     def __init__(self, config: InfluxDBConfig, registers: List[SelectedRegister],
                  publish_mode: str = 'changed', buffer_dir=None):
+        InfluxDBPublisher._instances.add(self)
         self.config = config
         self.registers = registers
         self.publish_mode = publish_mode

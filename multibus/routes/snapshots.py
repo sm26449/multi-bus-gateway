@@ -172,7 +172,7 @@ def build(ctx) -> APIRouter:
                     user=getattr(request.state, "user", "") or "",
                     reload_from_disk=_reload_from_disk, apply=apply,
                     restore_identity=restore_identity, logger=logger,
-                    lock_writes=lock_writes, lock_writes_fn=_lock_fn)
+                    lock_writes=lock_writes, lock_writes_fn=_lock_fn, guard=ctx.bundle_guard)
         except _BundleInvalid as e:
             raise HTTPException(status_code=422, detail={"errors": e.errors})
         except _PreopFailed as e:                    # couldn't snapshot (C3): abort, nothing written

@@ -1529,7 +1529,7 @@ punctele chiar greșite (400/422) sunt vreodată aruncate, iar
 (vechiul mod de eșec era `connected: true` cu 100 % pierdere). Căderile mai
 lungi decât fereastra aruncă punctele cele mai vechi; pentru tensiunile
 Janitza, înregistrarea internă a contorului le poate completa cu
-`python -m multibus.backfill` — completarea își ia schema punctelor (tag-uri,
+`python -m multibus.vendors.backfill` — completarea își ia schema punctelor (tag-uri,
 câmpuri, măsurătoare) **din selecția live de registre**, deci punctele
 reparate ajung în serii identice, iar o adresă deselectată e sărită, nu
 scrisă cu o schemă ghicită. Urmărește `buffer_points` / `replayed_total` /
@@ -1980,9 +1980,15 @@ de magistrală sau de contor virtual, un eveniment de configurație sau de
 gateway) se trimite o dată ca `{type, context, source}` — `type` ca
 `mbg_device`, `mbg_device_alarm`, `mbg_bridge`, `mbg_vmeter`; `context` cu
 severitatea, mesajul, cheia, host-ul, momentul și, unde există,
-dispozitivul, câmpul și valoarea. Gateway-ul nu reîncearcă: outbox-ul
-Klopot preia livrarea odată ce a acceptat evenimentul, iar o trimitere
-eșuată se scrie în jurnalul de evenimente. **Condițiile** (latența,
+dispozitivul, câmpul și valoarea. O alertă **în pereche** — un dispozitiv
+sau o ieșire căzută și revenită, o alarmă de șablon, o alertă de magistrală
+sau de contor virtual, motorul de reguli oprit — este un *episod* Klopot:
+revenirea îl închide și sosește ca notificare de tip info (`mbg_device_ok`,
+…), iar gateway-ul reîncearcă aceste trimiteri până răspunde Klopot, și
+peste propriile reporniri (așteaptă în `alertd_episodes.json`, lângă
+`config.yaml`). Celelalte evenimente se trimit o dată: outbox-ul Klopot
+preia livrarea odată ce a acceptat evenimentul, iar o trimitere eșuată se
+scrie în jurnalul de evenimente. **Condițiile** (latența,
 tamponul, pragurile pe valori) nu se trimit: rămân în MQTT, ca regulile
 Klopot să le evalueze. **Descarcă pachetul de configurare Klopot**
 (`GET /api/alerts/alertd-pack`, un fișier YAML fără secrete) dă Klopot un

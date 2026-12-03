@@ -280,7 +280,7 @@ def build(ctx) -> APIRouter:
 
         def _fetch(path):
             import urllib.request
-            from ..outputs.alerts import _NO_REDIRECT_OPENER
+            from ..outputs.alerting.alerts import _NO_REDIRECT_OPENER
             # connect to the validated literal IP, pass Host header for vhosts
             url = f"http://{_ip}:{int(port)}{path}"
             req = urllib.request.Request(url, headers={"Host": host})

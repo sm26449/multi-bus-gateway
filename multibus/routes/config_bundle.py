@@ -66,8 +66,9 @@ def build(ctx) -> APIRouter:
                      ("rest_push", "headers")]        # primary device REST-push auth headers
 
     def _strip_device_secrets(data: dict):
-        """Redact the secrets that live inside the devices[] and endpoints[]
-        trees, wherever they sit: a device's connection / http / mqtt_in /
+        """Redact every secret-named field and every URL of the document
+        (ADR-0056: by rule, not by section). Among them the devices[] and
+        endpoints[] trees, wherever they sit: a device's connection / http / mqtt_in /
         rest_push blocks, each of its sources, every installation group's
         sources. Secret-named fields are dropped and every URL goes through
         redact_url (userinfo and secret query values). These are NOT top-level
@@ -78,7 +79,7 @@ def build(ctx) -> APIRouter:
         password and per-source credentials went out in a "sanitized" export
         any viewer could download.)"""
         from multibus.core.redact import redact_url
-        from multibus.lifecycle.snapshots import SECRET_FIELDS
+        from multibus.core.redact import SECRET_FIELDS
 
         def _strip(node):
             if isinstance(node, dict):
@@ -92,8 +93,9 @@ def build(ctx) -> APIRouter:
             elif isinstance(node, list):
                 for item in node:
                     _strip(item)
-        for sect in ("devices", "endpoints"):
-            _strip(data.get(sect))
+        # the WHOLE document (ADR-0056, A5-01): a list of sections went stale —
+        # alerts.alertd.api_key and bridges[].token were exported to any viewer
+        _strip(data)
     # network identity kept out of a portable backup (clone-to-another-host safe)
     _IDENTITY_PATHS = [("ui", "host"), ("ui", "port")]
 
@@ -278,7 +280,7 @@ def build(ctx) -> APIRouter:
                 user=getattr(request.state, "user", "") or "",
                 reload_from_disk=_reload_from_disk, apply=apply,
                 restore_identity=restore_identity, logger=logger,
-                lock_writes=lock_writes, lock_writes_fn=_lock_fn)
+                lock_writes=lock_writes, lock_writes_fn=_lock_fn, guard=ctx.bundle_guard)
         try:
             summary, _rotated = await asyncio.to_thread(_import_on_disk)
         except _BundleInvalid as e:

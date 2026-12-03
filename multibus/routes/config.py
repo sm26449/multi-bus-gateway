@@ -14,6 +14,7 @@ rebound), so binding them once here is safe — unlike the publishers.
 from __future__ import annotations
 
 import logging
+from multibus.core.config import ConfigSaveBlocked
 from typing import Dict
 
 from fastapi import APIRouter, Body, HTTPException, Request
@@ -94,6 +95,8 @@ def build(ctx) -> APIRouter:
             return {"status": "ok", "message": "Modbus config updated. Apply to reconnect."}
         except HTTPException:
             raise
+        except ConfigSaveBlocked:
+            raise                             # 409: a restore/import runs (A5-08)
         except Exception as e:
             logger.exception("modbus config update failed")
             raise HTTPException(status_code=500, detail=f"internal error ({type(e).__name__}) — see the server log")
@@ -146,6 +149,8 @@ def build(ctx) -> APIRouter:
             config.update_mqtt(**update.model_dump())
             config.save_yaml_config()
             return {"status": "ok", "message": "MQTT config updated. Apply to reconnect."}
+        except ConfigSaveBlocked:
+            raise                             # 409: a restore/import runs (A5-08)
         except Exception as e:
             logger.exception("mqtt config update failed")
             raise HTTPException(status_code=500, detail=f"internal error ({type(e).__name__}) — see the server log")
@@ -406,6 +411,8 @@ def build(ctx) -> APIRouter:
             config.update_influxdb(**_payload)
             config.save_yaml_config()
             return {"status": "ok", "message": "InfluxDB config updated. Apply to reconnect."}
+        except ConfigSaveBlocked:
+            raise                             # 409: a restore/import runs (A5-08)
         except Exception as e:
             logger.exception("influxdb config update failed")
             raise HTTPException(status_code=500, detail=f"internal error ({type(e).__name__}) — see the server log")

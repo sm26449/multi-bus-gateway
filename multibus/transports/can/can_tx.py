@@ -5,7 +5,7 @@
 ``can_client.py`` is receive-only by construction and says so: *any* transmission — the Virtual
 BMS, a request frame — is "a separate ADR with its own safety review". This is that module. It
 is the **one place** MBG sends a CAN frame, and it exists only to serve the Virtual BMS executor,
-which calls it **behind an arm gate** (``multibus/outputs/vbms.py``).
+which calls it **behind an arm gate** (``multibus/vbms/vbms.py``).
 
 Two safety properties live here:
 * it **refuses to open on a listen-only interface** — you cannot transmit where the host has set

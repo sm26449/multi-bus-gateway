@@ -26,12 +26,12 @@ from pathlib import Path
 
 import uvicorn
 
-from multibus.config import Config
-from multibus.device_runtime import build_device_client
-from multibus.mqtt_publisher import MQTTPublisher
-from multibus.influxdb_publisher import InfluxDBPublisher
+from multibus.core.config import Config
+from multibus.devices.device_runtime import build_device_client
+from multibus.outputs.mqtt_publisher import MQTTPublisher
+from multibus.outputs.influxdb_publisher import InfluxDBPublisher
 from multibus.api import create_api
-from multibus.virtual_meter_manager import VirtualMeterManager
+from multibus.outputs.virtual_meter_manager import VirtualMeterManager
 
 # Shrink the per-thread stack reservation from the 8 MB default to 512 KB
 # BEFORE any thread is spawned. The gateway's threads (pollers, vmeter servers,
@@ -106,7 +106,7 @@ class GatewayApp:
         # Load configuration — through the last-known-good seatbelt: a
         # config.yaml that fails to parse (bad edit, torn write) is restored
         # from the LKG snapshot automatically so an unattended box still boots.
-        from multibus.snapshots import boot_seatbelt
+        from multibus.lifecycle.snapshots import boot_seatbelt
         self.config = boot_seatbelt(self.config_path,
                                     lambda: Config(self.config_path))
         logger.info(f"Loaded config from {self.config_path}")
@@ -142,11 +142,11 @@ class GatewayApp:
         # EXACTLY like the runtime create/apply path (device_template.byte_order_for)
         # — a non-big device (EM24, Fronius TS) must not decode word-swapped
         # garbage after a restart. create_api builds its own from the same files.
-        from multibus.device_template import TemplateRegistry
+        from multibus.catalog.device_template import TemplateRegistry
         self.template_registry = TemplateRegistry(
             user_dir=self.config.config_path.parent / 'device_templates')
         # the installation's own canonical fields, before anything is seeded
-        from multibus.canonical_fields import load_user_fields
+        from multibus.catalog.canonical_fields import load_user_fields
         for _bad in load_user_fields(self.config.config_path.parent / 'canonical_fields_user.json'):
             logger.warning("canonical field skipped: %s", _bad)
 
@@ -154,7 +154,7 @@ class GatewayApp:
         # or a device of its own with a template) seed their register
         # selection from the template at BOOT, as the API's create does —
         # they must read from the first start.
-        from multibus.device_seed import seed_devices_at_boot
+        from multibus.devices.device_seed import seed_devices_at_boot
         seed_devices_at_boot(self.config, self.template_registry)
 
         for device in self.config.devices:
@@ -197,7 +197,7 @@ class GatewayApp:
         # the meter's on-device PQ ring (events + waveforms) through the
         # gateway sinks. Publishers resolved via app.state.ctx at use time
         # (config/apply can rebind them). Opt-in per device (pq_recorder:).
-        from multibus.pq_recorder import PqRecorderManager
+        from multibus.vendors.pq_recorder import PqRecorderManager
         _api_ctx = self.app.state.ctx
         self.pq_manager = PqRecorderManager(
             config=self.config,
@@ -216,7 +216,7 @@ class GatewayApp:
         _cfg_dir = self.config.config_path.parent
         # Endpoint aggregates: an endpoint is a real entity, so it publishes its own
         # output (sums/averages of its units) on mbg/endpoints/<id>/… + InfluxDB.
-        from multibus.endpoint_aggregator import EndpointAggregator
+        from multibus.devices.endpoint_aggregator import EndpointAggregator
         self.endpoint_aggregator = EndpointAggregator(
             self.config, self.app.state.registry,
             get_mqtt=lambda: getattr(_api_ctx, 'mqtt_publisher', None),

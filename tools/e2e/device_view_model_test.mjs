@@ -296,7 +296,7 @@ check('bus line: set by an installation — disabled, the server\'s lock said', 
       && !/^connection\.line:/.test(why(owned, 'bus-line')), why(owned, 'bus-line'));
 check('bus line: a bridge that keeps its own line — disabled, said',
       off(act({ ...bridged, locks: [{ field: 'connection.line', code: 'line_bridge', text: 'set on the bridge' }] }, 'admin', { bridgeLineApi: () => false }), 'bus-line'));
-// every reason that predicts a refusal names it (paired with multibus/api.py: tests/test_ui_device_actions.py)
+// every reason that predicts a refusal names it (paired with multibus/api.py: tests/ui/test_ui_device_actions.py)
 const coded = [tapA, admin, act(open, 'admin', { gateway: { writes: false, credential: true } }), act(open, 'admin', { gateway: { writes: true, credential: false } }),
                act(rawOnly, 'operator'), moA, uA, cA, pA].flatMap(g => g.flatMap(x => x.items)).filter(i => i.code);
 check('reasons: each code is one the server refuses with', coded.length > 5 && coded.every(i => i.code in (M.REFUSALS || {})),

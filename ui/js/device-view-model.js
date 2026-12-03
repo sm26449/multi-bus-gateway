@@ -208,7 +208,7 @@
     const GROUP_ORDER = ['operate', 'edit', 'data', 'device', 'safety', 'danger', 'restore'];
 
     // the refusal each reason predicts, as multibus/api.py words it
-    // (tests/test_ui_device_actions.py finds every one there): the menu never
+    // (tests/ui/test_ui_device_actions.py finds every one there): the menu never
     // offers what the server refuses
     const REFUSALS = {
         listen_only: 'devices are read-only — the gateway never',

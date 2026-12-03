@@ -1,133 +1,23 @@
-# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
-# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
-"""S0 check (P0.2): a moved module's old import path must be the SAME object as
-the new one, not a copy.
+"""S0 check (P0.2), table form since ADR-0049: a moved module's old import path
+must be the SAME object as the new one, not a copy.
 
-The refactor leaves ``sys.modules`` shims at the old paths
-(``sys.modules[old] = import_module(new)``) so that the 213 ``monkeypatch`` /
-``patch.object`` sites, the conftest global resets and tools/ov/diff_day.py keep
-hitting the real module (structure audit §5.1). A ``from new import *`` shim
-would silently break all of them while the tests still passed — testing nothing.
-This check holds the invariant for every move as it lands.
-
-MOVED is appended one (old, new) pair at a time by each phase-0 move step
-(P0.4–P0.8). It is empty until the first move; the self-test below proves the
-identity assertion itself works so the first real entry is already guarded.
+The old paths used to be ``sys.modules`` shim files (structure audit §5.1). They
+are now one table, ``multibus/_moved.py`` ``MOVED``, answered by a meta-path
+finder — so the 213 ``monkeypatch`` / ``patch.object`` sites, the conftest global
+resets and tools/ov/diff_day.py keep hitting the real module. A ``from new
+import *`` alias would silently break all of them while the tests still passed.
 """
 import importlib
+import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
-# (old_dotted_path, new_dotted_path) — appended per move step. Empty at P0.2.
-MOVED: list[tuple[str, str]] = [
-    # P0.4 / S1 — transports/can
-    ("multibus.can_client", "multibus.transports.can.can_client"),
-    ("multibus.can_interfaces", "multibus.transports.can.can_interfaces"),
-    ("multibus.can_link", "multibus.transports.can.can_link"),
-    # P0.4 / S2 — transports/http + transports/mqtt
-    ("multibus.http_client", "multibus.transports.http.http_client"),
-    ("multibus.mqtt_input", "multibus.transports.mqtt.mqtt_input"),
-    ("multibus.mqtt_link", "multibus.transports.mqtt.mqtt_link"),
-    # P0.4 / S3 — vendors
-    ("multibus.seplos_v2", "multibus.vendors.seplos_v2"),
-    ("multibus.pq_recorder", "multibus.vendors.pq_recorder"),
-    ("multibus.backfill", "multibus.vendors.backfill"),
-    # P0.5 / S4 — lifecycle
-    ("multibus.config_mirror", "multibus.lifecycle.config_mirror"),
-    ("multibus.dependents", "multibus.lifecycle.dependents"),
-    ("multibus.snapshots", "multibus.lifecycle.snapshots"),
-    ("multibus.state_mirror", "multibus.lifecycle.state_mirror"),
-    # P0.5 / S5 — commissioning
-    ("multibus.bus_scan", "multibus.commissioning.bus_scan"),
-    ("multibus.component_discover", "multibus.commissioning.component_discover"),
-    ("multibus.discovery", "multibus.commissioning.discovery"),
-    ("multibus.mqtt_discovery", "multibus.commissioning.mqtt_discovery"),
-    ("multibus.preview", "multibus.commissioning.preview"),
-    # P0.5 / S6 — transports/serial
-    ("multibus.bridge_diag", "multibus.transports.serial.bridge_diag"),
-    ("multibus.bridge_guard", "multibus.transports.serial.bridge_guard"),
-    ("multibus.bridges", "multibus.transports.serial.bridges"),
-    ("multibus.bus_claims", "multibus.transports.serial.bus_claims"),
-    ("multibus.serial_inventory", "multibus.transports.serial.serial_inventory"),
-    ("multibus.serial_ports", "multibus.transports.serial.serial_ports"),
-    # P0.5 / S7 — transports/modbus
-    ("multibus.bus_trace", "multibus.transports.modbus.bus_trace"),
-    ("multibus.device_setup", "multibus.transports.modbus.device_setup"),
-    ("multibus.modbus_client", "multibus.transports.modbus.modbus_client"),
-    ("multibus.rtu_tap", "multibus.transports.modbus.rtu_tap"),
-    # P0.6 / S8 — control
-    ("multibus.arbiter", "multibus.control.arbiter"),
-    ("multibus.command_dispatch", "multibus.control.command_dispatch"),
-    ("multibus.commands", "multibus.control.commands"),
-    ("multibus.input_check", "multibus.control.input_check"),
-    ("multibus.rules", "multibus.control.rules"),
-    ("multibus.rules_runtime", "multibus.control.rules_runtime"),
-    ("multibus.sequences", "multibus.control.sequences"),
-    ("multibus.write_lease", "multibus.control.write_lease"),
-    # P0.6 / S9 — outputs
-    ("multibus.alarm_alerts", "multibus.outputs.alarm_alerts"),
-    ("multibus.alerts", "multibus.outputs.alerts"),
-    ("multibus.influxdb_publisher", "multibus.outputs.influxdb_publisher"),
-    ("multibus.mqtt_publisher", "multibus.outputs.mqtt_publisher"),
-    ("multibus.rest_push", "multibus.outputs.rest_push"),
-    ("multibus.threshold_engine", "multibus.outputs.threshold_engine"),
-    ("multibus.virtual_meter", "multibus.outputs.virtual_meter"),
-    ("multibus.virtual_meter_manager", "multibus.outputs.virtual_meter_manager"),
-    ("multibus.opcua", "multibus.outputs.opcua"),
-    ("multibus.opcua.server", "multibus.outputs.opcua.server"),
-    # P0.7 / S10 — codec
-    ("multibus.register_parser", "multibus.codec.register_parser"),
-    ("multibus.value_decode", "multibus.codec.value_decode"),
-    ("multibus.encoder", "multibus.codec.encoder"),
-    ("multibus.counter_filter", "multibus.codec.counter_filter"),
-    ("multibus.can_signal", "multibus.codec.can_signal"),
-    # P0.7 / S11 — catalog
-    ("multibus.attribute_catalog", "multibus.catalog.attribute_catalog"),
-    ("multibus.attributes", "multibus.catalog.attributes"),
-    ("multibus.canonical_fields", "multibus.catalog.canonical_fields"),
-    ("multibus.csv_import", "multibus.catalog.csv_import"),
-    ("multibus.device_kind", "multibus.catalog.device_kind"),
-    ("multibus.device_template", "multibus.catalog.device_template"),
-    ("multibus.device_types", "multibus.catalog.device_types"),
-    ("multibus.display", "multibus.catalog.display"),
-    ("multibus.template_facts", "multibus.catalog.template_facts"),
-    ("multibus.template_refresh", "multibus.catalog.template_refresh"),
-    ("multibus.yaml_import", "multibus.catalog.yaml_import"),
-    # P0.7 / S12 — devices
-    ("multibus.bus_line", "multibus.devices.bus_line"),
-    ("multibus.buses", "multibus.devices.buses"),
-    ("multibus.calc_engine", "multibus.devices.calc_engine"),
-    ("multibus.conn_advanced", "multibus.devices.conn_advanced"),
-    ("multibus.connection_matrix", "multibus.devices.connection_matrix"),
-    ("multibus.connection_spec", "multibus.devices.connection_spec"),
-    ("multibus.device_patch", "multibus.devices.device_patch"),
-    ("multibus.device_registry", "multibus.devices.device_registry"),
-    ("multibus.device_runtime", "multibus.devices.device_runtime"),
-    ("multibus.device_seed", "multibus.devices.device_seed"),
-    ("multibus.device_summary", "multibus.devices.device_summary"),
-    ("multibus.endpoint_aggregator", "multibus.devices.endpoint_aggregator"),
-    ("multibus.linked_meter", "multibus.devices.linked_meter"),
-    ("multibus.meter_links", "multibus.devices.meter_links"),
-    ("multibus.meter_only", "multibus.devices.meter_only"),
-    ("multibus.multi_source", "multibus.devices.multi_source"),
-    ("multibus.save_merge", "multibus.devices.save_merge"),
-    ("multibus.source_arbiter", "multibus.devices.source_arbiter"),
-    ("multibus.topic_prefix", "multibus.devices.topic_prefix"),
-    # P0.7 / S13 — core
-    ("multibus.audit", "multibus.core.audit"),
-    ("multibus.clock", "multibus.core.clock"),
-    ("multibus.config", "multibus.core.config"),
-    ("multibus.config_store", "multibus.core.config_store"),
-    ("multibus.event_log", "multibus.core.event_log"),
-    ("multibus.expressions", "multibus.core.expressions"),
-    ("multibus.identity", "multibus.core.identity"),
-    ("multibus.redact", "multibus.core.redact"),
-    ("multibus.role", "multibus.core.role"),
-    ("multibus.sun", "multibus.core.sun"),
-    ("multibus.text_check", "multibus.core.text_check"),
-    ("multibus.tombstone_store", "multibus.core.tombstone_store"),
-]
+from multibus._moved import MOVED as _TABLE
+
+MOVED: list[tuple[str, str]] = sorted(_TABLE.items())
+ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize("old,new", MOVED)
@@ -139,6 +29,9 @@ def test_old_path_is_the_same_object_as_new(old, new):
         f"required (not 'from {new} import *'), or monkeypatching breaks silently")
     # package code must not depend on the shim: it imports the new path
     assert new in sys.modules
+    # binding the old name must not re-label the real module (importlib stamps
+    # the alias spec on it; __package__ != __spec__.parent breaks relative imports)
+    assert new_mod.__spec__.name == new
 
 
 def _load_check_imports():
@@ -201,3 +94,100 @@ def test_alias_technique_gives_object_identity():
         sys.modules.pop(old_name, None)
         if hasattr(real, "_mbg_probe"):
             delattr(real, "_mbg_probe")
+
+
+def test_no_moved_old_path_exists_as_a_file_again():
+    """ADR-0049: the table replaces the shim files. The finder runs first, so a
+    file at an old path would be dead code that looks live — the clutter back."""
+    back = [old for old, _ in MOVED
+            if (ROOT / (old.replace(".", "/") + ".py")).exists()
+            or (ROOT / old.replace(".", "/") / "__init__.py").exists()]
+    assert not back, f"shim file(s) re-created; add to multibus/_moved.py instead: {back}"
+
+
+def test_every_new_path_is_a_real_file():
+    missing = [new for _, new in MOVED
+               if not (ROOT / (new.replace(".", "/") + ".py")).exists()
+               and not (ROOT / new.replace(".", "/") / "__init__.py").exists()]
+    assert not missing, missing
+
+
+def test_sub_path_of_a_moved_package_is_the_real_submodule():
+    """``multibus.opcua.x`` must map by prefix, never load a second copy off the
+    real package's __path__ under the old name."""
+    old = importlib.import_module("multibus.opcua.server")
+    assert old is importlib.import_module("multibus.outputs.opcua.server")
+    from multibus.opcua.server import __name__ as name  # dotted from-import form
+    assert name == "multibus.outputs.opcua.server"
+
+
+def test_string_patch_on_an_old_path_hits_the_real_module():
+    from unittest import mock
+
+    import multibus.transports.modbus.rtu_tap as real
+    with mock.patch("multibus.rtu_tap._MBG_PATCH_PROBE", "x", create=True):
+        assert real._MBG_PATCH_PROBE == "x"
+    assert not hasattr(real, "_MBG_PATCH_PROBE")
+
+
+def test_import_multibus_imports_no_moved_module():
+    """Installing the finder must not import any moved module (light import)."""
+    code = ("import sys, multibus\n"
+            f"news = {[n for _, n in MOVED]!r}\n"
+            "loaded = [n for n in news if n in sys.modules]\n"
+            "assert not loaded, loaded\n")
+    r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+
+
+def test_main_py_imports_no_moved_old_path():
+    """main.py is the image entry point (ADR-0052): it imports the real paths, lazy imports
+    included, so removing an alias can never stop the gateway from starting."""
+    import ast
+    old_paths = {old for old, _ in MOVED}
+    tree = ast.parse((ROOT / "main.py").read_text(encoding="utf-8"))
+    offenders = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            targets = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            targets = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+        else:
+            continue
+        for tg in targets:
+            if any(tg == o or tg.startswith(o + ".") for o in old_paths):
+                offenders.append(f"main.py:{node.lineno} -> {tg}")
+    assert not offenders, "main.py imports a moved old path:\n  " + "\n  ".join(offenders)
+
+
+# ADR-0052: an old path that is a SUBMODULE of a package that still exists (multibus.outputs)
+_SUB_ALIASES = [("multibus.outputs.vbms_manager", "multibus.vbms.vbms_manager", "outputs", "vbms_manager"),
+                ("multibus.outputs.alerts", "multibus.outputs.alerting.alerts", "outputs", "alerts"),
+                ("multibus.alerts", "multibus.outputs.alerting.alerts", None, None)]
+
+
+@pytest.mark.parametrize("first", ["old", "new"])
+@pytest.mark.parametrize("old,new,parent_attr,attr", _SUB_ALIASES)
+def test_an_alias_under_a_surviving_package_is_one_module_in_a_fresh_process(old, new, parent_attr, attr, first):
+    code = f"""
+import importlib, sys
+from unittest import mock
+order = [{old!r}, {new!r}] if {first!r} == "old" else [{new!r}, {old!r}]
+mods = {{n: importlib.import_module(n) for n in order}}
+o, n = mods[{old!r}], mods[{new!r}]
+assert o is n, (o, n)
+assert n.__name__ == {new!r} and n.__spec__.name == {new!r}, (n.__name__, n.__spec__.name)
+assert sys.modules[{old!r}] is n and sys.modules[{new!r}] is n
+if {parent_attr!r}:
+    import multibus.outputs
+    from multibus.outputs import {attr or 'opcua'} as via_from
+    assert via_from is n and getattr(multibus.outputs, {attr!r}) is n
+with mock.patch({old!r} + "._MBG_ALIAS_PROBE", "x", create=True):
+    assert n._MBG_ALIAS_PROBE == "x"
+assert not hasattr(n, "_MBG_ALIAS_PROBE")
+with mock.patch.object(o, "_MBG_ALIAS_PROBE", "y", create=True):
+    assert n._MBG_ALIAS_PROBE == "y"
+print("ok")
+"""
+    r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and r.stdout.strip() == "ok", r.stderr[-2000:]

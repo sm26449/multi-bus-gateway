@@ -19,6 +19,8 @@ import logging
 from typing import Dict
 
 from multibus.catalog.device_kind import device_kind as _device_kind
+from multibus.devices import endpoint_aggregator as _aggregator
+from multibus.devices.device_registry import health_verdict
 from multibus.core.config import (
     CAN_PROTOCOLS, SERIAL_PROTOCOLS, VIRTUAL_MAP_PROTOCOLS, VIRTUAL_MAP_SERIAL)
 
@@ -264,16 +266,15 @@ class DeviceView:
             if client:
                 stats = client.get_stats()
                 connected = stats.get('connected')
-                hv = client.data_health()
-                health = hv.get('status')
+                hv = client.data_health() or {}
                 verdicts = dict(hv.get('sources') or {})
                 # The status dot must never contradict the connection text: a device
                 # that isn't connected can't be 'ok'. data_health() reports 'ok' on
                 # cold start / when nothing has been polled yet, so gate it on the
                 # actual connection — not connected but enabled => degraded (amber),
-                # 'down' only once reads have actually been failing.
-                if not connected and health == 'ok':
-                    health = 'degraded'
+                # 'down' only once reads have actually been failing. The cause says
+                # which kind of degraded (ADR-0054).
+                health, cause = health_verdict(hv, connected)
                 entry.update({
                     'connected': connected,
                     'successful_reads': stats.get('successful_reads'),
@@ -286,7 +287,14 @@ class DeviceView:
                     'last_read_ts': stats.get('last_success_ts'),
                     'poll_rate': stats.get('poll_rate'),
                     'data_health': health,
+                    'health_cause': cause,
+                    'health_reason': hv.get('reason'),
                 })
+                # the aggregator's night rule, as /api/status reads it: an
+                # inverter asleep is not "not responding" on any page (ADR-0054)
+                _ep = getattr(dev_cfg, 'endpoint_id', '') or ''
+                if _ep and dev_cfg.id in _aggregator.asleep_units(_ep):
+                    entry['asleep'] = True
                 from multibus.transports.can.can_client import stats_summary as _can_summary
                 _cs = _can_summary(stats)
                 if _cs:

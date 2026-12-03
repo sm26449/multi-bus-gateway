@@ -1,5 +1,117 @@
 # Changelog
 
+## 3.101.0
+
+The 3.101 line is final: everything in 3.101.0-rc3 below, plus what follows.
+
+**Upgrade notes (from rc3):**
+- **Import the new Klopot pack before upgrading** (paired episodes, see below).
+- **Command runs, raw writes and companion alerts are audited in their own
+  file**, `audit-machine.jsonl` beside `audit.jsonl`. `GET /api/audit` and the
+  CSV now show people's changes by default; pass `stream=machine` or
+  `stream=all` for the rest. A script reading `audit.jsonl` directly reads
+  only people from now on.
+- **During a configuration import or snapshot restore** every other
+  configuration save answers 409; retry after it ends.
+
+- **fix(security):** the sanitized configuration export no longer carries the
+  alerting API key or the serial-bridge tokens: it strips every secret-named
+  field of the whole document; a merge-import keeps the live ones. Installation
+  reads hide connection passwords and REST-push header values, and show URLs
+  with credentials redacted to everyone but the admin; saving what was read keeps
+  the stored secrets, and a URL still holding a hidden value is refused. An
+  import does not carry a stored password or token to a new host, and an
+  operator testing a device connection against another host must type the
+  password (the stored one is used only for the same host, or for the admin).
+- **fix(config):** every configuration change leaves a restore point (rules,
+  installations, bridges, sequences, Virtual BMS, OPC UA, PQ, MQTT discovery,
+  the preview budget — not only devices), and an id named `test` or `preview`
+  is audited like any other. An automatic snapshot that would change nothing is
+  skipped, so no-op saves no longer push real restore points out.
+- **fix(config):** a configuration import or snapshot restore can no longer be
+  undone by a save that lands while it runs: device edits wait for it, every
+  other configuration save answers 409 "try again" at once.
+- **fix(audit):** command runs, raw writes and companion alerts have their own
+  audit file, so they no longer rotate people's configuration changes out. The
+  audit page and its CSV show people by default; a source selector shows
+  commands or everything (`GET /api/audit?stream=people|machine|all`).
+- **fix(security):** service tokens not used for 30 days are flagged in
+  Settings → Security, with the admin-level ones counted. The `ha` token role is
+  described as what it is: admin-equivalent, for the partner gateway of a
+  high-availability pair only.
+- **fix(rules):** an on/off rule sends its change: with no declared read-back
+  tolerance on the command, a rule binds half the smallest gap between its own
+  values (0.5 for power 0/1) instead of 1.0, which read 1 as 0 and never sent
+  the off. Commands with a declared tolerance and trim rules are unchanged.
+- **feat(templates):** Eastron SDM120 and Schneider iEM3000 carry their full
+  register maps; a new device still starts with the same core rows (the rest are
+  opt-in; configuration registers are read-only).
+- **feat(rules):** the rule editor has two views, **Form** and **YAML
+  (advanced)**. The YAML view shows every key a rule holds; **Check** runs the
+  save's own checks and the live preview; Save goes through the same checks,
+  armed confirmation and audit as the form. The form is tidied (sections,
+  auto-growing formula boxes, the valid signal range for trim rules).
+- **fix(rules):** no editor sends `mode`/`enabled` any more — a stale page could
+  disarm or re-arm a rule; a save changing only a description is stored without
+  a state reset; rule YAML typed by people is read with YAML 1.2 scalars
+  (`22:00` stays a time, `on` a word).
+- **refactor:** the Virtual BMS lives in `multibus/vbms/` and the alert modules
+  in `multibus/outputs/alerting/`; the old import paths keep working. Log lines
+  name the new modules.
+
+- **fix(config):** running a device command (and its dry run, the legacy
+  `…/actions/…` route, a raw write) no longer takes a configuration snapshot —
+  each run took a full one and, with 50 kept, a busy UI or EMS pushed every
+  real restore point out. A device's write lock (lock/unlock) is now
+  snapshotted, like every other configuration change.
+- **feat(ui):** one device state on every page (ADR-0054). A device is **Not
+  responding**, **Partly answering**, **Slow**, **Reconnecting**, **Stale data**,
+  **Asleep**, **Standby**, **Disabled**, **Nothing to read** or **Reading** — each
+  with its own colour level *and* shape, the same on Status, Dashboard, Devices,
+  Find, Installations, Bridges and the device page (seven private colour maps
+  gone; a tap or CAN device with stale data is no longer grey like an idle one).
+  Status → Needs attention is grouped **Critical / Warning**, each row naming its
+  kind, its state and the time of its last read; a rule that cannot act because
+  a device is not responding is drawn under that device. The dashboard banner
+  names the device, for how long and its last read, with a button to open it;
+  the titlebar counts the devices not responding; the fleet's Needs attention
+  shows the communication state and the value alarms as two chips and no longer
+  lists units asleep at night.
+- **feat(api):** `/api/status`, `/api/devices`, `/api/fleet` and the installation
+  units carry `health_cause` (`reconnecting` / `partial` / `slow`, for a
+  `degraded` device) and `health_reason` (the driver's own text); `/api/fleet`
+  gates `health` on the connection like every other page and marks units
+  `asleep`; `/api/rules` carries `reads` (the device ids its formulas read).
+- **fix(alerts):** a device read through a PV datalogger that sleeps at night
+  (the Fronius Solar API and SunSpec-through-DataManager templates now declare
+  `protocol.sleeps_with_sun: true`) going quiet after sunset is **asleep**, not
+  down: no "down" alert and no Klopot episode; a night wake of the datalogger
+  neither resolves nor reopens an episode opened by day (while the sun is below
+  5° a recovery needs 5 min live). Same sun rule as the installation totals;
+  needs a location. Other devices alert at night as before.
+- **fix(rules):** the rules watchdog also alerts when the very first tick
+  hangs after a start (it had only counted from a completed tick).
+- **fix(alerts):** a companion service's alert (`POST /api/alerts/fire`, key
+  `svc:<x>:down`) is typed as a gateway event in Klopot, not as a device.
+- **fix(bridges):** a bridge port the bridge stops reporting (adapter unplugged,
+  status not ok) for three answers in a row is dropped: its bus-health alerts
+  and Klopot episode close, it leaves the Bridges page and its retained
+  `bridges/<id>/<port>/health` is cleared. An unreachable bridge keeps its ports.
+- **feat(alerts):** paired alerts are Klopot **episodes** (ADR-0053). A device or
+  sink down/up, a template alarm (one episode per code), a bus-health or
+  virtual-meter condition and the rules-engine stall (new type
+  `mbg_rules_engine`) post an `idempotency_key` and a `resolved_type`; the
+  recovery closes the episode and arrives as an **info** notice
+  (`mbg_*_ok`, six new types) instead of at the failure's severity. The
+  open/close posts are kept in `alertd_episodes.json` beside `config.yaml` and
+  retried in order until Klopot answers, across Klopot and gateway restarts;
+  an episode is closed with its reason when its object leaves the
+  configuration or is disabled, its signal is switched off, or the gateway
+  becomes standby. The paired types lose Klopot's per-type cooldown (a second
+  device down within 15 min was never announced). MQTT and webhook alerts are
+  unchanged. **Import the new pack into Klopot before upgrading**; after a
+  downgrade, resolve the open `mbg:…` episodes in Klopot.
+
 ## 3.101.0-rc3
 
 A release candidate (rc1 and rc2 were withdrawn before any image was

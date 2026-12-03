@@ -28,7 +28,8 @@ from typing import Any, Dict, List, Optional, Set
 
 from fastapi import HTTPException
 
-from multibus.devices.device_registry import client_is_live, client_health
+from multibus.devices import endpoint_aggregator as _aggregator
+from multibus.devices.device_registry import client_is_live, client_verdict
 from multibus.devices.validation import (influx_block_errors, _INFLUX_NAME_RE,
                                           build_connection_claim_validators)
 from multibus.transports.modbus.modbus_client import endpoint_bus_stats
@@ -37,11 +38,87 @@ from multibus.devices.save_merge import keep_unsaid, merge_endpoint_routes
 from multibus.api.validation import _DEVICE_ID_RE, validate_commands, validate_channels
 from multibus.devices.device_validation import _is_serial_path, _serial_host_error
 from multibus.core.config import SERIAL_PROTOCOLS, NETWORK_PROTOCOLS
+from multibus.core.redact import SECRET_FIELDS as _SECRET_FIELDS
 
 # verbatim from create_api (api/__init__.py): stable contract constants the
 # moved validators/CRUD read. _POLLED_MODBUS mirrors control/raw_writes.py.
 _POLLED_MODBUS = NETWORK_PROTOCOLS + SERIAL_PROTOCOLS
 GROUP_KEPT_KEYS = ('mqtt', 'influxdb', 'opcua', 'channels')
+
+
+# ── secrets on the way out and back in (ADR-0056, A5-04) ─────────────────────
+
+def public_endpoint_entry(entry: Dict, *, redact: bool) -> Dict:
+    """An installation as the API answers it: no stored secret field anywhere
+    (a password, token, key — the same names a sanitized export drops), REST-push
+    header values masked (names kept), and, for a caller who may not see
+    secrets (``redact``), every URL through ``redact_url`` — sources, groups,
+    ``read_via`` and ``declared`` copies alike. One pass over the whole answer,
+    so a new copy of a URL cannot slip past it."""
+    from multibus.core.redact import HEADER_MASK, redact_url
+    from multibus.core.redact import SECRET_FIELDS
+
+    def walk(node, key=''):
+        if isinstance(node, dict):
+            out = {}
+            for k, v in node.items():
+                if k == 'headers' and key == 'rest_push' and isinstance(v, dict):
+                    out[k] = {h: HEADER_MASK for h in v}
+                elif k in SECRET_FIELDS:
+                    continue
+                elif (redact and k in ('url', 'address', 'http_url') and isinstance(v, str)
+                      and '://' in v):
+                    out[k] = redact_url(v)
+                else:
+                    out[k] = walk(v, k)
+            return out
+        if isinstance(node, list):
+            return [walk(x, key) for x in node]
+        return node
+    return walk(entry)
+
+
+def refill_endpoint_secrets(payload: Dict, prev: Optional[Dict]) -> Dict:
+    """An installation save carries back what a read showed: no secrets,
+    masked header values, maybe redacted URLs. Before anything judges the save
+    (validation, the unchanged/restart signature), refill them from the stored
+    entry, by id; a host change keeps them, as a device save does (only who may
+    store configuration saves here — ADR-0056 §4). A URL that still holds a mask after
+    that (edited around ``***``) is refused, never stored."""
+    from multibus.core.redact import HEADER_MASK, holds_mask
+    from multibus.lifecycle.snapshots import _reinject_secret_tree
+    payload = copy.deepcopy(payload)
+
+    def unmask(node):
+        if isinstance(node, dict):
+            h = node.get('headers')
+            if isinstance(h, dict) and h and all(v == HEADER_MASK for v in h.values()):
+                node.pop('headers')
+            for v in node.values():
+                unmask(v)
+        elif isinstance(node, list):
+            for v in node:
+                unmask(v)
+    unmask(payload)
+    if prev:
+        _reinject_secret_tree(payload, prev, any_peer=True)
+    errors = []
+
+    def find(node, where):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                w = f"{where}.{k}" if where else k
+                if k == 'url' and holds_mask(v):
+                    errors.append(f"{w}: holds a hidden value (***) — enter the full URL again")
+                else:
+                    find(v, w)
+        elif isinstance(node, list):
+            for i, v in enumerate(node):
+                find(v, f"{where}[{(v.get('id') if isinstance(v, dict) else None) or i}]")
+    find(payload, '')
+    if errors:
+        raise HTTPException(status_code=422, detail={"errors": errors})
+    return payload
 
 
 class EndpointService:
@@ -151,7 +228,7 @@ class EndpointService:
                     # not carry them keeps them): an editor starts from this and
                     # sends back what it did not change, tuning included
                     'declared': {k: copy.deepcopy(v) for k, v in r.items()
-                                 if k not in ('password', 'token', 'headers')},
+                                 if k not in _SECRET_FIELDS},
                     # the fastest rhythm this source reads at — what "every N s"
                     # means to an operator; None when it inherits the template's
                     'interval_s': min(ivals) if ivals else None,
@@ -498,16 +575,16 @@ class EndpointService:
             now = time.time()
             for dev in config.endpoint_devices(pid):
                 _i, _cfg, client = registry.find(dev.id)
-                st, src_verdicts = {}, {}
+                st = {}
                 if client is not None:
                     try:
                         st = client.get_stats() or {}
                     except Exception:  # noqa: BLE001 — a stats blip must not 500 the list
                         st = {}
-                    try:
-                        src_verdicts = dict(client.data_health().get('sources') or {})
-                    except Exception:  # noqa: BLE001
-                        src_verdicts = {}
+                # one data_health() answer: the word, its cause (ADR-0054) and
+                # each source's verdict
+                _word, _cause, _hv = client_verdict(client)
+                src_verdicts = dict(_hv.get('sources') or {})
                 _seen = st.get('last_success_ts')
                 _groups = st.get('poll_groups_detail') or []
                 units.append({
@@ -521,7 +598,10 @@ class EndpointService:
                     # the same liveness verdict the MQTT/alert paths use, so the
                     # endpoint census can never disagree with the unit's own topics
                     'connected': client_is_live(client),
-                    'health': client_health(client),
+                    'health': _word,
+                    'health_cause': _cause,
+                    # the aggregator's night rule, as the Status page reads it
+                    **({'asleep': True} if dev.id in _aggregator.asleep_units(pid) else {}),
                     'last_seen': (datetime.fromtimestamp(_seen).isoformat()
                                   if _seen else None),
                     'staleness_age_s': st.get('staleness_age_s'),
@@ -1002,7 +1082,7 @@ class EndpointService:
                                   f"existing device")
             # every unit is a device on the topics, flat or grouped: a new one never under a
             # Virtual BMS id (R2D-NAMESPACE-1); the units it already runs are not judged again
-            from multibus.outputs.vbms_registry import device_namespace_ids, vbms_id_error
+            from multibus.vbms.vbms_registry import device_namespace_ids, vbms_id_error
             _new_units = (device_namespace_ids({'endpoints': [{**payload, 'id': pid}]})
                           - {d.id for d in config.endpoint_devices(pid)})
             errors += vbms_id_error(_new_units, getattr(config, 'virtual_bms', None), 'units')
@@ -1206,6 +1286,8 @@ class EndpointService:
             """What saving ``payload`` over the stored installation writes: every
             route merged with the stored one (save_merge.py), validated, with what
             the payload did not speak of kept."""
+            # refilled FIRST: an unchanged round trip must read as unchanged (ADR-0056)
+            payload = refill_endpoint_secrets(payload, prev)
             payload = _drop_endpoint_echoes(endpoint_id, dict(payload), prev)
             for k in ('name', 'template', 'enabled'):
                 if k not in payload and k in prev:
@@ -1371,6 +1453,7 @@ class EndpointService:
         self._validate_totals = _validate_totals
         self._template_update_summary = _template_update_summary
         self._endpoint_entry = _endpoint_entry
+        self.public_endpoint_entry = public_endpoint_entry      # ADR-0056: what the routes answer
         self._merge_unit_overrides = _merge_unit_overrides
         self._http_url_error = _http_url_error
         self._validate_sources = _validate_sources

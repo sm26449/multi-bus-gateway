@@ -4,7 +4,7 @@
 // The connection step's choices (ui/js/conn-step-model.js, ADR-0031 §2, L3.6),
 // with no browser: every option it offers comes from the matrix the server
 // serves (tests/fixtures/conn_step_protocols.json, kept equal to GET
-// /api/protocols by tests/test_bus_line.py), /api/buses and the template
+// /api/protocols by tests/bus/test_bus_line.py), /api/buses and the template
 // summary — each unavailable one with its reason. And what it chooses is the
 // connection the matrix says that cell is stored as (ConnformModel.wire).
 //

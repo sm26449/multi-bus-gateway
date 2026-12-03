@@ -22,7 +22,7 @@ honouring data type, word/byte order and scale. The word order follows the
 `Reg_s32l`/`Reg_*b`: little = low word at the lower address). Encoder and
 `RegisterParser` share `RegisterParser.resolve_order()` and are now consistent
 across all four orderings (ABCD/big, CDAB/little, BADC, DCBA) — round-trip and
-back-compat are proven in tests/test_byte_order.py. (Historically the parser's
+back-compat are proven in tests/core/test_byte_order.py. (Historically the parser's
 little-endian *signed integer* path byte-swapped inconsistently; that is fixed.)
 
 Scale convention (matches Victron's dbus-modbus-client `Reg_*` definitions):

@@ -12,8 +12,8 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
-from tests.test_commands_api import _app, _Mqtt
-from tests.test_commands import _Inverter
+from tests.commands.test_commands_api import _app, _Mqtt
+from tests.commands.test_commands import _Inverter
 
 
 def test_waiting_named_command_obeys_real_lock_route(tmp_path):
@@ -58,11 +58,11 @@ def test_waiting_named_command_obeys_real_lock_route(tmp_path):
 @pytest.mark.parametrize('kind', ['tap', 'seplos'])
 def test_monotonic_register_decodes(kind):
     if kind == 'tap':
-        from tests.test_rtu_tap import make_pair, reg
+        from tests.bus.test_rtu_tap import make_pair, reg
         _, client = make_pair('/dev/review-not-opened', registers=[reg(0, 'energy', monotonic=True)])
         client._ingest_window(0, [100], 1.0)
     else:
-        from tests.test_seplos_v2 import conn, reg
+        from tests.templates.test_seplos_v2 import conn, reg
         from multibus.seplos_v2 import SeplosV2Client
         r = reg(0, 'energy', monotonic=True)
         client = SeplosV2Client(conn(), [r], {}, device_id='review')
@@ -119,7 +119,7 @@ def test_snapshot_failure_aborts_before_bundle_write(tmp_path):
 
 
 def test_waiting_raw_write_obeys_real_lock_route(tmp_path, monkeypatch):
-    from tests.test_raw_dispatch import _gw, _reg, _results
+    from tests.commands.test_raw_dispatch import _gw, _reg, _results
     g = _gw(tmp_path, monkeypatch)
     g.cfg.upsert_raw_device({'id': 'ctrl', 'template': 'ctrl_tpl',
                              'connection': {'protocol': 'tcp', 'host': '192.0.2.1'},
@@ -185,7 +185,7 @@ def test_bundle_lock_binds_running_nonprimary(tmp_path, operation):
 def test_single_nonprimary_import_requests_restart(tmp_path):
     from fastapi.testclient import TestClient
     from multibus.api import create_api
-    from tests.test_devices import write_config
+    from tests.devices.test_devices import write_config
     cfg = write_config(tmp_path, extra_yaml='''
 primary_device: false
 devices:
@@ -243,7 +243,7 @@ def test_control_lock_before_admission_blocks_command(tmp_path):
 
 
 def test_control_raw_numeric_refusal_publishes(tmp_path, monkeypatch):
-    from tests.test_raw_dispatch import _gw, _reg, _results
+    from tests.commands.test_raw_dispatch import _gw, _reg, _results
     g = _gw(tmp_path, monkeypatch)
     g.handler('ctrl', _reg(200, 'setpoint'), 'abc')
     results = _results(g)
@@ -254,13 +254,13 @@ def test_control_raw_numeric_refusal_publishes(tmp_path, monkeypatch):
 @pytest.mark.parametrize('kind', ['tap', 'seplos'])
 def test_control_nonmonotonic_register_decodes(kind):
     if kind == 'tap':
-        from tests.test_rtu_tap import make_pair, reg
+        from tests.bus.test_rtu_tap import make_pair, reg
         _, client = make_pair('/dev/review-control-not-opened', registers=[reg(0, 'energy')])
         client.publish_callback = Mock()
         client._ingest_window(0, [100], 1.0)
         client.publish_callback.assert_called_once()
     else:
-        from tests.test_seplos_v2 import conn, reg
+        from tests.templates.test_seplos_v2 import conn, reg
         from multibus.seplos_v2 import SeplosV2Client
         r = reg(0, 'energy')
         client = SeplosV2Client(conn(), [r], {}, device_id='review-control')

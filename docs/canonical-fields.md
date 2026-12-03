@@ -1,6 +1,6 @@
 # Canonical field names
 
-> **Generated** from `multibus/canonical_fields.py` (the single source of truth). Do not edit by hand — re-run `tools/gen_canonical_fields.py`.
+> **Generated** from `multibus/catalog/canonical_fields.py` (the single source of truth). Do not edit by hand — re-run `tools/gen_canonical_fields.py`.
 
 The canonical name a register carries becomes its **MQTT topic leaf**, its **InfluxDB field**, and its `name` tag — so the same physical quantity is named the same on every device. Convention: `<quantity>_<position>` (l1/l2/l3, l1_n, l1_l2, ln_avg, ll_avg, total, n). Templates should name registers from this list; non-canonical names are flagged as a warning at template validation. Vendor reference maps (e.g. Janitza) predate this and may differ.
 

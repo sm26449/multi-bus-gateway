@@ -42,7 +42,7 @@ from multibus.devices.validation import (influx_block_errors, channel_override_e
 from multibus.control.commands import assign_channels, normalize_params, parse_command_def
 from multibus.control.rules import PACE_KEYS
 from multibus.payload import flag
-from multibus.outputs.vbms_registry import vbms_id_error
+from multibus.vbms.vbms_registry import vbms_id_error
 
 logger = logging.getLogger(__name__)
 

@@ -24,6 +24,10 @@ const toks = [{ name: 'old', created: NOW - 40 * 86400 }, { name: 'used', create
 const pt = M.posture({}, { auth_enabled: true, tls_enabled: true }, { https: true, now: NOW, tokens: toks });
 check('tokens unknown (not an admin) read as unknown, not zero', M.posture({}, {}, { tokens: null }).pills.access.tokens === null);
 check('a token never used in 30 days warns, once', keys(pt) === 'unused-tokens' && pt.issues[0].what.p.n === 1);
+const lastOld = [{ name: 'ems-old', role: 'admin', created: NOW - 90 * 86400, last_used: NOW - 41 * 86400 },
+                 { name: 'ems-live', role: 'admin', created: NOW - 90 * 86400, last_used: NOW - 2 * 86400 }];
+const pl = M.posture({}, { auth_enabled: true, tls_enabled: true }, { https: true, now: NOW, tokens: lastOld });
+check('a token last used over 30 days ago warns', keys(pl) === 'unused-tokens' && pl.issues[0].what.p.n === 1 && pl.issues[0].what.p.admin === 1);
 check('tab marks follow the warnings', pt.tabSev.access === 'warn' && pt.tabSev.network === 'ok');
 check('audit results', ['ok', 'denied (role)', 'invalid credentials', 'locked out', 'failed (422)', 'error', 'unknown credential', 'verification failed'].map(x => M.auditResult(x)).join()
   === 'ok,denied,denied,denied,failed,failed,denied,denied');

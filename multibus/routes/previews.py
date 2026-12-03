@@ -28,6 +28,7 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from ..commissioning import preview
+from ._shared import may_use_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -114,13 +115,14 @@ def build(ctx) -> APIRouter:
 
     def _plan(request: Request, payload: Dict[str, Any], device_id: str = "") -> preview.Plan:
         try:
-            return _plan_of(payload, device_id)
+            return _plan_of(payload, device_id,
+                            same_peer_only=not may_use_secrets(request, ctx.auth_state, ctx.api_key))
         except HTTPException as e:
             if e.status_code != 404:
                 raise _refused(request, payload, device_id, e)
             raise
 
-    def _plan_of(payload: Dict[str, Any], device_id: str = "") -> preview.Plan:
+    def _plan_of(payload: Dict[str, Any], device_id: str = "", same_peer_only: bool = True) -> preview.Plan:
         from ..devices.save_merge import MASKED, BridgeConflict, merge_connection
         if not isinstance(payload, dict):
             raise HTTPException(status_code=422, detail={"errors": ["a JSON object"]})
@@ -136,7 +138,7 @@ def build(ctx) -> APIRouter:
             if conn.get("password") in ("", MASKED):
                 conn.pop("password")
             try:
-                conn = merge_connection(conn, stored, config.bridges)
+                conn = merge_connection(conn, stored, config.bridges, same_peer_only=same_peer_only)
             except BridgeConflict as e:
                 raise HTTPException(status_code=422, detail={"errors": [str(e)]})
             tid = tid or dev.template

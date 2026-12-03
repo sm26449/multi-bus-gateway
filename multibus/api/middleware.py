@@ -68,27 +68,108 @@ _STANDBY_REFUSED = _re.compile(
     r"|previews$|devices/[^/]+/preview$|bus-scan$"
     r"|bridges/[^/]+/(scan|probe|ports/[^/]+/scan)$|device-templates/identify-test$)")
 
-_SNAP_PREFIXES = ("/api/devices", "/api/config/", "/api/registers/selected",
-                  "/api/device-templates", "/api/virtual-meters",
-                  "/api/calculated", "/api/energy/fields", "/api/poll-groups",
-                  "/api/device-types", "/api/buses")
+# ADR-0056 (A5-02/A5-03): audit and snapshots are decided from the MATCHED ROUTE
+# TEMPLATE and the method, never from words in the path — an id may itself be
+# `test` or `preview` (`DELETE /api/devices/test` used to escape both). Every
+# successful non-GET write under /api/ is a configuration change and leaves a
+# restore point, unless its route is an ACTION below: a request that changes no
+# file of the snapshot bundle (a test, probe, scan or preview; a command run;
+# runtime state kept outside the bundle; identity; the bundle operations, which
+# snapshot themselves). tests/security/test_security_a5.py holds every mutating
+# route in a config/action table — a new route fails there until it is classified.
+ACTION_ROUTES = frozenset({
+    # reads, probes, tests, previews, scans, discovery
+    "POST /api/query/batch", "POST /api/query/register", "POST /api/diagnostics/probe",
+    "POST /api/discover/esphome", "POST /api/discover/modbus/scan", "POST /api/discover/modbus/units",
+    "POST /api/discover/mqtt/browse", "POST /api/discover/sunspec",
+    "POST /api/previews", "DELETE /api/previews/{job}", "POST /api/bus-scan", "DELETE /api/bus-scan/{job}",
+    "POST /api/bus-trace/config", "POST /api/bridges/discover", "POST /api/bridges/{bridge_id}/probe",
+    "POST /api/bridges/{bridge_id}/ports/{port}/scan", "POST /api/canonical-fields/guess",
+    "POST /api/devices/components/discover", "POST /api/devices/{device_id}/components/discover",
+    "POST /api/device-templates/check", "POST /api/device-templates/check-expression",
+    "POST /api/device-templates/identify-test", "POST /api/rules/validate",
+    "POST /api/rules/yaml/dump", "POST /api/rules/yaml/load",
+    "POST /api/devices/test", "POST /api/devices/{device_id}/test", "POST /api/endpoints/{endpoint_id}/test",
+    "POST /api/devices/{device_id}/rest-push/test", "POST /api/devices/{device_id}/calculated/test",
+    "POST /api/devices/{device_id}/payload-sample", "POST /api/devices/{device_id}/preview",
+    "POST /api/alerts/test", "POST /api/alerts/fire",
+    # a device or installation DOES something (SNAP-CMD-1)
+    "POST /api/devices/{device_id}/write", "POST /api/devices/{device_id}/commands/{name}",
+    "POST /api/devices/{device_id}/commands/{name}/dry-run", "POST /api/devices/{device_id}/actions/power_limit",
+    "POST /api/endpoints/{endpoint_id}/groups/{group_id}/commands/{name}",
+    "POST /api/endpoints/{endpoint_id}/groups/{group_id}/actions/power_limit",
+    # runtime state, kept outside the bundle (rules_state.json, the VBMS state, the host, the bridge)
+    "POST /api/rules/{rule_id}/force", "DELETE /api/rules/{rule_id}/force",
+    "POST /api/rules/{rule_id}/override",
+    "POST /api/rules/{rule_id}/clamp", "DELETE /api/rules/{rule_id}/clamp",
+    "POST /api/sequences/{sid}/run", "POST /api/sequences/{sid}/cancel",
+    "POST /api/vbms/{instance_id}/arm", "POST /api/vbms/{instance_id}/disarm",
+    "POST /api/vbms/{instance_id}/packs/{pack}/clear", "POST /api/can-interfaces/{name}",
+    "POST /api/bridges/{bridge_id}/ports/{key}/serial", "POST /api/bridges/{bridge_id}/ports/{key}/enable",
+    # user canonical fields: their file is not in the bundle yet (SNAP-CANON-1)
+    "POST /api/canonical-fields/user", "DELETE /api/canonical-fields/user/{name}",
+    # identity and the HA partner (auth routes audit themselves; SNAP-PASSKEY-1)
+    "POST /api/auth/login", "POST /api/auth/logout", "POST /api/auth/passkey/login/begin",
+    "POST /api/auth/passkey/login/finish", "POST /api/auth/passkey/register/begin",
+    "POST /api/auth/passkey/register/finish", "POST /api/auth/service-tokens",
+    "DELETE /api/auth/service-tokens/{name}", "DELETE /api/auth/passkeys/{cred_id}",
+    "PUT /api/role", "POST /api/state/config", "POST /api/state/mirror",
+    # the bundle operations (each takes its own pre-op snapshot, or is one)
+    "POST /api/config/import", "POST /api/config/snapshots", "POST /api/config/snapshots/{sid}/restore",
+    "DELETE /api/config/snapshots/{sid}", "POST /api/config/reload-registers", "POST /api/config/apply",
+})
 
-_SNAP_EXCLUDE = ("/test", "/write", "/payload-sample", "/api/config/import",
-                 "/api/device-templates/check", "/identify-test",
-                 "/api/config/reload-registers", "/api/config/snapshots",
-                 "/components/discover", "/preview")
+# writes that leave no audit line: the read-only helpers and live tests as before
+# (exact routes now), and /api/auth/*, which audits itself with its own detail
+AUDIT_SKIP_ROUTES = frozenset({
+    "POST /api/query/batch", "POST /api/query/register", "POST /api/diagnostics/probe",
+    "POST /api/discover/esphome", "POST /api/discover/modbus/scan", "POST /api/discover/modbus/units",
+    "POST /api/discover/mqtt/browse", "POST /api/discover/sunspec",
+    "POST /api/device-templates/check", "POST /api/device-templates/check-expression",
+    "POST /api/device-templates/identify-test", "POST /api/alerts/test", "POST /api/bus-trace/config",
+    "POST /api/devices/test", "POST /api/devices/{device_id}/test", "POST /api/endpoints/{endpoint_id}/test",
+    "POST /api/devices/{device_id}/rest-push/test", "POST /api/devices/{device_id}/calculated/test",
+    "POST /api/devices/{device_id}/payload-sample",
+    # the rule editor's state-free YAML helpers (ADR-0051)
+    "POST /api/rules/yaml/load", "POST /api/rules/yaml/dump",
+})
+
+_WRITES = ("POST", "PUT", "PATCH", "DELETE")
+
+
+def takes_snapshot(method: str, route, dry_run: bool = False) -> bool:
+    """Whether a successful request changed the configuration, so that it is
+    snapshotted (coalesced, and skipped when nothing changed, by
+    ``SnapshotStore.schedule``). ``route``: the matched route template
+    (``request.scope["route"].path``), None when nothing matched."""
+    if method not in _WRITES or dry_run or not route or not route.startswith("/api/"):
+        return False
+    return f"{method} {route}" not in ACTION_ROUTES
+
+
+def is_audited(method: str, route, path: str = "") -> bool:
+    """Whether a write leaves an audit line. An unmatched write (404/405, or
+    refused by a guard before routing) is audited — except under /api/auth/,
+    which audits itself (a refused login body is no audit material)."""
+    if method not in _WRITES:
+        return False
+    if route is None:
+        return not path.startswith("/api/auth/")
+    if route.startswith("/api/auth/"):
+        return False
+    return f"{method} {route}" not in AUDIT_SKIP_ROUTES
+
+
+def _route_of(request):
+    rt = request.scope.get("route")
+    return getattr(rt, "path", None)
+
 
 _BODY_CAP = 8 * 1024 * 1024                 # every JSON route
 
 _BODY_CAP_IMPORT = 25 * 1024 * 1024         # matches the import handler's own cap
 
 _BODY_CAP_LARGE_PATHS = ('/api/config/import',)
-
-_AUDIT_SKIP = ("/api/query", "/api/diagnostics/probe", "/api/discover",
-               "/api/device-templates/check", "/identify-test",
-               "/api/auth/", "/api/alerts/test", "/api/devices/test",
-               "/api/bus-trace")
-
 
 class Middleware:
     """The HTTP middleware / security-guard stack (ADR-0038)."""
@@ -303,12 +384,11 @@ class Middleware:
         async def _snapshot_trigger(request: Request, call_next):
             response = await call_next(request)
             try:
-                if (request.method in ("POST", "PUT", "PATCH", "DELETE")
-                        and response.status_code < 400):
+                if response.status_code < 400:
                     p = request.url.path
                     # a dry run stores nothing: there is nothing to snapshot
                     _dry = str(request.query_params.get('dry_run', '')).lower() in ('1', 'true', 'yes', 'on')
-                    if p.startswith(_SNAP_PREFIXES) and not _dry and not any(x in p for x in _SNAP_EXCLUDE):
+                    if takes_snapshot(request.method, _route_of(request), _dry):
                         snapshot_store.schedule(f"{request.method} {p}",
                                                 user=getattr(request.state, "user", "") or "")
             except Exception:  # noqa: BLE001 — never fail the request over a snapshot
@@ -341,10 +421,9 @@ class Middleware:
                                         status_code=413)
                 if not _cl0 and "chunked" in request.headers.get("transfer-encoding", "").lower():
                     return JSONResponse({"detail": "Content-Length required"}, status_code=411)
-            auditable = (request.method in ("POST", "PUT", "PATCH", "DELETE")
-                         and p.startswith("/api/")
-                         and not any(p.startswith(x) or x in p for x in _AUDIT_SKIP)
-                         and "/test" not in p and "/payload-sample" not in p)
+            # the decision is taken after the call, from the matched route (ADR-0056);
+            # a small JSON body is captured for every /api/ write in case it is audited
+            auditable = request.method in _WRITES and p.startswith("/api/")
             if auditable:
                 # Content-Length gate BEFORE reading: this middleware is outermost
                 # (runs before the IP-allowlist/auth guards), so buffering the body
@@ -362,7 +441,7 @@ class Middleware:
                     except Exception:  # noqa: BLE001
                         body_summary = None
             response = await call_next(request)
-            if auditable:
+            if auditable and is_audited(request.method, _route_of(request), p):
                 audit_log.append(
                     user=getattr(request.state, "user", "") or "-",
                     ip=request.client.host if request.client else "-",

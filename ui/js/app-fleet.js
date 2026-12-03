@@ -363,12 +363,21 @@ Object.assign(JanitzaMonitor.prototype, {
     // warnings > ok; disabled devices sink to the bottom
     _fleetRank(d) {
         if (d.enabled === false) return 90;
-        const h = d.health || 'idle';
-        if (h === 'down') return 0;
+        // ADR-0054: the state every page shows (an asleep unit is no problem)
+        const lv = DeviceState.level(DeviceState.of(d));
+        if (lv === 'critical') return 0;
         if ((d.alarms && d.alarms.danger) > 0) return 1;
-        if (h !== 'ok') return 2;
+        if (lv === 'warning') return 2;
         if ((d.alarms && d.alarms.warning) > 0) return 3;
         return 50;
+    },
+
+    // a device's value alarms, said apart from its communication state
+    _fleetAlarmChips(d) {
+        const al = d.alarms || {}, out = [];
+        if (al.danger > 0) out.push(`<span class="state-chip st-lv-critical fleet-alarm" title="${this._esc(this.t('fleet.dangerAlarms', 'Danger thresholds exceeded'))}"><i class="bi bi-bell-fill" aria-hidden="true"></i>${this._esc(this.tn('fleet.attnDanger', al.danger, '{n} alarm'))}</span>`);
+        if (al.warning > 0) out.push(`<span class="state-chip st-lv-warning fleet-alarm" title="${this._esc(this.t('fleet.warningAlarms', 'Warning thresholds exceeded'))}"><i class="bi bi-bell" aria-hidden="true"></i>${this._esc(this.tn('fleet.attnWarning', al.warning, '{n} warning'))}</span>`);
+        return out.join('');
     },
 
     _fleetAge(s) {
@@ -386,15 +395,14 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _fleetRow(d) {
         const rank = this._fleetRank(d);
-        const hDot = { ok: 'var(--success)', degraded: 'var(--warning)',
-                       stale: 'var(--warning)', down: 'var(--danger)' };
         const sev = (rank <= 1) ? 'sev-danger' : (rank < 50 ? 'sev-warning' : '');
         const h = d.health || 'idle';
+        const st = DeviceState.of(d);
         // UX-03: when acquisition has stopped (No answer / stale) the hero numbers
         // are the LAST-KNOWN readings, not a current measurement. Label them locally
         // and de-emphasise them (not colour alone), so a stale value is not mistaken
         // for a fresh one. The age is carried by the fleet-health flag below.
-        const lastKnown = (h === 'down' || h === 'stale') && d.staleness_age_s != null && (d.hero || []).length > 0;
+        const lastKnown = (st === 'down' || st === 'stale') && d.staleness_age_s != null && (d.hero || []).length > 0;
         const lkWord = this.t('fleet.lastKnown', 'last known');
         const metrics = (d.hero || []).map(m => {
             const disp = this._displayValue(m.value, { unit: m.unit });
@@ -409,16 +417,15 @@ Object.assign(JanitzaMonitor.prototype, {
         const flags = [];
         if (d.alarms && d.alarms.danger) flags.push(`<span class="fleet-badge fb-danger" title="${this._esc(this.t('fleet.dangerAlarms', 'Danger thresholds exceeded'))}">${d.alarms.danger}</span>`);
         if (d.alarms && d.alarms.warning) flags.push(`<span class="fleet-badge fb-warning" title="${this._esc(this.t('fleet.warningAlarms', 'Warning thresholds exceeded'))}">${d.alarms.warning}</span>`);
-        if (h !== 'ok') {
-            const age = this._fleetAge(d.staleness_age_s);
-            // the same words the device pages use (one vocabulary)
-            const word = this._verdictWord({ enabled: d.enabled, data_health: h, protocol: d.protocol });
-            flags.push(`<span class="fleet-health">${this._esc(word)}${age ? ' · ' + age : ''}</span>`);
+        if (st !== 'ok') {
+            const age = st === 'down' || st === 'stale' ? this._fleetAge(d.staleness_age_s) : '';
+            // the same state the device pages show (ADR-0054)
+            flags.push(`<span class="fleet-health">${this._verdictChip(d, st)}${age ? ' <span class="fleet-age">' + this._esc(age) + '</span>' : ''}</span>`);
         }
         const pinned = this._overviewPins().includes(d.id);
         return `<button type="button" class="fleet-row ${sev}" data-id="${this._esc(d.id)}" data-key="row:${this._esc(d.id)}"
                         ${d.enabled === false ? 'data-disabled="1"' : ''}>
-            <span class="fleet-dot" style="background:${hDot[h] || 'var(--text-tertiary)'}"></span>
+            ${DeviceState.dot(st, this.t.bind(this), { decorative: st !== 'ok' })}
             <span class="fleet-name" title="${this._esc(d.id)}">${this._esc(d.name || d.id)}</span>
             <span class="fleet-metrics${lastKnown ? ' fleet-metrics--last-known' : ''}">${lastKnown ? `<i class="bi bi-clock-history fleet-lk-icon" aria-hidden="true" title="${this._esc(lkWord)}"></i>` : ''}${metrics}</span>
             <span class="fleet-flags">${flags.join('')}</span>
@@ -483,17 +490,17 @@ Object.assign(JanitzaMonitor.prototype, {
             const attn = (this.fleetData.devices || []).filter(d => this._fleetRank(d) < 50 && d.enabled !== false).sort(bySev);
             if (attn.length) {
                 const items = attn.slice(0, 6).map(d => {
-                    const color = this._fleetRank(d) <= 1 ? 'var(--danger)' : 'var(--warning)';
-                    // a device that reads fine but raises an alarm says so, not "Reading" (FLEET-ATTN-1)
-                    const al = d.alarms || {}, hOk = (d.health || 'idle') === 'ok';
-                    const word = hOk && al.danger > 0 ? this.tn('fleet.attnDanger', al.danger, '{n} alarm')
-                        : hOk && al.warning > 0 ? this.tn('fleet.attnWarning', al.warning, '{n} warning')
-                        : this._verdictWord({ enabled: d.enabled, data_health: d.health || 'idle', protocol: d.protocol });
-                    const age = this._fleetAge(d.staleness_age_s);
-                    return `<button type="button" class="fleet-attn-item" data-id="${this._esc(d.id)}">
-                        <span class="fleet-attn-dot" style="background:${color}" aria-hidden="true"></span>
+                    // ADR-0054: the communication state and the value alarms are
+                    // two facts — two chips; a device that reads fine but raises
+                    // an alarm shows only the alarm (FLEET-ATTN-1)
+                    const st = DeviceState.of(d);
+                    const lv = DeviceState.level(st);
+                    const comm = lv === 'critical' || lv === 'warning' ? this._verdictChip(d, st) : '';
+                    const age = st === 'down' || st === 'stale' ? this._fleetAge(d.staleness_age_s) : '';
+                    const rowLv = this._fleetRank(d) <= 1 ? 'critical' : 'warning';
+                    return `<button type="button" class="fleet-attn-item st-lv-${rowLv}" data-id="${this._esc(d.id)}">
                         <span class="fleet-attn-name">${this._esc(d.name || d.id)}</span>
-                        <span class="fleet-attn-what">${this._esc(word)}${age ? ' · ' + age : ''}</span>
+                        <span class="fleet-attn-what">${comm}${this._fleetAlarmChips(d)}${age ? `<span class="fleet-age">${this._esc(age)}</span>` : ''}</span>
                         <i class="bi bi-chevron-right" aria-hidden="true"></i></button>`;
                 }).join('');
                 const more = attn.length > 6 ? `<div class="fleet-attn-more field-hint">${this.tn('fleet.attnMore', attn.length - 6, '+{n} more below')}</div>` : '';
@@ -511,7 +518,7 @@ Object.assign(JanitzaMonitor.prototype, {
             return { pid, units, rank: this._fleetRank(units[0]) };
         }).sort((a, b) => a.rank - b.rank);
         groups.forEach(g => {
-            const ok = g.units.filter(d => (d.health || '') === 'ok').length;
+            const ok = g.units.filter(d => ['ok', 'asleep'].includes(DeviceState.of(d))).length;
             html += `<div class="fleet-group" data-key="grp:${this._esc(g.pid)}">
                 <div class="fleet-group-head"><i aria-hidden="true" class="bi bi-diagram-3"></i>
                     ${this._esc(epName[g.pid] || g.pid)}

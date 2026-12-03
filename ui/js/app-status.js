@@ -354,28 +354,62 @@ Object.assign(JanitzaMonitor.prototype, {
 
     toggleStatusIssues() { this._st.attnExpanded = !this._st.attnExpanded; this._statusPaint(); },
 
+    // the wall time `age` seconds ago: "09:27" today, "23 Nov 16:50" before
+    _agoClock(age) {
+        if (age == null || !isFinite(age)) return '';
+        const at = new Date(Date.now() - age * 1000);
+        const today = new Date().toDateString() === at.toDateString();
+        try {
+            return at.toLocaleString(this._loc(), today ? { hour: '2-digit', minute: '2-digit' }
+                : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+        } catch (e) { return at.toLocaleString(); }
+    },
+
     _stAttention(m) {
         if (!m.issues.length) return '';
         const t = this.t.bind(this), MAX = 6;
         // UX-09: "and N more" was dead text pointing at the pills; make it an explicit
         // expand/collapse action that reveals every issue in place.
         const expanded = !!this._st.attnExpanded, shown = expanded ? m.issues.length : MAX;
-        const rows = m.issues.slice(0, shown).map(i => {
+        // ADR-0054: grouped by level (Critical, then Warning); a consequence is
+        // drawn under its cause, in the cause's group
+        const kindWord = k => t('status.kind.' + k, k);
+        const row = i => {
             const sevWord = i.sev === 'error' ? t('status.sev.error', 'Error') : t('status.sev.warn', 'Warning');
             const since = i.since != null ? (i.seen ? t('status.seenFor', 'seen {d}', { d: this._stDur(i.since) }) : this._stDur(i.since)) : '';
-            return `<li class="st-issue st-${i.sev}" data-key="${this._esc(i.key)}">
-                <span class="st-issue-icon" aria-hidden="true">${i.sev === 'error' ? '✖' : '▲'}</span><span class="sr-only">${sevWord}:</span>
+            // a device row: its state chip says what; the text says the rest
+            const w = i.what || {};
+            const what = i.state
+                ? [w.k === 'status.why.slow' ? this.t(w.k, w.d, w.p) : '', w.extra || '',
+                   i.lastReadAge != null && i.state !== 'ok' ? t('status.lastReadAt', 'last read {t}', { t: this._agoClock(i.lastReadAge) }) : '']
+                    .filter(Boolean).join(' · ')
+                : this._stWhat(i);
+            const because = i.causedBy ? t('status.because', 'because {name} is not responding', { name: i.causeName }) : '';
+            return `<li class="st-issue st-${i.sev}${i.causedBy ? ' st-issue-child' : ''}" data-key="${this._esc(i.key)}">
+                <span class="st-issue-icon" aria-hidden="true">${i.causedBy ? '↳' : `<i class="bi ${i.sev === 'error' ? 'bi-x-octagon-fill' : 'bi-exclamation-triangle-fill'}"></i>`}</span><span class="sr-only">${sevWord}:</span>
                 <span class="st-issue-name" title="${this._esc(i.name)}">${this._esc(i.name)}</span>
-                <span class="st-issue-what" title="${this._esc(this._stWhat(i))}">${this._esc(this._stWhat(i))}</span>
+                <span class="st-kind">${this._esc(kindWord(i.kind))}</span>
+                ${i.state ? DeviceState.chip(i.state, t) : ''}
+                <span class="st-issue-what" title="${this._esc([because, what].filter(Boolean).join(' · '))}">${because ? `<span class="st-because">${this._esc(because)}</span>${what ? ' · ' : ''}` : ''}${this._esc(what)}</span>
                 <span class="st-issue-since" title="${this._esc(i.seen ? t('status.seenTip', 'since this page first saw it') : t('status.inStateTip', 'time in this state'))}">${this._esc(since)}</span>
                 ${i.open ? `<button type="button" class="btn btn-ghost btn-sm" ${this._act(i.open.method, i.open.args)} aria-label="${this._esc(t('status.openX', 'Open {x}', { x: i.name }))}">${t('status.open', 'Open')} <i aria-hidden="true" class="bi bi-arrow-right"></i></button>` : ''}
             </li>`;
-        }).join('');
+        };
+        const visible = m.issues.slice(0, shown);
+        const groups = [['error', t('status.lv.critical', 'Critical')], ['warn', t('status.lv.warning', 'Warning')]]
+            .map(([g, label]) => {
+                // counted by each issue's own severity, as the headline counts
+                const all = m.issues.filter(i => i.sev === g);
+                const rows = visible.filter(i => (i.group || i.sev) === g);
+                if (!rows.length) return '';
+                return `<div class="st-attn-group st-attn-${g}"><div class="st-attn-gh" id="stAttn-${g}">${this._esc(label)} · ${all.length}</div>
+                    <ul aria-labelledby="stAttn-${g}">${rows.map(row).join('')}</ul></div>`;
+            }).join('');
         const more = m.issues.length > MAX
             ? `<div class="st-attn-more"><button type="button" class="btn btn-ghost btn-sm" ${this._act('toggleStatusIssues', [])} aria-expanded="${expanded}">${expanded
                 ? `${t('status.showFewer', 'Show fewer')} <i aria-hidden="true" class="bi bi-chevron-up"></i>`
                 : `${t('status.showAll', 'Show all {n} issues', { n: m.issues.length })} <i aria-hidden="true" class="bi bi-chevron-down"></i>`}</button></div>` : '';
-        return `<div class="st-attn-box"><div class="st-attn-title">${t('status.attention', 'Needs attention')} · ${m.issues.length}</div><ul>${rows}</ul>${more}</div>`;
+        return `<div class="st-attn-box"><div class="st-attn-title">${t('status.attention', 'Needs attention')} · ${m.issues.length}</div>${groups}${more}</div>`;
     },
 
     _stDevices(m) {
@@ -399,14 +433,13 @@ Object.assign(JanitzaMonitor.prototype, {
         const modbus = st.modbus || {};
         const proto = d => (d.read_via || []).length ? [...new Set(d.read_via.map(r => r.protocol))].join(' + ') : (d.protocol || '');
         const body = rows.map(d => {
-            const word = d.slow && d.word === 'ok' ? 'slow' : d.word;
-            const cls = d.slow && d.word === 'ok' ? 'warn' : this._stWordCls(d.word);
+            const sw = DeviceState.word(d.state, this.t.bind(this));
             const lat = d.last_latency_ms == null ? '—' : `${d.last_latency_ms < 1 ? d.last_latency_ms : Math.round(d.last_latency_ms)} ms`;
             const fails = d.failed_reads || 0;
             const inst = d.endpoint_id ? `<span class="st-chip">${this._esc(instName.get(d.endpoint_id) || d.endpoint_id)}</span>` : '';
             const row = `<tr data-key="${this._esc(d.id)}" tabindex="0" data-key-enter ${this._act('openDeviceDetail', [d.id])}
-                    aria-label="${this._esc(`${d.name || d.id}: ${this._stWord(word)}`)}">
-                <td>${this._stDot(cls, this._stWord(word))}</td>
+                    aria-label="${this._esc(`${d.name || d.id}: ${sw}`)}">
+                <td>${DeviceState.chip(d.state, this.t.bind(this), { extra: d.health_reason || '' })}</td>
                 <td><span class="st-name">${this._esc(d.name || d.id)}</span>${inst}</td>
                 <td class="st-muted st-hide-sm">${this._esc(proto(d))}</td>
                 <td class="num st-hide-sm">${d.poll_rate != null ? this._stNum(d.poll_rate, 2) + '/s'
@@ -942,11 +975,21 @@ Object.assign(JanitzaMonitor.prototype, {
                         total: (status.devices || []).filter(d => d.enabled).length };
                 const cnt = document.getElementById('devicesOnlineCount');
                 if (cnt) cnt.textContent = `${online}/${total}`;
+                // ADR-0054: how many are not responding — the one critical state,
+                // judged by the same rule as every page (not total − online)
+                const down = window.DeviceState && !standby
+                    ? (status.devices || []).filter(d => DeviceState.of(d) === 'down').length : 0;
+                const badge = document.getElementById('devicesDownCount');
+                if (badge) {
+                    badge.hidden = !down;
+                    badge.lastElementChild.textContent = down ? String(down) : '';
+                }
                 statusDevices.classList.toggle('connected', total > 0 && online === total);
                 statusDevices.classList.toggle('partial', online > 0 && online < total);
                 statusDevices.classList.toggle('disconnected', total > 0 && online === 0);
-                statusDevices.setAttribute('aria-label', this.t('status.devicesAria',
-                    'Devices: {online} of {total} online', { online, total }));
+                statusDevices.setAttribute('aria-label', down
+                    ? this.t('status.devicesAriaDown', 'Devices: {online} of {total} online, {down} not responding', { online, total, down })
+                    : this.t('status.devicesAria', 'Devices: {online} of {total} online', { online, total }));
             }
 
             if (statusMqtt) {

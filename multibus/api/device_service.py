@@ -21,12 +21,12 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from fastapi import HTTPException
 
-from multibus.core.config import SERIAL_PROTOCOLS, VIRTUAL_MAP_SERIAL, heartbeat_seconds
+from multibus.core.config import ConfigSaveBlocked, SERIAL_PROTOCOLS, VIRTUAL_MAP_SERIAL, heartbeat_seconds
 from multibus.payload import flag
 from multibus.transports.driver import DeviceDriver
 from multibus.devices.device_validation import _is_serial_path, _serial_host_error
 from multibus.api.validation import _DEVICE_ID_RE, validate_commands, validate_channels
-from multibus.outputs.vbms_registry import taken_by_vbms, vbms_id_error
+from multibus.vbms.vbms_registry import taken_by_vbms, vbms_id_error
 from multibus.devices.save_merge import MASKED, BridgeConflict, keep_unsaid, merge_connection
 
 logger = logging.getLogger("multibus.api")  # preserve caplog logger name
@@ -482,7 +482,7 @@ class DeviceService:
             elif _comps:
                 # the components come back under their ids: one a Virtual BMS took while the
                 # device was deleted is refused like a new one (R2D-NAMESPACE-1)
-                from multibus.outputs.vbms_registry import device_namespace_ids
+                from multibus.vbms.vbms_registry import device_namespace_ids
                 _errs += vbms_id_error(device_namespace_ids({'devices': [{**raw, 'id': device_id}]}) - {device_id},
                                        getattr(config, 'virtual_bms', None), 'components')
             if _errs:
@@ -590,6 +590,8 @@ class DeviceService:
                     "errors": [f"saved to config.yaml, but the running devices could not be rebuilt from it ({e}) — "
                                "restart the gateway to run on it"],
                     "partial": {"saved": saved, "failed": ["apply"]}})
+            except ConfigSaveBlocked:
+                raise                             # 409: a restore/import runs (A5-08)
             except Exception as e:  # noqa: BLE001 — put back in memory by apply_primary
                 logger.warning("primary: config not written (%s)", e)
                 det: Dict[str, Any] = {"errors": [f"the configuration could not be written ({type(e).__name__}) — "

@@ -1,7 +1,7 @@
 # Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 # FROZEN: multibus/rules.py as of 042bdee (before the opt-in OV tuning keys,
-# ADR-0012) — the reference tests/test_ov_tuning_identity.py compares the
+# ADR-0012) — the reference tests/rules/test_ov_tuning_identity.py compares the
 # engine against. Never edit; replace only when a later lot changes the baseline.
 # Changed since: RULE-RB-1 (the read-back match-skip needs a read-back taken
 # after the rule's last write) — an unconditional fix, so the baseline has it.

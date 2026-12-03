@@ -3,7 +3,7 @@
 Seplos **V2** battery packs (the 10E / 16S generation with the "BMS
 communication protocol V2.0") do not speak Modbus on their RS485 port. They
 speak an ASCII "telecom" protocol. The gateway reads it with a driver of its
-own, `multibus/seplos_v2.py`, and lays every answer out as a **fixed virtual
+own, `multibus/vendors/seplos_v2.py`, and lays every answer out as a **fixed virtual
 register map**. A template then reads that map with the normal register
 machinery: types, scale, enums, alarms, calculated fields and outputs.
 

@@ -4,7 +4,7 @@
 // The connection form's model (ui/js/connform-model.js), with no browser:
 // every way a device is reached, opened from the rows the server serves
 // (tests/fixtures/connform_rows.json, kept current by
-// tests/test_connform_payloads.py), saved untouched and with one field
+// tests/ui/test_connform_payloads.py), saved untouched and with one field
 // edited. What it would send is kept in tests/fixtures/connform_payloads.json,
 // which the pytest then sends to the server.
 //

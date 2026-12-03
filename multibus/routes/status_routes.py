@@ -26,10 +26,11 @@ from typing import Dict, Optional
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
-from ..devices.device_registry import client_health
+from ..devices import endpoint_aggregator as _aggregator
+from ..devices.device_registry import client_verdict
 from ..devices.linked_meter import fleet_names
 from ..devices.meter_links import links_of
-from ..outputs.threshold_engine import gate_open
+from ..outputs.alerting.threshold_engine import gate_open
 
 
 def _drift_held(rt) -> list:
@@ -118,6 +119,9 @@ def build(ctx) -> APIRouter:
                     } for s in (dev_cfg.sources or [])]
                 if client:
                     stats = client.get_stats()
+                    # one data_health() answer: the raw word, the page's word
+                    # (gated on the connection) and why it is degraded (ADR-0054)
+                    _word, _cause, _hv = client_verdict(client)
                     entry.update({
                         "connected": stats.get("connected"),
                         "successful_reads": stats.get("successful_reads"),
@@ -135,10 +139,14 @@ def build(ctx) -> APIRouter:
                            if isinstance(stats.get("device_error_counts"), dict) else {}),
                         "staleness_age_s": stats.get("staleness_age_s"),
                         "last_latency_ms": stats.get("last_latency_ms"),
-                        "data_health": client.data_health().get("status"),
+                        "data_health": _hv.get("status") or _word,
                         # the Devices page's word: ok + not connected reads
                         # degraded — the status page must not contradict it
-                        "health": client_health(client),
+                        "health": _word,
+                        "health_cause": _cause,
+                        # what the driver says about it (a port that will not
+                        # open, a refused configuration) — shown, never judged
+                        "health_reason": _hv.get("reason"),
                     })
                     from ..transports.can.can_client import stats_summary as _can_summary
                     _cs = _can_summary(stats)
@@ -305,15 +313,17 @@ def build(ctx) -> APIRouter:
                 # give it — the values its own page shows
                 hero = [dict(h, meters=True) for h in
                         _hero_by_name(store, fleet_names(links_of(dev_cfg)))]
-            health, stale_s = "idle", None
-            if client:
-                health = client.data_health().get("status")
-                stale_s = client.get_stats().get("staleness_age_s")
+            # the word every other page shows — gated on the connection, with
+            # its cause (ADR-0054); data_health() asked once
+            health, cause, _hv = client_verdict(client)
+            stale_s = client.get_stats().get("staleness_age_s") if client else None
+            ep_id = getattr(dev_cfg, "endpoint_id", "") or ""
             devices_out.append({
                 "id": dev_cfg.id, "name": dev_cfg.name,
                 "enabled": dev_cfg.enabled, "protocol": dev_cfg.protocol,
-                "endpoint_id": getattr(dev_cfg, "endpoint_id", "") or "",
-                "health": health, "staleness_age_s": stale_s,
+                "endpoint_id": ep_id,
+                "health": health, "health_cause": cause, "health_reason": _hv.get("reason"),
+                "staleness_age_s": stale_s,
                 "alarms": {"danger": danger, "warning": warning},
                 "hero": hero,
             })
@@ -361,6 +371,12 @@ def build(ctx) -> APIRouter:
                 "power_active_total": agg.get("power_active_total"),
                 "card": card,
             })
+        # the Status page's night rule, read after this request's own
+        # aggregation: a unit counted asleep is not "not responding"
+        # (DEV-STATE-6)
+        for d in devices_out:
+            if d["endpoint_id"] and d["id"] in _aggregator.asleep_units(d["endpoint_id"]):
+                d["asleep"] = True
         return {"devices": devices_out, "endpoints": endpoints}
 
     @r.get("/api/status/resources")

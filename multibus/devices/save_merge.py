@@ -25,6 +25,8 @@ from __future__ import annotations
 import copy
 from typing import Any, Dict, Iterable, List, Optional
 
+from multibus.core.redact import SECRET_FIELDS, same_address
+
 # what says WHERE a connection goes; a payload carrying one of these speaks of
 # the route, and a different route is a different protocol unless it says so
 ADDRESS_KEYS = ('host', 'port', 'serial_port', 'url', 'broker')
@@ -56,7 +58,8 @@ def _speaks_of_address(conn: Dict[str, Any]) -> bool:
     return any(k in conn and conn[k] not in (None, '') for k in ADDRESS_KEYS)
 
 
-def merge_connection(new: Any, old: Any, bridges: Optional[List[Dict]] = None) -> Any:
+def merge_connection(new: Any, old: Any, bridges: Optional[List[Dict]] = None, *,
+                     same_peer_only: bool = False) -> Any:
     """The connection to store when ``new`` is saved over ``old``.
 
     ``bridges`` is the gateway's bridge list for a device (``None`` where
@@ -64,6 +67,12 @@ def merge_connection(new: Any, old: Any, bridges: Optional[List[Dict]] = None) -
     ``{}`` means "the form does not speak of the connection": the stored one
     is kept whole (to take a group's own connection away, a group says
     ``connection: None`` — see merge_group_route). Raises :class:`BridgeConflict`.
+
+    ``same_peer_only``: the stored credentials follow only the same peer
+    (``same_address``). A save by whoever may store configuration keeps them
+    when a host changes (a DHCP move); a connection *test* or preview asked by
+    a caller who may not see secrets must not send them to a host of its
+    choosing (ADR-0056 R3, variant B).
     """
     if not isinstance(old, dict) or not old:
         return new
@@ -106,6 +115,13 @@ def merge_connection(new: Any, old: Any, bridges: Optional[List[Dict]] = None) -
     if new_proto != old_proto:
         return _clean(new)
     out = {**old, **new}
+    if same_peer_only and not same_address(new, old):
+        # another peer, asked by a caller who may not see the stored secrets:
+        # what the payload does not say about its credentials is not carried
+        # there from the old address (ADR-0056 R3)
+        for k in SECRET_FIELDS:
+            if k not in new:
+                out.pop(k, None)
     if leaving:
         out.pop('bridge', None)
         out.pop('bridge_port', None)

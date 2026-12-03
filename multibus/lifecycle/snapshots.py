@@ -29,7 +29,9 @@ box.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
+import hashlib
 import io
 import json
 import logging
@@ -42,6 +44,10 @@ import yaml
 from pathlib import Path
 from typing import Dict, List, Optional
 
+# the field names a sanitized export drops and a merge-import refills (shared with
+# the export route and the save merge; canonical in core.redact, ADR-0056)
+from multibus.core.redact import SECRET_FIELDS, is_redaction_of as _is_redaction_of, same_address  # noqa: F401
+
 logger = logging.getLogger(__name__)
 
 BUNDLE_EXTRAS = ("calculated_templates.json",
@@ -53,56 +59,37 @@ _LKG_ZIP = "lkg.zip"
 _LKG_META = "lkg.json"
 
 
-def _is_redaction_of(live_url, incoming_url) -> bool:
-    """True when the imported URL is exactly the live URL's redacted form
-    (userinfo dropped / secret query values → ``***``) — i.e. a sanitized
-    export masked a credential that a merge-import must not clobber.
-
-    Deliberately an EXACT match: if the live credential was rotated after the
-    backup was taken, the backup's redacted form no longer matches and the
-    import installs the ``***`` URL — treated as a deliberately-changed URL.
-    Matching any ***-bearing URL instead would guess wrong in murkier ways
-    (e.g. a genuinely retargeted endpoint whose query also got masked)."""
-    if not live_url or not incoming_url or live_url == incoming_url:
-        return False
-    try:
-        from multibus.core.redact import redact_url
-        return redact_url(str(live_url)) == str(incoming_url)
-    except Exception:  # noqa: BLE001
-        return False
-
-
-# the field names a sanitized export drops wherever they sit under devices[]
-# or endpoints[] (the export side in api.py uses the same tuple)
-SECRET_FIELDS = ("password", "passwd", "token", "secret", "api_key", "apikey",
-                 "client_secret", "headers")
-
-
-def _reinject_secret_tree(incoming, live) -> None:
+def _reinject_secret_tree(incoming, live, any_peer: bool = False) -> None:
     """Refill, in place, what a sanitized export stripped from ``incoming``:
     every secret-named field that is absent or empty but present in the
     matching ``live`` node, and every URL that is exactly the live URL's
     redacted form. Walks dicts by key and lists of ``{id: …}`` items by id, so
     a device's sources and an installation's groups and sources are covered
-    as well as the device itself (3.83.0)."""
+    as well as the device itself (3.83.0).
+
+    A secret is refilled only into a node that points at the same peer
+    (``same_address``) unless ``any_peer`` — a configuration save by a caller
+    allowed to store it, where a host change (DHCP) keeps the credential
+    (ADR-0056 §4). An import of a backup keeps the same-peer rule."""
     if isinstance(incoming, dict) and isinstance(live, dict):
-        for k in SECRET_FIELDS:
-            if not incoming.get(k) and live.get(k):
-                incoming[k] = live[k]
-        if _is_redaction_of(live.get("url"), incoming.get("url")):
-            incoming["url"] = live["url"]
+        if any_peer or same_address(incoming, live):
+            for k in SECRET_FIELDS:
+                if not incoming.get(k) and live.get(k):
+                    incoming[k] = live[k]
+            if _is_redaction_of(live.get("url"), incoming.get("url")):
+                incoming["url"] = live["url"]
         for k, v in incoming.items():
             if k in SECRET_FIELDS:
                 continue
             lv = live.get(k)
             if isinstance(v, (dict, list)) and isinstance(lv, (dict, list)):
-                _reinject_secret_tree(v, lv)
+                _reinject_secret_tree(v, lv, any_peer)
     elif isinstance(incoming, list) and isinstance(live, list):
         live_by_id = {d.get("id"): d for d in live
                       if isinstance(d, dict) and d.get("id") is not None}
         for item in incoming:
             if isinstance(item, dict) and item.get("id") in live_by_id:
-                _reinject_secret_tree(item, live_by_id[item.get("id")])
+                _reinject_secret_tree(item, live_by_id[item.get("id")], any_peer)
 
 
 def _merge_devices(live_list, incoming_list):
@@ -177,7 +164,7 @@ def validate_bundle(zf: zipfile.ZipFile, *, allow_nonlan: bool = False,
             if not isinstance(vb, list):
                 errors.append("virtual_bms: must be a list of instances")
             else:
-                from multibus.outputs.vbms_registry import structural_errors
+                from multibus.vbms.vbms_registry import structural_errors
                 seen_ids = set()
                 for n, inst in enumerate(vb):
                     label = (inst.get("id") if isinstance(inst, dict) else None) or f"#{n}"
@@ -188,7 +175,7 @@ def validate_bundle(zf: zipfile.ZipFile, *, allow_nonlan: bool = False,
                         seen_ids.add(inst["id"])
         # one id, one MQTT identity: no Virtual BMS under a device, component or installation
         # unit id — judged on what the config will hold after the write (R2D-NAMESPACE-1)
-        from multibus.outputs.vbms_registry import namespace_errors
+        from multibus.vbms.vbms_registry import namespace_errors
         _keys = ("devices", "endpoints", "virtual_bms")
         _eff = {k: data[k] if k in data else (live or {}).get(k) for k in _keys}
         _ns = namespace_errors(_eff) if namespace != "off" else []
@@ -387,7 +374,8 @@ def write_bundle_files(zf: zipfile.ZipFile, *, cfg_dir: Path, user_tpl_dir: Path
     def _atomic(path: Path, data) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         binary = isinstance(data, (bytes, bytearray))
-        tmp = path.with_suffix(path.suffix + ".tmp")
+        # its own suffix: a save's ``.tmp`` of the same file is never truncated (A5-08)
+        tmp = path.with_suffix(path.suffix + ".bundle-tmp")
         # 0600: restored files land in the private config dir and some
         # (config.yaml, passkeys.json) carry secrets — a restore must not
         # downgrade them to world-readable.
@@ -444,11 +432,20 @@ def write_bundle_files(zf: zipfile.ZipFile, *, cfg_dir: Path, user_tpl_dir: Path
                         elif k == "endpoints" and isinstance(v, list):
                             base[k] = _merge_endpoints(base.get(k) or [], v)
                         elif isinstance(v, dict) and isinstance(base.get(k), dict):
+                            if not same_address(v, base[k]):
+                                # another broker / host: the live secret stays here (R3)
+                                for _f in SECRET_FIELDS:
+                                    if _f not in v:
+                                        base[k].pop(_f, None)
                             _deep_merge(base[k], v)
                         else:
                             base[k] = v
                     return base
                 merged = _deep_merge(live, incoming)
+                # every other list of {id} (bridges, modules, …) is replaced by the
+                # incoming one: refill what a sanitized export stripped, by id and
+                # only for the same address (ADR-0056 — bridge tokens were lost)
+                _reinject_secret_tree(merged, live_before)
                 # a sanitized export strips per-device connection.password /
                 # headers and the alerts.webhook_url token — re-inject the live
                 # values so a merge-import keeps them, as the docstring promises
@@ -638,7 +635,7 @@ def apply_bundle(zf: zipfile.ZipFile, *, cfg_dir: Path, user_tpl_dir: Path,
                  registers_path_for, replace_config: bool, allow_nonlan: bool,
                  snapshot_store, pre_label: str, user: str, reload_from_disk,
                  apply: bool, restore_identity: bool, logger=None,
-                 lock_writes: bool = True, lock_writes_fn=None):
+                 lock_writes: bool = True, lock_writes_fn=None, guard=None):
     """The one bundle-apply path backup import and snapshot restore share
     (ADR-0041 §6): validate → snapshot the pre-op state → write the files back →
     reload. ``replace_config`` is the import(merge, False) / restore(verbatim,
@@ -657,7 +654,13 @@ def apply_bundle(zf: zipfile.ZipFile, *, cfg_dir: Path, user_tpl_dir: Path,
     the operator's explicit choice and clears a marker left by an earlier attempt.
 
     The HTTP-only parts (the ZIP size/bomb input guards, the authz gates and the
-    identity-rotation cookie reissue) stay in the route layer (ADR-0038)."""
+    identity-rotation cookie reissue) stay in the route layer (ADR-0038).
+
+    ``guard`` (A5-08, ADR-0057): a callable giving a context manager held from the
+    pre-op snapshot to the end of the reload — the api layer's device-mutation lock and
+    ``Config.applying()``: no other thread writes a config file meanwhile (it gets a 409
+    at once), so a save can neither land between the bundle write and its reload nor
+    put the pre-apply state back."""
     live = None
     if not replace_config:                       # an import merges into the running file
         try:
@@ -672,6 +675,19 @@ def apply_bundle(zf: zipfile.ZipFile, *, cfg_dir: Path, user_tpl_dir: Path,
                            namespace="warn" if replace_config else "refuse")
     if errs:
         raise BundleInvalid(errs)
+    with (guard() if guard is not None else contextlib.nullcontext()):
+        return _apply_guarded(zf, cfg_dir=cfg_dir, user_tpl_dir=user_tpl_dir,
+                              registers_path_for=registers_path_for, replace_config=replace_config,
+                              snapshot_store=snapshot_store, pre_label=pre_label, user=user,
+                              reload_from_disk=reload_from_disk, apply=apply,
+                              restore_identity=restore_identity, logger=logger,
+                              lock_writes=lock_writes, lock_writes_fn=lock_writes_fn)
+
+
+def _apply_guarded(zf, *, cfg_dir, user_tpl_dir, registers_path_for, replace_config, snapshot_store,
+                   pre_label, user, reload_from_disk, apply, restore_identity, logger,
+                   lock_writes, lock_writes_fn):
+    """``apply_bundle`` past validation: pre-op snapshot → write → reload."""
     # the pre-op (undo) snapshot is taken BEFORE any write. If it cannot be taken
     # we FAIL CLOSED (C3): nothing is written, so the config is unchanged and the
     # operator is told to fix the snapshot store — a half-applied bundle with no
@@ -808,16 +824,38 @@ class SnapshotStore:
 
     # ── create / prune / delete ──────────────────────────────────────────────
 
-    def create(self, trigger: str, *, user: str = "", note: str = "") -> Dict:
+    @staticmethod
+    def _digest(data: bytes) -> str:
+        """The bundle's content, not its ZIP bytes (entries carry timestamps)."""
+        h = hashlib.sha256()
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for n in sorted(z.namelist()):
+                h.update(n.encode() + b"\0" + z.read(n) + b"\0")
+        return h.hexdigest()
+
+    def create(self, trigger: str, *, user: str = "", note: str = "",
+               skip_if_unchanged: bool = False) -> Optional[Dict]:
+        """Write a snapshot. ``skip_if_unchanged`` (the automatic path, ADR-0056):
+        when the bundle holds exactly what the newest snapshot holds, write
+        nothing and return None — a no-op save must not push a real restore
+        point out of the ``keep`` kept."""
         with self._lock:
             data = self.build_bundle_bytes()
+            digest = self._digest(data)
+            if skip_if_unchanged:
+                idx = self._read_index()
+                newest = max(idx, key=lambda e: (e["ts"], e["id"])) if idx else None
+                if newest and newest.get("digest") == digest:
+                    logger.debug("config snapshot skipped (%s): nothing changed since %s",
+                                 trigger, newest["id"])
+                    return None
             ts = time.time()
             self._seq += 1
             sid = time.strftime("%Y%m%d-%H%M%S", time.localtime(ts)) + f"-{self._seq:04d}"
             self.dir.mkdir(parents=True, exist_ok=True)
             _write_bytes_0600(self.dir / f"{sid}.zip", data)
             meta = {"id": sid, "ts": round(ts, 3), "trigger": trigger[:120],
-                    "user": user[:40], "note": note[:200], "size": len(data)}
+                    "user": user[:40], "note": note[:200], "size": len(data), "digest": digest}
             entries = [e for e in self._read_index() if e["id"] != sid]
             entries.append(meta)
             entries.sort(key=lambda e: (e["ts"], e["id"]))
@@ -867,7 +905,7 @@ class SnapshotStore:
             with self._lock:
                 pending, self._pending, self._timer = self._pending, None, None
             if pending:
-                self.create(pending["trigger"], user=pending["user"])
+                self.create(pending["trigger"], user=pending["user"], skip_if_unchanged=True)
         except Exception:  # noqa: BLE001
             logger.exception("auto-snapshot failed")
 
