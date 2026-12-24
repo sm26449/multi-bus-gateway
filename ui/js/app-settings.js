@@ -63,93 +63,259 @@ Object.assign(JanitzaMonitor.prototype, {
         });
     },
 
-    // ============ Settings Config (Modbus, MQTT, InfluxDB) ============
+    // ============ A settings form: saveable only while it shows what is stored (ADR-0064) ============
+    //
+    // state: 'loading' (nothing shown yet) → 'ready' | 'failed'. A read that failed
+    // is not a blank form to be saved: Save stays off and the section says why.
+    _CFG_FORMS: {
+        mqtt:     ['[data-action="saveAndApply"][data-args=\'["mqtt"]\']', 'mqttSaveFeedback'],
+        influx:   ['[data-action="saveAndApply"][data-args=\'["influx"]\']', 'influxSaveFeedback'],
+        general:  ['[data-action="saveGeneralConfig"]', 'generalSaveFeedback'],
+        identity: ['[data-action="saveIdentityConfig"]', 'identitySaveFeedback'],
+        preview:  ['[data-action="savePreviewBudget"]', 'previewBudgetFeedback'],
+        opcua:    ['[data-action="saveOpcUa"]', 'opcuaSaveFeedback'],
+        alerts:   ['[data-action="saveAlerts"]', 'alertsSaveFeedback'],
+        security: ['[data-action="saveSecurity"]', 'securitySaveFeedback'],
+    },
 
-    async loadSettingsConfig() {
+    _cfgForm(name) {
+        const all = this._cfgFormsNow || (this._cfgFormsNow = {});
+        const f = all[name] || (all[name] = { name, state: 'loading', dirty: false, seq: 0, busy: false, why: '' });
+        if (!f.btn || !f.btn.isConnected) {
+            const [sel, fb] = this._CFG_FORMS[name];
+            f.btn = document.querySelector(sel);
+            f.fb = document.getElementById(fb);
+            f.root = f.btn && (f.btn.closest('.settings-card') || f.btn.closest('.cfg-panel'));
+            if (f.fb && !f.fb.hasAttribute('role')) f.fb.setAttribute('role', 'status');
+            const edited = ev => {
+                f.dirty = true; f.edits = (f.edits || 0) + 1;
+                if (ev.target.getAttribute && ev.target.getAttribute('aria-invalid') === 'true') ev.target.removeAttribute('aria-invalid');
+            };
+            f.root?.addEventListener('input', edited);
+            f.root?.addEventListener('change', edited);
+        }
+        return f;
+    },
+
+    _cfgPaint(f) {
+        if (f.btn) f.btn.disabled = f.busy || f.state !== 'ready';
+        if (!f.root) return;
+        // what is shown while it is read again is not to be edited: the answer replaces it
+        f.root.inert = f.state === 'loading' && !!f.reading;
+        let box = f.root.querySelector(':scope > .cfg-load-failed');
+        if (f.state !== 'failed') { box?.remove(); return; }
+        if (!box) {
+            box = document.createElement('div');
+            box.className = 'cfg-load-failed';
+            box.setAttribute('role', 'alert');
+            f.root.prepend(box);
+        }
+        box.innerHTML = `<i aria-hidden="true" class="bi bi-exclamation-triangle"></i>
+            <span>${this._esc(this.t('settings.loadFailed', 'These settings could not be read ({why}). What is shown here is not what the gateway has, so it cannot be saved.', { why: f.why }))}</span>
+            <button type="button" class="btn btn-ghost btn-sm" ${this._act('cfgReload', [f.name])}>${this._esc(this.t('common.retry', 'Try again'))}</button>`;
+    },
+
+    // get() → what fill(…) shows. Edits not saved yet stay (unless force); an
+    // answer older than the last read or save is dropped.
+    async _cfgLoad(name, get, fill, { force = false } = {}) {
+        const f = this._cfgForm(name);
+        // Security knows its own edits (its panel also holds passkeys, tokens, the audit search)
+        const dirty = () => f.state === 'ready' && (name === 'security' ? this._secDirty : f.dirty);
+        f.reload = () => this._cfgLoad(name, get, fill, { force: true });
+        if (force) { f.dirty = false; f.state = 'loading'; }      // old or abandoned values: not saveable
+        if (!force && dirty()) return;
+        const n = ++f.seq;
+        f.reading = true;
+        this._cfgPaint(f);
         try {
-            // Load all configs in parallel
-            const [modbusRes, mqttRes, influxRes, envRes, identity] = await Promise.all([
-                fetch('/api/config/modbus'),
-                fetch('/api/config/mqtt'),
-                fetch('/api/config/influxdb'),
-                fetch('/api/config/env-overrides'),
-                // how new devices are named (ADR-0026) — an older backend has
-                // no such endpoint: null, and the fields show the pattern
-                fetch('/api/config/identity').then(r => (r.ok ? r.json() : null)).catch(() => null),
-            ]);
+            const got = await get();
+            if (n !== f.seq || (!force && dirty())) return;
+            f.reading = false;
+            fill(got);
+            f.state = 'ready'; f.dirty = false; f.why = '';
+        } catch (e) {
+            if (n !== f.seq) return;
+            console.error(`settings (${name}) not loaded:`, e);
+            f.reading = false;
+            f.state = 'failed'; f.why = this._loadWhy(e);
+        }
+        this._cfgPaint(f);
+    },
 
-            const modbus = await modbusRes.json();
-            const mqtt = await mqttRes.json();
-            const influx = await influxRes.json();
-            const envOverrides = await envRes.json();
+    cfgReload(name) {
+        const f = this._cfgForm(name);
+        return f.reload ? f.reload() : this.loadSettingsConfig();
+    },
 
-            // Store original values for change detection
-            this.originalConfig = { modbus, mqtt, influx };
-            this.envOverrides = envOverrides;
+    // Around a save. body() reads the form (it may throw: nothing is sent), send()
+    // sends it. A disabled button is not the guard — this is.
+    async _cfgSave(name, run) {
+        const f = this._cfgForm(name);
+        if (f.busy) return;
+        if (f.state !== 'ready') {
+            this._cfgSay(f, this.t('settings.notLoaded', 'Not saved: these settings have not been read from the gateway yet.'), 'err');
+            this._cfgPaint(f);
+            return;
+        }
+        f.seq++;                          // an answer asked for before this save is old
+        const edits = f.edits;
+        f.saved = () => { if (f.edits === edits) f.dirty = false; };     // what was typed meanwhile is not saved
+        f.busy = true;
+        f.root?.querySelectorAll('[aria-invalid="true"]').forEach(el => el.removeAttribute('aria-invalid'));
+        const html = f.btn && f.btn.innerHTML;
+        if (f.btn) f.btn.innerHTML = `<span class="btn-spinner"></span> ${this._esc(this.t('common.saving', 'Saving...'))}`;
+        this._cfgPaint(f);
+        this._cfgSay(f, '', '');
+        try {
+            await run(f);
+        } catch (e) {
+            this._cfgSay(f, `${this.t('settings.saveFailed', 'Save failed')}: ${this._loadWhy(e)}`, 'err');
+            if (e && e.field) { e.field.setAttribute('aria-invalid', 'true'); e.field.focus(); }
+        } finally {
+            f.busy = false;
+            if (f.btn) f.btn.innerHTML = html;
+            this._cfgPaint(f);
+        }
+    },
 
-            // Guarded setters — the Modbus card and some HA fields are no longer
-            // rendered globally (they moved per-device), so tolerate missing nodes.
-            const setVal = (id, val) => { const e = document.getElementById(id); if (e) e.value = val; };
-            const setChk = (id, val) => { const e = document.getElementById(id); if (e) e.checked = val; };
-            const show = (id, on) => { const e = document.getElementById(id); if (e) e.style.display = on ? '' : 'none'; };
+    _cfgSay(f, text, cls) {
+        if (!f.fb) return;
+        f.fb.textContent = text;
+        f.fb.className = 'save-feedback' + (cls ? ' ' + cls : '');
+        if (cls === 'ok') setTimeout(() => { if (f.fb.textContent === text) f.fb.textContent = ''; }, 4000);
+    },
 
-            // Modbus fields (only present in the device detail view; primary's
-            // connection is edited there — kept guarded for any legacy markup).
-            setVal('cfgModbusHost', modbus.host || '');
-            setVal('cfgModbusPort', modbus.port || 502);
-            setVal('cfgModbusUnitId', modbus.unit_id || 1);
-            setVal('cfgModbusTimeout', modbus.timeout || 3);
-            setVal('cfgModbusRetryAttempts', modbus.retry_attempts || 3);
-            setVal('cfgModbusRetryDelay', modbus.retry_delay || 1.0);
-            // the read preview's budget (Settings → Modbus): its own section
-            fetch('/api/config/preview').then(r => (r.ok ? r.json() : null)).catch(() => null).then(pv => {
-                setVal('cfgPreviewMaxRequests', pv?.max_requests ?? 4);
-                setVal('cfgPreviewListen', pv?.listen_s ?? 10);
-            });
+    async _cfgPost(url, body, method = 'POST') {
+        const r = await this._fetchT(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 30000);
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw Object.assign(new Error(this._cfgWhy(r, d)), { status: r.status });
+        return d;
+    },
 
-            // MQTT fields (global broker connection)
-            setChk('cfgMqttEnabled', mqtt.enabled);
-            setVal('cfgMqttBroker', mqtt.broker || '');
-            setVal('cfgMqttPort', mqtt.port || 1883);
-            setVal('cfgMqttUsername', mqtt.username || '');
-            setVal('cfgMqttDefaultTopic', mqtt.default_topic_pattern || 'mbg/devices/{device}');
-            setVal('cfgMqttPublishMode', mqtt.publish_mode || 'changed');
-            setVal('cfgMqttQos', mqtt.qos || 0);
-            setChk('cfgMqttRetain', mqtt.retain !== false);
-            // HA discovery: per-device enable now lives in the device detail; only
-            // the broker-wide discovery prefix stays global here.
-            setChk('cfgMqttHaEnabled', mqtt.ha_discovery_enabled !== false);
-            setVal('cfgMqttHaPrefix', mqtt.ha_discovery_prefix || 'homeassistant');
-            setVal('cfgMqttHaDeviceName', mqtt.ha_device_name || '');
-            // MQTT TLS
-            setChk('cfgMqttTls', !!mqtt.tls_enabled);
-            setVal('cfgMqttTlsCa', mqtt.tls_ca_cert || '');
-            setVal('cfgMqttTlsCert', mqtt.tls_client_cert || '');
-            setVal('cfgMqttTlsKey', mqtt.tls_client_key || '');
-            setChk('cfgMqttTlsInsecure', !!mqtt.tls_insecure);
-            show('mqttTlsFields', !!mqtt.tls_enabled);
+    // what a refusal says: {fields}, {errors}, a pydantic list or a sentence
+    _cfgWhy(r, d) {
+        const det = d && d.detail;
+        if (Array.isArray(det)) return det.map(x => [(x.loc || []).slice(1).join('.'), x.msg].filter(Boolean).join(': ')).join('; ');
+        const said = det && typeof det === 'object' ? [...Object.values(det.fields || {}), ...(det.errors || [])] : [];
+        return [...new Set(said)].join('; ') || (typeof det === 'string' && det) || `HTTP ${r.status}`;
+    },
 
-            // InfluxDB fields (global connection + default bucket pattern)
-            setChk('cfgInfluxEnabled', influx.enabled);
-            setVal('cfgInfluxUrl', influx.url || '');
-            setVal('cfgInfluxOrg', influx.org || '');
-            setVal('cfgInfluxBucket', influx.bucket || '');
-            setVal('cfgInfluxDefaultBucket', influx.default_bucket_pattern || '{device}');
-            setVal('cfgInfluxWriteInterval', influx.write_interval || 5);
-            setVal('cfgInfluxPublishMode', influx.publish_mode || 'changed');
-            // the stored value, 0 included — never a blank that means "built in" (ADR-0029)
-            setVal('cfgInfluxHeartbeat', influx.heartbeat_interval ?? '');
+    // Chromium drops a comma typed or pasted in a number field unless the browser
+    // itself speaks a language with a decimal comma: "1,5" became 15 without a word.
+    // One comma is a decimal point here (a field that asks for a whole number says
+    // so); text that may be thousands (1,000) does not go in, and the field says why.
+    _numComma(ev) {
+        const el = ev.target, text = ev.data;
+        if (!(el instanceof HTMLInputElement) || el.type !== 'number' || !text || !text.includes(',')
+            || ev.isComposing || !ev.cancelable || ev.defaultPrevented) return;
+        ev.preventDefault();
+        const step = el.getAttribute('step');
+        const whole = step !== null && /^\d+$/.test(step.trim());
+        const one = /^\s*[-+]?\d*,\d*(e[-+]?\d+)?\s*$/i.test(text);
+        const isPoint = one && (text === ',' || !/^\s*[-+]?[1-9]\d{0,2},\d{3}\s*$/.test(text));
+        if (isPoint) {
+            // also where a whole number is asked: a comma left out would make 1,5 a valid 15
+            document.execCommand('insertText', false, text.trim().replace(',', '.'));
+            if (!whole) return;
+        }
+        el.setCustomValidity(isPoint ? this.t('num.noComma', 'A whole number is asked here: no comma.')
+                                   : this.t('num.whichComma', 'Is this comma a decimal point or a thousands separator? Type the number without separators, with a point for decimals.'));
+        el.reportValidity();
+        const clear = () => { el.setCustomValidity(''); el.removeEventListener('input', clear); el.removeEventListener('blur', clear); };
+        el.addEventListener('input', clear);
+        el.addEventListener('blur', clear);
+    },
 
-            // General settings (report timezone) — separate endpoint, tolerant
-            // of failure (an old backend without it must not break the page).
-            fetch('/api/config/general').then(r => r.ok ? r.json() : null).then(g => {
-                if (!g) return;
+    // The one reader of a number: the number, or an error that names the field.
+    // Never a default in its place. blank: true = "a blank field keeps the
+    // stored value" (undefined).
+    _cfgNum(id, { min = null, max = null, int = false, blank = false } = {}) {
+        const el = document.getElementById(id);
+        const raw = el.value.trim();
+        const n = Number(raw);
+        let why = '';
+        if (el.validity?.badInput || (raw === '' && !blank)) why = this.t('num.enter', 'enter a number');
+        else if (raw === '') return undefined;
+        else if (!Number.isFinite(n)) why = this.t('num.enter', 'enter a number');
+        else if (int && !/^[-+]?\d+$/.test(raw)) why = this.t('num.whole', 'enter a whole number');
+        else if (min !== null && max !== null && (n < min || n > max)) why = this.t('num.between', 'between {min} and {max}', { min, max });
+        else if (min !== null && n < min) why = this.t('num.min', '{min} or more', { min });
+        else if (max !== null && n > max) why = this.t('num.max', '{max} or less', { max });
+        if (!why) return n;
+        const label = (document.querySelector(`label[for="${id}"]`)?.textContent || id).trim();
+        throw Object.assign(new Error(`${label} — ${why}`), { field: el });
+    },
+
+    // ============ Settings Config (MQTT, InfluxDB, general, identity) ============
+
+    // force: what the gateway has, whatever was typed here (entering the page, a
+    // restore); else a section with unsaved edits keeps them.
+    async loadSettingsConfig({ force = false } = {}) {
+        if (force) Object.keys(this._CFG_FORMS).forEach(n => { Object.assign(this._cfgForm(n), { dirty: false, state: 'loading' }); });
+        // tolerate missing nodes: some fields are drawn in the device detail only
+        const setVal = (id, val) => { const e = document.getElementById(id); if (e) e.value = val; };
+        const setChk = (id, val) => { const e = document.getElementById(id); if (e) e.checked = val; };
+        const show = (id, on) => { const e = document.getElementById(id); if (e) e.style.display = on ? '' : 'none'; };
+        // how new devices are named (ADR-0026): the MQTT and InfluxDB sections show
+        // the pattern CHOSEN, which only this answer knows — never the effective
+        // one first and the chosen one a request later (QA-R1-01)
+        const asked = {};
+        const get = url => asked[url] || (asked[url] = this._getJson(url));
+        // each section on its own: one that cannot be read does not lock the others.
+        // A retry asks again.
+        const read = (...urls) => {
+            let first = true;
+            return () => {
+                const how = first ? get : u => this._getJson(u);
+                first = false;
+                return Promise.all(urls.map(how));
+            };
+        };
+        const ID = '/api/config/identity';
+
+        const parts = [
+            this._cfgLoad('mqtt', read('/api/config/mqtt', ID), ([mqtt, identity]) => {
+                setChk('cfgMqttEnabled', mqtt.enabled);
+                setVal('cfgMqttBroker', mqtt.broker || '');
+                setVal('cfgMqttPort', mqtt.port ?? 1883);
+                setVal('cfgMqttUsername', mqtt.username || '');
+                setVal('cfgMqttPublishMode', mqtt.publish_mode || 'changed');
+                setVal('cfgMqttQos', mqtt.qos || 0);
+                setChk('cfgMqttRetain', mqtt.retain !== false);
+                // HA discovery: the per-device switch is in the device detail; the
+                // broker-wide prefix is here
+                setChk('cfgMqttHaEnabled', mqtt.ha_discovery_enabled !== false);
+                setVal('cfgMqttHaPrefix', mqtt.ha_discovery_prefix || 'homeassistant');
+                setVal('cfgMqttHaDeviceName', mqtt.ha_device_name || '');
+                setChk('cfgMqttTls', !!mqtt.tls_enabled);
+                setVal('cfgMqttTlsCa', mqtt.tls_ca_cert || '');
+                setVal('cfgMqttTlsCert', mqtt.tls_client_cert || '');
+                setVal('cfgMqttTlsKey', mqtt.tls_client_key || '');
+                setChk('cfgMqttTlsInsecure', !!mqtt.tls_insecure);
+                show('mqttTlsFields', !!mqtt.tls_enabled);
+                this._identityPattern('cfgMqttDefaultTopic', identity, 'topic');
+                this.toggleSettingsBody('mqtt', mqtt.enabled);
+            }, { force }),
+
+            this._cfgLoad('influx', read('/api/config/influxdb', ID), ([influx, identity]) => {
+                setChk('cfgInfluxEnabled', influx.enabled);
+                setVal('cfgInfluxUrl', influx.url || '');
+                setVal('cfgInfluxOrg', influx.org || '');
+                setVal('cfgInfluxBucket', influx.bucket || '');
+                setVal('cfgInfluxWriteInterval', influx.write_interval ?? 5);      // 0 = no minimum gap
+                setVal('cfgInfluxPublishMode', influx.publish_mode || 'changed');
+                // the stored value, 0 included — never a blank that means "built in" (ADR-0029)
+                setVal('cfgInfluxHeartbeat', influx.heartbeat_interval ?? '');
+                this._identityPattern('cfgInfluxDefaultBucket', identity, 'bucket');
+                this.toggleSettingsBody('influx', influx.enabled);
+            }, { force }),
+
+            this._cfgLoad('general', read('/api/config/general'), ([g]) => {
                 setVal('cfgTimezone', g.timezone || 'Europe/Bucharest');
                 const dl = document.getElementById('tzList');
                 if (dl && !dl.children.length && Array.isArray(g.timezones)) {
                     dl.innerHTML = g.timezones.map(z => `<option value="${this._esc(z)}">`).join('');
                 }
-                // default widget colors
                 const dc = g.default_colors || {};
                 this._defaultColors = dc;
                 this._applyDefaultColors();
@@ -166,53 +332,38 @@ Object.assign(JanitzaMonitor.prototype, {
                 const updWrap = () => { if (wrap) wrap.style.display = conv.value === 'custom' ? '' : 'none'; };
                 if (conv && !conv._wired) { conv._wired = true; conv.addEventListener('change', updWrap); }
                 updWrap();
-            }).catch(() => {});
+            }, { force }),
 
-            // How new devices are named (gateway id + scope, ADR-0026). The
-            // default-pattern fields take their value from the same answer, in
-            // the same pass: never the effective pattern first and the chosen
-            // one a request later — a Save in between sent the wrong one (QA-R1-01)
-            // (an odd answer there never keeps the env-override warnings and
-            // the rest of the page from being drawn)
-            if (identity) {
-                try { this._identityApply(identity); } catch (e) { console.warn('identity settings not shown:', e); }
-            }
+            this._cfgLoad('identity', read(ID), ([identity]) => this._identityApply(identity), { force }),
 
-            // Show ENV override warnings
-            this.showEnvOverrides(envOverrides);
+            // the read preview's budget (Settings → Modbus)
+            this._cfgLoad('preview', read('/api/config/preview'), ([pv]) => {
+                setVal('cfgPreviewMaxRequests', pv.max_requests ?? 4);
+                setVal('cfgPreviewListen', pv.listen_s ?? 10);
+            }, { force }),
 
-            // Toggle settings body visibility based on enabled
-            this.toggleSettingsBody('mqtt', mqtt.enabled);
-            this.toggleSettingsBody('influx', influx.enabled);
-
-            // Devices list (Tier 2)
-            this.renderDevicesList();
-
-            // Security section
-            this.loadSecurity();
-
-        } catch (error) {
-            console.error('Failed to load settings:', error);
-            this.showToast('error', this.t('toast.loadSettingsFailed', 'Failed to load settings'));
-        }
+            get('/api/config/env-overrides').then(o => this.showEnvOverrides(o))
+                .catch(e => console.warn('environment overrides not shown:', e)),
+        ];
+        this.renderDevicesList();
+        this.loadSecurity({ force });
+        await Promise.all(parts);
     },
 
-    async loadSecurity() {
-        try {
-            const get = url => fetch(url).then(r => {
-                if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-                return r.json();
-            });
-            const [sec, ui] = await Promise.all([get('/api/config/security'), get('/api/config/ui-security')]);
-            this._secData = { sec, ui };
-            this._secError = '';
-            this._secFill(sec, ui);
-        } catch (e) {
+    async loadSecurity({ force = false } = {}) {
+        await this._cfgLoad('security',
+            () => Promise.all([this._getJson('/api/config/security'), this._getJson('/api/config/ui-security')]),
+            ([sec, ui]) => {
+                this._secData = { sec, ui };
+                this._secError = '';
+                this._secFill(sec, ui);
+            }, { force });
+        const f = this._cfgForm('security');
+        if (f.state === 'failed') {
             // never judge, or snapshot as clean, a form that did not load
-            console.error('security load failed:', e);
             this._secData = null;
             this._secSnap = null;
-            this._secError = String(e.message || e);
+            this._secError = f.why;
             this._secPaint();
         }
     },
@@ -238,8 +389,8 @@ Object.assign(JanitzaMonitor.prototype, {
         v('cfgOperatorUser').value = ui.operator_username || '';
         if (v('cfgCanonicalUrl')) v('cfgCanonicalUrl').value = ui.canonical_url || '';
         if (v('cfgNodesUrl')) v('cfgNodesUrl').value = ui.nodes_url || '';
-        v('cfgLockoutN').value = ui.lockout_threshold || 5;
-        v('cfgLockoutMin').value = ui.lockout_minutes || 5;
+        v('cfgLockoutN').value = ui.lockout_threshold ?? 5;
+        v('cfgLockoutMin').value = ui.lockout_minutes ?? 5;
         v('cfgAuthPass').value = '';
         v('cfgViewerPass').value = '';
         v('cfgOperatorPass').value = '';
@@ -336,9 +487,8 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = (k, d, p) => this._esc(this.t(k, d, p));
         if (!D) {
             if (!this._secError) return;
-            this._morph(document.getElementById('secHead'), `<div class="st-head st-error"><div class="st-head-state">
-                <div class="st-head-title" role="heading" aria-level="3"><i aria-hidden="true" class="bi bi-x-octagon-fill st-bad"></i> ${t('security.loadFailed', 'The security settings could not be read')}</div>
-                <div class="st-head-sub">${this._esc(this._secError)}</div></div></div>`);
+            // the section's own notice says why (_cfgPaint)
+            this._morph(document.getElementById('secHead'), '');
             this._morph(document.getElementById('secPills'), '');
             this._morph(document.getElementById('secAttention'), '');
             return;
@@ -394,24 +544,15 @@ Object.assign(JanitzaMonitor.prototype, {
         }
     },
 
-    async saveSecurity(btn) {
+    saveSecurity() {
         const v = id => document.getElementById(id);
-        const fb = v('securitySaveFeedback');
-        this.setButtonLoading(btn, true);
-        try {
-            // 1) IP allowlist
-            const allowlist = v('cfgAllowlist').value.split('\n').map(s => s.trim()).filter(Boolean);
-            let r = await fetch('/api/config/security', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    allowlist,
-                    allow_writes: v('cfgAllowWrites') ? v('cfgAllowWrites').checked : undefined,
-                    allow_nonlan_http_devices: v('cfgAllowNonlanHttp') ? v('cfgAllowNonlanHttp').checked : undefined,
-                }),
-            });
-            if (!r.ok) throw new Error(((await r.json()).detail?.errors || ['allowlist error']).join('; '));
-            // 2) HTTPS + auth (ui-security)
-            const body = {
+        return this._cfgSave('security', async f => {
+            const net = {
+                allowlist: v('cfgAllowlist').value.split('\n').map(s => s.trim()).filter(Boolean),
+                allow_writes: v('cfgAllowWrites') ? v('cfgAllowWrites').checked : undefined,
+                allow_nonlan_http_devices: v('cfgAllowNonlanHttp') ? v('cfgAllowNonlanHttp').checked : undefined,
+            };
+            const ui = {
                 tls_enabled: v('cfgUiTls').checked,
                 tls_cert: v('cfgUiTlsCert').value.trim(),
                 tls_key: v('cfgUiTlsKey').value.trim(),
@@ -421,33 +562,51 @@ Object.assign(JanitzaMonitor.prototype, {
                 operator_username: v('cfgOperatorUser').value.trim(),
                 canonical_url: (v('cfgCanonicalUrl') ? v('cfgCanonicalUrl').value.trim() : ''),
                 nodes_url: (v('cfgNodesUrl') ? v('cfgNodesUrl').value.trim() : ''),
-                lockout_threshold: parseInt(v('cfgLockoutN').value) || 5,
-                lockout_minutes: parseInt(v('cfgLockoutMin').value) || 5,
+                lockout_threshold: this._cfgNum('cfgLockoutN', { min: 1, int: true }),
+                lockout_minutes: this._cfgNum('cfgLockoutMin', { min: 1, int: true }),
             };
-            if (v('cfgAuthPass').value) body.auth_password = v('cfgAuthPass').value;
-            if (v('cfgViewerPass').value) body.viewer_password = v('cfgViewerPass').value;
-            if (v('cfgOperatorPass').value) body.operator_password = v('cfgOperatorPass').value;
-            r = await fetch('/api/config/ui-security', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-            });
-            if (!r.ok) throw new Error(((await r.json()).detail?.errors || ['auth error']).join('; '));
-            const res = await r.json();
-            if (fb) { fb.textContent = '✓ ' + this.t('common.saved', 'Saved'); fb.className = 'save-feedback ok'; }
+            if (v('cfgAuthPass').value) ui.auth_password = v('cfgAuthPass').value;
+            if (v('cfgViewerPass').value) ui.viewer_password = v('cfgViewerPass').value;
+            if (v('cfgOperatorPass').value) ui.operator_password = v('cfgOperatorPass').value;
+            // two endpoints. Accounts first: they are the ones refused for more than a
+            // typo. But turning login or HTTPS on may end this page's session (a Secure
+            // cookie does not come back over HTTP), so then they go last
+            const had = (this._secData && this._secData.ui) || {};
+            const last = (ui.auth_enabled && !had.auth_enabled) || (ui.tls_enabled && !had.tls_enabled);
+            const steps = [['ui', '/api/config/ui-security', ui], ['sec', '/api/config/security', net]];
+            if (last) steps.reverse();
+            const done = {};
+            for (const [key, url, body] of steps) {
+                try {
+                    done[key] = await this._cfgPost(url, body);
+                } catch (e) {
+                    const half = Object.keys(done)[0];
+                    if (!half) throw e;
+                    // half is stored: "leave without saving" must go back to that, not
+                    // to what was before it, and saved passwords are not sent twice
+                    if (half === 'ui') ['cfgAuthPass', 'cfgViewerPass', 'cfgOperatorPass'].forEach(id => { v(id).value = ''; });
+                    await this._getJson(half === 'ui' ? '/api/config/ui-security' : '/api/config/security')
+                        .then(now => { if (this._secData) this._secData[half] = now; }).catch(() => {});
+                    this._secCheckDirty();
+                    const why = this._loadWhy(e);
+                    throw new Error(half === 'ui'
+                        ? this.t('security.halfSaved', 'login and HTTPS were saved; the network list and the write switches were not: {why}', { why })
+                        : this.t('security.halfSavedNet', 'the network list and the write switches were saved; login and HTTPS were not: {why}', { why }));
+                }
+            }
+            const res = done.ui;
+            this._secDirty = false;
+            await this.loadSecurity({ force: true });
+            this._cfgSay(f, '✓ ' + this.t('common.saved', 'Saved'), 'ok');
             this.showToast('success', this.t('security.saved', 'Security updated'),
                 res.restart_needed ? this.t('security.restartHint', 'Restart the container to apply HTTPS.') : '');
-            this.loadSecurity();
-        } catch (e) {
-            if (fb) { fb.textContent = '✗ ' + e.message; fb.className = 'save-feedback err'; }
-            this.showToast('error', this.t('security.saveFail', 'Security save failed'), e.message);
-        } finally {
-            this.setButtonLoading(btn, false, 'Save & Apply');
-        }
+            if (res.warning) this.showToast('warning', this.t('security.saved', 'Security updated'),
+                this.t('auth.revokeUnsaved', 'The session is ended, but this could not be written to disk: a restart before it can be written would bring it back. Check the disk.'));
+        });
     },
 
-    async loadAlerts() {
-        try {
-            const a = await fetch('/api/config/alerts').then(r => r.json());
+    loadAlerts({ force = false } = {}) {
+        return this._cfgLoad('alerts', () => this._getJson('/api/config/alerts'), a => {
             const v = id => document.getElementById(id);
             v('cfgAlertsEnabled').checked = !!a.enabled;
             v('cfgAlertMqtt').checked = a.mqtt !== false;
@@ -476,28 +635,29 @@ Object.assign(JanitzaMonitor.prototype, {
             v('cfgAlertdKey').value = ad.api_key || '';       // masked (••••••) when a key is stored
             v('cfgAlertdSource').value = ad.source || '';
             const out = document.getElementById('alertTestResult'); if (out) out.innerHTML = '';
-        } catch (e) { console.error('alerts load failed:', e); }
+        }, { force });
     },
 
-    async saveAlerts(btn) {
+    saveAlerts() {
         const v = id => document.getElementById(id);
-        const fb = v('alertsSaveFeedback');
-        this.setButtonLoading(btn, true);
-        try {
-            let headers = {}, body = null;
-            const hRaw = v('cfgAlertWebhookHeaders').value.trim();
-            const bRaw = v('cfgAlertWebhookBody').value.trim();
-            if (hRaw) { try { headers = JSON.parse(hRaw); } catch (_) { throw new Error(this.t('alerts.badHeaders', 'Webhook headers must be valid JSON')); } }
-            if (bRaw) { try { body = JSON.parse(bRaw); } catch (_) { throw new Error(this.t('alerts.badBody', 'Webhook body must be valid JSON')); } }
-            const payload = {
+        const json = (id, bad) => {
+            const raw = v(id).value.trim();
+            if (!raw) return null;
+            let got;
+            try { got = JSON.parse(raw); } catch (_) { got = null; }
+            if (!got || typeof got !== 'object' || Array.isArray(got)) throw Object.assign(new Error(bad), { field: v(id) });
+            return got;
+        };
+        return this._cfgSave('alerts', async f => {
+            const res = await this._cfgPost('/api/config/alerts', {
                 enabled: v('cfgAlertsEnabled').checked,
                 mqtt: v('cfgAlertMqtt').checked,
                 webhook_url: v('cfgAlertWebhookUrl').value.trim(),
-                webhook_headers: headers,
-                webhook_body: body,
-                min_interval_s: parseFloat(v('cfgAlertMinInterval').value) || 300,
-                latency_ms: parseFloat(v('cfgAlertLatency').value) || 1000,
-                buffer_points: parseInt(v('cfgAlertBuffer').value) || 1000,
+                webhook_headers: json('cfgAlertWebhookHeaders', this.t('alerts.badHeaders', 'Webhook headers must be valid JSON')) || {},
+                webhook_body: json('cfgAlertWebhookBody', this.t('alerts.badBody', 'Webhook body must be valid JSON')),
+                min_interval_s: this._cfgNum('cfgAlertMinInterval', { min: 1 }),
+                latency_ms: this._cfgNum('cfgAlertLatency', { min: 1 }),
+                buffer_points: this._cfgNum('cfgAlertBuffer', { min: 0, int: true }),
                 signals: {
                     device: v('cfgAlertSigDevice').checked, sink: v('cfgAlertSigSink').checked,
                     latency: v('cfgAlertSigLatency').checked, buffer: v('cfgAlertSigBuffer').checked,
@@ -505,9 +665,9 @@ Object.assign(JanitzaMonitor.prototype, {
                     bridge: v('cfgAlertSigBridge').checked,
                 },
                 bridge: {
-                    line_errors_per_min: parseFloat(v('cfgAlertBridgeLine').value) || 10,
-                    silent_s: parseFloat(v('cfgAlertBridgeSilent').value) || 120,
-                    reconnects_per_10min: parseFloat(v('cfgAlertBridgeReconnects').value) || 6,
+                    line_errors_per_min: this._cfgNum('cfgAlertBridgeLine', { min: 0.1 }),
+                    silent_s: this._cfgNum('cfgAlertBridgeSilent', { min: 1 }),
+                    reconnects_per_10min: this._cfgNum('cfgAlertBridgeReconnects', { min: 1 }),
                 },
                 alertd: {
                     enabled: v('cfgAlertdEnabled').checked,
@@ -515,20 +675,13 @@ Object.assign(JanitzaMonitor.prototype, {
                     api_key: v('cfgAlertdKey').value,        // masked value round-trips unchanged
                     source: v('cfgAlertdSource').value.trim(),
                 },
-            };
-            const r = await fetch('/api/config/alerts', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
             });
-            if (!r.ok) throw new Error(((await r.json()).detail?.errors || ['save failed']).join('; '));
-            const res = await r.json();
-            if (fb) { fb.textContent = '✓ ' + this.t('common.saved', 'Saved'); fb.className = 'save-feedback ok'; }
+            f.saved();
+            await this.loadAlerts();
+            this._cfgSay(f, '✓ ' + this.t('common.saved', 'Saved'), 'ok');
             this.showToast('success', this.t('alerts.saved', 'Alerts updated'),
                            (res.channels || []).join(', ') || this.t('status.noChannel', 'no channel'));
-            this.loadAlerts();
-        } catch (e) {
-            if (fb) { fb.textContent = '✗ ' + e.message; fb.className = 'save-feedback err'; }
-            this.showToast('error', this.t('toast.saveFailed', 'Save Failed'), e.message);
-        } finally { this.setButtonLoading(btn, false, 'Save & Apply'); }
+        });
     },
 
     showEnvOverrides(overrides) {
@@ -665,65 +818,45 @@ Object.assign(JanitzaMonitor.prototype, {
         return `● ${t('opcua.running', 'Running')} — ${st.endpoint} · ${st.devices} ${t('opcua.devices', 'devices')}, ${st.variables} ${t('opcua.values', 'values')}, ${st.commands || 0} ${t('opcua.commands', 'commands')} · ${auth}`;
     },
 
-    async loadOpcUa() {
-        let st;
-        try { st = await (await fetch('/api/opcua')).json(); } catch (e) { return; }
+    loadOpcUa({ force = false } = {}) {
         const g = id => document.getElementById(id);
-        if (!g('cfgOpcUaEnabled')) return;
-        g('cfgOpcUaEnabled').checked = !!st.enabled;
-        g('cfgOpcUaPort').value = st.port ?? 4840;
-        g('cfgOpcUaHost').value = st.host || '0.0.0.0';
-        g('cfgOpcUaEncryption').value = st.encryption || 'required';
-        g('cfgOpcUaAnonymous').checked = !!st.allow_anonymous;
-        g('cfgOpcUaUpdate').value = st.update_s ?? 1;
-        g('cfgOpcUaPublic').value = st.public_url || '';
-        g('opcuaStatus').textContent = this._opcuaStatusText(st);
+        if (!g('cfgOpcUaEnabled')) return undefined;
+        return this._cfgLoad('opcua', () => this._getJson('/api/opcua'), st => {
+            g('cfgOpcUaEnabled').checked = !!st.enabled;
+            g('cfgOpcUaPort').value = st.port ?? 4840;
+            g('cfgOpcUaHost').value = st.host || '0.0.0.0';
+            g('cfgOpcUaEncryption').value = st.encryption || 'required';
+            g('cfgOpcUaAnonymous').checked = !!st.allow_anonymous;
+            g('cfgOpcUaUpdate').value = st.update_s ?? 1;
+            g('cfgOpcUaPublic').value = st.public_url || '';
+            g('opcuaStatus').textContent = this._opcuaStatusText(st);
+        }, { force });
     },
 
-    async saveOpcUa() {
+    saveOpcUa() {
         const g = id => document.getElementById(id);
-        const fb = g('opcuaSaveFeedback');
-        const body = { enabled: g('cfgOpcUaEnabled').checked, port: Number(g('cfgOpcUaPort').value) || 4840,
-                       host: g('cfgOpcUaHost').value.trim() || '0.0.0.0', encryption: g('cfgOpcUaEncryption').value,
-                       allow_anonymous: g('cfgOpcUaAnonymous').checked, update_s: Number(g('cfgOpcUaUpdate').value) || 1,
-                       public_url: g('cfgOpcUaPublic').value.trim() };
-        fb.textContent = '…';
-        try {
-            const r = await fetch('/api/opcua', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-            const d = await r.json();
-            if (!r.ok) throw new Error((d.detail?.errors || [d.detail]).join(' · '));
+        return this._cfgSave('opcua', async f => {
+            const d = await this._cfgPost('/api/opcua', {
+                enabled: g('cfgOpcUaEnabled').checked, port: this._cfgNum('cfgOpcUaPort', { min: 1, max: 65535, int: true }),
+                host: g('cfgOpcUaHost').value.trim() || '0.0.0.0', encryption: g('cfgOpcUaEncryption').value,
+                allow_anonymous: g('cfgOpcUaAnonymous').checked, update_s: this._cfgNum('cfgOpcUaUpdate', { min: 0.2, max: 60 }),
+                public_url: g('cfgOpcUaPublic').value.trim() }, 'PUT');
+            f.saved();
             g('opcuaStatus').textContent = this._opcuaStatusText(d);
-            fb.textContent = this.t('settings.saved', 'Saved & applied');
-        } catch (e) { fb.textContent = e.message; }
+            this._cfgSay(f, '✓ ' + this.t('settings.saved', 'Saved & applied'), 'ok');
+        });
     },
 
     // Settings → Modbus: the read preview's budget, alone (the primary's
     // connection fields are the device's, never sent from here)
-    async savePreviewBudget() {
-        const g = id => document.getElementById(id);
-        const fb = g('previewBudgetFeedback');
-        const req = Number(g('cfgPreviewMaxRequests').value);
-        const lis = Number(g('cfgPreviewListen').value);
-        const ok = (n, lo, hi) => Number.isInteger(n) && n >= lo && n <= hi;
-        if (!ok(req, 1, 20) || !ok(lis, 1, 60)) {
-            fb.textContent = this.t('preview.budget.range', 'Reads per preview: a whole number 1–20; listen: a whole number of seconds 1–60.');
-            fb.className = 'save-feedback err';
-            return;
-        }
-        fb.textContent = '…';
-        fb.className = 'save-feedback';
-        try {
-            const r = await fetch('/api/config/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ max_requests: req, listen_s: lis }) });
-            const d = await r.json().catch(() => ({}));
-            if (!r.ok) throw new Error(Array.isArray(d.detail) ? d.detail.map(x => x.msg || x).join(' · ')
-                : (d.detail?.errors || [d.detail || r.statusText]).join(' · '));
-            fb.textContent = '✓ ' + this.t('settings.saved', 'Saved & applied');
-            fb.className = 'save-feedback ok';
-        } catch (e) {
-            fb.textContent = e.message;
-            fb.className = 'save-feedback err';
-        }
+    savePreviewBudget() {
+        return this._cfgSave('preview', async f => {
+            await this._cfgPost('/api/config/preview', {
+                max_requests: this._cfgNum('cfgPreviewMaxRequests', { min: 1, max: 20, int: true }),
+                listen_s: this._cfgNum('cfgPreviewListen', { min: 1, max: 60, int: true }) });
+            f.saved();
+            this._cfgSay(f, '✓ ' + this.t('settings.saved', 'Saved & applied'), 'ok');
+        });
     },
 
     setupSettingsListeners() {
@@ -743,21 +876,14 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     // Build [endpoint, body] for one settings section from its form fields.
+    // Throws (naming the field) on a number that is none.
     _gatherSettings(section) {
         const v = id => document.getElementById(id);
-        if (section === 'modbus') return ['/api/config/modbus', {
-            host: v('cfgModbusHost').value,
-            port: parseInt(v('cfgModbusPort').value) || 502,
-            unit_id: parseInt(v('cfgModbusUnitId').value) || 1,
-            timeout: parseInt(v('cfgModbusTimeout').value) || 3,
-            retry_attempts: parseInt(v('cfgModbusRetryAttempts').value) || 3,
-            retry_delay: parseFloat(v('cfgModbusRetryDelay').value) || 1.0,
-        }];
         const val = (id, d = '') => { const e = v(id); return e ? e.value : d; };
         const chk = (id, d = false) => { const e = v(id); return e ? e.checked : d; };
         if (section === 'mqtt') return ['/api/config/mqtt', {
             enabled: chk('cfgMqttEnabled'), broker: val('cfgMqttBroker'),
-            port: parseInt(val('cfgMqttPort')) || 1883, username: val('cfgMqttUsername'),
+            port: this._cfgNum('cfgMqttPort', { min: 1, max: 65535, int: true }), username: val('cfgMqttUsername'),
             password: val('cfgMqttPassword') || undefined,
             // empty = the identity scope's default (Settings → General)
             default_topic_pattern: val('cfgMqttDefaultTopic').trim(),
@@ -773,10 +899,10 @@ Object.assign(JanitzaMonitor.prototype, {
             token: val('cfgInfluxToken') || undefined, org: val('cfgInfluxOrg'),
             bucket: val('cfgInfluxBucket'),
             default_bucket_pattern: val('cfgInfluxDefaultBucket').trim(),
-            write_interval: parseInt(val('cfgInfluxWriteInterval')) || 5,
+            write_interval: this._cfgNum('cfgInfluxWriteInterval', { min: 0, int: true }),
             publish_mode: val('cfgInfluxPublishMode'),
-            // blank = keep the stored value; anything but whole seconds 0..86400 is refused
-            heartbeat_interval: val('cfgInfluxHeartbeat').trim() === '' ? undefined : Number(val('cfgInfluxHeartbeat')),
+            // a blank field keeps the stored value, as its hint says
+            heartbeat_interval: this._cfgNum('cfgInfluxHeartbeat', { min: 0, max: 86400, int: true, blank: true }),
         }];
     },
 
@@ -811,22 +937,13 @@ Object.assign(JanitzaMonitor.prototype, {
     // apply HTTP error, or the enabled service failing to reconnect — never shows
     // full success. fetch does not reject on an HTTP error status, so the apply
     // response must be inspected, not awaited-and-ignored.
-    async saveAndApply(section, btn) {
-        const [url, body] = this._gatherSettings(section);
-        const fb = document.getElementById(section + 'SaveFeedback');
-        const orig = btn ? btn.innerHTML : '';
-        if (btn) { btn.disabled = true; btn.innerHTML = '<i aria-hidden="true" class="bi bi-arrow-repeat spin"></i>'; }
-        if (fb) { fb.textContent = ''; fb.className = 'save-feedback'; }
-        try {
-            // 1. Save the section. A refused field says why (422 detail.fields/errors).
-            const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-            if (!r.ok) {
-                const d = await r.json().catch(() => ({}));
-                const why = Object.values(d.detail?.fields || {})[0] || (d.detail?.errors || [])[0]
-                    || (typeof d.detail === 'string' ? d.detail : '') || ('HTTP ' + r.status);
-                if (fb) { fb.textContent = `${this.t('settings.saveFailed', 'Save failed')}${why ? `: ${why}` : ''}`; fb.className = 'save-feedback err'; }
-                return;   // nothing was persisted — not a saved-but-not-applied state
-            }
+    saveAndApply(section) {
+        return this._cfgSave(section, async f => {
+            // 1. Save the section. A refusal throws: nothing was persisted — not a
+            // saved-but-not-applied state.
+            const [url, body] = this._gatherSettings(section);
+            await this._cfgPost(url, body);
+            f.saved();
             // 2. Apply, and inspect the outcome instead of assuming success.
             let applyOk = false, applyData = {};
             try {
@@ -839,54 +956,37 @@ Object.assign(JanitzaMonitor.prototype, {
             const outcome = this._applyOutcome(section, body.enabled !== false, applyOk, applyData);
             await this.loadStatus();   // reflect the real connection state either way
             if (outcome.state === 'applied') {
-                if (fb) { fb.textContent = '✓ ' + this.t('settings.saved', 'Saved & applied'); fb.className = 'save-feedback ok'; setTimeout(() => { if (fb.classList.contains('ok')) fb.textContent = ''; }, 4000); }
+                this._cfgSay(f, '✓ ' + this.t('settings.saved', 'Saved & applied'), 'ok');
             } else {
                 // Saved to config.yaml, but the running service was NOT updated. Keep
                 // the message visible (no auto-fade) — the re-enabled button is the retry.
                 const tail = outcome.reason === 'service'
                     ? this.t('settings.applyServiceFailed', 'the service did not reconnect — check the settings and apply again')
                     : (outcome.reason || this.t('settings.applyFailedGeneric', 'the running service was not updated'));
-                if (fb) { fb.textContent = `⚠ ${this.t('settings.savedNotApplied', 'Saved, but not applied')}: ${tail}`; fb.className = 'save-feedback warn'; }
+                this._cfgSay(f, `⚠ ${this.t('settings.savedNotApplied', 'Saved, but not applied')}: ${tail}`, 'warn');
             }
-        } catch (e) {
-            if (fb) { fb.textContent = `${this.t('settings.saveFailed', 'Save failed')}${e.message ? `: ${e.message}` : ''}`; fb.className = 'save-feedback err'; }
-        } finally {
-            if (btn) { btn.disabled = false; btn.innerHTML = orig; }
-        }
+        });
     },
 
     // General settings (report timezone): validated server-side against the
     // IANA database; applies live (the Energy report reads it per request).
-    async saveGeneralConfig(btn) {
-        const fb = document.getElementById('generalSaveFeedback');
-        const orig = btn ? btn.innerHTML : '';
-        if (btn) { btn.disabled = true; btn.innerHTML = '<i aria-hidden="true" class="bi bi-arrow-repeat spin"></i>'; }
-        if (fb) { fb.textContent = ''; fb.className = 'save-feedback'; }
-        try {
-            const tz = (document.getElementById('cfgTimezone')?.value || '').trim();
+    saveGeneralConfig() {
+        return this._cfgSave('general', async f => {
             const val = id => document.getElementById(id)?.value;
-            const default_colors = {
-                phase_convention: val('cfgPhaseConv') || 'distinct',
-                phase_custom: [val('cfgPhaseC1'), val('cfgPhaseC2'), val('cfgPhaseC3')].filter(Boolean),
-                categories: { temperature: val('cfgColTemp'), humidity: val('cfgColHum'),
-                              power: val('cfgColPow'), energy: val('cfgColEn') },
-            };
-            const r = await fetch('/api/config/general', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ timezone: tz, default_colors }) });
-            if (!r.ok) {
-                const d = await r.json().catch(() => ({}));
-                throw new Error((d.detail?.errors || [])[0] || ('HTTP ' + r.status));
-            }
-            const saved = await r.json().catch(() => ({}));
+            const saved = await this._cfgPost('/api/config/general', {
+                timezone: (val('cfgTimezone') || '').trim(),
+                default_colors: {
+                    phase_convention: val('cfgPhaseConv') || 'distinct',
+                    phase_custom: [val('cfgPhaseC1'), val('cfgPhaseC2'), val('cfgPhaseC3')].filter(Boolean),
+                    categories: { temperature: val('cfgColTemp'), humidity: val('cfgColHum'),
+                                  power: val('cfgColPow'), energy: val('cfgColEn') },
+                },
+            });
+            f.saved();
             this._defaultColors = saved.default_colors || this._defaultColors;
             this._applyDefaultColors();               // convention applies live
-            if (fb) { fb.textContent = '✓ ' + this.t('settings.saved', 'Saved & applied'); fb.className = 'save-feedback ok'; setTimeout(() => { if (fb.classList.contains('ok')) fb.textContent = ''; }, 4000); }
-        } catch (e) {
-            if (fb) { fb.textContent = e.message || this.t('settings.saveFailed', 'Save failed'); fb.className = 'save-feedback err'; }
-        } finally {
-            if (btn) { btn.disabled = false; btn.innerHTML = orig; }
-        }
+            this._cfgSay(f, '✓ ' + this.t('settings.saved', 'Saved & applied'), 'ok');
+        });
     },
 
     // How new devices are named: this gateway's id and the identity scope —
@@ -898,21 +998,16 @@ Object.assign(JanitzaMonitor.prototype, {
         if (id) id.value = g.gateway_id || '';
         if (sc) sc.value = g.identity_scope || 'legacy';
         this._identityShowExample(g);
-        this._identityPatterns(g);
     },
 
     // the default patterns (MQTT / InfluxDB tabs): a pattern chosen is shown
     // as such; none chosen is an empty field whose placeholder is the scope's
-    _identityPatterns(g) {
-        const own = (g.defaults || {})[g.identity_scope] || {};
-        const set = (elId, chosen, dflt) => {
-            const e = document.getElementById(elId);
-            if (!e || chosen === undefined) return;
-            e.value = chosen || '';
-            if (dflt) e.placeholder = dflt;
-        };
-        set('cfgMqttDefaultTopic', (g.explicit || {}).topic, own.topic);
-        set('cfgInfluxDefaultBucket', (g.explicit || {}).bucket, own.bucket);
+    _identityPattern(elId, g, key) {
+        const e = document.getElementById(elId), chosen = (g.explicit || {})[key];
+        if (!e || chosen === undefined) return;
+        e.value = chosen || '';
+        const dflt = ((g.defaults || {})[g.identity_scope] || {})[key];
+        if (dflt) e.placeholder = dflt;
     },
 
     _identityShowExample(g) {
@@ -925,29 +1020,19 @@ Object.assign(JanitzaMonitor.prototype, {
         bk.textContent = g.example.bucket;
     },
 
-    async saveIdentityConfig(btn) {
-        const fb = document.getElementById('identitySaveFeedback');
-        const orig = btn ? btn.innerHTML : '';
-        if (btn) { btn.disabled = true; btn.innerHTML = '<i aria-hidden="true" class="bi bi-arrow-repeat spin"></i>'; }
-        if (fb) { fb.textContent = ''; fb.className = 'save-feedback'; }
-        try {
-            const body = { gateway_id: (document.getElementById('cfgGatewayId')?.value || '').trim(),
-                           identity_scope: document.getElementById('cfgIdentityScope')?.value || 'legacy' };
-            const r = await fetch('/api/config/identity', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-            const d = await r.json().catch(() => ({}));
-            if (!r.ok) throw new Error(Object.values(d.detail?.fields || {})[0] || (d.detail?.errors || [])[0] || ('HTTP ' + r.status));
+    saveIdentityConfig() {
+        return this._cfgSave('identity', async f => {
+            const d = await this._cfgPost('/api/config/identity', {
+                gateway_id: (document.getElementById('cfgGatewayId')?.value || '').trim(),
+                identity_scope: document.getElementById('cfgIdentityScope')?.value || 'legacy' });
+            f.saved();
             this._identityShowExample(d);
-            this._identityPatterns(d);
-            // the MQTT and InfluxDB tabs were loaded under the old identity:
-            // read again, so a later Save there sends what is now in effect
+            // the MQTT and InfluxDB tabs were loaded under the old identity: read
+            // again, so a later Save there sends what is now in effect (one with
+            // unsaved edits keeps them)
             await this.loadSettingsConfig();
-            if (fb) { fb.textContent = '✓ ' + this.t('settings.saved', 'Saved & applied'); fb.className = 'save-feedback ok'; setTimeout(() => { if (fb.classList.contains('ok')) fb.textContent = ''; }, 4000); }
-        } catch (e) {
-            if (fb) { fb.textContent = e.message || this.t('settings.saveFailed', 'Save failed'); fb.className = 'save-feedback err'; }
-        } finally {
-            if (btn) { btn.disabled = false; btn.innerHTML = orig; }
-        }
+            this._cfgSay(f, '✓ ' + this.t('settings.saved', 'Saved & applied'), 'ok');
+        });
     },
 
     // ============ Raw Config Modal ============
@@ -1110,7 +1195,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 this.showToast('success', this.t('backup.restored', 'Backup restored'),
                     `${res.device_registers} device selections · ${res.templates} templates` +
                     (res.note && res.note.includes('restart') ? ' · ' + this.t('backup.restartHint', 'restart recommended for new devices') : ''));
-                await this.loadSettingsConfig();
+                await this.loadSettingsConfig({ force: true });
                 await this.loadSelectedRegisters();
             } catch (e) {
                 if (fb) { fb.textContent = '✗ ' + e.message; fb.className = 'save-feedback err'; }
@@ -1144,6 +1229,7 @@ Object.assign(JanitzaMonitor.prototype, {
                                baseline: this.t('snap.trigBaseline', 'baseline'),
                                'pre-import': this.t('snap.trigPreImport', 'before import'),
                                'pre-restore': this.t('snap.trigPreRestore', 'before rollback'),
+                               'recovered': this.t('snap.trigRecovered', 'found again (the list was damaged)'),
                                'healthy-boot': this.t('snap.trigLkg', 'healthy boot') }[s.trigger] || s.trigger;
                 return `<tr>
                     <td style="white-space:nowrap;">${this._esc(when)}${lkg}</td>

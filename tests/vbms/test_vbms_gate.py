@@ -4,6 +4,7 @@
 the gateway role are obeyed by an executor that is already running — not only when arming.
 Fake transmitter throughout; nothing here touches a bus."""
 import threading
+import time
 
 import pytest
 
@@ -476,3 +477,42 @@ def test_a_reload_that_fails_still_reconciles_and_thaws(tmp_path):
         assert mgr._frozen is None
     finally:
         mgr.stop_all()
+
+
+def test_status_says_a_send_that_keeps_failing_and_when_the_last_whole_set_went_out():
+    """CX-CAN-03: the bus goes down under a running instance. The loop lives on, the status
+    says the frames do not go out, and it recovers by itself."""
+    class BusTx(FakeTx):
+        down = False
+
+        def send(self, can_id, data):
+            if self.down:
+                raise OSError(100, "Network is down")
+            super().send(can_id, data)
+    txs = []
+    m = VbmsManager(CONFIG, _read, _load, tx_factory=lambda ch: txs.append(BusTx(ch)) or txs[-1])
+    inst = m.instances["deye-vbms"]
+    inst.period_s = 0.02
+
+    def wait(cond):
+        end = time.monotonic() + 10
+        while not cond(m.status()["deye-vbms"]) and time.monotonic() < end:
+            time.sleep(0.01)
+        return m.status()["deye-vbms"]
+    try:
+        m.arm("deye-vbms")
+        ok = wait(lambda s: s["sent_ago_s"] is not None)
+        assert ok["last_error"] is None and ok["sent_ago_s"] < 5
+        BusTx.down = True
+        bad = wait(lambda s: s["last_error"])
+        assert "Network is down" in bad["last_error"] and bad["running"] is True and bad["data_state"] == "ok"
+        assert bad["transmitting"] is False and ok["transmitting"] is True
+        ago = bad["sent_ago_s"]
+        time.sleep(0.3)
+        assert m.status()["deye-vbms"]["sent_ago_s"] > ago          # it does not refresh
+        assert m.state(inst)["transmitting"] is False               # what MQTT says
+        BusTx.down = False
+        assert wait(lambda s: s["last_error"] is None)["last_error"] is None
+    finally:
+        BusTx.down = False
+        m.stop_all()

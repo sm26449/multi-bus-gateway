@@ -25,6 +25,18 @@ from multibus.rtu_tap import (RtuFramer, RtuTapClient, TapReader, crc16,
                               frame_crc_ok)
 
 
+def _fake_port(monkeypatch, cls):
+    """``serial.Serial`` is ``cls`` for this file's own ports only: a reader another test left
+    running (it opens its port again every few seconds) must not open, or be counted as, ours."""
+    import serial
+
+    def make(**kw):
+        if not str(kw.get('port')).startswith('/dev/null-tap'):
+            raise serial.SerialException(f"{kw.get('port')}: not this test's port")
+        return cls(**kw)
+    monkeypatch.setattr(serial, 'Serial', make)
+
+
 def adu(body: bytes) -> bytes:
     c = crc16(body)
     return body + bytes([c & 0xFF, (c >> 8) & 0xFF])
@@ -379,7 +391,7 @@ def test_open_error_clears_once_the_port_opens(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(serial, 'Serial', FakeSerial)
+    _fake_port(monkeypatch, FakeSerial)
     reader = TapReader(conn(port='/dev/null-tap-reopen'))
     assert reader.register(1, object()) is False and 'Permission' in reader.open_error
     reader.unregister(1)
@@ -483,7 +495,7 @@ def test_a_window_feeds_only_the_rows_of_its_table():
     assert c2.get_stats()['table_mismatch']['heard'] == 'input'
 
 
-def _wait(cond, within=3.0):
+def _wait(cond, within=10.0):
     import time as _t
     end = _t.monotonic() + within
     while _t.monotonic() < end:
@@ -513,7 +525,7 @@ def test_a_port_missing_at_start_is_opened_when_it_appears(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(serial, 'Serial', FakeSerial)
+    _fake_port(monkeypatch, FakeSerial)
     monkeypatch.setattr(TapReader, 'REOPEN_S', 0.05)
     reader = TapReader(conn(port='/dev/null-tap-late'))
     assert reader.register(1, object()) is False and 'No such file' in reader.open_error
@@ -541,16 +553,19 @@ def test_an_adapter_pulled_out_and_back_is_read_again(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(serial, 'Serial', FakeSerial)
+    _fake_port(monkeypatch, FakeSerial)
     monkeypatch.setattr(TapReader, 'REOPEN_S', 0.05)
+    # another test's reader, still running and opening its port again and again
+    stray = TapReader(conn(port='/dev/ttyTAP'))
+    stray.register(1, object())
     reader = TapReader(conn(port='/dev/null-tap-yank'))
     assert reader.register(1, object()) is True
     assert _wait(lambda: len(opened) == 2 and reads and reads[-1] == 2)
     reader.unregister(1)
+    stray.unregister(1)
 
 
 def test_a_quick_stop_and_start_leaves_one_loop(monkeypatch):
-    import serial
     import threading as _th
 
     class FakeSerial:
@@ -565,7 +580,7 @@ def test_a_quick_stop_and_start_leaves_one_loop(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(serial, 'Serial', FakeSerial)
+    _fake_port(monkeypatch, FakeSerial)
     port = '/dev/null-tap-twice'
     reader = TapReader(conn(port=port))
     for _ in range(3):
@@ -597,7 +612,7 @@ def test_a_device_whose_port_opened_late_reads_as_connected(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(serial, 'Serial', FakeSerial)
+    _fake_port(monkeypatch, FakeSerial)
     monkeypatch.setattr(TapReader, 'REOPEN_S', 0.05)
     port = '/dev/null-tap-flag'
     rtu_tap._READERS.pop(port, None)

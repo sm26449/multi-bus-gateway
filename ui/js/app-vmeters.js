@@ -756,7 +756,7 @@ Object.assign(JanitzaMonitor.prototype, {
                   <td style="white-space:nowrap;color:var(--text-secondary);font-variant-numeric:tabular-nums;">${t}</td>
                   <td><span style="display:inline-block;padding:1px 7px;border-radius:3px;font-size:11px;font-weight:600;color:#fff;background:${c};">${this._esc(e.level || '')}</span></td>
                   <td><code style="color:#5a6470;">${this._esc(e.kind || '')}</code></td>
-                  <td style="color:var(--text);">${this._esc(e.message || '')}</td></tr>`;
+                  <td style="color:var(--text-primary);">${this._esc(e.message || '')}</td></tr>`;
             }).join('');
             out.innerHTML = `
               <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px;">${cards}</div>

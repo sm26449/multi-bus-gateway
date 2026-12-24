@@ -21,6 +21,7 @@ from typing import Dict
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from ..lifecycle.snapshots import BUNDLE_FORMAT
 from ..payload import flag
 
 SEVERITIES = ('info', 'warning', 'error', 'critical')
@@ -148,9 +149,14 @@ def build(ctx) -> APIRouter:
     def _mirror_mark() -> Dict:
         p = ctx.config.config_path.parent / 'config_mirror.json'
         try:
-            return json.loads(p.read_text())
+            mark = json.loads(p.read_text())
         except (OSError, ValueError):
             return {}
+        # an older version took this bundle and skipped the files it did not know
+        # (the source selections, ADR-0065): not the same configuration, take it again
+        if isinstance(mark, dict) and mark.get('format') != BUNDLE_FORMAT:
+            mark.pop('hash', None)
+        return mark
 
     @r.get("/api/state/config")
     def get_config_bundle(request: Request, hash_only: bool = False):
@@ -237,7 +243,7 @@ def build(ctx) -> APIRouter:
                 summary['opcua_certificate'] = write_opcua_identity(z, cfg_dir)
             ctx.config.block_saves("this gateway is installing its partner's configuration and restarts "
                                    "to run it — nothing was changed")
-        mark = {'hash': their_hash, 'at': time.time(), 'from': str(payload.get('from') or ''), 'kept': kept}
+        mark = {'hash': their_hash, 'format': BUNDLE_FORMAT, 'at': time.time(), 'from': str(payload.get('from') or ''), 'kept': kept}
         (cfg_dir / 'config_mirror.json').write_text(json.dumps(mark))
         ctx.audit_log.append(user=_who(request), ip=request.client.host if request.client else '-',
                              action="partner configuration applied", target=their_hash[:12], status="ok",

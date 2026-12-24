@@ -172,10 +172,8 @@ def build(ctx) -> APIRouter:
                 z.writestr("config.yaml", _yaml.dump(data, default_flow_style=False,
                                                      allow_unicode=True, sort_keys=False))
             # per-device selected registers
-            for d in config.devices:
-                p = config.device_registers_path(d.id)
-                if p.exists():
-                    z.writestr(f"devices/{d.id}/selected_registers.json", p.read_text())
+            from multibus.lifecycle.snapshots import write_selections as _write_selections
+            _write_selections(z, cfg_dir, [d.id for d in config.devices], config.device_registers_path)
             # user device templates
             from multibus.catalog.device_template import USER_DIR as _UDIR
             udir = _Path(getattr(template_registry, "user_dir", _UDIR))

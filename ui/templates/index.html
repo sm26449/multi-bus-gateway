@@ -53,6 +53,15 @@
                 <nav class="nav-tabs" id="mainNav" aria-label="Main navigation" data-i18n-aria="a11y.mainNav">
                     <a class="nav-tab active" href="#/dashboard" data-page="dashboard" aria-current="page"><i class="bi bi-grid-1x2-fill" aria-hidden="true"></i> <span data-i18n="nav.dashboard">Dashboard</span></a>
                     <span class="mbg-menu-wrap nav-submenu-wrap">
+                        <button type="button" class="nav-tab nav-submenu-btn" id="navData" aria-haspopup="menu" aria-expanded="false" aria-controls="navDataMenu" data-action="_menuToggle" data-with-el>
+                            <i class="bi bi-graph-up" aria-hidden="true"></i> <span class="nav-group-label" data-i18n="nav.group.data">Analysis</span> <i class="bi bi-chevron-down nav-disclosure-caret" aria-hidden="true"></i>
+                        </button>
+                        <div class="mbg-menu nav-submenu" role="menu" id="navDataMenu" aria-labelledby="navData" hidden>
+                            <a role="menuitem" class="nav-tab" href="#/energy" data-page="energy"><i class="bi bi-lightning-charge" aria-hidden="true"></i> <span data-i18n="nav.energy">Energy</span></a>
+                            <a role="menuitem" class="nav-tab" href="#/history" data-page="history"><i class="bi bi-clock-history" aria-hidden="true"></i> <span data-i18n="nav.history">History</span></a>
+                        </div>
+                    </span>
+                    <span class="mbg-menu-wrap nav-submenu-wrap">
                         <button type="button" class="nav-tab nav-submenu-btn" id="navAssets" aria-haspopup="menu" aria-expanded="false" aria-controls="navAssetsMenu" data-action="_menuToggle" data-with-el>
                             <i class="bi bi-box-seam" aria-hidden="true"></i> <span class="nav-group-label" data-i18n="nav.group.assets">Assets</span> <i class="bi bi-chevron-down nav-disclosure-caret" aria-hidden="true"></i>
                         </button>
@@ -125,6 +134,7 @@
                      installation (live aggregate) + devices pinned to the
                      overview. The gateway's own pipeline numbers live on the
                      Status page, where the gateway is operated. -->
+                <section class="energy-overview" id="energyOverview" aria-label="Energy overview" data-i18n-aria="eo.title" hidden></section>
                 <div class="site-strip" id="siteStrip" hidden>
                     <!-- Populated by JavaScript -->
                 </div>
@@ -404,6 +414,7 @@
                         <div class="settings-card devices-card">
                             <div class="settings-card-body">
                                 <!-- search, filters, tree / list (app-find.js) -->
+                                <div id="devNotice"></div>
                                 <div id="devFind"></div>
                                 <div id="devicesList" class="devices-list"></div>
                                 <div id="devicesTable" hidden></div>
@@ -772,7 +783,7 @@
                                     </div>
                                     <div class="form-group">
                                         <label class="form-label" data-i18n="lbl.port" for="cfgMqttPort">Port</label>
-                                        <input type="number" id="cfgMqttPort" class="input" placeholder="1883">
+                                        <input type="number" id="cfgMqttPort" class="input" step="1" placeholder="1883">
                                     </div>
                                 </div>
                                 <div class="form-row">
@@ -905,7 +916,7 @@
                                 <div class="form-row">
                                     <div class="form-group">
                                         <label class="form-label" data-i18n="influx.writeInterval" for="cfgInfluxWriteInterval">Write Interval (s)</label>
-                                        <input type="number" id="cfgInfluxWriteInterval" class="input" placeholder="5">
+                                        <input type="number" id="cfgInfluxWriteInterval" class="input" min="0" step="1" placeholder="5">
                                     </div>
                                     <div class="form-group">
                                         <label class="form-label" data-i18n="mqtt.publishMode" for="cfgInfluxPublishMode">Publish Mode</label>
@@ -991,7 +1002,7 @@
                                 <div class="form-row">
                                     <div class="form-group">
                                         <label class="form-label" for="cfgOpcUaPort" data-i18n="opcua.port">Port</label>
-                                        <input type="number" id="cfgOpcUaPort" class="input" min="1" max="65535" placeholder="4840">
+                                        <input type="number" id="cfgOpcUaPort" class="input" step="1" min="1" max="65535" placeholder="4840">
                                     </div>
                                     <div class="form-group">
                                         <label class="form-label" for="cfgOpcUaHost" data-i18n="opcua.host">Listen on</label>
@@ -1139,11 +1150,11 @@
                           <div class="form-row">
                                             <div class="form-group">
                                                 <label class="form-label" data-i18n="security.auth.lockoutN" for="cfgLockoutN">Lockout after N failures</label>
-                                                <input type="number" id="cfgLockoutN" class="input" min="1" max="50" placeholder="5">
+                                                <input type="number" id="cfgLockoutN" class="input" step="1" min="1" max="50" placeholder="5">
                                             </div>
                                             <div class="form-group">
                                                 <label class="form-label" data-i18n="security.auth.lockoutMin" for="cfgLockoutMin">Lockout minutes</label>
-                                                <input type="number" id="cfgLockoutMin" class="input" min="1" max="1440" placeholder="5">
+                                                <input type="number" id="cfgLockoutMin" class="input" step="1" min="1" max="1440" placeholder="5">
                                             </div>
                                         </div>
                                         <p class="field-hint" data-i18n="security.auth.hint">Passwords are stored hashed. Leave a password blank to keep the current one. Applies immediately.</p>
@@ -1299,9 +1310,9 @@
                                     <div class="form-group"><label class="form-label" data-i18n="alerts.bridgeReconnects" for="cfgAlertBridgeReconnects">Reconnects per 10 min</label><input type="number" id="cfgAlertBridgeReconnects" class="input" min="1" placeholder="6"></div>
                                 </div>
                                 <div class="form-row" style="margin-top:8px;">
-                                    <div class="form-group"><label class="form-label" data-i18n="alerts.minInterval" for="cfgAlertMinInterval">Min interval (s)</label><input type="number" id="cfgAlertMinInterval" class="input" min="1" placeholder="300"></div>
-                                    <div class="form-group"><label class="form-label" data-i18n="alerts.latencyMs" for="cfgAlertLatency">Latency threshold (ms)</label><input type="number" id="cfgAlertLatency" class="input" min="1" placeholder="1000"></div>
-                                    <div class="form-group"><label class="form-label" data-i18n="alerts.bufferPoints" for="cfgAlertBuffer">Buffer threshold (points)</label><input type="number" id="cfgAlertBuffer" class="input" min="1" placeholder="1000"></div>
+                                    <div class="form-group"><label class="form-label" data-i18n="alerts.minInterval" for="cfgAlertMinInterval">Min interval (s)</label><input type="number" id="cfgAlertMinInterval" class="input" min="1" step="any" placeholder="300"></div>
+                                    <div class="form-group"><label class="form-label" data-i18n="alerts.latencyMs" for="cfgAlertLatency">Latency threshold (ms)</label><input type="number" id="cfgAlertLatency" class="input" min="1" step="any" placeholder="1000"></div>
+                                    <div class="form-group"><label class="form-label" data-i18n="alerts.bufferPoints" for="cfgAlertBuffer">Buffer threshold (points)</label><input type="number" id="cfgAlertBuffer" class="input" min="0" step="1" placeholder="1000"></div>
                                 </div>
                             </div>
 
@@ -2177,6 +2188,22 @@
         </div>
     </div>
 
+    <!-- Energy overview: which device answers solar, grid, battery, consumption (app-overview.js) -->
+    <div class="modal" id="overviewModal">
+        <div class="modal-content modal-lg">
+            <div class="modal-header">
+                <h3><i aria-hidden="true" class="bi bi-sliders"></i> <span data-i18n="eo.edit">Set up the energy overview</span></h3>
+                <button class="modal-close" aria-label="Close" data-i18n-aria="common.close" data-action="closeOverviewSetup">&times;</button>
+            </div>
+            <div class="modal-body" id="overviewBody"></div>
+            <div class="modal-footer">
+                <span id="overviewFeedback" class="eo-say" role="alert"></span>
+                <button class="btn btn-ghost" id="overviewRemove" data-action="removeOverviewSetup" data-i18n="common.remove" hidden>Remove</button>
+                <button class="btn btn-primary" id="overviewSave" data-action="saveOverviewSetup" data-i18n="common.save">Save</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Customize Dashboard Modal -->
     <!-- Site card personalization: which metric a pinned device shows -->
     <div class="modal" id="siteCardModal">
@@ -2538,6 +2565,7 @@
          (instantiates). All augment JanitzaMonitor.prototype. ?v= is rewritten
          from each file's mtime at serve time. -->
     <script src="/static/js/app-core.js?v=0"></script>
+    <script src="/static/js/live-watch.js?v=0"></script>
     <script src="/static/js/device-state.js?v=0"></script>
     <script src="/static/js/device-store.js?v=0"></script>
     <script src="/static/js/app-dialogs.js?v=0"></script>
@@ -2547,6 +2575,7 @@
     <script src="/static/js/app-auth.js?v=0"></script>
     <script src="/static/js/app-dashboard.js?v=0"></script>
     <script src="/static/js/app-fleet.js?v=0"></script>
+    <script src="/static/js/app-overview.js?v=0"></script>
     <script src="/static/js/status-model.js?v=0"></script>
     <script src="/static/js/security-model.js?v=0"></script>
     <script src="/static/js/app-status.js?v=0"></script>

@@ -327,6 +327,8 @@ class VbmsStatePublisher:
                 "armed": st["armed"], "running": st["running"], "channel": st["channel"],
                 "packs_total": st["packs_total"], "packs_live": st["packs_live"],
                 "min_packs": st["min_packs"], "data_state": st["data_state"],
+                "transmitting": st["transmitting"], "last_error": st["last_error"],
+                "limits_missing": st["limits_missing"],
             }, retain=True, heartbeat=self._heartbeat)
         return sent
 

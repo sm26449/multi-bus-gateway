@@ -726,6 +726,121 @@ def test_a_setting_the_device_forgets_is_written_again_until_the_safe_value(tmp_
     assert cmd['refreshing'] is False and len(rearmed) == 2 and rearmed[-1].cancelled
 
 
+class _Timer:
+    made = []
+
+    def __init__(self, every, fn):
+        self.every, self.fn, self.cancelled, self.daemon = every, fn, False, True
+        _Timer.made.append(self)
+
+    def start(self):
+        pass
+
+    def cancel(self):
+        self.cancelled = True
+
+
+def _refreshing(tmp_path, monkeypatch):
+    """A plant whose power_limit is told again every 1800 s, limited to 60 %."""
+    import threading as _th
+    monkeypatch.setattr(_Timer, 'made', [])
+    monkeypatch.setattr(_th, "Timer", _Timer)
+    inv = _Inverter(sf=-2)
+    _cfg, app, client = _app(tmp_path, {'pv-u1': inv})
+    monkeypatch.setitem(app.state.template_registry.get('fronius_sunspec_inverter').commands['power_limit'],
+                        'refresh_s', 1800)
+    assert client.post("/api/devices/pv-u1/commands/power_limit", json={"value": 60, "revert_s": 300}).status_code == 200
+    (timer,) = [t for t in _Timer.made if t.every == 1800]
+
+    def on():
+        return next(c for c in client.get("/api/devices/pv-u1/commands").json()['commands']
+                    if c['name'] == 'power_limit')['refreshing']
+    assert on() is True and len(inv.writes) == 1
+    return app, inv, timer, on
+
+
+@needs_tc
+@pytest.mark.parametrize('force', [False, True])
+def test_a_device_that_moves_is_told_no_old_setting_again(tmp_path, monkeypatch, force):
+    """ADR-0062 review S2a: the refresh went on after the move, to whatever
+    answers on the new wire, with no lease behind it."""
+    app, inv, timer, on = _refreshing(tmp_path, monkeypatch)
+    n = len(inv.writes)
+    with app.state.ctx.safe_return.leaving(['pv-u1'], 'moving', force=force):
+        pass
+    assert on() is False and timer.cancelled
+    timer.fn()
+    assert len(inv.writes) == n
+
+
+@needs_tc
+def test_a_refresh_cancelled_while_it_waited_does_not_come_back(tmp_path, monkeypatch):
+    """Review S2b: refused at the closing gate it took the 409 for a busy bus
+    and armed itself again, after the return to safe had ended it."""
+    import contextlib
+    app, inv, timer, on = _refreshing(tmp_path, monkeypatch)
+    n = len(inv.writes)
+
+    @contextlib.contextmanager
+    def closing(dev):
+        app.state.ctx.safe_return.stop_refreshes(dev)
+        yield False
+    monkeypatch.setattr(app.state.ctx.registry, 'writing', closing)
+    timer.fn()
+    assert on() is False and len(inv.writes) == n
+
+
+@needs_tc
+def test_a_write_overtaken_by_a_forced_move_starts_no_refresh(tmp_path, monkeypatch):
+    """Second review 1: the refresh was armed after the move, for the new wire."""
+    app, inv, timer, on = _refreshing(tmp_path, monkeypatch)
+    ctx = app.state.ctx
+    ctx.safe_return.stop_refreshes('pv-u1')
+    monkeypatch.setattr(ctx.registry, 'still_as', lambda _d: False)
+    dev, client_ = next((d, c) for d, c in list(ctx.registry) if d.id == 'pv-u1')
+    code, _res = app.state.run_command(dev, client_, 'power_limit', {'value': 55, 'revert_s': 300}, who='x', ip='-', via='api')
+    assert code == 200 and on() is False
+
+
+@needs_tc
+def test_a_refresh_armed_while_a_forced_change_was_made_is_stopped_at_its_end(tmp_path, monkeypatch):
+    app, inv, timer, on = _refreshing(tmp_path, monkeypatch)
+    ctx = app.state.ctx
+    dev, client_ = next((d, c) for d, c in list(ctx.registry) if d.id == 'pv-u1')
+    with ctx.safe_return.leaving(['pv-u1'], 'moving', force=True):
+        ctx.registry.closing.clear()                      # a write that was let in before
+        app.state.run_command(dev, client_, 'power_limit', {'value': 55, 'revert_s': 300}, who='x', ip='-', via='api')
+        assert on() is True
+    assert on() is False
+
+
+@needs_tc
+def test_a_rule_that_waited_for_the_bus_writes_nothing_after_the_return_to_safe(tmp_path, monkeypatch):
+    """Second review 2: asked again with the bus in hand."""
+    inv = _Inverter(sf=-2)
+    _cfg, app, client = _app(tmp_path, {'pv-u1': inv})
+    reg = app.state.ctx.registry
+    answers = iter([False])                               # at the gate: open; from then on: closing
+    monkeypatch.setattr(reg, 'is_closing', lambda _d: next(answers, True))
+    dev, client_ = next((d, c) for d, c in list(reg) if d.id == 'pv-u1')
+    code, res = app.state.run_command(dev, client_, 'power_limit', {'value': 60}, who='rule', ip='-', via='rule:ov')
+    assert code == 409 and res['dropped'] == 'closing' and inv.writes == []
+
+
+@needs_tc
+def test_the_heads_refuse_a_device_that_is_closing_and_a_rule_gets_its_send_back(tmp_path, monkeypatch):
+    inv = _Inverter(sf=-2)
+    _cfg, app, client = _app(tmp_path, {'pv-u1': inv})
+    app.state.ctx.registry.closing.add('pv-u1')
+    r = client.post("/api/devices/pv-u1/commands/power_limit", json={"value": 60})
+    assert r.status_code == 409 and 'removed or changed' in r.text and inv.writes == []
+    dev = next(d for d, _c in list(app.state.ctx.registry) if d.id == 'pv-u1')
+    client_ = next(c for d, c in list(app.state.ctx.registry) if d.id == 'pv-u1')
+    code, res = app.state.run_command(dev, client_, 'power_limit', {'value': 60}, who='rule', ip='-', via='rule:ov')
+    assert code == 409 and res['dropped'] == 'closing' and inv.writes == []
+    app.state.ctx.registry.closing.clear()
+
+
 def test_a_device_that_needs_a_breath_between_writes_gets_it(monkeypatch):
     """protocol.min_write_gap_s: two writes to one device are spaced."""
     from multibus import modbus_client as mc

@@ -37,6 +37,7 @@ from typing import Any, Dict, List, Optional   # noqa: F401 — verbatim bodies/
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from multibus import write_guard as _etag_guard
+from multibus.devices import client_start
 from multibus.core.config import (NETWORK_PROTOCOLS, SERIAL_PROTOCOLS,
                                    VIRTUAL_MAP_OVER_TCP, VIRTUAL_MAP_SERIAL)
 
@@ -214,12 +215,14 @@ def build(ctx) -> APIRouter:
     # what an installation's own routes manage: an edit never changes them
     @r.put("/api/endpoints/{endpoint_id}")
     @ctx.serialized_mutation
-    def update_endpoint(endpoint_id: str, request: Request, payload: Dict = Body(...)):
+    def update_endpoint(endpoint_id: str, request: Request, payload: Dict = Body(...), force: bool = False):
         """Update an endpoint. An edit that changes what the units are built from
         re-materializes them (stop → rebuild → start); an edit that only changes
         endpoint-level settings keeps every poller running and just refreshes the
-        config behind it."""
-        out = _update_endpoint_locked(endpoint_id, payload)
+        config behind it. A unit that goes, stops or moves to another wire is
+        returned to safe first: 409 with `leases` when one did not confirm
+        (`?force=true` goes on anyway, ADR-0062)."""
+        out = _update_endpoint_locked(endpoint_id, payload, force)
         if isinstance(out, dict) and isinstance(out.get("endpoint"), dict):
             out = dict(out, endpoint=_public(out["endpoint"], redact=not _secrets_visible(
                 request, ctx.auth_state, ctx.api_key)))
@@ -369,8 +372,7 @@ def build(ctx) -> APIRouter:
             raise HTTPException(status_code=422, detail={"errors": [
                 "the primary device's map is edited in Measurements"]})
         res = refresh_device(config, template_registry, dev_cfg, add_new=add_new)
-        if client:
-            client.disconnect()
+        client_start.retire(client)
         new_client = _start_device_client(dev_cfg)
         registry.replace(device_id, dev_cfg, client=new_client, add_if_missing=True)
         _sync_device_discovery()            # HA picks up the new labels
@@ -380,17 +382,18 @@ def build(ctx) -> APIRouter:
         return {"status": "refreshed", **res}
 
     @r.delete("/api/endpoints/{endpoint_id}")
-    def delete_endpoint(endpoint_id: str, dry_run: bool = False):
+    def delete_endpoint(endpoint_id: str, dry_run: bool = False, force: bool = False):
         """Delete an endpoint and stop all its units (their register files are
         kept on disk, so re-adding the endpoint restores the selection).
         Refused (409) while a rule targets or reads it or one of its units,
         or a sequence, a formula or a virtual meter uses a unit (asked
-        outside the device lock, then again under it)."""
+        outside the device lock, then again under it), or while a write lease
+        of a unit could not be returned to safe (`?force=true`, ADR-0062)."""
         if config.get_raw_endpoint(endpoint_id) is None:
             raise HTTPException(status_code=404, detail="endpoint not found")
         ans = _refuse_if_used('installation', endpoint_id, f"installation '{endpoint_id}'", dry_run)
         if ans is not None:
             return ans
-        return _delete_endpoint_locked(endpoint_id)
+        return _delete_endpoint_locked(endpoint_id, force)
 
     return r

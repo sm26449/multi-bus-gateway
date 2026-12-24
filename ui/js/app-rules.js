@@ -1418,6 +1418,9 @@ Object.assign(JanitzaMonitor.prototype, {
             return;
         }
         if (prev) this._toastReleasing(prev, d.releasing, d.release_warning);
+        // advisory, never a refusal (ADR-0059): saved, and told what to watch
+        if (Array.isArray(d.warnings) && d.warnings.length)
+            this.showToast('warning', this.t('rules.savedWarnTitle', 'Saved — please check'), d.warnings.join('\n'));
         this._loadRules();
         const ins = d.rule?.inputs || [];
         if (ins.length) {

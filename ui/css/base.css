@@ -310,6 +310,10 @@ body {
     background: var(--text-tertiary);
 }
 
+/* /api/status did not answer: the counts are the last known ones (ADR-0061) */
+.status-indicators.status-lost .status-item { opacity: 0.6; }
+.status-indicators.status-lost .status-dot { background: var(--text-tertiary); box-shadow: none; }
+
 /* Status pills show only the colored dot by default (compact — keeps the 7
    nav tabs fully visible on laptop widths); the full "Modbus TCP" etc. labels
    appear on wide screens. The service name lives in each pill's title/aria so

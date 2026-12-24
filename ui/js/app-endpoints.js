@@ -450,14 +450,14 @@ Object.assign(JanitzaMonitor.prototype, {
         if (host) host.dataset.srcBusy = '1';
         try {
             const p = this._endpointDetail;
-            const rsp = await fetch(`/api/endpoints/${encodeURIComponent(endpointId)}`, {
+            const rsp = await this._leaseSend(q => fetch(`/api/endpoints/${encodeURIComponent(endpointId)}` + (q ? '?' + q : ''), {
                 method: 'PUT', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     id: endpointId, name: p.name, enabled: p.enabled,
                     connection: p.connection, template: p.template,
                     units: (groups[0] || {}).units || [], groups,
                 }),
-            });
+            }));
             if (!rsp.ok) {
                 const d = await rsp.json().catch(() => ({}));
                 const errs = d.detail?.errors || [d.detail || rsp.statusText || `HTTP ${rsp.status}`];
@@ -1540,10 +1540,10 @@ Object.assign(JanitzaMonitor.prototype, {
     async _endpointPutPartial(id, extra) {
         const p = this._endpointDetail;
         const fb = document.getElementById('endpointFeedback');
-        const rsp = await fetch(`/api/endpoints/${encodeURIComponent(id)}`, {
+        const rsp = await this._leaseSend(q => fetch(`/api/endpoints/${encodeURIComponent(id)}` + (q ? '?' + q : ''), {
             method: 'PUT', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(this._endpointPutBody(p, extra)),
-        });
+        }));
         if (!rsp.ok) {
             const d = await rsp.json().catch(() => ({}));
             const errs = d.detail?.errors || [d.detail || rsp.statusText];
@@ -1703,10 +1703,10 @@ Object.assign(JanitzaMonitor.prototype, {
         const p = this._endpointDetail;
         if (!p) return;
         const body = this._endpointPutBody(p, { aggregates: !!el.checked });
-        const rsp = await fetch(`/api/endpoints/${encodeURIComponent(id)}`, {
+        const rsp = await this._leaseSend(q => fetch(`/api/endpoints/${encodeURIComponent(id)}` + (q ? '?' + q : ''), {
             method: 'PUT', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
-        });
+        }));
         if (!rsp.ok) {
             el.checked = !el.checked;
             const d = await rsp.json().catch(() => ({}));
@@ -2009,11 +2009,11 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         const url = editing
             ? `/api/endpoints/${encodeURIComponent(this._endpointEditId)}` : '/api/endpoints';
-        const rsp = await fetch(url, {
+        const rsp = await this._leaseSend(q => fetch(url + (q ? '?' + q : ''), {
             method: editing ? 'PUT' : 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
-        });
+        }));
         const d = await rsp.json().catch(() => ({}));
         if (!rsp.ok) {
             const errs = d.detail?.errors || [d.detail || rsp.statusText];

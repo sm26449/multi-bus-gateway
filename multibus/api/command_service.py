@@ -291,6 +291,11 @@ class CommandService:
             _cmd_dispatch.cancel(device=dev_id, reason=f"device '{dev_id}' was deleted or stopped — nothing written")
             _cmds_memo.pop(dev_id, None)                 # rebuilt if it comes back (CR2-9)
             _cmd_dispatch.forget(dev_id)
+            _stop_refreshes(dev_id)
+
+        def _stop_refreshes(dev_id: str) -> None:
+            """No setting of this device is told again. Also when it only moves:
+            the setting was for the hardware on the old wire (ADR-0062 D6)."""
             with _cmd_refresh_lock:
                 keys = [k for k in _cmd_refresh if k.split(':', 1)[0] == dev_id]
                 timers = [_cmd_refresh.pop(k) for k in keys]
@@ -299,7 +304,11 @@ class CommandService:
             for t in timers:
                 t.cancel()
 
-        def _arm_refresh(dev_id: str, name: str, params: Dict, every: float) -> None:
+        def _arm_refresh(dev_cfg, name: str, params: Dict, every: float, again=None) -> None:
+            """``again``: the timer that fired and tries again — only while it
+            still is the setting's refresh (cancelled meanwhile: it ends). A device
+            changed since the setting was written gets no refresh of it (ADR-0062 D8)."""
+            dev_id = dev_cfg.id
             key = f"{dev_id}:{name}"
             with _cmd_refresh_lock:
                 gen = _cmd_refresh_gen.get(key, 0)
@@ -324,13 +333,15 @@ class CommandService:
                 elif code in (409, 429, 502):
                     # the device or the bus is away for now: keep the setting alive
                     logger.warning("command refresh %s %s: %s — trying again", dev_id, name, res.get('reason') or res.get('status'))
-                    _arm_refresh(dev_id, name, params, every)
+                    _arm_refresh(dcfg, name, params, every, again=timer)
                 elif code >= 400:
                     _drop()
                     logger.warning("command refresh %s %s stopped: %s", dev_id, name, res.get('reason') or res.get('status'))
             timer = threading.Timer(every, fire)
             timer.daemon = True
             with _cmd_refresh_lock:
+                if (again is not None and _cmd_refresh.get(key) is not again) or not registry.still_as(dev_cfg):
+                    return
                 old = _cmd_refresh.pop(key, None)
                 _cmd_refresh[key] = timer
             if old is not None:
@@ -503,6 +514,27 @@ class CommandService:
             return ctx['transport'].exec_timeout(ctx)
 
         def _execute(ctx, job=None):
+            """One command, from its turn to its lease and its record: refused
+            while the device is being removed or moved (ADR-0062 D4), a revert
+            excepted."""
+            if ctx['dry_run'] or ctx['is_revert']:
+                return _execute_open(ctx, job)
+            if ctx['via'].startswith('rule:'):
+                # a rule never arms a lease (ADR-0019): refused like the rest,
+                # but nobody waits for one that runs — a rule that keeps trying a
+                # dead device must not hold its removal. `dropped`: the rule
+                # takes the send back, its urgency with it (ADR-0021 D4)
+                if registry.is_closing(ctx['dev'].id):
+                    return _dropped(ctx, 'closing', f"device {ctx['dev'].id} is being removed or changed — nothing written")
+                return _execute_open(ctx, job)
+            with registry.writing(ctx['dev'].id) as open_:
+                if not open_:
+                    return 409, {'status': 'cancelled', 'params': ctx['norm'], 'device': ctx['dev'].id,
+                                 'via': ctx['via'], 'by': ctx['who'], 'ts': round(time.time(), 3),
+                                 'reason': f"device {ctx['dev'].id} is being removed or changed — nothing written"}
+                return _execute_open(ctx, job)
+
+        def _execute_open(ctx, job=None):
             """The lane's part, under the bus lock: the last checks (the lease
             still current, the role, the hold), what it spends (the rate token,
             the rule pause), the write, then the record."""
@@ -544,6 +576,10 @@ class CommandService:
                             return _dropped(ctx, *got)
                     if not dry_run and not gw_role.active:
                         return 503, {'status': 'rejected', 'reason': gw_role.status_text()}
+                    if via.startswith('rule:') and not dry_run and registry.is_closing(dev_cfg.id):
+                        # asked again with the bus in hand: a return to safe may have
+                        # gone out while the rule waited for it, and nobody waits for a rule
+                        return _dropped(ctx, 'closing', f"device {dev_cfg.id} is being removed or changed — nothing written")
                     if not dry_run and not ctx['is_revert']:
                         # re-check the per-device write lock at the HEAD of the lane,
                         # as the raw head does (M5 / REFAC-SAFE-1): a command admitted
@@ -753,7 +789,13 @@ class CommandService:
             # read-back said — an unverified or mismatched command still needs
             # the dead-man, otherwise a dead controller leaves the limit in place
             sent = int(res.get('frames_sent') or 0) > 0
-            if (ok or sent) and lease > 0 and cmd.safe and not is_safe:
+            if (ok or sent) and lease > 0 and cmd.safe and not is_safe and not registry.still_as(dev_cfg):
+                # a forced change overtook this write: a dead-man armed now would
+                # write the safe value to whatever answers on the new wire
+                res.update(lease_armed=False, lease_reason='the device was removed or changed while this was written — '
+                                                           'set it by hand')
+                logger.error("COMMAND %s on %s: %s", cmd.name, dev_cfg.id, res['lease_reason'])
+            elif (ok or sent) and lease > 0 and cmd.safe and not is_safe:
                 _revert = _make_command_lease_revert(dev_cfg.id, cmd.name)
                 first = regs.get(cmd.writes[0]['register']) if cmd.writes else None
                 addr = int(first.address) if first is not None else 0
@@ -780,7 +822,7 @@ class CommandService:
                 if is_safe and (ok or sent):
                     _cancel_refresh(dev_cfg.id, cmd.name)     # the safe value ends the refresh
                 elif ok or sent:
-                    _arm_refresh(dev_cfg.id, cmd.name, norm, float(cmd.refresh_s))
+                    _arm_refresh(dev_cfg, cmd.name, norm, float(cmd.refresh_s))
             _publish_command_result(dev_cfg, cmd.name, res)
             ctx['published'] = True
             code = 200 if res['status'] in ('success', 'mismatch', 'unverified') else 422 if res['status'] == 'rejected' else 502
@@ -1138,6 +1180,7 @@ class CommandService:
         self._find_command = _find_command
         self._cancel_refresh = _cancel_refresh
         self._cancel_device_refreshes = _cancel_device_refreshes
+        self._stop_refreshes = _stop_refreshes
         self._arm_refresh = _arm_refresh
         self._cmd_kind = _cmd_kind
         self._cmd_id_error = _cmd_id_error

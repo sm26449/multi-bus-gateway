@@ -15,6 +15,9 @@ import math
 import re
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set
 
+from multibus.codec.can_signal import wire_name
+from multibus.vbms.vbms_bank import PACK_KEYS
+
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 
 
@@ -263,6 +266,19 @@ def _runtime_errors(inst: Dict[str, Any], n_packs: int) -> List[str]:
     if fm is not None and not (isinstance(fm, dict) and fm and all(
             isinstance(k, str) and isinstance(v, str) and k and v for k, v in fm.items())):
         errors.append("field_map must be a non-empty mapping of source field → bank field")
+    elif fm is not None:
+        # a misspelled key would silently leave a pack's own limit unread; two fields on one key
+        # would leave the last one read (the two limits take the lowest instead)
+        hint = {"charge_current_limit": "ccl", "discharge_current_limit": "dcl"}
+        targets = list(fm.values())
+        for v in sorted(set(targets) - PACK_KEYS):
+            meant = hint.get(v) or (v.lower() if v.lower() in PACK_KEYS else "")
+            errors.append(f"field_map: {v!r} is not a bank field"
+                          + (f" — did you mean {meant!r}?" if meant else f" ({', '.join(sorted(PACK_KEYS))})"))
+        for v in sorted({t for t in targets if targets.count(t) > 1} - {"ccl", "dcl"}):
+            errors.append(f"field_map: more than one field feeds {v!r}")
+        errors += [f"field_map must feed {v!r}: a pack counts only with it" for v in ("soc", "voltage")
+                   if v not in targets]
     fields = inst.get("fields")
     if fields is not None and not (isinstance(fields, dict) and all(
             isinstance(v, bool) for v in fields.values())):
@@ -306,7 +322,7 @@ def structural_errors(inst: Any) -> List[str]:
 
 def _hex_ids(ids) -> str:
     """CAN frame IDs as ``0x351, 0x355`` for an operator-facing message."""
-    return ", ".join(f"0x{i:X}" for i in sorted(ids))
+    return ", ".join(wire_name(i) for i in sorted(ids))
 
 
 def validate_instance(inst: Dict[str, Any], *, existing_ids: List[str],

@@ -27,6 +27,8 @@ from multibus.transports.driver import DeviceDriver
 from multibus.devices.device_validation import _is_serial_path, _serial_host_error
 from multibus.api.validation import _DEVICE_ID_RE, validate_commands, validate_channels
 from multibus.vbms.vbms_registry import taken_by_vbms, vbms_id_error
+from multibus.api.safe_return import ending
+from multibus.devices import client_start
 from multibus.devices.save_merge import MASKED, BridgeConflict, keep_unsaid, merge_connection
 
 logger = logging.getLogger("multibus.api")  # preserve caplog logger name
@@ -35,7 +37,7 @@ logger = logging.getLogger("multibus.api")  # preserve caplog logger name
 class DeviceService:
     """The device CRUD / lifecycle seam (ADR-0038 service, api-layer for now)."""
 
-    def __init__(self, *, app, config, registry, template_registry, attributes, calc_engine, calc_runners, modbus_client, _pub, _lease_mgr, rest_push_manager, _device_mutation_lock, _fields_cache, _meta_sent, _write_rl_lock, _write_rl_state, _DEVICE_OWN_KEYS, _FIELD_PATH_RE, _REST_HDR_MASK, _check_if_match, _entry_lock, _device_specs, _stored_device_raw, _primary_kept, _device_type_of, _opcua_block, _drop_spec_keys, _set_new_node, _apply_rest_push, _find_device, _start_device_client, _sync_device_discovery, _device_claim_check, _validate_device_payload, _timeout_error, _device_entry, _cancel_device_refreshes, _restart_devices):
+    def __init__(self, *, app, config, registry, template_registry, attributes, calc_engine, calc_runners, modbus_client, _pub, _lease_mgr, rest_push_manager, _device_mutation_lock, _fields_cache, _meta_sent, _write_rl_lock, _write_rl_state, _DEVICE_OWN_KEYS, _FIELD_PATH_RE, _REST_HDR_MASK, _check_if_match, _entry_lock, _device_specs, _stored_device_raw, _primary_kept, _device_type_of, _opcua_block, _drop_spec_keys, _set_new_node, _apply_rest_push, _find_device, _start_device_client, _sync_device_discovery, _device_claim_check, _validate_device_payload, _timeout_error, _device_entry, _cancel_device_refreshes, _restart_devices, _safe):
         def _apply_routing_defaults(raw: Dict) -> Dict:
             """Fill missing topic prefix / bucket from the configured {device}
             patterns so a new device always has sane routing."""
@@ -654,7 +656,7 @@ class DeviceService:
                     logger.warning(f"primary HA re-publish failed: {e}")
             return {"status": "updated", "device": _device_entry(prim, modbus_client)}
 
-        def _update_device_locked(device_id: str, payload: Dict, dry_run: bool):
+        def _update_device_locked(device_id: str, payload: Dict, dry_run: bool, force: bool = False):
             idx, dev_cfg, client = _find_device(device_id)
             if dev_cfg.primary:
                 return _update_primary_device(payload, dry_run=dry_run)
@@ -703,29 +705,33 @@ class DeviceService:
                     raise HTTPException(status_code=422, detail={"errors": [
                         f"device {device_id!r} could not be built from the given data"]})
                 return {"status": "valid", "would": "update" if _quiet else "update_restart"}
-            try:
-                new_cfg = config.upsert_raw_device(raw)
-            except ValueError as e:
-                raise HTTPException(status_code=422, detail={"errors": [str(e)]})
-            if _quiet:
-                registry.replace(device_id, new_cfg)
+            # off, on another wire or another map: its leases are returned to safe
+            # first, on the wire they were taken on (ADR-0062)
+            _family = [dev_cfg] + config.component_devices(device_id)
+            _ends = ending(_family, config.preview_devices(device=raw) + _family[1:])
+            with _safe.leaving(_ends, f"saving '{device_id}'", force) as _left:
+                try:
+                    new_cfg = config.upsert_raw_device(raw)
+                except ValueError as e:
+                    raise HTTPException(status_code=422, detail={"errors": [str(e)]})
+                if _quiet:
+                    registry.replace(device_id, new_cfg)
+                    _sync_device_discovery()
+                    logger.info(f"device {device_id}: updated (nothing it runs on changed — kept running)")
+                    return {"status": "updated", "restarted": False,
+                            "device": _device_entry(new_cfg, registry.find(device_id)[2])}
+                client_start.retire(client)
+                _autoselect_template_registers(new_cfg)   # first-time template assignment
+                _ensure_device_bucket(new_cfg)            # influx just enabled / bucket changed
+                new_client = _start_device_client(new_cfg)
+                # re-resolve by id: a concurrent delete may have shifted the index
+                registry.replace(device_id, new_cfg, client=new_client, add_if_missing=True)
+                _apply_rest_push(new_cfg)                  # restart pusher with new config
+                # its components read through its connection: they follow it
+                _restart_devices([d.id for d in config.component_devices(device_id)])
                 _sync_device_discovery()
-                logger.info(f"device {device_id}: updated (nothing it runs on changed — kept running)")
-                return {"status": "updated", "restarted": False,
-                        "device": _device_entry(new_cfg, registry.find(device_id)[2])}
-            if client:
-                client.disconnect()
-            _autoselect_template_registers(new_cfg)   # first-time template assignment
-            _ensure_device_bucket(new_cfg)            # influx just enabled / bucket changed
-            new_client = _start_device_client(new_cfg)
-            # re-resolve by id: a concurrent delete may have shifted the index
-            registry.replace(device_id, new_cfg, client=new_client, add_if_missing=True)
-            _apply_rest_push(new_cfg)                  # restart pusher with new config
-            # its components read through its connection: they follow it
-            _restart_devices([d.id for d in config.component_devices(device_id)])
-            _sync_device_discovery()
-            logger.info(f"device {device_id}: updated")
-            return {"status": "updated", "device": _device_entry(new_cfg, new_client)}
+                logger.info(f"device {device_id}: updated")
+                return _left.tell({"status": "updated", "device": _device_entry(new_cfg, new_client)})
 
         def _patch_locks(dev_cfg) -> List[Dict[str, Any]]:
             """The dry run's ``locks``: the device's edit locks exactly as
@@ -1009,16 +1015,16 @@ class DeviceService:
 
         def _teardown_device(device_id: str, dev_cfg, client) -> None:
             """Stop a device's runtime side effects before it is removed: client,
-            REST pusher, dead-man leases, retained HA discovery."""
-            if client:
-                client.disconnect()
+            REST pusher, retained HA discovery. Its write leases are not touched
+            here: a restart keeps them (ADR-0062 D5), a removal returned them to
+            safe before it came here (``_safe.leaving``)."""
+            client_start.retire(client)
             rest_push_manager.apply(device_id, {'enabled': False}, lambda: {})  # stop pusher
-            _lease_mgr.clear_device(device_id)        # drop any dead-man leases
             # clear the device's retained HA discovery so HA drops its entities —
             # every kind it may have announced (sensor, number, select, its
             # connectivity), not only the sensors (HA-DISC-3); the publisher's
             # one clear, which also drops its command subscriptions
-            if _pub.mqtt and getattr(_pub.mqtt, "connected", False):
+            if _pub.mqtt:
                 try:
                     regs = config.unit_registers(dev_cfg) + [e['_reg'] for e in calc_engine.store.get(device_id, []) if e.get('_reg') is not None]
                     _pub.mqtt.clear_device_discovery(device_id, regs, ha_node=dev_cfg.ha_node, every_kind=True)
@@ -1039,6 +1045,9 @@ class DeviceService:
                 topics = set(_pub.mqtt.register_topics(regs, dev_cfg.mqtt_topic_prefix))
                 if dev_cfg.mqtt_topic_prefix:
                     topics.add(f"{dev_cfg.mqtt_topic_prefix}/meta")       # its attributes go with it
+                    # and its liveness: a deleted device must not read "online"
+                    topics |= {f"{dev_cfg.mqtt_topic_prefix}/{leaf}" for leaf in (
+                        'availability', 'runtime/status', 'runtime/last_seen', 'runtime/read_errors')}
                     _meta_sent.pop(f"{dev_cfg.mqtt_topic_prefix}/meta", None)
                 return topics
             except Exception as e:  # noqa: BLE001
@@ -1050,7 +1059,8 @@ class DeviceService:
             values with it: nobody must read a deleted device as live. Run AFTER
             its client stopped, or a last poll would publish them again. Not part
             of the teardown, which an edit also runs."""
-            if topics and _pub.mqtt and getattr(_pub.mqtt, "connected", False):
+            # with the broker away the publisher keeps them owed (CX-MQTT-01)
+            if topics and _pub.mqtt:
                 try:
                     _pub.mqtt.clear_topics(topics)
                 except Exception as e:  # noqa: BLE001
@@ -1125,7 +1135,9 @@ class DeviceService:
                 raise HTTPException(status_code=409, detail={
                     "errors": [summary(deps, what)], "dependents": deps})
             if dry_run:
-                return {"status": "valid", "would": "delete", "dependents": deps}
+                # what the delete would first return to safe (ADR-0062)
+                gone = [oid] + [x['id'] for x in deps.get('follows') or [] if x.get('type') in ('device', 'component')]
+                return {"status": "valid", "would": "delete", "dependents": deps, "leases": _safe.live(gone)}
             return None
 
         def _device_deletable(device_id: str):
@@ -1145,7 +1157,7 @@ class DeviceService:
                     f"'{device_id}' is a component of '{dev_cfg.component_of}' — remove it there"]})
             return dev_cfg, client
 
-        def _delete_device_locked(device_id: str, if_match: Optional[str] = None):
+        def _delete_device_locked(device_id: str, if_match: Optional[str] = None, force: bool = False):
             dev_cfg, client = _device_deletable(device_id)
             _check_if_match(if_match, device_id)          # again, now nothing can change under it
             # anything that uses it (or one of its components) would break —
@@ -1155,32 +1167,33 @@ class DeviceService:
             # what Undo (its restore) will set back to safe, said with the answer
             _raw_now = config.get_raw_device(device_id)
             resets, resumes = _restore_resets(_raw_now), _restore_resumes(_raw_now)
-            # its components go with it (the tombstone keeps their list)
-            for c in comps:
-                _drop_component_runtime(c)
-            _cancel_device_refreshes(device_id)
-            _topics = _device_value_topics(dev_cfg)
-            _teardown_device(device_id, dev_cfg, client)
-            _clear_device_values(_topics)
-            config.remove_raw_device(device_id)
-            # re-resolve by id (idx may be stale after a concurrent mutation);
-            # drops the pair AND its value store in one atomic step
-            registry.remove(device_id)
-            # DUP-13: the publishers' change-detection caches (MQTT topic-keyed,
-            # InfluxDB (device_id, address)-keyed) are never pruned on delete —
-            # drop them so a deleted device leaks no cache entries.
-            if _pub.mqtt:
-                _pub.mqtt.forget_device(dev_cfg.mqtt_topic_prefix)
-            if _pub.influx:
-                _pub.influx.forget_device(device_id)
-            for _x in [device_id] + [c.id for c in comps]:
-                _reload_linked_to(_x)
-            _sync_device_discovery()
-            logger.info(f"device {device_id}: deleted")
-            # what an Undo names (review m1); none kept: nothing to undo (m2)
-            _ts = config.last_tombstone_ts(device_id)
-            return {"status": "deleted", "restorable": _ts is not None, "deleted_ts": _ts,
-                    "restore_resets": resets, "restore_resumes": resumes}
+            with _safe.leaving([device_id] + [c.id for c in comps], f"deleting '{device_id}'", force) as _left:
+                # its components go with it (the tombstone keeps their list)
+                for c in comps:
+                    _drop_component_runtime(c)
+                _cancel_device_refreshes(device_id)
+                _topics = _device_value_topics(dev_cfg)
+                _teardown_device(device_id, dev_cfg, client)
+                config.remove_raw_device(device_id)
+                # re-resolve by id (idx may be stale after a concurrent mutation);
+                # drops the pair AND its value store in one atomic step
+                registry.remove(device_id)
+                _clear_device_values(_topics)      # now nobody publishes them again
+                # DUP-13: the publishers' change-detection caches (MQTT topic-keyed,
+                # InfluxDB (device_id, address)-keyed) are never pruned on delete —
+                # drop them so a deleted device leaks no cache entries.
+                if _pub.mqtt:
+                    _pub.mqtt.forget_device(dev_cfg.mqtt_topic_prefix)
+                if _pub.influx:
+                    _pub.influx.forget_device(device_id)
+                for _x in [device_id] + [c.id for c in comps]:
+                    _reload_linked_to(_x)
+                _sync_device_discovery()
+                logger.info(f"device {device_id}: deleted")
+                # what an Undo names (review m1); none kept: nothing to undo (m2)
+                _ts = config.last_tombstone_ts(device_id)
+                return _left.tell({"status": "deleted", "restorable": _ts is not None, "deleted_ts": _ts,
+                                   "restore_resets": resets, "restore_resumes": resumes})
 
         def _drop_component_runtime(dev) -> None:
             """Stop a component and clear what it published (its entry stays)."""
@@ -1188,8 +1201,8 @@ class DeviceService:
             _cancel_device_refreshes(dev.id)
             topics = _device_value_topics(dev)
             _teardown_device(dev.id, dev, client)
-            _clear_device_values(topics)
             registry.remove(dev.id)
+            _clear_device_values(topics)
             if _pub.mqtt:                              # DUP-13 (component delete path)
                 _pub.mqtt.forget_device(dev.mqtt_topic_prefix)
             if _pub.influx:
@@ -1327,8 +1340,8 @@ class DeviceService:
                 _cancel_device_refreshes(did)
                 topics = _device_value_topics(old_cfg)
                 _teardown_device(did, old_cfg, client)
-                _clear_device_values(topics)
                 registry.remove(did)                  # drops the lingering value store
+                _clear_device_values(topics)
                 if _pub.mqtt:                          # DUP-13 cache prune
                     _pub.mqtt.forget_device(old_cfg.mqtt_topic_prefix)
                 if _pub.influx:

@@ -332,7 +332,14 @@ class MqttLink:
         for t in kas:
             self._send(t, first=True)
 
-    def _on_disconnect(self, *args):
+    def _on_disconnect(self, client=None, userdata=None, flags=None, reason_code=None, properties=None):
+        # paho v2: (client, userdata, flags, reason_code, properties) — say
+        # why, or a link that keeps dropping looks healthy in the log (A9-05)
+        if self._stop.is_set():
+            logger.info("MQTT-in disconnected from %s:%s (stopping)", self.broker, self.port)
+        else:
+            logger.warning("MQTT-in disconnected from %s:%s — %s", self.broker, self.port,
+                           reason_code if reason_code is not None else 'no reason given')
         self.connected = False
         for m in self.members():
             m.connected = False

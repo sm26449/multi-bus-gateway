@@ -48,6 +48,12 @@
         return STATES[h] ? h : 'idle';
     }
 
+    // Do a device's value alarms count? One rule for the dashboard and Status.
+    // Not for one that is not read on purpose: an inverter whose last value of
+    // the day crossed a limit is no alarm all night. A device that is down
+    // keeps its alarm beside its state (two facts, ADR-0054).
+    const alarmsCount = (d, opts) => !['disabled', 'asleep', 'standby'].includes(of(d, opts));
+
     const get = key => STATES[key] || STATES.idle;
     const level = key => get(key).level;
     const icon = key => get(key).icon;
@@ -87,7 +93,7 @@
         return `<i class="state-dot bi ${icon(k)} st-lv-${level(k)}" data-state="${k}"${a11y} title="${esc(tip)}"></i>`;
     }
 
-    const api = { STATES, LEVEL_RANK, of, level, icon, rank, word, worst, chip, dot };
+    const api = { STATES, LEVEL_RANK, of, alarmsCount, level, icon, rank, word, worst, chip, dot };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.DeviceState = api;
 })(typeof window !== 'undefined' ? window : globalThis);

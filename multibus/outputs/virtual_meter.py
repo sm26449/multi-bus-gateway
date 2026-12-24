@@ -364,6 +364,9 @@ class VirtualMeter:
         # fail the freshness verdict for it (external audit E1)
         self._row_seen: set[int] = set()
         self._row_unresolved_warned: set[int] = set()
+        # legacy: each row's last words, measurement time and freshness bound —
+        # what a missing row is judged by, and a new server's block starts from
+        self._row_last: dict[int, tuple[list[int], Optional[float], float]] = {}
         # Freshness is judged on the MONOTONIC clock (driver 'mono' stamps vs
         # time.monotonic()), so it is immune to wall-clock/NTP steps by
         # construction. This guard is kept only to emit a diagnostic clock_step
@@ -418,6 +421,39 @@ class VirtualMeter:
                                     f"0x{reg.addr:04x}: source value encodable again")
         return words, ts, bound
 
+    def _sum_sources(self, names):
+        """``(total, newest, oldest, tightest bound)`` of a sum's members, or None
+        when one has no value (never a partial sum). ``oldest`` is None when a
+        member carries no measurement time: its age is unknown, so the sum's is
+        (CX-LOGIC-01). Whole numbers are added as whole numbers: a float has 53
+        bits and a uint64 counter 64 (CX-LOGIC-05)."""
+        total, newest, oldest, tightest, undated, told = 0, None, None, None, False, None
+        for name in names:
+            got = self.provider(name)
+            value, ts, bound = self._got3(got)
+            if value is None:
+                return None
+            total += value if isinstance(value, int) and not isinstance(value, bool) else float(value)
+            none = got[3] if len(got) > 3 else None
+            if none is True:
+                continue                     # a constant: nothing was measured, it has no age
+            if not ts and none is not None:
+                # what a formula says ABOUT its inputs is as old as that: it may make
+                # the sum older, never keep one fresh whose measured member died
+                told = min(told if told is not None else none, none)
+            elif ts:
+                newest = max(newest or 0.0, ts)
+                oldest = min(oldest if oldest is not None else ts, ts)
+            else:
+                undated = True
+            if bound is not None:
+                tightest = min(tightest if tightest is not None else bound, bound)
+        if undated or newest is None:                # nothing measured: a row of constants
+            oldest = None
+        elif told is not None:
+            oldest = min(oldest, told)
+        return total, newest, oldest, tightest
+
     def _resolve_row(self, reg: RegisterDef) -> tuple[Optional[list[int]], Optional[float], Optional[float]]:
         """Return (register words, source_ts, source_bound) — ts/bound None for
         const/unknown. For ``sum`` the ts follows the policy mode: legacy keeps
@@ -430,17 +466,10 @@ class VirtualMeter:
         if reg.source_kind == "const_str":
             return enc.encode_string(str(reg.source), reg.length), None, None
         if reg.source_kind == "sum":
-            total, newest, oldest, tightest = 0.0, None, None, None
-            for name in reg.source:
-                value, ts, bound = self._got3(self.provider(name))
-                if value is None:
-                    return None, None, None      # any missing → no sum (never partial)
-                total += float(value)
-                if ts:
-                    newest = max(newest or 0.0, ts)
-                    oldest = min(oldest if oldest is not None else ts, ts)
-                if bound is not None:
-                    tightest = min(tightest if tightest is not None else bound, bound)
+            got = self._sum_sources(reg.source)
+            if got is None:
+                return None, None, None          # any missing → no sum (never partial)
+            total, newest, oldest, tightest = got
             eff_ts = newest if self.on_stale == "legacy" else oldest
             return enc.encode(total, reg.type, reg.scale), eff_ts, tightest
         if reg.source_kind == "failover":
@@ -570,8 +599,17 @@ class VirtualMeter:
                                    "meter withheld (would serve 0 otherwise)")
                             self.stats.record_event("error", "unresolved", msg)
                             logger.error("virtual meter %s: %s", self.t.id, msg)
+                    elif reg.source_kind not in ("const", "const_str") and not reg.pin_on_stale:
+                        # it had a value and has none now: the last words stand
+                        # for as long as they would be fresh, never for ever
+                        # under the other rows' freshness (CX-NORTH-01, A3-03)
+                        _w, last_ts, bound = self._row_last[reg.addr]
+                        if not self._is_fresh(now, last_ts, bound):
+                            all_fresh = False
                     continue                          # leave gap (keep last value)
                 self._row_seen.add(reg.addr)
+                bound = self._row_bound(reg, src_bound)
+                self._row_last[reg.addr] = ([w & 0xffff for w in regs], ts, bound)
                 self._row_unresolved_warned.discard(reg.addr)
                 out.append((reg.addr, [w & 0xffff for w in regs]))
                 if reg.source_kind in ("const", "const_str"):
@@ -579,7 +617,7 @@ class VirtualMeter:
                 if ts:
                     newest = max(newest, ts)
                 # ts None (source without a mono stamp) fails closed here too
-                if not self._is_fresh(now, ts, self._row_bound(reg, src_bound)):
+                if not self._is_fresh(now, ts, bound):
                     # A pinned cumulative counter (device_fallback wiring) is
                     # ALLOWED to be older than the block: freezing it is its
                     # defined absence semantics, and it must not gate off a
@@ -730,7 +768,7 @@ class VirtualMeter:
             the no-coils refusal and the read-only refusal all live here."""
             runtime = server.context.devices[0]
             start = runtime.block["x"][0]
-            self._sim_regs, self._sim_base = runtime.block["x"][2], start
+            self._attach_block(runtime.block["x"][2], start)
             _orig_get = runtime.async_getValues
 
             async def _instrumented_get(func_code, address, count):
@@ -989,6 +1027,16 @@ class VirtualMeter:
             self.stats.record_event("warn", "stopped", reason)
         logger.info("virtual meter %s STOPPED responding (stale/shutdown)", self.t.id)
 
+    def _attach_block(self, regs: list, base: int) -> None:
+        """Take a (re)started server's live list. It comes zeroed: the rows that
+        have no value right now get their last words first, or a legacy meter
+        restarted inside a row's grace would serve it as 0 (A3-03)."""
+        for addr, (words, _ts, _bound) in list(self._row_last.items()):
+            off = addr - base
+            if 0 <= off and off + len(words) <= len(regs):
+                regs[off:off + len(words)] = words
+        self._sim_regs, self._sim_base = regs, base
+
     def _push_to_ctx(self) -> None:
         """Write each register's words into the live serving list — ONE slice
         assignment per VALUE (never per word). A slice store is atomic under
@@ -1209,20 +1257,11 @@ class VirtualMeter:
                                               "age_s": None, "addr": reg.addr}
                 continue
             if reg.source_kind == "sum":
-                total, oldest, missing = 0.0, None, False
-                for name in reg.source:
-                    v, ts, _b = self._got3(self.provider(name))
-                    if v is None:
-                        missing = True
-                        break
-                    try:
-                        total += float(v)
-                    except (TypeError, ValueError):
-                        missing = True                # text value → row missing,
-                        break                         # never a 500 on the feed
-                    if ts:
-                        oldest = min(oldest if oldest is not None else ts, ts)
-                val, ts, src_bound = (None if missing else total), oldest, None
+                try:
+                    got = self._sum_sources(reg.source)
+                except (TypeError, ValueError, OverflowError):
+                    got = None                        # text value → row missing, never a 500 on the feed
+                val, ts, src_bound = (got[0], got[2], got[3]) if got else (None, None, None)
             elif reg.source_kind == "failover":
                 val, ts, src_bound, _active = self._resolve_failover(reg)
             else:

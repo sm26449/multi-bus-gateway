@@ -1,5 +1,111 @@
 # Changelog
 
+## 3.102.1
+
+The dashboard opens on energy, and a long audit of the gateway is worked in: what it shows,
+stores, deletes and writes to devices.
+
+**Upgrade notes:**
+- **Your own compose file:** add `stop_grace_period: 60s` to the gateway, so that a stop has the
+  time to return write leases and to write the buffered points.
+- **Changing a device that holds a write lease** (delete, switch off, new address or template) first
+  returns it to its safe value. If the device does not confirm, the API answers 409 with the list;
+  `?force=true` goes on. Scripts that delete devices should expect it.
+- **`POST /api/config/alerts`** answers 422 for numbers sent as text, blank or out of range.
+- **The energy overview is empty until an administrator sets it up** (Dashboard, *Set up*). It needs
+  InfluxDB for the energy of today; the live powers do not.
+
+**New**
+- **feat(ui):** the dashboard opens with an energy overview: solar, grid, battery and
+  consumption now, where the power comes from and where it goes, and the energy of today.
+  An administrator chooses which device or installation answers each one and what its sign
+  means (a first guess is offered). A figure that is not whole says so (partial, since, until),
+  and a consumption is calculated only from whole ones. Energy and History are in the menu,
+  under Analysis.
+- **feat(templates):** Samsung MIM 1.6.5 derives the refrigerant-side numbers: suction and
+  discharge superheat, the lift between condensing and evaporating saturation, and the
+  evaporator approach (K), from the registers it already reads.
+
+**Writes and rules**
+- **fix(writes):** a device that is deleted, switched off, moved to another address or given
+  another template is first returned to the safe value of its write leases, while it can still be
+  reached; the same for a bridge given another host, framing or port. An installation edit that
+  only restarts a unit no longer loses its lease.
+- **fix(commands):** a lease revert still unconfirmed after a minute raises an alert (and its
+  recovery).
+- **fix(rules):** a timed on/off rule that loses its signal no longer starts its target at once:
+  the start waits for the minimum stop time, a rest and the starts per hour, and `max_on_s` holds
+  while the signal is lost (a stop still goes out at once). A stale rule sends its want again when
+  a fresh read-back shows the device dropped it. A want queued behind another command to the
+  same device goes out as soon as the device is free. Rules sharing a channel meet the strictest
+  on/off timers of the rules of their rank or above; saving warns where that cannot work.
+- **fix(rules):** a rule's card no longer keeps "read-back ≠ want, watching" after the device
+  obeyed; a rule yielding to one that asks the same value says so.
+- **fix(rules, calculated):** a value without a measurement time is stale in `first()`,
+  `fresh()`, `count_fresh()` and in a rule's signal, and the rule editor says so. A constant has no
+  age; `fresh(x)` is as old as its last evaluation.
+- **fix(vbms):** a battery pack whose own current limit is mapped (`field_map`) and stops coming holds
+  that side at 0 instead of lifting it to the configured limit; after a few seconds in which nothing
+  could be sent, the limits start from 0 again; a profile's 29-bit frames go out as 29-bit. A
+  `field_map` with an unknown or doubled bank field, or without `soc` and `voltage`, is refused. The
+  page and MQTT (`transmitting`) say when the frames do not go out.
+- **fix(devices):** template setup writes can no longer freeze a bus against the recovery after an
+  outage, and they obey a write lock set later. A device edited or deleted while its connection
+  was still being made no longer leaves a second reader polling it.
+
+**Data**
+- **fix(mqtt):** a device, unit or row deleted while the broker is away no longer leaves its
+  retained values there for ever: they are deleted at the next connection, also after a restart.
+  A value the broker refused under the rate limit is sent again, the newest first. A move to
+  another broker or prefix no longer writes "offline" under the new name on the old broker.
+- **fix(influxdb):** power-quality events, counters and waveforms buffered while the database was
+  away are replayed at their own time; they were sent as if from 1970 and lost.
+- **fix(influxdb):** a stop of the gateway ends in seconds. It could wait minutes for the InfluxDB
+  client, longer than Docker allows, and the points not written yet were lost. They are now kept in
+  the buffer file (with `influxdb.buffer_persist` on) and written after the restart.
+- **fix(vmeters):** a sum with a member of unknown age is no longer served as fresh; a legacy meter
+  stops when one of its rows has had no value for longer than its freshness bound; whole numbers
+  (64-bit counters) are added exactly.
+- **fix(calculated):** saving a device's calculated fields keeps each one's category, endpoint
+  aggregates and dashboard card; bad values are refused.
+- **fix(backfill):** every interior hole is healed, at most three per run; a repair writes only
+  inside the gap, a hole the meter has no recording for is not retried every ten minutes, and
+  `--dry-run` says how many points it would write.
+- **fix(templates):** Schneider iEM3000 1.1.1 reads at most 11 registers at a time (a field iEM3150
+  behind an RS485-TCP gateway refused 12), and a counter the model does not keep is missing, not a
+  huge negative number.
+
+**Configuration and security**
+- **fix(snapshots):** a snapshot and the download backup hold the register selection of every source
+  of a device. Two snapshots never share an id; a damaged list of snapshots is rebuilt from the
+  archives.
+- **fix(config):** a save read before a snapshot restore or an import and sent after it is refused,
+  now also for rules, sequences, virtual meters, templates, passkeys, MQTT discovery and
+  attributes. A rule can still be disarmed or disabled during a restore.
+- **fix(templates):** "update from template" no longer writes over a selection saved at the same
+  moment, and tells apart two registers with one name by their address (Janitza UMG 512).
+- **fix(security):** a session ended while the disk is full does not come back after a restart. An
+  open data stream ends with its session, and an open page no longer keeps one alive. An import
+  error no longer repeats the credentials of an address.
+- **fix(ui):** a settings section that could not be loaded cannot be saved with the blanks it showed.
+  A typed decimal comma is a decimal point in every number field (`1,5` was saved as 15 in most
+  browsers). A number is saved as typed or refused with the field and range named.
+- **fix(release):** the images are scanned on both architectures before they get their tag.
+
+**What the pages say**
+- **fix(ui):** the page says when it does not know: a device list the server refuses is an error with
+  "Try again", not "No devices configured."; a gateway that freezes is "not answering" within
+  about 20 s; the Status page counts the devices' value alarms; an inverter asleep at night no
+  longer shows alarms from its last values; a time in epoch seconds is shown as a date.
+- **fix(health):** a Modbus device that was unreachable when the gateway started reads connected once
+  it answers; a listen-only device that hears nothing is offline and alerts; a device, broker or
+  database already down at start is alerted after two minutes (a solar datalogger asleep at night
+  stays quiet).
+- **fix(ui):** History opened after looking at another device no longer keeps that device's
+  measurements; calculated values are grouped under the section they declare.
+- **fix(core):** `docker stop` always returns leases and writes the buffered points, also under an
+  init process.
+
 ## 3.101.0
 
 The 3.101 line is final: everything in 3.101.0-rc3 below, plus what follows.

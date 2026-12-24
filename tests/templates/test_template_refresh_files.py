@@ -1,0 +1,138 @@
+"""Codex lot L06: a template refresh and a template save lose nothing."""
+import json
+import os
+import threading
+from types import SimpleNamespace
+
+import pytest
+
+from multibus.catalog import device_template as dt
+from multibus.catalog.template_refresh import plan_file, refresh_file
+
+
+def _row(name, address=1, **kw):
+    base = dict(name=name, address=address, label="", unit="V", description="", category="",
+                enum=None, bits=None, mask=None, shift=None, nan=None, scale=1, offset=0,
+                aggregates=None, register_type="holding")
+    return SimpleNamespace(**{**base, **kw})
+
+
+def _tpl(*rows):
+    return SimpleNamespace(registers=list(rows), calculated=[], version="1")
+
+
+def _file(tmp_path, *rows):
+    p = tmp_path / "selected_registers.json"
+    p.write_text(json.dumps({"registers": list(rows)}))
+    return p
+
+
+def test_a_selection_saved_while_a_refresh_waits_is_kept(tmp_path):
+    p = _file(tmp_path, {"name": "u", "address": 1, "label": "old"})
+    lock = threading.Lock()
+    lock.acquire()                                  # a selection save is under way
+    t = threading.Thread(target=refresh_file, args=(p, _tpl(_row("u", label="new")), lock))
+    t.start()
+    t.join(0.3)
+    p.write_text(json.dumps({"registers": [{"name": "u", "address": 1, "label": "old", "valid_max": 10}]}))
+    lock.release()
+    t.join(5)
+    row = json.loads(p.read_text())["registers"][0]
+    assert row["label"] == "new" and row["valid_max"] == 10
+
+
+def test_a_refresh_is_refused_while_a_bundle_is_applied(tmp_path):
+    p = _file(tmp_path, {"name": "u", "address": 1, "label": "old"})
+
+    def guard():
+        raise RuntimeError("busy")
+    with pytest.raises(RuntimeError):
+        refresh_file(p, _tpl(_row("u", label="new")), threading.Lock(), guard=guard)
+    assert json.loads(p.read_text())["registers"][0]["label"] == "old"
+
+
+def test_a_name_used_twice_is_told_apart_by_its_address(tmp_path):
+    tpl = _tpl(_row("T", 6108, label="THD"), _row("T", 6158, label="harmonics"))
+    p = _file(tmp_path, {"name": "T", "address": 6108, "label": "x"})
+    assert [c["after"] for c in plan_file(p, tpl)["changes"] if c["key"] == "label"] == ["THD"]
+    refresh_file(p, tpl)
+    assert json.loads(p.read_text())["registers"][0]["label"] == "THD"
+
+
+def test_a_name_used_twice_and_no_such_address_is_left_alone(tmp_path):
+    tpl = _tpl(_row("T", 6108, label="THD"), _row("T", 6158, label="harmonics"))
+    p = _file(tmp_path, {"name": "T", "address": 7000, "label": "mine"})
+    assert plan_file(p, tpl)["changes"] == []
+    assert refresh_file(p, tpl)["registers"] == 0
+
+
+def test_the_janitza_map_keeps_the_meaning_of_an_address(tmp_path):
+    tpl = dt.load_template(str(dt.BUILTIN_DIR / "janitza_umg512_pro.json"), builtin=True)
+    want = next(r for r in tpl.registers if r.address == 6108)
+    p = _file(tmp_path, {"name": want.name, "address": 6108, "label": "x", "description": "x"})
+    refresh_file(p, tpl)
+    assert json.loads(p.read_text())["registers"][0]["description"] == want.description
+
+
+@pytest.mark.parametrize("mode", [0o600, 0o640])
+def test_a_refresh_and_a_save_keep_the_mode_of_the_file(tmp_path, mode):
+    from multibus.core.config.util import open_like
+    p = _file(tmp_path, {"name": "u", "address": 1, "label": "old"})
+    os.chmod(p, mode)
+    refresh_file(p, _tpl(_row("u", label="new")))
+    assert p.stat().st_mode & 0o777 == mode
+    tmp = tmp_path / "x.tmp"
+    tmp.write_text("left by a crash")
+    os.chmod(tmp, 0o600)
+    with open_like(tmp, p) as f:
+        f.write("{}")
+    assert tmp.stat().st_mode & 0o777 == mode and tmp.read_text() == "{}"
+
+
+def _user_tpl(name):
+    return {"device_template": {"id": "synthetic", "name": name, "vendor": "v", "model": "m",
+                                "version": "1.0", "protocol": {"type": "modbus_tcp"},
+                                "registers": [{"address": 1, "name": "u", "label": "u",
+                                               "data_type": "uint16"}]}}
+
+
+def _registry(tmp_path):
+    (tmp_path / "b").mkdir(exist_ok=True)
+    return dt.TemplateRegistry(builtin_dir=tmp_path / "b", user_dir=tmp_path / "u")
+
+
+def test_a_failed_save_leaves_the_template_that_worked(tmp_path, monkeypatch):
+    (tmp_path / "u").mkdir()
+    (tmp_path / "u" / "old-name.json").write_text(json.dumps(_user_tpl("before")))
+    reg = _registry(tmp_path)
+    assert reg.get("synthetic").name == "before"
+    real = os.replace
+
+    def fail(a, b):
+        raise OSError("disk full")
+    monkeypatch.setattr(dt.os, "replace", fail)
+    with pytest.raises(OSError):
+        reg.save_user(_user_tpl("after"))
+    monkeypatch.setattr(dt.os, "replace", real)
+    assert _registry(tmp_path).get("synthetic").name == "before"
+    reg.save_user(_user_tpl("after"))
+    assert [f.name for f in (tmp_path / "u").iterdir() if f.suffix == ".json"] == ["synthetic.json"]
+
+
+def test_a_save_stopped_before_the_cleanup_still_wins(tmp_path):
+    (tmp_path / "u").mkdir()
+    (tmp_path / "u" / "a-copy.json").write_text(json.dumps(_user_tpl("before")))
+    (tmp_path / "u" / "synthetic.json").write_text(json.dumps(_user_tpl("after")))
+    (tmp_path / "u" / "z-copy.json").write_text(json.dumps(_user_tpl("before")))
+    reg = _registry(tmp_path)
+    assert reg.get("synthetic").name == "after"
+    assert set(reg.load_errors) == {"a-copy.json", "z-copy.json"}
+
+
+def test_the_primary_selection_saves_and_keeps_its_mode(tmp_path):
+    from tests.devices.test_devices import write_config
+    cfg = write_config(tmp_path)
+    cfg.registers_path.write_text('{"version": "1.0", "registers": [], "poll_groups": {}}')
+    os.chmod(cfg.registers_path, 0o600)
+    cfg.save_selected_registers([])
+    assert cfg.registers_path.stat().st_mode & 0o777 == 0o600

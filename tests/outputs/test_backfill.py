@@ -46,7 +46,7 @@ def test_main_window_treats_naive_as_utc_and_honours_dry_run(monkeypatch):
     monkeypatch.setattr(backfill, "INFLUX_TOKEN", "tok")
     seen = {}
     monkeypatch.setattr(backfill, "backfill",
-                        lambda s, e, dry, verbose: seen.update(s=s, e=e, dry=dry) or 5)
+                        lambda s, e, dry, verbose, missing=None: seen.update(s=s, e=e, dry=dry) or 5)
     rc = backfill.main(["--window", "2026-06-03T11:00", "2026-06-03T12:00", "--dry-run"])
     assert rc == 0
     assert seen["dry"] is True
@@ -54,33 +54,36 @@ def test_main_window_treats_naive_as_utc_and_honours_dry_run(monkeypatch):
     assert seen["e"] == datetime(2026, 6, 3, 12, 0, tzinfo=timezone.utc).timestamp()
 
 
-def test_main_auto_skips_when_no_gap(monkeypatch):
+def test_main_auto_skips_when_no_gap(monkeypatch, tmp_path):
     import time
     monkeypatch.setattr(backfill, "INFLUX_TOKEN", "tok")
+    monkeypatch.setattr(backfill, "STATE_PATH", str(tmp_path / "state.json"))
     monkeypatch.setattr(backfill, "influx_latest_voltage_utc", lambda: time.time() - 5)  # 5s ago
-    monkeypatch.setattr(backfill, "influx_interior_gap_utc", lambda m: None)
+    monkeypatch.setattr(backfill, "influx_interior_gaps_utc", lambda m: [])
     called = []
-    monkeypatch.setattr(backfill, "backfill", lambda *a, **k: called.append(1) or 0)
+    monkeypatch.setattr(backfill, "backfill_times", lambda *a, **k: called.append(1) or [])
     assert backfill.main([]) == 0
     assert not called          # fresh tail + no interior hole → nothing to heal
 
 
-def test_main_auto_heals_interior_hole(monkeypatch):
+def test_main_auto_heals_interior_hole(monkeypatch, tmp_path):
     """DP-14: a fresh tail must no longer hide an already-recovered outage —
     the interior hole is detected and backfilled with padded bounds."""
     import time
     now = time.time()
     hole = (now - 7200, now - 3600)          # a past one-hour outage
     monkeypatch.setattr(backfill, "INFLUX_TOKEN", "tok")
+    monkeypatch.setattr(backfill, "STATE_PATH", str(tmp_path / "state.json"))
     monkeypatch.setattr(backfill, "influx_latest_voltage_utc", lambda: now - 5)
-    monkeypatch.setattr(backfill, "influx_interior_gap_utc", lambda m: hole)
+    monkeypatch.setattr(backfill, "influx_interior_gaps_utc", lambda m: [hole])
     windows = []
-    monkeypatch.setattr(backfill, "backfill",
-                        lambda s, e, dry, v: windows.append((s, e)) or 7)
+    monkeypatch.setattr(backfill, "backfill_times",
+                        lambda s, e, dry, v, missing=None: windows.append((s, e, missing)) or [hole[0] + 60] * 7)
     assert backfill.main([]) == 0
     assert len(windows) == 1
-    s, e = windows[0]
+    s, e, missing = windows[0]
     assert s == hole[0] - 120 and e == hole[1] + 120
+    assert missing == hole                    # only the hole itself is written
 
 
 def test_main_auto_backfills_on_gap(monkeypatch):
@@ -90,7 +93,7 @@ def test_main_auto_backfills_on_gap(monkeypatch):
     monkeypatch.setattr(backfill, "influx_latest_voltage_utc", lambda: time.time() - 3600)
     seen = {}
     monkeypatch.setattr(backfill, "backfill",
-                        lambda s, e, dry, verbose: seen.update(s=s, e=e) or 42)
+                        lambda s, e, dry, verbose, missing=None: seen.update(s=s, e=e) or 42)
     assert backfill.main([]) == 0
     assert seen and seen["e"] > seen["s"]   # a real window was passed to backfill
 
@@ -121,7 +124,7 @@ def test_backfill_dry_run_fetches_but_makes_no_client(monkeypatch):
     monkeypatch.setattr(influxdb_client, "InfluxDBClient", _boom)
     # dry → does the real fetch work (so a --dry-run report is accurate) but
     # constructs no client and writes nothing
-    assert backfill.backfill(0, 10_000, dry=True, verbose=True) == 0
+    assert backfill.backfill(0, 10_000, dry=True, verbose=True) == len(backfill.PARAMS)   # what it WOULD write (CX-INFLUX-05)
     assert calls["fetch"] == len(backfill.PARAMS)
 
 
@@ -175,3 +178,26 @@ def test_backfill_skips_deselected_addresses(monkeypatch, capsys):
     monkeypatch.setattr(influxdb_client, "InfluxDBClient", _Client)
     assert backfill.backfill(0, 10_000, dry=False, verbose=False) == 0
     assert "not in the live selection" in capsys.readouterr().out
+
+
+def test_only_points_inside_the_hole_are_written(monkeypatch):
+    """CX-INFLUX-02: the fetch is padded, the write is not."""
+    monkeypatch.setattr(backfill, "meter_tz_offset", lambda: 0)
+    monkeypatch.setattr(backfill, "load_registers", _fake_regs)
+    monkeypatch.setattr(backfill, "fetch_hist",
+                        lambda *a, **k: [(230.0, 940.0), (230.0, 1000.0), (232.0, 1120.0), (230.0, 1600.0)])
+    times = backfill.backfill_times(880, 1720, True, False, missing=(1000.0, 1600.0))
+    # the bucket that starts at the hole's start is empty; the one at its end is not
+    assert times == [1000.0, 1120.0] * len(backfill.PARAMS)
+
+
+def test_the_tail_repair_writes_nothing_before_the_last_live_point(monkeypatch):
+    import time
+    latest = time.time() - 3600
+    monkeypatch.setattr(backfill, "INFLUX_TOKEN", "tok")
+    monkeypatch.setattr(backfill, "influx_latest_voltage_utc", lambda: latest)
+    seen = {}
+    monkeypatch.setattr(backfill, "backfill",
+                        lambda s, e, dry, verbose, missing=None: seen.update(m=missing) or 1)
+    assert backfill.main([]) == 0
+    assert seen["m"][0] == latest and seen["m"][1] > time.time()

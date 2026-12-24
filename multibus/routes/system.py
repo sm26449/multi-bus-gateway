@@ -29,7 +29,7 @@ from ..payload import flag
 from multibus.transports.serial.bridge_diag import DEFAULT_THRESHOLDS as DEFAULT_BRIDGE_THRESHOLDS
 from multibus.outputs.alerting.vmeter_alerts import DEFAULT_VMETER_THRESHOLDS
 
-from ._shared import secrets_visible as _secrets_visible
+from ._shared import blind_edit as _blind_edit, saved_or_undone as _saved_or_undone, secrets_visible as _secrets_visible
 
 _TEST_FIRE_COOLDOWN_S = 10.0
 _HDR_MASK = "••••••"      # ●●●●●● — masked header value
@@ -162,10 +162,11 @@ def build(ctx) -> APIRouter:
         }
 
     @r.post("/api/config/alerts")
-    async def update_alerts_config(payload: Dict = Body(...)):
+    async def update_alerts_config(request: Request, payload: Dict = Body(...)):
         """Persist alert/webhook config and apply it live (no restart). Masked
         header values are preserved; a blank webhook_url disables that channel."""
-        a = dict(config.alerts or {})
+        old = config.alerts
+        a = dict(old or {})
         errors = []
         url = str(payload.get("webhook_url", a.get("webhook_url", "")) or "").strip()
         # a URL that round-trips the GET's redacted form unchanged keeps the
@@ -178,21 +179,40 @@ def build(ctx) -> APIRouter:
                 url = _cur
         if url and not (url.startswith("http://") or url.startswith("https://")):
             errors.append("webhook_url must start with http:// or https://")
+        why = _blind_edit(request, auth_state, api_key, url, _cur)
+        if why:
+            errors.append(f"webhook_url: {why}")
         body = payload.get("webhook_body", a.get("webhook_body"))
         if body not in (None, "") and not isinstance(body, dict):
             errors.append("webhook_body must be a JSON object or empty")
+        # a number is stored as sent or refused, never replaced by a default
+        # (ADR-0064); null or absent keeps the stored one
+        for key, whole, low, said in (("min_interval_s", False, 1, "seconds, 1 or more"),
+                                      ("latency_ms", False, 1, "milliseconds, 1 or more — the signal has its own switch"),
+                                      ("buffer_points", True, 0, "a whole number of points, 0 or more")):
+            v = payload.get(key)
+            if v is None:
+                continue
+            if (isinstance(v, bool) or not isinstance(v, (int, float)) or not low <= v < float("inf")
+                    or (whole and v != int(v))):
+                errors.append(f"{key}: {said}")
+            else:
+                a[key] = int(v) if whole else float(v)
+        heads = payload.get("webhook_headers")
+        if heads is not None:
+            kept = (old or {}).get("webhook_headers") or {}
+            if not isinstance(heads, dict):
+                errors.append("webhook_headers must be a JSON object ({} removes them)")
+            else:
+                errors += [f"webhook_headers: enter the value of {k} — no value is stored under this name"
+                           for k, v in heads.items() if v == _HDR_MASK and k not in kept]
+                a["webhook_headers"] = {k: (kept.get(k) if v == _HDR_MASK else v) for k, v in heads.items()}
         if errors:
             raise HTTPException(status_code=422, detail={"errors": errors})
         a["enabled"] = flag(payload, "enabled", a.get("enabled", False))
         a["mqtt"] = flag(payload, "mqtt", a.get("mqtt", True))
         a["webhook_url"] = url
         a["webhook_body"] = (body or None)
-        if "min_interval_s" in payload:
-            a["min_interval_s"] = float(payload["min_interval_s"] or 300)
-        if "latency_ms" in payload:
-            a["latency_ms"] = float(payload["latency_ms"] or 1000)
-        if "buffer_points" in payload:
-            a["buffer_points"] = int(payload["buffer_points"] or 1000)
         if isinstance(payload.get("signals"), dict):
             # merge: a form that does not show a signal must not switch it off
             a["signals"] = {**(a.get("signals") or {}),
@@ -228,6 +248,8 @@ def build(ctx) -> APIRouter:
             # value unchanged (same convention as webhook_headers), so a save from the
             # masked view never wipes the key.
             ad_in = payload.get("alertd") or {}
+            if not isinstance(ad_in, dict):
+                raise HTTPException(status_code=422, detail={"errors": [*errors, "alertd must be a JSON object"]})
             ad_old = (config.alerts or {}).get("alertd") or {}
             url = str(ad_in.get("url", ad_old.get("url", "")) or "").strip()
             if url and not (url.startswith("http://") or url.startswith("https://")):
@@ -254,13 +276,8 @@ def build(ctx) -> APIRouter:
             a["alertd"] = ad
         if errors:
             raise HTTPException(status_code=422, detail={"errors": errors})
-        if "webhook_headers" in payload:
-            new = payload["webhook_headers"] or {}
-            old = (config.alerts or {}).get("webhook_headers") or {}
-            a["webhook_headers"] = {k: (old.get(k, v) if v == _HDR_MASK else v)
-                                    for k, v in (new.items() if isinstance(new, dict) else [])}
-        config.alerts = a
-        config.save_yaml_config()
+        with _saved_or_undone(config, config, "alerts"):
+            config.alerts = a
         alert_mgr.configure(a)                     # apply live — no restart
         return {"status": "ok", "channels": alert_mgr.status()["channels"]}
 

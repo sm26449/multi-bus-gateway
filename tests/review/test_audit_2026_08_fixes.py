@@ -346,8 +346,12 @@ def test_driver_staleness_is_monotonic_step_immune(monkeypatch):
         interval = 0.25
         running = True
     mc = ModbusClient(ModbusConfig(), registers=[1], poll_groups={})
+    # its own transport: ``connected`` reads the transport flag (ADR-0060), and
+    # the default host's transport is shared with every other test's client
+    from multibus.transports.modbus.modbus_client import _EndpointTransport
+    mc.connection._tp = _EndpointTransport()
     mc.pollers = [_P()]
-    mc.connected = True
+    mc.connection.connected = True
     # last success 5s ago on the MONOTONIC clock (fresh)
     mc.connection.last_success_mono = mc_mod.time.monotonic() - 5.0
     mc.connection.last_success_ts = mc_mod.time.time() - 5.0

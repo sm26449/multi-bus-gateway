@@ -37,6 +37,11 @@ def _owners() -> List[Any]:
     from multibus.transports.mqtt import mqtt_link
     with rtu_tap._READERS_LOCK:
         readers = list(rtu_tap._READERS.values())
+    # a reader replaced in the table, or never in it, still runs: known by its thread
+    for t in threading.enumerate():
+        o = getattr(getattr(t, "_target", None), "__self__", None)
+        if isinstance(o, rtu_tap.TapReader) and not any(o is r for r in readers):
+            readers.append(o)
     return [*MQTTPublisher._instances, *InfluxDBPublisher._instances, *CanClient._instances,
             *readers, *mqtt_link.links()]
 

@@ -35,7 +35,7 @@ try {
   check('the switch turns on', await page.locator('#cfgOpcUaEnabled').isChecked());
   await page.locator('#cfgOpcUaPort').fill('70000');
   await panel.locator('button[data-action="saveOpcUa"]').click(); await page.waitForTimeout(1000);
-  check('a wrong port is refused in words', /port: 1\.\.65535/.test(await page.locator('#opcuaSaveFeedback').innerText()));
+  check('a wrong port is refused in words', /between 1 and 65535/i.test(await page.locator('#opcuaSaveFeedback').innerText()));
   await page.locator('#cfgOpcUaPort').fill('4840');
   await page.locator('#cfgOpcUaEncryption').selectOption('optional');
   await panel.locator('button[data-action="saveOpcUa"]').click();

@@ -17,6 +17,7 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 
 from multibus import auth as _auth
+from multibus.api.safe_return import ending
 
 logger = logging.getLogger("multibus.api")  # preserve caplog logger name
 
@@ -24,7 +25,7 @@ logger = logging.getLogger("multibus.api")  # preserve caplog logger name
 class ReloadService:
     """The config reload / restore tail (ADR-0038 service, api-layer for now)."""
 
-    def __init__(self, *, config, app, attributes, audit_log, auth_state, event_log, modbus_client, _pub, template_registry, _publish_attribute_meta, _reload_state):
+    def __init__(self, *, config, app, attributes, audit_log, auth_state, event_log, modbus_client, _pub, template_registry, _publish_attribute_meta, _reload_state, _safe):
         def _dangling_after_restore(what: str) -> List[Dict]:
             """An import or a restore replaces the configuration as one set, so it
             is not refused for what it leaves out — but the references it makes
@@ -110,6 +111,16 @@ class ReloadService:
                 # that runs and say so; the caller names the pre-op snapshot to go back to.
                 raise RuntimeError("config.yaml could not be loaded after the write — the running "
                                    "configuration and devices were left as they were")
+            # a device the new configuration removes, stops or moves is returned to safe
+            # first, on the client and the wire it still has. Nothing can be refused here
+            # (the files are written): what is not confirmed is dropped and said (ADR-0062 D3)
+            with _safe.leaving(ending(_old_devices, config.devices), "importing or restoring a configuration",
+                               force=True, hold=[d.id for d in _old_devices]):
+                return _bind_loaded(apply, restore_identity, _before, _primary_before, _gw_before, _old_devices)
+
+        def _bind_loaded(apply, restore_identity, _before, _primary_before, _gw_before,
+                         _old_devices) -> bool:
+            """The running gateway follows the configuration just loaded."""
             if not restore_identity and (config.identity_scope, config.gateway_id) != _gw_before:
                 # how this gateway names new devices is its own, not the bundle's
                 # (another gateway's backup, last month's snapshot): kept unless
@@ -204,6 +215,18 @@ class ReloadService:
                 if _pub.influx:
                     _pub.influx.update_config(config.influxdb)
                     _pub.influx.update_registers(config.selected_registers)
+            # the other stores a bundle writes beside config.yaml (A5-08b): the rules run what
+            # the restored rules.yaml says — bound to the devices just resynced — and the
+            # sequences' MQTT topics and the discovery state follow their restored files
+            _disc = getattr(app.state, 'mqtt_discovery', None)
+            for _what, _fn in (('rules', getattr(app.state, 'rules_reload', None)),
+                               ('sequences MQTT', getattr(app.state, 'sequences_sync_mqtt', None)),
+                               ('MQTT discovery', getattr(_disc, 'reload', None))):
+                if _fn is not None:
+                    try:
+                        _fn()
+                    except Exception:  # noqa: BLE001 — the restore itself is done
+                        logger.exception("restore: %s not reloaded", _what)
             try:
                 _publish_attribute_meta()     # what the restore or import changed reaches the broker
             except Exception:  # noqa: BLE001
@@ -217,6 +240,8 @@ class ReloadService:
             update_ui_security). Only for a caller who WAS a logged-in admin:
             an anonymous caller importing a bundle that turns auth ON must log
             in with the imported credentials, not be handed a session."""
+            if auth_state.revocation_unsaved:
+                resp = {**resp, "warning": _auth.REVOKE_UNSAVED}
             out = JSONResponse(resp)
             if auth_state.enabled and getattr(request.state, "role", None) == "admin":
                 token = auth_state.mint_session("admin", auth_state.admin_user)

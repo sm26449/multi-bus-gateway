@@ -5,14 +5,15 @@
 mean something else — "in use", "a template with that id exists, overwrite?".
 Each must let the blocked answer through to its words, not read it as its
 own case. A branch is fine when it checks ``config_blocked``, or when it only
-acts on a key the blocked answer never carries (``dependents``) or shows the
+acts on a key the blocked answer never carries (``dependents``; ``leases`` and
+``busy``, ADR-0062) or shows the
 answer's errors as they are (the installation editor's ``onRefused``)."""
 import pathlib
 import re
 
 UI = pathlib.Path(__file__).resolve().parents[2] / "ui" / "js"
 # branches that show the errors as they are, or need a key the blocked answer lacks
-_SAFE = re.compile(r"config_blocked|dependents|onRefused")
+_SAFE = re.compile(r"config_blocked|dependents|onRefused|det\.leases|onLeases")
 
 
 def test_every_409_branch_of_the_ui_lets_a_blocked_config_through():

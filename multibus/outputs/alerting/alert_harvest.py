@@ -201,10 +201,17 @@ class EventHarvester:
                 except Exception:  # noqa: BLE001 — an alarm check must not stop the harvester
                     logger.debug("alarm check for %s failed", dev_cfg.id, exc_info=True)
 
-            def transition(pk, src, connected, signal):
+            def _health_word(client):
+                try:
+                    return str((client.data_health() or {}).get('status') or '')
+                except Exception:  # noqa: BLE001 — a health probe never stops the harvester
+                    return ''
+
+            def transition(pk, src, connected, signal, idle=False):
                 links.update(pk, src, connected, signal,
                              enabled=(signal == 'device' and alert_mgr.sig_device) or
-                                     (signal == 'sink' and alert_mgr.sig_sink))
+                                     (signal == 'sink' and alert_mgr.sig_sink),
+                             idle=idle)
 
             def _vmeter_alerts(mgr):
                 """Fire/clear the virtual-meter conditions. A standby serves only
@@ -254,7 +261,11 @@ class EventHarvester:
                         # "connected" for hours after an endpoint vanished, so a
                         # dark datalogger looked identical to a producing one.
                         live = client_is_live(client)
-                        transition('dev:' + did, name, live, 'device')
+                        # a device with nothing selected is not live but not down:
+                        # it must not raise a boot "down" (A3-02, ADR-0060)
+                        idle = (not live and links.prev.get('dev:' + did) is None
+                                and _health_word(client) == 'idle')
+                        transition('dev:' + did, name, live, 'device', idle=idle)
                         # feed the per-device HA connectivity binary_sensor (publishes
                         # only on change). The PRIMARY publishes too (audit DP-1): it
                         # was the only device without an availability topic, so its

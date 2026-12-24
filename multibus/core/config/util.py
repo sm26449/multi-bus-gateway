@@ -123,3 +123,17 @@ def _copy_private(src, dst) -> None:
         out.flush()
         os.fsync(out.fileno())
     os.replace(tmp, dst)
+
+
+def open_like(tmp, path):
+    """Open ``tmp``, about to replace ``path``, for writing text with the mode
+    ``path`` has now: a file the operator made private stays private after a
+    save (CX-TPL-04). A new file gets the usual mode (the umask's)."""
+    try:
+        mode = os.stat(path).st_mode & 0o777
+    except OSError:
+        return open(tmp, "w", encoding="utf-8")
+    # a leftover of a crashed save may carry a wider mode: start private
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, mode)
+    return os.fdopen(fd, "w", encoding="utf-8")

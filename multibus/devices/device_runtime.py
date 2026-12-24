@@ -165,13 +165,7 @@ def driver_for(config, template_registry, dev_cfg, src, regs, groups, allow_nonl
     tpl = template_registry.get(tid) if tid else None
     setup = list(getattr(tpl, 'setup', None) or [])
 
-    def setup_gate():
-        # the template's setup writes obey the same switches as any write
-        if not getattr(config.security, 'allow_writes', False):
-            return "writes are off (Settings → Security → allow writes)"
-        if getattr(dev_cfg, 'write_locked', False):
-            return "the device is write-locked"
-        return None
+    setup_gate = setup_gate_for(config, dev_cfg)
     return ModbusClient(config=src.connection, registers=regs, poll_groups=groups,
                         byte_order=bo,
                         device_id=f'{dev_cfg.id}:{src.id}' if multi else dev_cfg.id,
@@ -180,6 +174,24 @@ def driver_for(config, template_registry, dev_cfg, src, regs, groups, allow_nonl
                         max_read=int(((getattr(tpl, 'protocol', None) or {}).get('max_registers_per_read')) or 0),
                         single_writes=bool((getattr(tpl, 'protocol', None) or {}).get('single_register_writes')),
                         connect_settle_s=float(((getattr(tpl, 'protocol', None) or {}).get('connect_settle_s')) or 0))
+
+
+def setup_gate_for(config, dev_cfg):
+    """The template's setup writes obey the same switches as any write — read
+    when the setup runs, not when the client was built (A2-37, ADR-0060): a
+    write lock set afterwards (or F20's lock-all after a restore) rebuilds the
+    DeviceConfig objects but keeps the client, and the old object said
+    "unlocked" for ever."""
+    def gate():
+        if not getattr(config.security, 'allow_writes', False):
+            return "writes are off (Settings → Security → allow writes)"
+        live = config.get_device(dev_cfg.id)
+        if live is None:
+            return "the device was removed"
+        if getattr(live, 'write_locked', False):
+            return "the device is write-locked"
+        return None
+    return gate
 
 
 def apply_template_hygiene(regs, template):

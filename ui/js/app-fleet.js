@@ -31,7 +31,10 @@ Object.assign(JanitzaMonitor.prototype, {
         // alarm counts + health are server-side judgements → refetch; hero
         // values additionally stream in live over the websocket (_fleetIngest)
         this._fleetTimer = setInterval(() => {
-            if (this._fleetVisible() && document.visibilityState === 'visible') {
+            // …and a fleet that never loaded is asked again, or one refusal at
+            // boot would leave the single-device face until a reload
+            const due = this._fleetVisible() || (this.currentPage === 'dashboard' && !this.fleetData);
+            if (due && document.visibilityState === 'visible') {
                 this.refreshFleet();
             }
         }, 5000);
@@ -88,14 +91,19 @@ Object.assign(JanitzaMonitor.prototype, {
         set('dashboardDensityToggle', fleet);
         set('customizeDashBtn', fleet);
         set('fleetBackBtn', fleet || !this._fleetCapable());
+        this._paintStale();            // each face has its own feed
+        this.renderOverview();
     },
 
     async refreshFleet() {
+        if (this._fleetBusy) return;             // a slow answer is not asked for twice
+        this._fleetBusy = true;
         try {
-            const r = await fetch('/api/fleet');
-            if (!r.ok) return;
-            this.fleetData = await r.json();
-        } catch (e) { return; }
+            this.fleetData = await this._getJson('/api/fleet', 8000);
+            this._fleetAt = Date.now();
+            this._fleetLost = false;
+        } catch (e) { this._fleetLost = true; this._paintStale(); return; }
+        finally { this._fleetBusy = false; }
         this._applyDashMode();
         await this._refreshPinValues();
         if (this._fleetVisible()) this.renderFleet();
@@ -365,16 +373,23 @@ Object.assign(JanitzaMonitor.prototype, {
         if (d.enabled === false) return 90;
         // ADR-0054: the state every page shows (an asleep unit is no problem)
         const lv = DeviceState.level(DeviceState.of(d));
+        const al = this._fleetAlarms(d);
         if (lv === 'critical') return 0;
-        if ((d.alarms && d.alarms.danger) > 0) return 1;
+        if (al.danger > 0) return 1;
         if (lv === 'warning') return 2;
-        if ((d.alarms && d.alarms.warning) > 0) return 3;
+        if (al.warning > 0) return 3;
         return 50;
+    },
+
+    // its value alarms, when they count (the Status page's rule too)
+    _fleetAlarms(d) {
+        const standby = document.body.classList.contains('role-standby');
+        return (DeviceState.alarmsCount(d, { standby }) && d.alarms) || {};
     },
 
     // a device's value alarms, said apart from its communication state
     _fleetAlarmChips(d) {
-        const al = d.alarms || {}, out = [];
+        const al = this._fleetAlarms(d), out = [];
         if (al.danger > 0) out.push(`<span class="state-chip st-lv-critical fleet-alarm" title="${this._esc(this.t('fleet.dangerAlarms', 'Danger thresholds exceeded'))}"><i class="bi bi-bell-fill" aria-hidden="true"></i>${this._esc(this.tn('fleet.attnDanger', al.danger, '{n} alarm'))}</span>`);
         if (al.warning > 0) out.push(`<span class="state-chip st-lv-warning fleet-alarm" title="${this._esc(this.t('fleet.warningAlarms', 'Warning thresholds exceeded'))}"><i class="bi bi-bell" aria-hidden="true"></i>${this._esc(this.tn('fleet.attnWarning', al.warning, '{n} warning'))}</span>`);
         return out.join('');
@@ -415,8 +430,9 @@ Object.assign(JanitzaMonitor.prototype, {
             </span>`;
         }).join('');
         const flags = [];
-        if (d.alarms && d.alarms.danger) flags.push(`<span class="fleet-badge fb-danger" title="${this._esc(this.t('fleet.dangerAlarms', 'Danger thresholds exceeded'))}">${d.alarms.danger}</span>`);
-        if (d.alarms && d.alarms.warning) flags.push(`<span class="fleet-badge fb-warning" title="${this._esc(this.t('fleet.warningAlarms', 'Warning thresholds exceeded'))}">${d.alarms.warning}</span>`);
+        const al = this._fleetAlarms(d);
+        if (al.danger) flags.push(`<span class="fleet-badge fb-danger" title="${this._esc(this.t('fleet.dangerAlarms', 'Danger thresholds exceeded'))}">${al.danger}</span>`);
+        if (al.warning) flags.push(`<span class="fleet-badge fb-warning" title="${this._esc(this.t('fleet.warningAlarms', 'Warning thresholds exceeded'))}">${al.warning}</span>`);
         if (st !== 'ok') {
             const age = st === 'down' || st === 'stale' ? this._fleetAge(d.staleness_age_s) : '';
             // the same state the device pages show (ADR-0054)

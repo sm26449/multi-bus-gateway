@@ -29,10 +29,12 @@ Object.assign(JanitzaMonitor.prototype, {
                     return res;
                 });
             }
-            const send = (key) => {
+            const send = (key, again) => {
                 const h = new Headers((opts && opts.headers) || {});
                 if (key) h.set('X-API-Key', key);
-                return orig(input, { ...opts, headers: h });
+                // the time spent typing the key is not the gateway's
+                const signal = again && opts && opts.limitMs ? AbortSignal.timeout(opts.limitMs) : opts && opts.signal;
+                return orig(input, { ...opts, headers: h, signal });
             };
             return send(localStorage.getItem(KEY)).then(async (res) => {
                 if (res.status === 403) this._roleRefused(res);
@@ -45,7 +47,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 const k = await this._askApiKey();
                 if (!k) return res;
                 localStorage.setItem(KEY, k);
-                return send(k);
+                return send(k, true);
             });
         };
     },
@@ -63,7 +65,7 @@ Object.assign(JanitzaMonitor.prototype, {
         // true = the session is alive (or login is off); false = dead, page stopped
         if (this._sessionDead) return false;
         try {
-            const s = await (await fetch('/api/auth/status')).json();
+            const s = await (await this._fetchT('/api/auth/status', {}, 8000)).json();
             if (s.enabled && !s.role) { this._sessionLost(); return false; }
         } catch (e) { /* status unreachable: a network problem, not a dead session */ }
         return true;
@@ -266,7 +268,13 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     async logout() {
-        try { await fetch('/api/auth/logout', { method: 'POST' }); } catch (e) {}
+        try {
+            const r = await fetch('/api/auth/logout', { method: 'POST' });
+            const said = r.ok ? await r.json() : null;
+            if (said && said.warning) await this.confirmAction({
+                title: this.t('login.logout', 'Log out'), confirmLabel: 'OK',
+                message: this.t('auth.revokeUnsaved', 'The session is ended, but this could not be written to disk: a restart before it can be written would bring it back. Check the disk.') });
+        } catch (e) {}
         try { localStorage.removeItem('mbg-api-key'); } catch (e) {}   // the key leaves with the session
         location.reload();
     }

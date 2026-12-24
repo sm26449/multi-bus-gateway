@@ -178,7 +178,11 @@ def test_a_report_held_back_by_the_gap_is_judged_at_its_end(tmp_path, monkeypatc
     assert ce.pair_verdicts["ups"]["efficiency_pct"] == {"state": "published"}
     store = app.state.registry.ensure_store("ups")
     assert next(v["value"] for v in store.values() if v.get("name") == "efficiency_pct") == 92.0
-    time.sleep(0.7)                                     # the trailing evaluation
+    deadline = time.monotonic() + 5.0                   # the trailing evaluation (0.3 s gap; a
+    while time.monotonic() < deadline:                  # loaded host may run its timer late)
+        if next(v["value"] for v in store.values() if v.get("name") == "efficiency_pct") == 40.0:
+            break
+        time.sleep(0.05)
     assert next(v["value"] for v in store.values() if v.get("name") == "efficiency_pct") == 40.0
 
 

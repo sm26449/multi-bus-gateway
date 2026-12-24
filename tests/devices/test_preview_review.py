@@ -51,7 +51,8 @@ class FakeRtuBridge:
         self._srv.listen(4)
         self.port = self._srv.getsockname()[1]
         self._conns = []
-        threading.Thread(target=self._accept, daemon=True).start()
+        self._threads = [threading.Thread(target=self._accept, daemon=True)]
+        self._threads[0].start()
 
     def _accept(self):
         while True:
@@ -61,7 +62,9 @@ class FakeRtuBridge:
                 return
             self.connections += 1
             self._conns.append(c)
-            threading.Thread(target=self._serve, args=(c,), daemon=True).start()
+            t = threading.Thread(target=self._serve, args=(c,), daemon=True)
+            self._threads.append(t)
+            t.start()
 
     def _serve(self, c):
         buf = b""
@@ -86,12 +89,16 @@ class FakeRtuBridge:
             return
 
     def close(self):
-        self._srv.close()
-        for c in self._conns:
+        # shutdown, not close, wakes a thread blocked in accept()/recv()
+        for s in (self._srv, *self._conns):
             try:
-                c.close()
+                s.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+        for t in list(self._threads):
+            t.join(5)
+        for s in (self._srv, *self._conns):
+            s.close()
 
 
 @pytest.fixture
@@ -105,6 +112,16 @@ def rtu_bridge():
     yield make
     for b in made:
         b.close()
+
+
+def test_close_ends_the_fake_bridges_threads():
+    b = FakeRtuBridge({1: {}})
+    with socket.create_connection(("127.0.0.1", b.port)):
+        deadline = time.monotonic() + 10
+        while len(b._threads) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        b.close()
+    assert len(b._threads) == 2 and not [t for t in b._threads if t.is_alive()]
 
 
 @pytest.fixture

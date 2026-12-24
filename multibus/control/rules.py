@@ -1211,9 +1211,16 @@ class RuleState:
             self.ignored += 1
         stale = self.last_valid_ts is None or (now - self.last_valid_ts) > r.stale_after_s
         if stale:
-            if self.state != STALE:
+            # the spell is `stale_since`, not the state: a rest inside it
+            # (max_on_s holds whatever the signal says — ADR-0059) leaves
+            # the first pre-stale state and the spell's start as they were
+            if self.stale_since is None:
                 self._pre_stale = (self.state, self.want)
                 self.stale_since = now
+            rested = self._rest(now, signal, actual, kw)
+            if rested is not None:
+                return rested
+            if self.state != STALE:
                 if r.on_stale == 'hold':
                     want, why = self.want, 'holding the last want'
                 elif r.on_stale == 'safe':
@@ -1230,12 +1237,15 @@ class RuleState:
                     want = dict(want, **{r.param: self.clamp['max']})
                 self._transition(STALE, want, now)
                 # a stale SAFE/fixed want is the fail-closed emergency path —
-                # it must not sit out a rate-limit window (audit 2026-10-01)
-                self._urgent = r.on_stale != 'hold'
+                # it must not sit out a rate-limit window (audit 2026-10-01);
+                # one that STARTS a timed target is not: it waits for the
+                # on/off timers like any start (A1-01, ADR-0059)
+                self._urgent = self._stale_urgent(want)
                 self._deb_target, self._deb_count = None, 0
                 return self._act(now, 'stale', 'signal stale — ' + why,
                                  signal, actual, changed=True, actual_age_s=actual_age_s, actual_stale_s=actual_stale_s)
-            return self._act(now, 'stale', f'signal stale for {int(now - (self.stale_since or now))} s', signal, actual)
+            return self._act(now, 'stale', f'signal stale for {int(now - (self.stale_since or now))} s', signal, actual,
+                             actual_age_s=actual_age_s, actual_stale_s=actual_stale_s)
         if not valid:
             return Decision(self._wall, 'ignored', 'sample outside the valid range', self.state, signal, self.want, actual)
         self.stale_since = None
@@ -1536,6 +1546,13 @@ class RuleState:
                                 f'(max step {ms:g}) — waiting for the next sample')
         return self._suspect_reason
 
+    def _stale_urgent(self, want: Optional[Dict[str, Any]]) -> bool:
+        """A stale want is the fail-closed path unless it holds, or it starts
+        a target the rule guards with on/off timers (A1-01, ADR-0059): for a
+        limit without timers "on" (≠ normal) is the safe direction."""
+        r = self.rule
+        return r.on_stale != 'hold' and not (r.timing.onoff() and self._is_on(want) is True)
+
     def emergency_want(self) -> bool:
         """The want is the fail-closed path (ADR-0022 D3), derived from the
         rule and its state: resting after max_on_s; stale with a safe or fixed
@@ -1546,7 +1563,7 @@ class RuleState:
         if self._rest_until is not None:
             return True
         if self.state == STALE:
-            return r.on_stale != 'hold'
+            return self._stale_urgent(self.want)
         if r.kind == 'steps':
             return any(s.fast and s.label == self.state for s in r.steps)
         return False
@@ -1648,14 +1665,26 @@ class RuleState:
                     and now - self.last_cmd_ts < r.timing.min_interval_s and not self._escalating():
                 return Decision(ts, 'hold', f'rate limit — {int(r.timing.min_interval_s - (now - self.last_cmd_ts))} s to go', self.state, signal, self.want, actual, changed)
             return self._send(now, 'run', (reason + ' — ' if reason else '') + f'{self.state}: want {self._said(self.want)}', signal, actual, changed)
-        if forced:
+        if forced and forced != 'stale':
             return Decision(ts, forced, reason, self.state, signal, self.want, actual, changed)
+        # a stale spell runs the closed loop too (A1-02, ADR-0059): a want the
+        # device stopped holding is sent again on a FRESH read-back; every
+        # other outcome keeps the word `stale`, and an old read-back asks for
+        # no sweep (the signal's source is often the same device, asleep)
+        blind = forced == 'stale'
+
+        def say(action: str, why: str) -> Decision:
+            if blind:                          # the stale word and reason, as before (the OV replay compares them)
+                action, why = 'stale', reason or why
+            return Decision(ts, action, why, self.state, signal, self.want, actual, changed if blind else False)
         # closed loop: only when we have commanded something and can read it back
         if self.commanded is None or not isinstance(self.want.get(p), (int, float)):
-            return Decision(ts, 'idle', 'holding', self.state, signal, self.want, actual)
+            return say('idle', 'holding')
         if not fresh or _num(actual) is None:
             self.drift_since = None
             self._drift_unheld()
+            if blind:
+                return say('stale', 'read-back missing or old')
             return Decision(ts, 'sweep', 'read-back missing or old — asking for a sweep', self.state, signal, self.want, actual)
         if abs(_num(actual) - float(self.want[p])) > r.tolerance:
             self._drift_tick = True
@@ -1663,21 +1692,21 @@ class RuleState:
                 self.drift_since = now
             if r.timing.reassert_s > 0 and now - self.drift_since >= r.timing.reassert_s:
                 if self.last_cmd_ts is not None and r.timing.min_interval_s > 0 and now - self.last_cmd_ts < r.timing.min_interval_s:
-                    return Decision(ts, 'hold', 'drift seen, rate limit', self.state, signal, self.want, actual)
+                    return say('hold', 'drift seen, rate limit')
                 # the channel's own protection (ADR-0022 D1): the drift is kept,
                 # so the reassert goes out the first tick the channel opens
                 held = self._pace_hold(now)
                 if held:
-                    return Decision(ts, 'hold', f'drift seen — {held}', self.state, signal, self.want, actual)
+                    return say('hold', f'drift seen — {held}')
                 d0, self.drift_since = self.drift_since, None
                 dec = self._send(now, 'reassert', f'read-back {_num(actual):g} ≠ want {self.want[p]:g} for {int(r.timing.reassert_s)} s', signal, actual, False)
                 # a reassert dropped at the head is still a drift since then (LOW 9)
                 self._last_undo['drift_since'] = d0
                 return dec
-            return Decision(ts, 'idle', f'read-back {_num(actual):g} ≠ want {self.want[p]:g}, watching', self.state, signal, self.want, actual)
+            return say('idle', f'read-back {_num(actual):g} ≠ want {self.want[p]:g}, watching')
         self.drift_since = None
         self._drift_unheld()
-        return Decision(ts, 'idle', 'read-back matches', self.state, signal, self.want, actual)
+        return say('idle', 'read-back matches')
 
     def _resume(self, now: float, held: Optional[float]) -> None:
         """resume_on_boot: nothing decided yet (a restart), and the device

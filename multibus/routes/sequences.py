@@ -13,6 +13,7 @@ import yaml
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from multibus.control.sequences import parse_sequence, validate_sequence
+from multibus.core import write_gate
 
 logger = logging.getLogger(__name__)
 
@@ -93,8 +94,9 @@ def build(ctx) -> APIRouter:
     @r.post("/api/sequences")
     def create_sequence(request: Request, payload: Dict = Body(...)):
         payload = _body(payload)
+        ep = write_gate.epoch(_store().path)      # a restore between load and save: 409 (A5-08b)
         items = _validate(payload)
-        _store().save(items + [payload])
+        _store().save(items + [payload], since=ep)
         _sync_mqtt()
         _audit(request, 'sequence created', payload.get('id'), {})
         return {"status": "created", "sequence": _one(payload)}
@@ -106,8 +108,9 @@ def build(ctx) -> APIRouter:
         if payload.get('id', sid) != sid:
             raise HTTPException(status_code=422, detail={"errors": ["id: cannot be changed"]})
         payload = {**payload, 'id': sid}
+        ep = write_gate.epoch(_store().path)
         items = _validate(payload, existing=sid)
-        _store().save([payload if str(x.get('id')) == sid else x for x in items])
+        _store().save([payload if str(x.get('id')) == sid else x for x in items], since=ep)
         _audit(request, 'sequence updated', sid, {})
         return {"status": "updated", "sequence": _one(payload)}
 
@@ -116,7 +119,8 @@ def build(ctx) -> APIRouter:
         _get(sid)
         if _runner().view(sid)['running']:
             raise HTTPException(status_code=409, detail={"errors": [f"'{sid}' is running — cancel it first"]})
-        _store().save([x for x in _store().load() if str(x.get('id')) != sid])
+        ep = write_gate.epoch(_store().path)
+        _store().save([x for x in _store().load() if str(x.get('id')) != sid], since=ep)
         _sync_mqtt()
         _audit(request, 'sequence deleted', sid, {})
         return {"status": "deleted"}
@@ -175,4 +179,5 @@ def build(ctx) -> APIRouter:
         _sync_mqtt()
     except Exception as e:  # noqa: BLE001
         logger.warning("sequences MQTT: %s", e)
+    ctx.app.state.sequences_sync_mqtt = _sync_mqtt     # a restore wrote sequences.yaml (A5-08b)
     return r

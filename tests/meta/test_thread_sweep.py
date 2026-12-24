@@ -66,3 +66,18 @@ def test_the_census_names_gateway_threads_only():
         assert "Endpoint-Aggregator" in names and "not-ours" not in names
     finally:
         agg.stop()
+
+
+def test_a_tap_reader_nobody_lists_is_stopped_too():
+    """TAP-STRAY-1: a reader replaced in rtu_tap's table kept opening its port through the
+    fakes of every later test."""
+    from types import SimpleNamespace
+
+    from multibus.transports.modbus import rtu_tap
+    snap = thread_sweep.snapshot()
+    reader = rtu_tap.TapReader(SimpleNamespace(serial_port="/dev/null-tap-stray", protocol="rtu_tap"))
+    reader.register(1, object())
+    t = next(t for t in threading.enumerate() if t.name == "rtu-tap:/dev/null-tap-stray")
+    assert reader not in rtu_tap._READERS.values()
+    thread_sweep.sweep(snap)
+    assert _ends(t, 10)

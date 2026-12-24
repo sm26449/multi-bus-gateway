@@ -206,3 +206,66 @@ def test_arm_gate_is_the_only_transmit_path():
     # no actual transmit here — the real CanTx (socket) is injected, not imported/used
     for forbidden in ("import socket", "socket.socket", "AF_CAN", "cansend", ".bind("):
         assert forbidden not in src, f"vbms.py must not transmit directly — found {forbidden!r}"
+
+
+# ── CX-CAN-02: a 29-bit id is another frame than the 11-bit id of the same number ────────
+
+def _row(cid, name, ext=False):
+    return {"name": name, "can_id": cid, "can_id_extended": ext, "start_bit": 0, "bit_length": 16,
+            "byte_order": "little", "data_type": "uint16"}
+
+
+def test_extended_and_standard_rows_remain_distinct_down_to_the_socket(monkeypatch):
+    import socket
+
+    from multibus.transports.can import can_tx
+    from multibus.transports.can.can_client import CAN_EFF_FLAG, _CAN_FRAME
+    got = []
+
+    class Sock:
+        def bind(self, addr): pass
+        def close(self): pass
+        def send(self, b): got.append(_CAN_FRAME.unpack(b))
+    monkeypatch.setattr(can_tx, "listen_only", lambda ch: False)
+    monkeypatch.setattr(socket, "AF_CAN", getattr(socket, "AF_CAN", 29), raising=False)
+    monkeypatch.setattr(socket, "CAN_RAW", getattr(socket, "CAN_RAW", 1), raising=False)
+    monkeypatch.setattr(socket, "socket", lambda *a, **k: Sock())
+    vb = VirtualBms([_row("0x351", "soc"), _row("0x351", "soh", ext=True), _row("0x1801", "pack_voltage", ext=True)])
+    vb.arm()
+    tx = can_tx.SocketCanTx("can0")
+    tx.open()
+    assert vb.transmit_once(tx, {"soc": 1, "soh": 2, "pack_voltage": 3}) == 3
+    assert {cid: data[0] for cid, _dlc, data in got} == {
+        0x351: 1, 0x351 | CAN_EFF_FLAG: 2, 0x1801 | CAN_EFF_FLAG: 3}
+
+
+def test_an_id_that_does_not_fit_is_refused_not_cut(monkeypatch):
+    import pytest
+
+    from multibus.transports.can.can_tx import SocketCanTx
+    tx = SocketCanTx("can0")
+    tx._sock = object()
+    with pytest.raises(ValueError, match="11 bits"):
+        tx.send(0x1801, b"\x00")
+
+
+def test_the_preview_names_the_format_and_another_format_is_no_collision():
+    from multibus.codec.can_signal import wire_key, wire_name
+    std, ext = wire_key(_row("0x351", "a")), wire_key(_row("0x351", "a", ext=True))
+    assert std == 0x351 and std != ext and wire_name(std) == "0x351" and wire_name(ext) == "0x351 (29-bit)"
+
+
+def test_a_profile_id_that_does_not_fit_its_format_is_refused_before_anything_is_sent():
+    import pytest
+    for cid, ext in (("0x1801", False), ("0x80000351", False), ("0x20000000", True)):
+        with pytest.raises(ValueError, match="does not fit"):
+            VirtualBms([_row("0x351", "soc"), _row(cid, "soh", ext=ext)])
+
+
+def test_the_mandatory_choice_and_the_preview_keep_the_format():
+    from multibus.vbms.vbms_manager import VbmsManager
+    from tests.vbms.test_vbms_manager import CONFIG
+    rows = [_row("0x351", "manufacturer"), _row("0x351", "soc", ext=True)]
+    cfg = {**CONFIG["virtual_bms"][0], "fields": {"send_optional": False}}
+    m = VbmsManager({"virtual_bms": [cfg]}, lambda d, f: None, lambda name: rows)
+    assert m.preview(m.instances["deye-vbms"])["frames"] == ["0x351 (29-bit)"]

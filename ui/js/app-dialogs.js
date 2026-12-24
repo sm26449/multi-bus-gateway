@@ -55,9 +55,63 @@ Object.assign(JanitzaMonitor.prototype, {
     // {detail: {errors: [...]}} or {detail: "…"}, else the status
     _respError(r, d) {
         const det = d && d.detail;
+        // a device that did not confirm its safe value (ADR-0062): inside an
+        // open dialog the same button, pressed again, goes on anyway (_leaseAsk)
+        if (this._isLeaseRefusal(r, d)) {
+            return [this._leaseText(det), this._dlg ? this.t('lease.again', 'Press the button again to go on without it.') : ''].filter(Boolean).join(' ');
+        }
         if (det && Array.isArray(det.errors)) return det.errors.join('; ');
         if (typeof det === 'string' && det) return det;
         return det ? this._errMsg(d) : `HTTP ${r.status}`;
+    },
+
+    // ── a change refused because a device did not return to safe (ADR-0062) ──
+
+    _isLeaseRefusal(r, d) {
+        const det = d && d.detail;
+        return !!(r && r.status === 409 && det && (Array.isArray(det.leases) && det.leases.length || det.busy));
+    },
+
+    _leaseLine(x) {
+        const what = x.command ? this.t('lease.command', 'command {name}', { name: x.command })
+                               : this.t('lease.register', 'register {addr}', { addr: x.address });
+        return this.t('lease.line', '{device}: {what}, safe value {safe}', {
+            device: x.device, what, safe: x.safe_value === null || x.safe_value === undefined ? '—' : String(x.safe_value) });
+    },
+
+    _leaseText(det) {
+        const lines = (det.leases || []).map(x => this._leaseLine(x));
+        const parts = [];
+        if (lines.length) parts.push(this.t('lease.refused', 'Not done: the device did not confirm its safe value ({list}).', { list: lines.join('; ') }));
+        if (det.busy) parts.push(this.t('lease.busy', 'A write to it is still running.'));
+        return parts.join(' ');
+    },
+
+    // Asked after such a refusal: go on anyway? In an open dialog the first
+    // refusal is shown there and the second press of its button is the yes.
+    async _leaseAsk(det) {
+        if (this._dlg) {
+            // a yes is a yes to what was shown: another refusal is shown first
+            const said = JSON.stringify([(det.leases || []).map(x => [x.device, x.register_type, x.address, x.command, x.safe_value]), !!det.busy]);
+            if (this._dlg.leaseSaid === said) return true;
+            this._dlg.leaseSaid = said;
+            return false;
+        }
+        return this.confirmAction({
+            title: this.t('lease.title', 'The device did not return to its safe value'),
+            message: this.t('lease.msg', 'Nothing was changed. If you go on, the value written last stays on the device and nothing will reset it: set it by hand.'),
+            details: [...(det.leases || []).map(x => this._leaseLine(x)), ...(det.busy ? [this.t('lease.busy', 'A write to it is still running.')] : [])],
+            confirmLabel: this.t('lease.force', 'Go on anyway'), danger: true,
+        });
+    },
+
+    // send(query) → Response; sent once more with force=true when the user says so
+    async _leaseSend(send) {
+        const r = await send('');
+        if (r.status !== 409) return r;
+        const d = await r.clone().json().catch(() => ({}));
+        if (!this._isLeaseRefusal(r, d) || !(await this._leaseAsk(d.detail))) return r;
+        return send('force=true');
     },
 
     _dialogOpen(kind, o) {

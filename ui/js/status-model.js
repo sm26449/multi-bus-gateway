@@ -14,7 +14,7 @@
     const RANK = { error: 3, warn: 2, info: 1, ok: 0 };
     const LEVEL_SEV = { critical: 'error', warning: 'warn' };
     // what an issue is about, from its key's prefix — the row's kind tag
-    const KIND = { dev: 'device', lane: 'device', inst: 'installation', bridge: 'bridge', broker: 'broker',
+    const KIND = { dev: 'device', alarm: 'device', lane: 'device', inst: 'installation', bridge: 'bridge', broker: 'broker',
                    rule: 'rule', seq: 'rule', rules: 'rule', mqtt: 'output', influx: 'output',
                    vm: 'output', opcua: 'output', config: 'gateway' };
     const kindOf = key => KIND[String(key).split(/[:.]/)[0]] || 'gateway';
@@ -65,7 +65,8 @@
     /**
      * snap: {now (s), status (/api/status), health (/health), vm (instances),
      *        res, rules, sequences, bridges, opcua ({unavailable:true} on 503),
-     *        alerts (/api/alerts), events}
+     *        alerts (/api/alerts), events, fleet (/api/fleet: the value alarms),
+     *        fleetFailed (its last request failed)}
      * memo: an object kept between calls (latency streaks, counters, first seen)
      */
     function assess(snap, memo) {
@@ -99,6 +100,16 @@
             const state = DS.of(d, { standby, slow });
             const sev = LEVEL_SEV[DS.level(state)] || 'ok';
             return Object.assign({}, d, { word, slow, state, sev });
+        });
+        // value alarms, counted by the gateway for the fleet: a device that
+        // reads fine may still say something is wrong (UI-TRUTH-1). A fact of
+        // its own beside the communication state, by the dashboard's rule
+        const alarmsOf = new Map((((snap.fleet || {}).devices) || []).map(f => [f.id, f.alarms || {}]));
+        devices.forEach(d => {
+            const a = alarmsOf.get(d.id);
+            if (!a || !((a.danger || 0) + (a.warning || 0)) || !DS.alarmsCount(d, { standby })) return;
+            d.alarms = a;
+            d.alarmSev = a.danger > 0 ? 'error' : 'warn';
         });
         const byId = new Map(devices.map(d => [d.id, d]));
         Object.keys(memo.lat).forEach(id => { if (!byId.has(id)) delete memo.lat[id]; });
@@ -192,6 +203,18 @@
             add(d.sev, 'devices', 'dev:' + d.id, d.name || d.id, what,
                 { since: d.up_since_s, state: d.state, lastReadAge: d.staleness_age_s,
                   open: { method: 'openDeviceDetail', args: [d.id] } });
+        });
+
+        devices.forEach(d => {
+            // one that is down has its own critical row; the chips beside its
+            // state still say what its last values raised
+            if (!d.alarmSev || d.state === 'down') return;
+            mark('devices', d.alarmSev);
+            const n = d.alarmSev === 'error' ? d.alarms.danger : d.alarms.warning;
+            add(d.alarmSev, 'devices', 'alarm:' + d.id, d.name || d.id,
+                d.alarmSev === 'error' ? { k: 'status.why.alarms', d: 'alarms active: {n}', p: { n } }
+                                       : { k: 'status.why.alarmWarnings', d: 'warnings active: {n}', p: { n } },
+                { open: { method: 'openDeviceDetail', args: [d.id] } });
         });
 
         // ── outputs ──
@@ -359,7 +382,8 @@
         issues.length = 0;
         threaded.forEach(i => issues.push(i));
 
-        devices.sort((a, b) => (RANK[b.sev] - RANK[a.sev]) || String(a.name || a.id).localeCompare(String(b.name || b.id)));
+        const rowSev = d => RANK[worst(d.sev, d.alarmSev || 'ok')];
+        devices.sort((a, b) => (rowSev(b) - rowSev(a)) || String(a.name || a.id).localeCompare(String(b.name || b.id)));
 
         // ── the pills ──
         const oc = onlineCount(devices, standby);
@@ -383,7 +407,9 @@
         };
 
         return {
-            standby, role: roleInfo, issues, pills, devices, installations, rules, bridges,
+            standby, role: roleInfo, issues,
+            // without the fleet's answer "all is well" cannot be said
+            alarmsKnown: standby || (!!snap.fleet && !snap.fleetFailed), alarmsFailed: !!snap.fleetFailed, pills, devices, installations, rules, bridges,
             errors: issues.filter(i => i.sev === 'error').length,
             warnings: issues.filter(i => i.sev === 'warn').length,
         };

@@ -16,6 +16,7 @@
 #
 """MQTT Publisher for Janitza UMG 512-PRO with change detection and custom topics."""
 
+import os
 import weakref
 import math
 import time
@@ -128,6 +129,9 @@ def apply_ha_typing(config: Dict, register) -> None:
         config["suggested_display_precision"] = int(sdp)
 
 
+OWED_CLEARS_FILE = "mqtt_clears_owed.json"      # beside config.yaml; per broker
+
+
 class MQTTPublisher:
     """
     MQTT Publisher for Janitza data.
@@ -228,6 +232,16 @@ class MQTTPublisher:
         self._throttle_flusher = None
         self.messages_throttled = 0
 
+        # retained topics to delete, per broker, that could not be sent (CX-MQTT-01)
+        self._owed: Dict[str, set] = {}
+        self._owed_lock = threading.Lock()
+        self._owed_dirty = False
+        self._owed_tried = self._owed_saved = 0.0
+        self._wire_lock = threading.RLock()        # one publish and its bookkeeping at a time
+        self._owed_path: Optional[str] = None
+        self._status_topic = ""                    # the armed client's own
+        self._client_broker = ""
+
         # Reconnection thread
         self._stop_reconnect = threading.Event()
         self._reconnect_thread = None
@@ -281,8 +295,10 @@ class MQTTPublisher:
                              "in cleartext; fix the CA/cert config", e)
                 self._tls_broken = True
 
-        # Last Will Testament
-        status_topic = f"{self.config.topic_prefix}/status"
+        # Last Will Testament. The topic and the broker belong to THIS client: a
+        # settings change installs the new ones before it is let go (CX-MQTT-03)
+        status_topic = self._status_topic = f"{self.config.topic_prefix}/status"
+        self._client_broker = self._configured_broker()
         self.client.will_set(status_topic, payload="offline", qos=1, retain=True)
 
         self.client.on_connect = self._on_connect
@@ -314,7 +330,7 @@ class MQTTPublisher:
                 self.last_publish_at.clear()
 
             # Re-publish online status
-            status_topic = f"{self.config.topic_prefix}/status"
+            status_topic = self._status_topic or f"{self.config.topic_prefix}/status"
             try:
                 self.client.publish(status_topic, "online", qos=1, retain=True)
             except Exception:
@@ -336,6 +352,8 @@ class MQTTPublisher:
                         hook()
                     except Exception as e:  # noqa: BLE001
                         logger.warning(f"discovery hook failed: {e}")
+            # last: what was just announced again is no longer owed a clear
+            self.settle_clears()
         else:
             self.connected = False
             logger.error(f"MQTT connection failed: {reason_code}")
@@ -358,6 +376,7 @@ class MQTTPublisher:
                          "(fail-closed); no cleartext fallback")
             return False
         try:
+            self._client_broker = self._configured_broker()     # what is owed is per broker
             self.client.connect(self.config.broker, self.config.port, keepalive=60)
             self.client.loop_start()
 
@@ -438,9 +457,13 @@ class MQTTPublisher:
             # leave before stopping the loop — otherwise loop_stop() can kill the
             # network thread before the message is sent, leaving a stale retained
             # "online" ghost that consumers (HA, alertd) never see clear.
+            # on its own topic: under a new prefix the word would land in a
+            # namespace that may be another gateway's. A prefix given up is
+            # emptied, not left "offline" for ever.
+            now_topic = f"{self.config.topic_prefix}/status"
+            own = self._status_topic or now_topic
             try:
-                info = self.client.publish(f"{self.config.topic_prefix}/status",
-                                           "offline", qos=1, retain=True)
+                info = self.client.publish(own, "offline" if own == now_topic else "", qos=1, retain=True)
                 info.wait_for_publish(timeout=2)
             except Exception:  # noqa: BLE001
                 pass
@@ -484,18 +507,131 @@ class MQTTPublisher:
         unticked, a device that was deleted. An empty retained payload removes
         the message from the broker; without it a subscriber reads the last
         value forever, as if it were still measured. The change cache forgets
-        the topic too, so a row ticked again publishes at once."""
-        n = 0
+        the topic too, so a row ticked again publishes at once.
+
+        One that could not be sent (the broker is away) stays owed and goes out
+        at the next connection, after a restart too (CX-MQTT-01). Returns the
+        number sent now."""
+        n, unsent = 0, set()
         for topic in sorted(topics or ()):
             with self.lock:
-                self.last_values.pop(topic, None)
-                self.last_publish_at.pop(topic, None)
-                self._throttle_pending.pop(topic, None)
+                self._forget_topic_locked(topic)
             if self.connected and self._publish(topic, "", retain=True):
                 n += 1
+            else:
+                unsent.add(topic)
+        if unsent:
+            self._owe(unsent)
         if n:
             logger.info("MQTT: cleared %d retained topic(s) no longer published", n)
         return n
+
+    def _forget_topic_locked(self, topic: str) -> None:
+        self.last_values.pop(topic, None)
+        self.last_publish_at.pop(topic, None)
+        self._throttle_pending.pop(topic, None)
+
+    # ── clears that could not be sent ────────────────────────────────────────
+    MAX_OWED = 20_000
+
+    def _configured_broker(self) -> str:
+        return f"{self.config.broker}:{self.config.port}"
+
+    def _owe(self, topics) -> None:
+        """Owed to the broker that holds the values, not to the next one."""
+        with self._owed_lock:
+            mine = self._owed.setdefault(self._client_broker or self._configured_broker(), set())
+            new = sorted(t for t in set(topics) - mine if self._publishable(t))
+            mine.update(new[:max(0, self.MAX_OWED - len(mine))])
+            # a caller that asks again every cycle must not write the disk every cycle
+            if new or (self._owed_dirty and time.monotonic() - self._owed_saved > 30):
+                self._save_owed_locked()
+
+    @staticmethod
+    def _publishable(topic: str) -> bool:
+        """A topic the client can publish to at all: one with a wildcard never
+        goes out, so nothing is retained there and nothing may wait for it."""
+        return bool(topic) and not set(topic) & set("#+\0")
+
+    def _paid(self, topic: str) -> None:
+        """The broker holds something newer for this topic (a value, or nothing)."""
+        with self._owed_lock:
+            mine = self._owed.get(self._client_broker or self._configured_broker())
+            if mine and topic in mine:
+                mine.discard(topic)
+                self._owed_dirty = True
+
+    def settle_clears(self) -> int:
+        """Send what is owed to this broker. A topic published again meanwhile is
+        not touched; the first failure ends the round."""
+        if not self._owed or not gateway_role.is_active():
+            return 0                              # a standby takes nothing back
+        self._owed_tried = time.monotonic()
+        broker = self._client_broker or self._configured_broker()
+        with self._owed_lock:
+            todo = sorted(self._owed.get(broker, ()))
+        n = failed = 0
+        for topic in todo:
+            with self.lock, self._wire_lock:      # a value and its clear never cross
+                if topic not in self._owed.get(broker, ()):
+                    continue
+                if topic in self._throttle_pending:
+                    self._paid(topic)             # a live value waits: it replaces the old one
+                    continue
+                self._forget_topic_locked(topic)
+                ok = self._publish(topic, "", retain=True)
+            if ok:
+                n += 1
+                continue
+            failed += 1
+            if failed >= 5 or not self.connected:
+                break                             # it is the connection, not the topic
+        if n:
+            logger.info("MQTT: cleared %d retained topic(s) left from when the broker was away", n)
+        with self._owed_lock:
+            if self._owed_dirty:
+                self._save_owed_locked()
+        return n
+
+    def keep_owed_in(self, path) -> None:
+        """Remember the owed clears in this file, and take up those a previous
+        run left there."""
+        self._owed_path = str(path)
+        try:
+            with open(self._owed_path, encoding="utf-8") as f:
+                data = json.load(f)
+            with self._owed_lock:
+                for broker, topics in data.items():
+                    self._owed.setdefault(str(broker), set()).update(
+                        t for t in topics if isinstance(t, str) and self._publishable(t))
+        except FileNotFoundError:
+            return
+        except Exception as e:  # noqa: BLE001 — never a reason not to start
+            logger.warning("MQTT: the list of owed clears is unreadable (%s)", e)
+            return
+        if self.connected:
+            self.settle_clears()
+
+    def _save_owed_locked(self) -> None:
+        self._owed_dirty, self._owed_saved = False, time.monotonic()
+        self._owed = {b: t for b, t in self._owed.items() if t}
+        if not self._owed_path:
+            return
+        try:
+            if not self._owed:
+                if os.path.exists(self._owed_path):
+                    os.unlink(self._owed_path)
+                return
+            tmp = self._owed_path + ".tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({b: sorted(t) for b, t in self._owed.items()}, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self._owed_path)
+        except OSError as e:
+            self._owed_dirty = True               # with the next change
+            logger.warning("MQTT: the owed clears could not be saved: %s", e)
 
     def forget_device(self, prefix: str) -> int:
         """Drop a deleted device's change-detection cache entries by its topic
@@ -598,7 +734,10 @@ class MQTTPublisher:
             retain = self.config.retain
 
         try:
-            result = self.client.publish(topic, payload, qos=self.config.qos, retain=retain)
+            with self._wire_lock:
+                result = self.client.publish(topic, payload, qos=self.config.qos, retain=retain)
+                if result.rc == mqtt.MQTT_ERR_SUCCESS and self._owed and (retain or payload == ""):
+                    self._paid(topic)
             if result.rc == mqtt.MQTT_ERR_SUCCESS:
                 self.messages_published += 1
                 self.last_publish_ts = time.time()
@@ -676,6 +815,15 @@ class MQTTPublisher:
             self.publish_drops += sum(
                 1 for it in data.values()
                 if it.get('register') is not None and it['register'].mqtt_enabled)
+            if self._throttle_pending:        # what waits must be the newest at the reconnect
+                with self.lock:
+                    for it in data.values():
+                        reg = it.get('register')
+                        if reg is None or not reg.mqtt_enabled or it.get('value') is None:
+                            continue
+                        topic = self._build_topic(reg, topic_prefix)
+                        if topic in self._throttle_pending:
+                            self._throttle_pending[topic] = it['value']
             return
 
         throttle = self._throttle_for(poll_group)
@@ -693,6 +841,9 @@ class MQTTPublisher:
                 self._publish_throttled(topic, value, mode, heartbeat, *throttle)
         if self._throttle_pending:
             self.flush_throttled()
+        # a clear refused on a live connection: no reconnect will bring it back
+        if self._owed and self.connected and time.monotonic() - self._owed_tried > 10:
+            self.settle_clears()
 
     # ── MQTT-RATE-1: optional per-topic rate limit + deadband ─────────────────
     # A poll interval and min_interval_s of the same length must not halve the
@@ -744,10 +895,15 @@ class MQTTPublisher:
                 self.messages_throttled += 1
                 self._ensure_throttle_flusher(min_interval)
                 return False
-            self._throttle_pending.pop(topic, None)
             if self.publish(topic, value):
+                self._throttle_pending.pop(topic, None)
                 self._confirm_publish_locked(topic, value)
                 return True
+            # refused: held like a value that came too early. It may be the last
+            # one of its series (a push meter gone quiet), CX-MQTT-02
+            if self._publishable(topic):
+                self._throttle_pending[topic] = value
+                self._ensure_throttle_flusher(min_interval)
             return False
 
     def flush_throttled(self) -> int:
@@ -757,17 +913,21 @@ class MQTTPublisher:
         mi = float(getattr(self.config, 'min_interval_s', 0) or 0)
         if not self.connected:
             return 0
-        n = 0
+        n = failed = 0
         with self.lock:
             now = time.monotonic()
             for topic, value in list(self._throttle_pending.items()):
                 last_at = self.last_publish_at.get(topic)
                 if last_at is not None and now - last_at < mi * self._THROTTLE_SLACK:
                     continue
+                if not self.publish(topic, value):
+                    failed += 1                    # it stays; the next flush tries again
+                    if failed >= 5 or not self.connected:
+                        break
+                    continue
                 del self._throttle_pending[topic]
-                if self.publish(topic, value):
-                    self._confirm_publish_locked(topic, value)
-                    n += 1
+                self._confirm_publish_locked(topic, value)
+                n += 1
         return n
 
     def _ensure_throttle_flusher(self, min_interval: float) -> None:
@@ -959,7 +1119,7 @@ class MQTTPublisher:
         the delete path cleared only ``sensor/*``, leaving write entities)."""
         if not gateway_role.is_active():
             return False
-        if not self.connected or not self.config.ha_discovery_enabled:
+        if not self.config.ha_discovery_enabled or not (self.connected or every_kind):
             return False
         if device_id in self._device_discovery_cleared and not every_kind:
             return True                        # (a delete clears again: every kind)
@@ -980,7 +1140,11 @@ class MQTTPublisher:
         topics.add(f"{pref}/binary_sensor/{node}/connectivity/config")
         self._drop_device_commands(device_id)
         cleared, failed = self._clear_stale_discovery(topics)
-        if failed:
+        if failed and every_kind:
+            # the device is gone: nobody will come back to retry them
+            self._owe(failed)
+            self._device_discovery_topics.pop(device_id, None)
+        elif failed:
             self._device_discovery_topics[device_id] = failed
         else:
             self._device_discovery_topics.pop(device_id, None)
@@ -1317,6 +1481,9 @@ class MQTTPublisher:
             logger.info("MQTT disabled, not reconnecting")
             return False
 
+        # disconnect() raised it for the threads of the old client; the throttle
+        # flusher of the new one ended at once on it
+        self._stop_reconnect.clear()
         self._setup_client()
         # disconnect() joined the HA command worker; without a restart every
         # post-reconnect command silently filled the queue to its cap and the

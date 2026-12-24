@@ -795,10 +795,10 @@ virtual_bms:
 | `recovery.return_after_s` | `60` | 5–3600 s a dropped pack must stay eligible without a break before it counts again |
 | `recovery.flap_drops` | `3` | 1–20 drops … |
 | `recovery.flap_window_s` | `600` | 60–86400 s … within this window hold the pack out until `POST /api/vbms/{id}/packs/{pack}/clear` |
-| `recovery.slew_a_per_s` | `2` | 0.1–100 A/s: the current limits rise from 0 at this rate after a start, a re-arm or a data failure; a decrease is immediate |
+| `recovery.slew_a_per_s` | `2` | 0.1–100 A/s: the current limits rise from 0 at this rate after a start, a re-arm, a data failure or 3 s without one whole frame set sent; a decrease is immediate |
 | `pack_limits.charge_current_limit` / `.discharge_current_limit` | — | 0–10000 A, one pack's capability; caps the bank at `min(n × min Lᵢ × share_factor, Σ Lᵢ)` over the admitted packs. Without it (and without per-pack `ccl`/`dcl` readings) the bank limit is scaled by admitted / configured packs |
 | `pack_limits.share_factor` | `0.9` | 0.5–1.0 |
-| `field_map` | the Seplos map (`soc`, `soh`, `pack_voltage`→`voltage`, `battery_current`→`current`, `max_cell_voltage`/`min_cell_voltage`, `temp_max`/`temp_min`, `total_capacity`→`capacity_total`) | `{pack field: bank field}`; replaces the default whole. Map a pack's own limit fields to `ccl` / `dcl` to use them per pack |
+| `field_map` | the Seplos map (`soc`, `soh`, `pack_voltage`→`voltage`, `battery_current`→`current`, `max_cell_voltage`/`min_cell_voltage`, `temp_max`/`temp_min`, `total_capacity`→`capacity_total`) | `{pack field: bank field}`; replaces the default whole. Must feed `soc` and `voltage`; an unknown bank field is refused. Map a pack's own limit fields to `ccl` / `dcl` to use them per pack (several on one: the lowest). Once mapped, a pack that does not give its limit counts as 0 A on that side, whatever `pack_limits` says. The map serves every pack of the instance: use packs whose templates name the fields alike |
 | `fields.send_optional` | `true` | `false` sends only the frames the inverter needs (limits, SOC, V/I/T, enables) |
 | `manufacturer` | `SHEnergy` | the name sent in the manufacturer frame |
 | `inverter` | — | a device id; the preview compares SOC and voltage sent with what it reports |

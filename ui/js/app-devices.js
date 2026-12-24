@@ -69,17 +69,25 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     async _fetchDevicesNow() {
+        const seq = this._devSeq = (this._devSeq || 0) + 1;
         try {
-            const r = await fetch('/api/devices');
-            this._devices = (await r.json()).devices || [];
+            const list = (await this._getJson('/api/devices')).devices || [];
+            if (seq !== this._devSeq) return this._devices || list;      // asked again since (a write)
+            this._devices = list;
+            this._devicesErr = null;
             // the dashboard device is remembered across visits; one that has
             // since been deleted (or renamed) must not be restored blindly
             if (this.dashDevice && !this._devices.some(d => d.id === this.dashDevice)) {
                 this.dashDevice = null;
                 try { localStorage.removeItem('mbg-dash-device'); } catch (e2) { /* private mode */ }
             }
-        } catch (e) { console.error('devices load failed:', e); this._devices = this._devices || []; }
-        return this._devices;
+        } catch (e) {
+            // the last list stays; one that never loaded stays unset, so the
+            // next caller asks again — a refusal is not "no devices" (A7-01)
+            console.error('devices load failed:', e);
+            if (seq === this._devSeq) this._devicesErr = e;
+        }
+        return this._devices || [];
     },
 
     async renderDevicesList() {
@@ -88,19 +96,36 @@ Object.assign(JanitzaMonitor.prototype, {
         // what a row's menu asked is asked again: the list's counts are new (L3.10 review m3)
         this._ddvFacts = {};
         // the three lists the page draws, asked together
+        let endpointsErr = null, guardErr = null;
         const [devices, endpoints, bridges, guard] = await Promise.all([
             this._fetchDevices(true),
-            fetch('/api/endpoints').then(r => r.json()).then(d => d.endpoints || [])
-                .catch(e => { console.error(e); return []; }),
+            this._getJson('/api/endpoints').then(d => d.endpoints || [])
+                .catch(e => { console.error(e); endpointsErr = e; return this._endpoints || []; }),
             this._loadBridges ? this._loadBridges() : Promise.resolve([]),
             // buses the bridge guard keeps off the wire (an adapter moved)
-            fetch('/api/bridge-guard').then(r => r.json()).then(d => d.problems || []).catch(() => []),
+            this._getJson('/api/bridge-guard').then(d => d.problems || [])
+                .catch(e => { guardErr = e; return this._guardProblems || []; }),
         ]);
+        this._guardProblems = guard;
         this._renderRegDeviceSelectors();
         this._renderRestorableDevices();          // deleted-but-restorable list
         this._renderFoundOnMqtt();                // announced over MQTT, to adopt
         this._endpoints = endpoints;
         const findHost = document.getElementById('devFind');
+        const failed = [[this._devicesErr, 'devices.what.devices', 'devices'], [endpointsErr, 'devices.what.installations', 'installations'],
+            [this._bridgesErr, 'devices.what.bridges', 'bridges'], [guardErr, 'devices.what.guard', 'bus checks']].filter(f => f[0]);
+        const notice = document.getElementById('devNotice');
+        if (notice) notice.innerHTML = '';
+        const retry = `<button type="button" class="btn btn-ghost btn-sm" ${this._act('renderDevicesList', [])}>${this.t('common.retry', 'Try again')}</button>`;
+        // without the devices, once, nothing below can be said: an installation
+        // would claim to hold none. And "none configured" needs every answer
+        if (failed.length && (!this._devices || (!devices.length && !endpoints.length && !bridges.length))) {
+            el.innerHTML = this._stateBlock({ kind: 'error', live: true, title: this.t('devices.loadFailed', 'The devices could not be loaded'),
+                reason: this._loadWhy(failed[0][0]), actionHtml: retry });
+            if (findHost) findHost.hidden = true;
+            if (this._bridgesLiveStop) this._bridgesLiveStop();
+            return;
+        }
         if (!devices.length && !endpoints.length && !bridges.length) {
             el.innerHTML = `<span class="field-hint">${this.t('devices.none', 'No devices configured.')}</span>`;
             if (findHost) findHost.hidden = true;
@@ -117,6 +142,10 @@ Object.assign(JanitzaMonitor.prototype, {
         const byEndpoint = {}, byParent = {};
         devices.forEach(d => { if (d.endpoint_id) (byEndpoint[d.endpoint_id] ||= []).push(d); });
         devices.forEach(d => { if (d.component_of) (byParent[d.component_of] ||= []).push(d); });
+        // its own place, above the tree and the list view alike
+        if (notice) notice.innerHTML = !failed.length ? '' : `<div class="stale-badge devices-stale" role="status">${this._esc(this.t('devices.partLoad',
+            'Could not load: {what} ({why}). What is shown may be old or incomplete.',
+            { what: failed.map(f => this.t(f[1], f[2])).join(', '), why: this._loadWhy(failed[0][0]) }))} ${retry}</div>`;
         const html = (this._guardBannerHtml ? this._guardBannerHtml(guard, devices) : '')
             + (this._bridgesSectionHtml ? this._bridgesSectionHtml(bridges) : '')
             + standalone.map(d => this._deviceRowHtml(d)
@@ -624,7 +653,13 @@ Object.assign(JanitzaMonitor.prototype, {
         const store = window.DeviceStore;
         const [, one] = await Promise.all([this._fetchDevices(true), store.load(id)]);
         const dev = one || (this._devices || []).find(d => d.id === id);
-        if (!dev) { store.clear(); this.showToast('error', this.t('devices.notFound', 'Device not found'), id); return false; }
+        if (!dev) {
+            store.clear();
+            // a list that did not load says nothing about this device
+            if (this._devicesErr) this.showToast('error', this.t('devices.loadFailed', 'The devices could not be loaded'), this._loadWhy(this._devicesErr));
+            else this.showToast('error', this.t('devices.notFound', 'Device not found'), id);
+            return false;
+        }
         if (!one) store.open(id, dev, null);
         let templates = [];
         try { templates = (await (await fetch('/api/device-templates')).json()).templates || []; this._devTplCache = templates; }

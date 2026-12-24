@@ -34,7 +34,7 @@ from multibus.core.config import ConfigSaveBlocked
 from fastapi import APIRouter, HTTPException
 
 from multibus.outputs.influxdb_publisher import InfluxDBPublisher
-from multibus.outputs.mqtt_publisher import MQTTPublisher
+from multibus.outputs.mqtt_publisher import MQTTPublisher, OWED_CLEARS_FILE
 
 logger = logging.getLogger("multibus.api")
 
@@ -89,6 +89,7 @@ def build(ctx) -> APIRouter:
                         heartbeat_interval=getattr(config.mqtt, 'heartbeat_interval', 0),
                         has_primary=config.primary_device is not None,
                     )
+                    _pub.mqtt.keep_owed_in(config.config_path.parent / OWED_CLEARS_FILE)
                     ctx.mqtt_publisher = _pub.mqtt   # mirror for route modules
                     alert_mgr.mqtt = _pub.mqtt       # else alerts publish to the dead ref
                     vmgr = getattr(app.state, "vmeter_manager", None)

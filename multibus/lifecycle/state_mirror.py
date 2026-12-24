@@ -37,11 +37,16 @@ def export_values(config, registry, since: Optional[float] = None) -> Dict[str, 
             if not isinstance(e, dict):
                 continue
             ts = e.get('ts')
-            if since is not None and (ts is None or ts <= since):
+            # an answer of a formula (`evaluated`) has no wall time: always sent, or it
+            # would grow old at the partner between two full copies
+            if since is not None and e.get('evaluated') is None and (ts is None or ts <= since):
                 continue
-            row = {k: v for k, v in e.items() if k != 'mono'}
-            mono = e.get('mono')
-            row['age_s'] = None if mono is None else round(now - mono, 3)
+            row = {k: v for k, v in e.items() if k not in ('mono', 'evaluated')}
+            for stamp, said in (('mono', 'age_s'), ('evaluated', 'evaluated_age_s')):
+                at = e.get(stamp)
+                if at is not None:
+                    row[said] = round(now - at, 3)
+            row.setdefault('age_s', None)
             rows[str(key)] = row
         if rows:
             out[dev_cfg.id] = rows
@@ -70,9 +75,11 @@ def import_values(config, registry, data: Dict[str, Any]) -> Dict[str, int]:
             if mine and mine.get('ts') is not None and e.get('ts') is not None and mine['ts'] >= e['ts']:
                 kept += 1
                 continue
-            entry = {kk: v for kk, v in e.items() if kk != 'age_s'}
+            entry = {kk: v for kk, v in e.items() if kk not in ('age_s', 'evaluated_age_s')}
             age = e.get('age_s')
             entry['mono'] = None if age is None else now - float(age)
+            if e.get('evaluated_age_s') is not None:
+                entry['evaluated'] = now - float(e['evaluated_age_s'])
             store[k] = entry
             took += 1
     return {'values': took, 'kept_newer': kept, 'devices_unknown': unknown}

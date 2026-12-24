@@ -7,6 +7,80 @@
    Stats, widgets, gauges, charts
    ============================================ */
 
+/* ==================== ENERGY OVERVIEW ==================== */
+/* Four powers, and two bars on one scale: where the power comes from and where
+   it goes. A colour is one role's, everywhere (validated for colour blindness in
+   both themes; the names are always written too). */
+.energy-overview {
+    --eo-solar: #d28e05; --eo-battery: #00a888; --eo-grid: #338ced; --eo-load: #9887ef;
+    position: relative;
+    margin-bottom: 20px;
+    padding: 18px 20px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius);
+}
+:root[data-theme="light"] .energy-overview {
+    --eo-solar: #f2a600; --eo-battery: #00b894; --eo-grid: #257de0; --eo-load: #6a4ce2;
+}
+.energy-overview[hidden] { display: none; }
+.energy-overview.eo-late .eo-tiles, .energy-overview.eo-late .eo-bars { opacity: 0.55; filter: saturate(0.6); }
+.eo-solar { --eo: var(--eo-solar); }
+.eo-battery { --eo: var(--eo-battery); }
+.eo-grid { --eo: var(--eo-grid); }
+.eo-load { --eo: var(--eo-load); }
+.eo-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 18px 28px; }
+.eo-tile { min-width: 0; }
+.eo-name { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text-secondary); }
+.eo-name i { color: var(--eo); font-size: 15px; }
+.eo-soc { margin-left: 4px; font-weight: 600; color: var(--text-primary); }
+.eo-power { font-size: 32px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.eo-unit { margin-left: 5px; font-size: 15px; font-weight: 400; color: var(--text-secondary); }
+.eo-word { min-height: 1.4em; font-size: 13px; color: var(--text-secondary); }
+.eo-warn { color: var(--warning-text); }
+.eo-today { margin-top: 6px; font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.eo-kwh { display: inline-block; margin-right: 6px; }
+.eo-kwh b { font-weight: 600; color: var(--text-primary); }
+.eo-kwh i { font-style: normal; color: var(--text-tertiary); }
+.eo-bars { display: grid; gap: 8px; margin-top: 18px; }
+.eo-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 12px; }
+.eo-side { font-size: 13px; color: var(--text-secondary); }
+.eo-bar { display: flex; gap: 2px; min-width: 0; }
+.eo-seg { min-width: 3px; container-type: inline-size; }
+.eo-seg::before { content: ''; display: block; height: 10px; background: var(--eo); border-radius: 2px; }
+.eo-seg.eo-difference { --eo: var(--text-tertiary); }
+.eo-seg span {
+    display: block; margin-top: 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    font-size: 12px; color: var(--text-secondary); font-variant-numeric: tabular-nums;
+}
+@container (max-width: 64px) { .eo-seg span { visibility: hidden; } }
+.eo-note { margin-top: 12px; font-size: 13px; color: var(--text-secondary); }
+.eo-note.eo-warn { color: var(--warning-text); }
+.eo-edit { position: absolute; top: 10px; right: 10px; }
+.eo-offer { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 14px; }
+.eo-offer span { flex: 1 1 260px; }
+.eo-say { margin-right: auto; font-size: 13px; }
+.eo-say.error { color: var(--danger-text); }
+.ovs-role { padding: 14px 0; border-bottom: 1px solid var(--border-light); }
+#overviewRemove[hidden] { display: none; }
+#overviewModal .modal-footer { position: sticky; bottom: 0; background: var(--bg-secondary); }
+#overviewBody > .btn { margin: 10px 0 4px; }
+.ovs-head { display: flex; align-items: center; gap: 10px; }
+.ovs-head label { flex: 0 0 170px; font-weight: 600; }
+.ovs-head select { flex: 1; min-width: 0; }
+.ovs-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin-top: 10px; }
+.ovs-field span { display: block; margin-bottom: 3px; font-size: 12px; color: var(--text-secondary); }
+.ovs-field select { width: 100%; }
+.ovs-now { margin-top: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) {
+    .energy-overview { padding: 14px; }
+    .eo-tiles { grid-template-columns: 1fr 1fr; gap: 16px 12px; }
+    .eo-power { font-size: 25px; }
+    .eo-row { grid-template-columns: 1fr; gap: 4px; }
+    .ovs-head { flex-wrap: wrap; }
+    .ovs-head label { flex-basis: 100%; }
+}
+
 /* ==================== SITE STRIP ==================== */
 /* The energy story above the fleet: one card per installation (live
    aggregate), plus devices pinned to the overview. Clickable. */
@@ -696,6 +770,9 @@
 
 /* ── disconnect: last values are STALE, say so instead of looking live ── */
 body.ws-stale #dashboardGrid,
+body.ws-stale #deviceSections,
+body.fleet-stale #fleetView,
+body.fleet-stale #siteStrip,
 body.ws-stale .dashboard-table-container {
     opacity: 0.55;
     filter: saturate(0.6);

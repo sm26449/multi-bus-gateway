@@ -20,6 +20,8 @@
 # script. cmd_dispatch_live and can_vcan run through their own run.sh (both
 # fully isolated, both hold /tmp/mbg-pytest.lock).
 #
+# Exit code: 0 only when no line is a FAIL; a RUN_ONLY name that is no script is a FAIL.
+#
 # Needs: node + tools/e2e/node_modules (playwright), chromium (CHROMIUM_PATH),
 # docker, the image MBG_IMAGE (default multi-bus-gateway:latest).
 set -u
@@ -29,7 +31,8 @@ IMAGE=${MBG_IMAGE:-multi-bus-gateway:latest}
 export MBG_IMAGE=$IMAGE
 # one preflight for the whole run (which code the fixtures execute); the ~130 per-script
 # fixture_up.sh calls then skip it (MBG_PREFLIGHT=0) so it is not repeated.
-MBG_TREE=$REPO MBG_IMAGE=$IMAGE sh "$HERE/../preflight.sh" >&2 || exit 2
+# (a development-tree tool: the public tree runs without it)
+if [ -f "$HERE/../preflight.sh" ]; then MBG_TREE=$REPO MBG_IMAGE=$IMAGE sh "$HERE/../preflight.sh" >&2 || exit 2; fi
 export MBG_PREFLIGHT=0
 RUN=${RUN_DIR:-${TMPDIR:-/tmp}/mbg-e2e-all/$(date +%Y%m%d-%H%M%S)}
 PORT=${E2E_PORT:-18701}
@@ -39,7 +42,9 @@ FX=mbg-e2eall            # the gateway; companions are $FX-<something>
 FX2=mbg-e2eall-b         # the second gateway a few scripts want
 NET=mbg-e2eall-net       # a docker network of our own (new_user, bridges)
 PASS_QA=e2e-pass
-export CHROMIUM_PATH=${CHROMIUM_PATH:-/root/.cache/ms-playwright/chromium-1117/chrome-linux/chrome}
+# the newest Chromium Playwright installed, unless told otherwise
+newest_chromium() { ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux/chrome 2>/dev/null | sort -V | tail -n 1; }
+export CHROMIUM_PATH=${CHROMIUM_PATH:-$(newest_chromium)}
 export CHROME_PATH=${CHROME_PATH:-$CHROMIUM_PATH}
 mkdir -p "$RUN/fx" "$RUN/shots"
 RESULTS=$RUN/results.tsv
@@ -180,7 +185,18 @@ if [ -z "${RUN_ONLY:-}" ] && [ -n "${ONLY:-}" ]; then RUN_ONLY=$ONLY; fi
 unset ONLY
 want() { [ -z "${RUN_ONLY:-}" ] || [[ ",$RUN_ONLY," == *",$1,"* ]]; }
 SEEN=" "                 # every script this file names (R or S), wanted or not
-R() { SEEN="$SEEN$1 "; want "$1" && run "$@"; }
+# the public tree lacks a few scripts and the demo gateway: said, not failed (E2E-PUBLIC-1).
+# The development tree (it has tools/release) lacks nothing, so there it stays a FAIL.
+absent() {   # NAME SETUP
+  [ -d "$REPO/tools/release" ] && return 1
+  [ -f "$HERE/$1.mjs" ] || [ -d "$HERE/$1" ] || return 0
+  case "$2" in */tools/demo/*) [ ! -d "$REPO/tools/demo" ] ;; *) return 1 ;; esac
+}
+R() {
+  SEEN="$SEEN$1 "
+  want "$1" || return 0
+  if absent "$1" "$3"; then skip "$1" 'not in this tree'; else run "$@"; fi
+}
 S() { SEEN="$SEEN$1 "; want "$1" && skip "$@"; }
 
 trap 'kill $CAPPID 2>/dev/null; down_all' EXIT
@@ -192,7 +208,7 @@ log "run dir $RUN, image $IMAGE, tree $(git -C "$REPO" rev-parse --short HEAD), 
 for t in adddev_model_test bridge_diag_model_test bridge_ports_model_test cmd_binding_model_test \
          connform_can_model_test connform_model_test conn_step_model_test device_shell_model_test \
          device_store_model_test device_view_model_test lock_text_test security_model_test \
-         serial_ports_model_test status_model_test device_state_test template_transports_test ui_g_findings_test; do
+         live_watch_model_test serial_ports_model_test status_model_test device_state_test template_transports_test ui_g_findings_test vbms_badge_model_test; do
   R $t 300 ''
 done
 
@@ -202,6 +218,9 @@ for t in installation_safety_e2e rules_e2e commands_e2e bridge_diag_e2e bridge_p
   R $t "$TIMEOUT" 'fx safety' MBG_URL=$URL ENDPOINT=sunfield
 done
 R unit_page_e2e "$TIMEOUT" 'fx safety' MBG_URL=$URL ENDPOINT=sunfield UNIT=sunfield-u1
+R ui_truth_e2e "$TIMEOUT" 'fx safety' MBG_URL=$URL MBG_FX_NAME=$FX
+R lease_refused_e2e "$TIMEOUT" 'fx safety' MBG_URL=$URL
+R settings_save_e2e "$TIMEOUT" 'fx safety' MBG_URL=$URL
 R measurements_e2e "$TIMEOUT" 'fx safety' MBG_URL=$URL UNIT=sunfield-u1
 R source_registers_e2e "$TIMEOUT" 'fx safety' MBG_URL=$URL DEVICE=sunfield-u1
 R attributes_e2e "$TIMEOUT" 'fx safety' MBG_URL=$URL ATTR_DEVICE=sunfield-meter-240
@@ -256,7 +275,7 @@ R qa_397_conformance_e2e 1800 'fx qa && docker run -d --rm --cpus 2 --name $FX-b
 R device_etag_e2e 1800 'fx qa && fx_named $FX2 $PORT2 cmdui' MBG_URL=$URL CMD_URL=$URL2
 
 # ── registered 2026-11-15 (E2E-HARNESS-1): each with the fixture its header names ──
-for t in alertd_settings_e2e dashboard_drilldown_route_e2e ux13_nav_e2e; do
+for t in alertd_settings_e2e dashboard_drilldown_route_e2e ux13_nav_e2e energy_overview_e2e; do
   R $t "$TIMEOUT" 'fx plant' MBG_URL=$URL
 done
 for t in command_ownership_lead_e2e device_overview_order_e2e f20_disclosure_e2e fleet_attention_strip_e2e \
@@ -292,7 +311,8 @@ R dashboard_fixes_e2e "$TIMEOUT" "$DEMO" MBG_URL=$URL DEV_A=ups-in DEV_B=pool-pu
 R device_components_e2e "$TIMEOUT" "$DEMO" MBG_URL=$URL PARENT=victron-gx
 
 # ── the self-contained harnesses ─────────────────────────────────────────
-if want cmd_dispatch_live; then
+if want cmd_dispatch_live && absent cmd_dispatch_live ''; then skip cmd_dispatch_live 'not in this tree'
+elif want cmd_dispatch_live; then
   t0=$(date +%s)
   MBG_TREE=$REPO TMPDIR=$RUN/fx timeout 1800 "$HERE/cmd_dispatch_live/run.sh" --quick >"$RUN/cmd_dispatch_live.log" 2>&1
   rc=$?; record "$([ $rc = 0 ] && echo PASS || echo FAIL)" cmd_dispatch_live "$(( $(date +%s) - t0 ))" "$([ $rc = 0 ] || echo "exit $rc")"
@@ -321,4 +341,13 @@ if [ -z "${RUN_ONLY:-}" ]; then
   done
 fi
 
+# a name RUN_ONLY asks for that nothing here answers to: a typo must not pass as a green run
+if [ -n "${RUN_ONLY:-}" ]; then
+  for n in ${RUN_ONLY//,/ }; do
+    case "$SEEN cmd_dispatch_live can_vcan " in *" $n "*) ;; *) record FAIL "$n" 0 'no such script (RUN_ONLY)' ;; esac
+  done
+fi
+
 log "done: $(cut -f1 "$RESULTS" | sort | uniq -c | tr '\n' ' ')"
+# the caller reads the exit code, not the table (CX-TEST-01); only skips is no pass either
+grep -q '^PASS' "$RESULTS" && ! grep -q '^FAIL' "$RESULTS"

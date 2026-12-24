@@ -106,6 +106,16 @@ def set_sun_provider(fn) -> None:
     _sun_elevation = fn
     _sun.set_place_provider(fn)        # the device alerts read the same place (sun_sleep)
 
+
+
+def sun_at(place: str) -> Optional[float]:
+    """The sun's height at a device or an installation, or None (no location)."""
+    try:
+        return _sun_elevation(place) if _sun_elevation is not None else None
+    except Exception:  # noqa: BLE001 — no place, no sun
+        return None
+
+
 _SUM_PREFIXES = ("power_", "current_")
 # Site ratios (autonomy, self-consumption) are averaged rather than summed: two
 # installations that are each 100 % autonomous are not 200 % autonomous. A site

@@ -903,6 +903,11 @@ class RtuTapClient:
             'updates': self.updates,
             'poll_rate': None,                 # push-driven: the master's rhythm
             'staleness_age_s': age,
+            # wall time of the last window heard: "last seen", and what an episode
+            # carried over a restart is closed by (ADR-0060 — a tap is not live
+            # while it hears nothing, so it can open a device episode now)
+            'last_success_ts': (None if self.last_rx_mono is None
+                                else round(time.time() - (time.monotonic() - self.last_rx_mono), 3)),
             'last_latency_ms': None,
             'error_counts': {
                 # the bus's counters, repeated here for the REST shape every

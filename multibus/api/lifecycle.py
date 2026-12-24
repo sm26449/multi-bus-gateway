@@ -15,6 +15,8 @@ import threading
 import time
 from typing import List
 
+from multibus.devices import client_start
+
 logger = logging.getLogger("multibus.api")  # preserve caplog logger name
 TAKEOVER_WARMUP_S = 10.0  # a gateway that took over waits this long before its rules write
 
@@ -37,8 +39,7 @@ class Lifecycle:
                     continue
                 fresh = current.get(dev_cfg.id, dev_cfg)
                 try:
-                    if client:
-                        client.disconnect()
+                    client_start.retire(client)
                     new_client = _start_device_client(fresh)
                     registry.replace(fresh.id, fresh, client=new_client, add_if_missing=True)
                     out.append(fresh.id)

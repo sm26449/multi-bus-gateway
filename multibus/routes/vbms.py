@@ -94,16 +94,16 @@ def build(ctx) -> APIRouter:
     def _tpl_frames(tpl: Any, *, tx_only: bool) -> set:
         """The CAN frame IDs a template's map carries — only the ones the emulator transmits when
         ``tx_only`` (rx rows, e.g. the inverter keepalive 0x305, are never sent)."""
-        from ..codec.can_signal import can_fields, frame_key, is_can_row
+        from ..codec.can_signal import can_fields, is_can_row, wire_key
         ids = set()
         for rr in (getattr(tpl, "registers", None) or []):
             if not is_can_row(rr):
                 continue
             if tx_only and str((can_fields(rr) or {}).get("direction") or "").lower() == "rx":
                 continue
-            fk = frame_key(rr)
-            if fk:
-                ids.add(fk[0])
+            key = wire_key(rr)
+            if key is not None:
+                ids.add(key)
         return ids
 
     def _tpl_is_emulator(tpl: Any) -> bool:

@@ -37,11 +37,14 @@ calculated list, version) survive.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
+
+from multibus.core.config.util import open_like
 
 REGISTER_KEYS = ("label", "unit", "description", "category", "enum", "bits", "mask", "shift", "nan")
 SILENT_FILL = ("description", "category")
@@ -90,11 +93,35 @@ def _apply_row(row: Dict[str, Any], t, keys: Tuple[str, ...]) -> None:
         row.update(cf)
 
 
-def _refresh_rows(rows: List[Dict[str, Any]], tpl_rows: Dict[str, Any],
+class _TemplateRows:
+    """The template row that describes a unit's row. The name decides — unless
+    the template uses it more than once (a vendor map such as Janitza's): then
+    the row at the unit's own address and table, or none. A name alone would
+    give a register the meaning of another one (CX-TPL-03)."""
+
+    def __init__(self, tpl_rows):
+        self._by_name: Dict[str, List[Any]] = {}
+        for t in tpl_rows or []:
+            self._by_name.setdefault(t.name, []).append(t)
+
+    @staticmethod
+    def _place(address, table):
+        return str(address), str(table or "holding").lower()
+
+    def get(self, row: Dict[str, Any]):
+        hits = self._by_name.get(row.get("name")) or []
+        if len(hits) > 1:
+            want = self._place(row.get("address"), row.get("register_type"))
+            hits = [t for t in hits
+                    if self._place(getattr(t, "address", None), getattr(t, "register_type", "")) == want]
+        return hits[0] if len(hits) == 1 else None
+
+
+def _refresh_rows(rows: List[Dict[str, Any]], tpl_rows: _TemplateRows,
                   keys: Tuple[str, ...]) -> int:
     changed = 0
     for row in rows:
-        t = tpl_rows.get(row.get("name"))
+        t = tpl_rows.get(row)
         if t is None:
             continue
         before = json.dumps(row, sort_keys=True, default=str)
@@ -104,13 +131,13 @@ def _refresh_rows(rows: List[Dict[str, Any]], tpl_rows: Dict[str, Any],
     return changed
 
 
-def _row_changes(rows: List[Dict[str, Any]], tpl_rows: Dict[str, Any],
+def _row_changes(rows: List[Dict[str, Any]], tpl_rows: _TemplateRows,
                  keys: Tuple[str, ...]) -> List[Dict[str, Any]]:
     """What _refresh_rows WOULD change, key by key — computed on a copy with
     the very same rule, so the preview cannot disagree with the apply."""
     out = []
     for row in rows:
-        t = tpl_rows.get(row.get("name"))
+        t = tpl_rows.get(row)
         if t is None:
             continue
         after = copy.deepcopy(row)
@@ -151,8 +178,8 @@ def plan_file(path: Path, tpl, with_new: bool = False) -> Dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
     regs = data.get("registers") or []
     calcs = data.get("calculated") or []
-    changes = (_row_changes(regs, {r.name: r for r in (tpl.registers or [])}, REGISTER_KEYS)
-               + _row_changes(calcs, {c.name: c for c in (tpl.calculated or [])}, CALC_KEYS))
+    changes = (_row_changes(regs, _TemplateRows(tpl.registers), REGISTER_KEYS)
+               + _row_changes(calcs, _TemplateRows(tpl.calculated), CALC_KEYS))
     new = []
     if with_new:
         have = {r.get("name") for r in regs} | {c.get("name") for c in calcs}
@@ -166,18 +193,29 @@ def plan_file(path: Path, tpl, with_new: bool = False) -> Dict[str, Any]:
     return res
 
 
-def refresh_file(path: Path, tpl, lock=None, add_new: bool = False) -> Dict[str, int]:
+def refresh_file(path: Path, tpl, lock=None, add_new: bool = False, guard=None) -> Dict[str, int]:
     """Refresh one selected-registers file in place. Returns how many register
     and calculated rows changed (and, with ``add_new``, how many of the
     template's calculated fields the unit did not have were added); a missing
-    file changes nothing."""
+    file changes nothing.
+
+    ``lock`` is held from the read to the replacement: a selection saved in
+    between would be written over with what was read before it (CX-TPL-01).
+    ``guard`` runs under it and refuses while a bundle is being applied."""
+    with lock if lock is not None else contextlib.nullcontext():
+        if guard is not None:
+            guard()
+        return _refresh_locked(path, tpl, add_new)
+
+
+def _refresh_locked(path: Path, tpl, add_new: bool) -> Dict[str, int]:
     if not path.exists():
         return {"registers": 0, "calculated": 0, "added": 0}
     data = json.loads(path.read_text(encoding="utf-8"))
     regs = data.get("registers") or []
     calcs = data.get("calculated") or []
-    n_reg = _refresh_rows(regs, {r.name: r for r in (tpl.registers or [])}, REGISTER_KEYS)
-    n_calc = _refresh_rows(calcs, {c.name: c for c in (tpl.calculated or [])}, CALC_KEYS)
+    n_reg = _refresh_rows(regs, _TemplateRows(tpl.registers), REGISTER_KEYS)
+    n_calc = _refresh_rows(calcs, _TemplateRows(tpl.calculated), CALC_KEYS)
     n_add = 0
     if add_new:
         # a field the template gained since this unit was seeded (asked for:
@@ -191,18 +229,11 @@ def refresh_file(path: Path, tpl, lock=None, add_new: bool = False) -> Dict[str,
             data["calculated"] = calcs
     if n_reg or n_calc or n_add:
         tmp = path.with_suffix(path.suffix + ".tmp")
-
-        def _write():
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, path)
-        if lock is not None:
-            with lock:
-                _write()
-        else:
-            _write()
+        with open_like(tmp, path) as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
     return {"registers": n_reg, "calculated": n_calc, "added": n_add}
 
 
@@ -234,7 +265,7 @@ def refresh_device(config, template_registry, dev_cfg, add_new: bool = False) ->
         if tpl is None:
             continue
         res = refresh_file(path, tpl, getattr(config, "_file_lock", None),
-                           add_new=add_new and own)
+                           add_new=add_new and own, guard=getattr(config, "_guard_apply", None))
         out["registers"] += res["registers"]
         out["calculated"] += res["calculated"]
         out["added"] += res["added"]

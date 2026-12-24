@@ -169,6 +169,8 @@ class MultiSourceClient:
     def resume(self) -> None:
         """The gateway became active: stop listening (the port is the poller's
         again) and start the sources a standby had stopped."""
+        if self.__dict__.get('_retired'):               # let go meanwhile (ADR-0062 D6)
+            return
         self._stop_taps()
         for src, drv in self.parts:
             if gateway_role.source_listens(src):
@@ -178,6 +180,8 @@ class MultiSourceClient:
                 drv.start_polling()
             except Exception as e:  # noqa: BLE001
                 logger.warning("device %s source %s: resume failed — %s", self.device_id, src.id, e)
+        if self.__dict__.get('_retired'):               # let go while it resumed: closed again
+            self.disconnect()
 
     def connect(self) -> bool:
         """Connected when ANY source is. One transport being down must not make

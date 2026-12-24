@@ -98,6 +98,11 @@ def test_a_standby_takes_the_partners_configuration_keeps_its_own_and_restarts(t
     assert any(s['trigger'] == 'pre-partner-config' for s in b.app.state.snapshot_store.list())
     r = sb.post('/api/state/config', json=body, headers=tok['b'])
     assert r.json()['status'] == 'same' and restarts == [1.5]                             # nothing twice
+    # taken by an older version, which skips the files it does not know: not the same (ADR-0065)
+    mark = json.loads((b_dir / 'config_mirror.json').read_text())
+    (b_dir / 'config_mirror.json').write_text(json.dumps({k: v for k, v in mark.items() if k != 'format'}))
+    seen = sb.get('/api/state/config?hash_only=true', headers=tok['b']).json()['applied_from_partner']
+    assert 'hash' not in seen and seen['from'] == 'A'
     bad = dict(body, bundle=base64.b64encode(b'not a zip').decode(), hash=None)
     assert sb.post('/api/state/config', json=bad, headers=tok['b']).status_code == 422
 

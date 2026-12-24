@@ -345,8 +345,13 @@ def build(ctx) -> APIRouter:
                 try:
                     _save(dict(raw), here, imported=True)
                 except HTTPException as e:
-                    out.append({**entry, "status": "invalid",
-                                "errors": (e.detail or {}).get("errors", [str(e.detail)])})
+                    det = e.detail if isinstance(e.detail, dict) else {"errors": [str(e.detail)]}
+                    errs = list(det.get("errors") or [])
+                    if e.status_code == 409 and "leases" in det:
+                        # a file cannot say "go on without it": the bridge's own edit can
+                        errs[-1:] = ["nothing was changed — try again, or edit this bridge itself, where you can go on "
+                                     "without the confirmation"]
+                    out.append({**entry, "status": "invalid", "errors": errs})
                     continue
                 out.append({**entry, "status": "replaced" if here else "created", "errors": []})
             else:
@@ -381,7 +386,23 @@ def build(ctx) -> APIRouter:
     def get_bridge(bridge_id: str):
         return _view(_bridge(bridge_id))
 
-    def _save(raw: Dict, existing: Optional[Dict], imported: bool = False) -> Dict:
+    def _rewired(bridge_id: str, existing: Optional[Dict], raw: Dict, moves: Dict[int, int]) -> List[str]:
+        """The devices this change takes to another wire, their components with
+        them: their safe return would write to whatever answers there."""
+        if not existing:
+            return []
+        whole = any(existing.get(k) != raw.get(k, existing.get(k)) for k in ("host", "type"))
+
+        def ports(d):
+            for c in [d.connection] + [s.connection for s in (d.sources or []) if getattr(s, "connection", None)]:
+                try:
+                    yield int(c.port)
+                except (AttributeError, TypeError, ValueError):
+                    pass
+        out = {d.id for d in config.bridge_devices(bridge_id) if whole or any(p in moves for p in ports(d))}
+        return sorted(out | {d.id for d in config.devices if d.component_of and d.component_of in out})
+
+    def _save(raw: Dict, existing: Optional[Dict], imported: bool = False, force: bool = False) -> Dict:
         raw = {k: v for k, v in raw.items() if k not in ("state", "devices", "has_token",
                                                         "type_name", "protocol")}
         # what _view adds to a port is the gateway's own runtime view, never
@@ -455,14 +476,18 @@ def build(ctx) -> APIRouter:
                     f"bus :{p} is used by {', '.join(ids)} — move or delete those devices, "
                     f"or keep the bus" for p, ids in orphan.items()]})
         with ctx.mutation_lock:                 # never inside a restore's reload (A5-08)
-            config.upsert_raw_bridge(raw, port_moves=moves)
-        _health_cache.pop(raw["id"], None)
-        # devices on it follow a changed host / port / connection limit now
-        moved = [d.id for d in config.bridge_devices(raw["id"])]
-        restart = getattr(ctx, "restart_devices", None)
-        if moved and restart:
-            restart(moved)
-        return {**_view(config.get_raw_bridge(raw["id"])), "restarted": moved}
+            # those that end up on another wire are returned to safe on the one
+            # they still have (ADR-0062)
+            with ctx.safe_return.leaving(_rewired(raw["id"], existing, raw, moves),
+                                         f"saving bridge '{raw['id']}'", force) as left:
+                config.upsert_raw_bridge(raw, port_moves=moves)
+                _health_cache.pop(raw["id"], None)
+                # devices on it follow a changed host / port / connection limit now
+                moved = [d.id for d in config.bridge_devices(raw["id"])]
+                restart = getattr(ctx, "restart_devices", None)
+                if moved and restart:
+                    restart(moved)
+        return left.tell({**_view(config.get_raw_bridge(raw["id"])), "restarted": moved})
 
     @r.post("/api/bridges")
     def create_bridge(payload: Dict = Body(...)):
@@ -471,9 +496,11 @@ def build(ctx) -> APIRouter:
         return _save(dict(payload), None)
 
     @r.put("/api/bridges/{bridge_id}")
-    def update_bridge(bridge_id: str, payload: Dict = Body(...)):
+    def update_bridge(bridge_id: str, payload: Dict = Body(...), force: bool = False):
+        """409 with `leases` when a device it moves did not return to safe;
+        `force=true` goes on without it (ADR-0062)."""
         existing = _bridge(bridge_id)
-        return _save({**dict(payload), "id": bridge_id}, existing)
+        return _save({**dict(payload), "id": bridge_id}, existing, force=force)
 
     @r.delete("/api/bridges/{bridge_id}")
     def delete_bridge(bridge_id: str):

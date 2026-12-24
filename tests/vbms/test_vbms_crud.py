@@ -204,3 +204,23 @@ def test_an_edit_built_on_a_list_a_restore_replaced_is_refused(client, monkeypat
     r = client.patch("/api/vbms/deye-vbms", json={"floor": {"charge_current_limit": 10}})
     assert r.status_code == 409, r.text
     assert client.cfg.virtual_bms[0]["floor"]["charge_current_limit"] == 5
+
+
+def test_the_route_hands_the_collision_check_the_id_with_its_format(client, monkeypatch):
+    """CX-CAN-02; the check itself: test_vbms_registry."""
+    from multibus.codec.can_signal import wire_key
+    from multibus.vbms import vbms_registry
+    seen = {}
+    real = vbms_registry.validate_instance
+
+    def spy(inst, **kw):
+        seen.update(kw)
+        return real(inst, **kw)
+    monkeypatch.setattr(vbms_registry, "validate_instance", spy)
+    treg_rows = client.app.state.vbms_manager.load_profile("pylontech_can_inverter")
+    for r in treg_rows:
+        if wire_key(r) == 0x351:
+            monkeypatch.setattr(r, "can_id_extended", True, raising=False)
+    client.post("/api/vbms", json=_new())
+    ids = (seen.get("profile_facts") or {}).get("tx_frame_ids")
+    assert ids and 0x351 not in ids and 0x80000351 in ids and 0x355 in ids

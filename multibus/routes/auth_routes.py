@@ -210,8 +210,10 @@ def build(ctx) -> APIRouter:
         if ident:
             audit.append(user=ident[1], ip=request.client.host if request.client else "-",
                          action="logout", status="ok")
-        auth_state.logout(tok)
-        resp = JSONResponse({"status": "ok"})
+        body = {"status": "ok"}
+        if not auth_state.logout(tok):
+            body["warning"] = _auth.REVOKE_UNSAVED
+        resp = JSONResponse(body)
         resp.delete_cookie(_auth.COOKIE_NAME, path="/")
         return resp
 

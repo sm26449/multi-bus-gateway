@@ -40,6 +40,7 @@ SUNRISE_DEG = -0.833        # true (geometric) elevation at sunrise and sunset
 # (outputs.alerting.sun_sleep) share the rule
 ASLEEP_BELOW_DEG = 5.0
 NIGHT_BELOW_DEG = -1.0
+LAST_LIGHT_DEG = 10.0       # below this a PV unit makes so little that its day may be called whole
 _place_provider = None       # (place id) -> the sun's elevation there, or None
 
 
@@ -123,3 +124,15 @@ def position3(lat: float, lon: float, when: datetime) -> Tuple[float, float, flo
         a = math.degrees(math.acos(x))
         az = (a + 180.0) % 360.0 if ha > 0 else (540.0 - a) % 360.0
     return true_out, elev, az
+
+
+def low_since(lat: float, lon: float, now: float, below: float = LAST_LIGHT_DEG) -> float:
+    """Since when (epoch, to ten minutes, a day back at most) the sun has been below ``below``
+    without a break; ``now`` itself while it is higher."""
+    since = now
+    for i in range(145):
+        at = now - 600.0 * i
+        if position(lat, lon, datetime.fromtimestamp(at, timezone.utc))[0] >= below:
+            break
+        since = at
+    return since

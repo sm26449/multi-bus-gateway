@@ -22,7 +22,7 @@ from ..payload import flag
 from fastapi.responses import JSONResponse
 
 from ._models import InfluxDBConfigUpdate, ModbusConfigUpdate, MQTTConfigUpdate, PreviewBudgetUpdate
-from ._shared import secrets_visible as _secrets_visible
+from ._shared import blind_edit as _blind_edit, secrets_visible as _secrets_visible
 
 logger = logging.getLogger(__name__)
 
@@ -292,6 +292,8 @@ def build(ctx) -> APIRouter:
             # the admin password, i.e. they ARE the admin.
             _reissue = auth_state.enabled and (_pw_rotated or enabling or bool(_gone_users))
         resp = {"status": "ok", "restart_needed": restart_needed}
+        if auth_state is not None and auth_state.revocation_unsaved:
+            resp["warning"] = _auth.REVOKE_UNSAVED
         if enabling:
             _pk = getattr(getattr(app.state, "ctx", None), "passkey_store", None)
             _enrolled = _pk.list() if _pk else []
@@ -395,7 +397,7 @@ def build(ctx) -> APIRouter:
         }
 
     @r.post("/api/config/influxdb")
-    async def update_influxdb_config(update: InfluxDBConfigUpdate):
+    async def update_influxdb_config(request: Request, update: InfluxDBConfigUpdate):
         """Update InfluxDB configuration. A URL that round-trips the GET's
         redacted form unchanged keeps the stored value — otherwise a settings
         save made from a redacted view would overwrite the real credentials.
@@ -408,11 +410,14 @@ def build(ctx) -> APIRouter:
                 from ..core.redact import redact_url
                 if _payload["url"] == redact_url(str(_cur)) != _cur:
                     _payload["url"] = _cur
+            _why = _blind_edit(request, auth_state, ctx.api_key, _payload.get("url") or "", str(_cur))
+            if _why:
+                raise HTTPException(status_code=422, detail={"errors": [f"url: {_why}"]})
             config.update_influxdb(**_payload)
             config.save_yaml_config()
             return {"status": "ok", "message": "InfluxDB config updated. Apply to reconnect."}
-        except ConfigSaveBlocked:
-            raise                             # 409: a restore/import runs (A5-08)
+        except (ConfigSaveBlocked, HTTPException):
+            raise                             # 409: a restore/import runs (A5-08); 422: refused above
         except Exception as e:
             logger.exception("influxdb config update failed")
             raise HTTPException(status_code=500, detail=f"internal error ({type(e).__name__}) — see the server log")

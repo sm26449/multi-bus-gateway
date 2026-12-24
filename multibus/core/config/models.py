@@ -458,7 +458,7 @@ _ACCESS_SECTIONS = (('ui',), ('ui', 'auth'), ('ui', 'tls'), ('security',))
 # - the rest: read as their defaults, said; such a load never refreshes the
 #   last good copy, so the real section survives there
 _MAPPING_SECTIONS = ('opcua', 'polling', 'http_output', 'rest_push', 'preview',
-                     'opcua_output', 'pq_recorder', 'alerts', 'gateway')
+                     'opcua_output', 'pq_recorder', 'alerts', 'gateway', 'energy_overview')
 
 
 def _shape_sections(data: Dict) -> List[str]:

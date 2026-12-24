@@ -328,6 +328,9 @@ Object.assign(JanitzaMonitor.prototype, {
             const [, key, fb] = this._UB_SECTIONS[this._UB_SECTION_OF[type] || type] || [null, `usedby.sec.${type}`, type];
             details.push(t('usedby.goesWith', '{what} ({n}) go with it: {names}', { what: t(key, fb), n: names.length, names: list }));
         });
+        if ((d.leases || []).length) {
+            details.push(t('lease.first', 'First it is returned to its safe value: {list}', { list: d.leases.map(x => this._leaseLine(x)).join('; ') }));
+        }
         let raced = null;
         const ok = await this.confirmAction({
             title: o.title, message: o.message || '', details,
@@ -351,11 +354,11 @@ Object.assign(JanitzaMonitor.prototype, {
     // not a device, no device tag (ADR-0030 covers device writes)
     _ubRawDelete(kind, id, query = '') {
         const base = kind === 'installation' ? '/api/endpoints/' : '/api/device-templates/';
-        return fetch(`${base}${encodeURIComponent(id)}${query}`, { method: 'DELETE' });
+        return this._leaseSend(q => fetch(`${base}${encodeURIComponent(id)}${query}${q ? (query ? '&' : '?') + q : ''}`, { method: 'DELETE' }));
     },
     _ubRawPut(installationId, body) {
-        return fetch(`/api/endpoints/${encodeURIComponent(installationId)}`, {
-            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        return this._leaseSend(q => fetch(`/api/endpoints/${encodeURIComponent(installationId)}${q ? '?' + q : ''}`, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
     },
 
     // a refused delete: the server's own list, where the user can act on it

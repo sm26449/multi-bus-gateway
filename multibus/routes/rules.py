@@ -10,6 +10,8 @@ import re
 from typing import Dict, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Request, Response
+from multibus.core.config.models import ConfigSaveBlocked
+
 from ..payload import flag
 
 
@@ -65,6 +67,11 @@ def build(ctx) -> APIRouter:
         prev = rt.raw.get(rid)
         same = prev is not None and rid not in rt.errors and same_definition(prev, raw)
         return {"status": "valid", "would": "unchanged" if same else "update"}
+
+    def _warns(rt, raw: Dict) -> Dict:
+        # advisory only, never a refusal (ADR-0059); absent when there is none
+        w = rt.warnings(raw)
+        return {"warnings": w} if w else {}
 
     def _fresh(rt, rule_id: str) -> Dict:
         # what this request releases, and only that: a note left by another
@@ -220,6 +227,9 @@ def build(ctx) -> APIRouter:
             raise HTTPException(status_code=422, detail={"errors": [str(e)]})
         apply, replace = flag(payload, "apply", False), flag(payload, "replace", False)
         rt = _rt()
+        if apply:                                 # a restore running: 409 before any rule (A5-08b)
+            from multibus.core import write_gate
+            write_gate.check(rt.store.path)
         out, seen = [], set()
         for i, raw in enumerate(items):
             if not isinstance(raw, dict):
@@ -248,7 +258,10 @@ def build(ctx) -> APIRouter:
                 continue
             status = "replace" if exists else "new"
             if apply:
-                errs, _d = rt.upsert(raw, who=who, via="import")
+                try:
+                    errs, _d = rt.upsert(raw, who=who, via="import")
+                except ConfigSaveBlocked as e:      # a restore began meanwhile: said per rule
+                    errs = [str(e)]
                 if errs:
                     out.append({**entry, "status": "invalid", "errors": errs})
                     continue
@@ -277,10 +290,10 @@ def build(ctx) -> APIRouter:
             raise HTTPException(status_code=409, detail={"errors": [f"rule '{payload.get('id')}' already exists"]})
         if dry_run:
             _errs(rt.validate(dict(payload)))
-            return _would(rt, dict(payload), None)
+            return {**_would(rt, dict(payload), None), **_warns(rt, dict(payload))}
         errs, d = rt.upsert(dict(payload), who=who, via='api')
         _errs(errs)
-        return {"status": "created", "rule": d}
+        return {"status": "created", "rule": d, **_warns(rt, dict(payload))}
 
     @r.put("/api/rules/{rule_id}")
     def update_rule(rule_id: str, request: Request, payload: Dict = Body(...), dry_run: bool = False):
@@ -300,13 +313,24 @@ def build(ctx) -> APIRouter:
                 body[key] = getattr(stored, key)
         if dry_run:
             _errs(rt.validate(body, existing=rule_id))
-            return _would(rt, body, rule_id)
+            return {**_would(rt, body, rule_id), **_warns(rt, body)}
         released = _fresh(rt, rule_id)
-        errs, d = rt.upsert(body, who=who, via='api')
+        try:
+            errs, d = rt.upsert(body, who=who, via='api')
+        except ConfigSaveBlocked as e:
+            # a restore running refuses the edit; an edit that also stops the rule
+            # still stops it — leaving is never refused (A5-08b)
+            change = {k: body[k] for k in ('mode', 'enabled') if body[k] != getattr(stored, k)}
+            if stored.mode == 'armed' and stored.enabled and \
+                    (change.get('mode') == 'shadow' or change.get('enabled') is False):
+                rt.leave(rule_id, change, str(e), who=who)
+                raise HTTPException(status_code=409, detail={"errors": [
+                    f"{e} — the rule was stopped in memory; the rest of the edit was not saved"]})
+            raise
         _errs(errs)
         # a save that leaves armed releases what the rule drove
         return {"status": "updated", "rule": d, "releasing": released.pop(rule_id, []),
-                **_release_warning(rt, rule_id)}
+                **_release_warning(rt, rule_id), **_warns(rt, body)}
 
     @r.delete("/api/rules/{rule_id}")
     def delete_rule(rule_id: str, request: Request):

@@ -355,6 +355,41 @@ def test_saving_preserves_routing_and_decode(tmp_path):
 
 
 @needs_tc
+def test_saving_keeps_category_aggregates_and_ui(tmp_path):
+    """CALC-SAVE-1: the save rebuilt each entry from a fixed field list and
+    dropped `category` (the section a value is grouped under), `aggregates`
+    (the endpoint fan-out) and `ui` (dashboard card) — one save from the UI
+    took every template-shipped calc out of its group (a Samsung heat pump,
+    2026-12-05)."""
+    _cfg, client = make_app(tmp_path)
+    body = {"calculated": [{
+        "name": "battery_power", "expr": "1 + 1", "category": "compressor",
+        "aggregates": {"pack_total_power": "sum"},
+        "ui": {"show_on_dashboard": True, "widget": "chart"},
+    }]}
+    r = client.post("/api/devices/umg512/calculated", json=body)
+    assert r.status_code == 200
+    saved = Config(str(tmp_path / "config.yaml")).load_calculated("umg512")[0]
+    assert saved["category"] == "compressor"
+    assert saved["aggregates"] == {"pack_total_power": "sum"}
+    assert saved["ui"] == {"show_on_dashboard": True, "widget": "chart"}
+    # and a save again from what the GET served changes nothing
+    again = client.get("/api/devices/umg512/calculated").json()
+    client.post("/api/devices/umg512/calculated", json=again)
+    assert Config(str(tmp_path / "config.yaml")).load_calculated("umg512")[0] == saved
+
+
+@needs_tc
+def test_saving_rejects_a_bad_category_aggregates_or_ui(tmp_path):
+    _cfg, client = make_app(tmp_path)
+    for extra in ({"category": 5}, {"aggregates": {"x": "median"}},
+                  {"aggregates": []}, {"ui": "chart"}):
+        body = {"calculated": [{"name": "X", "expr": "1", **extra}]}
+        assert client.post("/api/devices/umg512/calculated",
+                           json=body).status_code == 422, extra
+
+
+@needs_tc
 def test_saving_rejects_a_wildcard_topic_and_an_empty_enum(tmp_path):
     _cfg, client = make_app(tmp_path)
     bad_topic = {"calculated": [{"name": "X", "expr": "1", "topic": "a/#"}]}

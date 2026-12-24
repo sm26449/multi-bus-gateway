@@ -22,6 +22,9 @@ services:
     # shutdown is in main.py), but nothing reaped zombies if a subprocess
     # ever forks (the serial-bridge already runs tini)
     init: true
+    # the stop returns leased writes to safe (up to 10 s), disconnects the
+    # devices (8 s) and writes the buffered points: more than Docker's 10 s
+    stop_grace_period: 60s
     ports:
       - "${UI_PORT:-8080}:${UI_PORT:-8080}"
       # Virtual meters — publish a contiguous range so they are reachable on the

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -26,9 +27,9 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from multibus.vbms.vbms import VbmsRuntime, VirtualBms
-from multibus.codec.can_signal import _get
+from multibus.codec.can_signal import _get, wire_name
 from multibus.vbms.vbms import rows_by_can_id
-from multibus.vbms.vbms_admission import (RECOVERY_DEFAULTS, LimitRamp, PackAdmission,
+from multibus.vbms.vbms_admission import (CURRENT_LIMITS, RECOVERY_DEFAULTS, LimitRamp, PackAdmission,
                                              derate, flag_bits)
 from multibus.vbms.vbms_bank import SENT_AS, aggregate_bank, eligible
 from multibus.vbms.vbms_control import CONTROL_FIELDS, VbmsControl
@@ -51,6 +52,20 @@ _FLAGS = ("protection_flags", "alarm_flags")
 # what a bank that cannot be vouched for is allowed to do: nothing, on either side
 _NO_FLOW = {"charge_current_limit": 0, "discharge_current_limit": 0,
             "charge_enable": 0, "discharge_enable": 0}
+
+
+_LIMIT_KEYS = frozenset(key for _field, key in CURRENT_LIMITS)
+# this long without one whole frame set on the bus, an inverter may have dropped its BMS
+LOST_AFTER_S = 3.0
+
+
+def _amps(v: Any) -> Optional[float]:
+    """A pack's own current limit as a number, or None: not given, or not a usable one."""
+    try:
+        a = float(v)
+    except (TypeError, ValueError):
+        return None
+    return a if math.isfinite(a) and a >= 0 else None
 
 
 def _close(a: Any, b: Any, tol: float) -> bool:
@@ -116,7 +131,8 @@ class VbmsInstance:
         self.admission = PackAdmission(self.packs, return_after_s=rec["return_after_s"],
                                        flap_drops=rec["flap_drops"],
                                        flap_window_s=rec["flap_window_s"])
-        self.ramp = LimitRamp(rec["slew_a_per_s"], max_dt_s=self.period_s + 1.0)
+        self.ramp = LimitRamp(rec["slew_a_per_s"], max_dt_s=self.period_s + 1.0,
+                              lost_after_s=max(LOST_AFTER_S, 3 * self.period_s))
         # the wire width of each alarm/protection field, so a garbage flag fails safe AND fits
         self.flag_widths: Dict[str, int] = {}
         for rs in rows_by_can_id(rows).values():
@@ -166,6 +182,8 @@ class VbmsManager:
         self._frozen: Optional[str] = None    # why nothing may be armed right now (a reload)
         self._arm_lock = threading.RLock()    # arm / revoke / freeze / reconcile never interleave
         self.instances: Dict[str, VbmsInstance] = {}
+        # configured but not built: {id: (its config, why)} — shown on the page, never only logged
+        self.unbuilt: Dict[str, Tuple[Dict[str, Any], str]] = {}
         self.configure(config)
 
     @staticmethod
@@ -176,11 +194,30 @@ class VbmsManager:
 
     def configure(self, config: Any) -> None:
         for cfg in self._instances_cfg(config):
+            if isinstance(cfg, dict) and cfg.get("id") in self.instances:
+                logger.error("virtual_bms: the id %r is configured twice — the first one is used", cfg["id"])
+                continue
             try:
+                self._check(cfg)
                 rows = self.load_profile(cfg["profile"])
                 self.instances[cfg["id"]] = self._build(cfg, rows)
-            except Exception:  # noqa: BLE001 — a bad instance must not stop the others
-                logger.exception("virtual_bms instance %r failed to configure", cfg.get("id"))
+            except Exception as e:  # noqa: BLE001 — a bad instance must not stop the others
+                self._refused(cfg, e)
+
+    @staticmethod
+    def _check(cfg: Any) -> None:
+        """Refuse by words, before a profile is looked up or a key is missed."""
+        from multibus.vbms.vbms_registry import structural_errors
+        errs = structural_errors(cfg)
+        if errs:
+            raise ValueError("; ".join(errs))
+
+    def _refused(self, cfg: Any, e: Exception) -> None:
+        iid = cfg.get("id") if isinstance(cfg, dict) else None
+        logger.error("virtual_bms instance %r failed to configure: %s", iid, e, exc_info=True)
+        if isinstance(iid, str) and iid:
+            self.unbuilt[iid] = (cfg, str(e) if isinstance(e, ValueError) and str(e)
+                                 else f"{type(e).__name__}: {e}")
 
     def reconcile(self, config: Any) -> Dict[str, List[str]]:
         """Bring the running instances in line with ``config.virtual_bms`` after the config
@@ -198,6 +235,7 @@ class VbmsManager:
 
     def _reconcile(self, config: Any) -> Dict[str, List[str]]:
         wanted = {c.get("id"): c for c in self._instances_cfg(config) if isinstance(c, dict)}
+        self.unbuilt.clear()
         out: Dict[str, List[str]] = {"removed": [], "changed": [], "added": [], "kept": []}
         for iid in [i for i in self.instances if i not in wanted]:
             self.remove(iid)
@@ -208,12 +246,16 @@ class VbmsManager:
                 out["kept"].append(iid)
                 continue
             try:
+                self._check(cfg)
                 self.add_or_replace(cfg)
                 out["changed" if old is not None else "added"].append(iid)
-            except Exception:  # noqa: BLE001 — one bad instance must not stop the others
-                logger.exception("virtual_bms instance %r failed to configure", iid)
+            except Exception as e:  # noqa: BLE001 — one bad instance must not stop the others
+                self._refused(cfg, e)
                 if old is not None:
+                    why = self.unbuilt.get(iid)
                     self.remove(iid)
+                    if why is not None:
+                        self.unbuilt[iid] = why          # still configured: gone, but not forgotten
                     out["removed"].append(iid)
         if out["removed"] or out["changed"] or out["added"]:
             logger.warning("virtual BMS reconciled: +%s ~%s -%s (changed and new are disarmed)",
@@ -273,10 +315,16 @@ class VbmsManager:
         out: Dict[str, Dict[str, Any]] = {}
         for dev in inst.packs:
             p: Dict[str, Any] = {}
+            limits: Dict[str, List[Optional[float]]] = {}
             for store_field, agg_key in inst.field_map.items():
                 v = self.read_value(dev, store_field)
-                if v is not None:
+                if agg_key in _LIMIT_KEYS:
+                    limits.setdefault(agg_key, []).append(_amps(v))
+                elif v is not None:
                     p[agg_key] = v
+            # a pack's own limit: the lowest of its mapped readings, and none at all unless every
+            # one of them is there and is a number — absent means 0 (``derate``), and is said
+            p.update({k: min(vs) for k, vs in limits.items() if None not in vs})
             if p:
                 out[dev] = p
         return out
@@ -323,7 +371,7 @@ class VbmsManager:
         if data_state != "ok":
             control.update(_NO_FLOW)
         else:
-            derate(control, admitted, len(inst.packs), inst.pack_limits)
+            derate(control, admitted, len(inst.packs), inst.pack_limits, set(inst.field_map.values()))
         measured = aggregate_bank([{k: v for k, v in p.items() if k not in _FLAGS}
                                    for p in admitted])
         for field in _FLAGS:
@@ -336,8 +384,8 @@ class VbmsManager:
                 measured[field] = acc
         return {**measured, **control, "manufacturer": inst.manufacturer}
 
-    def _snapshot(self, inst: VbmsInstance) -> Tuple[str, Dict[str, Any], int]:
-        """``(data_state, values, admitted count)`` for telemetry and previews — the limits
+    def _snapshot(self, inst: VbmsInstance) -> Tuple[str, Dict[str, Any], Dict[str, Any], List[Dict[str, Any]]]:
+        """``(data_state, values, every pack's values, the admitted ones)`` for telemetry and previews — the limits
         no higher than what the executor last sent (the ramp is not advanced here)."""
         by_dev = self._read_packs(inst)
         state, admitted, _now = self._evaluate(inst, by_dev)
@@ -345,7 +393,7 @@ class VbmsManager:
         if state == "ok":
             with inst._lock:
                 vals = inst.ramp.view(vals)
-        return state, vals, len(admitted)
+        return state, vals, by_dev, admitted
 
     def values(self, inst: VbmsInstance) -> Dict[str, Any]:
         """The full ``values`` dict for this instance now (telemetry / preview)."""
@@ -367,17 +415,41 @@ class VbmsManager:
                 return vals
             return inst.ramp.apply(vals, now)
 
+    def _after_cycle(self, inst: VbmsInstance, went_out: bool) -> None:
+        with inst._lock:
+            inst.ramp.sent() if went_out else inst.ramp.failed(self._clock())
+
+    @staticmethod
+    def _health(inst: VbmsInstance, data: str, by_dev: Dict[str, Dict[str, Any]],
+                admitted: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Whether the frames go out, for the page, the API and MQTT alike (ADR-0069):
+        ``transmitting`` (whole sets reach the CAN interface; whether the inverter took them is not
+        known), ``last_error`` (why the last cycle sent nothing — also after the executor ended) and
+        ``limits_missing`` (packs whose own mapped limit is absent: that side is held at 0)."""
+        rt = inst.runtime
+        error = getattr(rt, "revoked", None) or getattr(rt, "refused", None)
+        sent_at = getattr(rt, "sent_at", None)
+        ago = None if sent_at is None else round(time.monotonic() - sent_at, 1)
+        missing = {field: [d for d in inst.packs
+                           if any(by_dev.get(d) is a for a in admitted) and key not in by_dev[d]]
+                   for field, key in CURRENT_LIMITS if key in inst.field_map.values()}
+        return {"transmitting": bool(inst.running and not error and data != "silent" and ago is not None
+                                     and ago <= max(LOST_AFTER_S, 3 * inst.period_s)),
+                "sent_ago_s": ago, "last_error": error,
+                "limits_missing": {f: ds for f, ds in missing.items() if ds}}
+
     def state(self, inst: VbmsInstance) -> Dict[str, Any]:
         """A telemetry snapshot for one instance: the ``values`` it is sending (what the inverter
         obeys), whether it is armed/running, its channel, and how many source packs are
         admitted (``packs_live``) with each pack's admission state."""
-        data, vals, n = self._snapshot(inst)
+        data, vals, by_dev, admitted = self._snapshot(inst)
         with inst._lock:
             admission = inst.admission.snapshot(self._clock())
         return {"values": vals, "armed": inst.armed,
                 "running": inst.running, "channel": inst.channel,
-                "packs_total": len(inst.packs), "packs_live": n,
-                "min_packs": inst.min_packs, "data_state": data, "admission": admission}
+                "packs_total": len(inst.packs), "packs_live": len(admitted),
+                "min_packs": inst.min_packs, "data_state": data, "admission": admission,
+                **self._health(inst, data, by_dev, admitted)}
 
     def clear_pack(self, instance_id: str, pack: str) -> bool:
         """Readmit a pack held out for flapping (design §3.4). It still serves its
@@ -418,7 +490,7 @@ class VbmsManager:
                "min_packs": inst.min_packs,
                "data_state": data,
                "send_optional": inst.vbms.send_optional,
-               "frames": [f"0x{c:X}" for c in inst.vbms.can_ids()]}
+               "frames": [wire_name(c) for c in inst.vbms.can_ids()]}
         if inst.inverter:                           # cross-check: what we send vs what it received
             sent_soc, sent_v = sends.get("soc"), sends.get("pack_voltage")
             got_soc = self.read_value(inst.inverter, "bms_soc")
@@ -468,7 +540,9 @@ class VbmsManager:
             inst.ramp.reset()                      # a (re)arm enters through the ramp (§4.9)
         rt = VbmsRuntime(inst.vbms, self._new_tx(inst.channel),
                          lambda inst=inst: self.tx_values(inst), period_s=inst.period_s,
-                         gate=lambda: self.gate() if self.gate is not None else None)
+                         gate=lambda: self.gate() if self.gate is not None else None,
+                         on_failed=lambda inst=inst: self._after_cycle(inst, False),
+                         on_sent=lambda inst=inst: self._after_cycle(inst, True))
         inst.runtime = rt
 
         def _run(stop=inst._stop, rt=rt, inst=inst):
@@ -509,11 +583,13 @@ class VbmsManager:
         if old is not None:
             self.stop_instance(old)
         self.instances[iid] = self._build(cfg, self.load_profile(cfg["profile"]))
+        self.unbuilt.pop(iid, None)
         return self.instances[iid]
 
     def remove(self, instance_id: str) -> bool:
         """Stop and drop one instance. Returns whether it existed."""
         inst = self.instances.pop(instance_id, None)
+        self.unbuilt.pop(instance_id, None)
         if inst is not None:
             self.stop_instance(inst)
         return inst is not None
@@ -574,15 +650,21 @@ class VbmsManager:
         out = {}
         for i in self.instances.values():
             # the state only: status must answer even when a pack value would not aggregate
-            data, admitted, _now = self._evaluate(i, self._read_packs(i))
-            n = len(admitted)
+            by_dev = self._read_packs(i)
+            data, admitted, _now = self._evaluate(i, by_dev)
             with i._lock:
                 admission = i.admission.snapshot(self._clock())
             out[i.id] = {"armed": i.armed, "running": i.running, "channel": i.channel,
-                         "packs": i.packs, "packs_live": n, "admission": admission,
+                         "packs": i.packs, "packs_live": len(admitted), "admission": admission,
                          "min_packs": i.min_packs, "data_state": data,
-                         # why the last cycle sent nothing — also after the executor ended
-                         # (transmitter would not open, revoked): the cause, not only the log
-                         "last_error": (getattr(i.runtime, "revoked", None)
-                                        or getattr(i.runtime, "refused", None))}
+                         **self._health(i, data, by_dev, admitted)}
+        for iid, (cfg, why) in list(self.unbuilt.items()):
+            if iid in out:                      # never in place of one that lives
+                continue
+            packs = cfg.get("packs")
+            out[iid] = {"armed": False, "running": False, "channel": cfg.get("channel"),
+                        "packs": [p for p in packs if isinstance(p, str)] if isinstance(packs, list) else [],
+                        "packs_live": 0, "admission": {}, "min_packs": None, "data_state": "silent",
+                        "transmitting": False, "sent_ago_s": None, "last_error": None,
+                        "limits_missing": {}, "not_built": why}
         return out

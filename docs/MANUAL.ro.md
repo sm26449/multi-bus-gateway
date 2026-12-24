@@ -2163,6 +2163,14 @@ corectă pentru buclele de control al limitei de export / al setpoint-ului de
 putere: un controler căzut nu poate lăsa în urmă un setpoint periculos.
 Lease-urile active: `GET /api/writes/leases`.
 
+**Un dispozitiv care pleacă este readus întâi la valoarea sigură.** Ștergerea unui
+dispozitiv (sau a unei componente, a unei instalații, a unei unități), oprirea lui ori
+schimbarea adresei sau a șablonului scrie întâi valoarea sigură a lease-urilor active. Dacă
+dispozitivul nu confirmă, nu se schimbă nimic: 409, cu lista lor. `?force=true` — pagina
+întreabă a doua oară — continuă; valoarea rămâne atunci pe dispozitiv, iar o alertă spune ce
+trebuie setat manual. Repornirea unui dispozitiv îi păstrează lease-ul. Un import sau o
+restaurare nu poate fi refuzată: face la fel ca `force`.
+
 ---
 
 ## 14b. Comenzi — scrieri cu nume, din șablon

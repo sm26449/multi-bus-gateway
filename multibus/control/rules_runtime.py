@@ -33,6 +33,8 @@ import yaml
 from multibus.core import clock, expressions
 from multibus.control import input_check
 from multibus.core import role as gateway_role
+from multibus.core import write_gate
+from multibus.core.config.models import ConfigSaveBlocked
 from multibus.control.arbiter import COMBINE, Candidate, ChannelState, beats
 from multibus.control.commands import assign_channels, normalize_params, turns_on
 from multibus.control.rules import (LAYERS, MANUAL, MAX_FORCE_S, NORMAL, PACE_KEYS, STALE, TUNING_RULE_KEYS, TUNING_TIMING_KEYS, Decision,
@@ -167,19 +169,22 @@ class RuleStore:
             raise RulesFileUnreadable("rules.yaml is missing")
         return rows
 
-    def save(self, rules: List[Dict]) -> None:
+    def save(self, rules: List[Dict], since: Optional[int] = None) -> None:
         # temp + fsync + replace: a power loss mid-save must leave either the
         # old file or the new one, never a torn/empty rules.yaml whose next
         # load would silently disable every armed rule
         tmp = self.path.with_suffix('.yaml.tmp')
         payload = yaml.safe_dump({'rules': list(rules) + list(self.skipped)},
                                  sort_keys=False, allow_unicode=True)
-        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            f.write(payload)
-            f.flush()
-            os.fsync(f.fileno())
-        tmp.replace(self.path)
+        # refused (ConfigSaveBlocked) while another thread applies a bundle, or when
+        # one ran since ``since`` was read (A5-08b)
+        with write_gate.writing(self.path, since):
+            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                f.write(payload)
+                f.flush()
+                os.fsync(f.fileno())
+            tmp.replace(self.path)
 
 
 _MISS = object()
@@ -219,6 +224,7 @@ class RulesRuntime:
         self.states: Dict[Tuple[str, str], RuleState] = {}
         self.decisions: Dict[str, deque] = {}
         self._last_action: Dict[Tuple[str, str], str] = {}
+        self._last_drift: Dict[Tuple[str, str], bool] = {}     # RULE-REASON-STICKY-1
         self._last_pub: Dict[str, str] = {}
         self._last_sweep: Dict[str, float] = {}
         self._alerted: Dict[Tuple[str, str], bool] = {}
@@ -607,8 +613,8 @@ class RulesRuntime:
             return None, None, None
         # the store stamps every value with a monotonic time; a value without
         # one has no known age and is treated as stale (fail closed)
-        mono = [m for m in (getattr(resolve, 'touched_mono', None) or []) if m is not None]
-        smono = min(mono) if mono else None
+        # — also when only ONE of the inputs has none (CX-LOGIC-02)
+        smono = expressions.oldest_mono(getattr(resolve, 'touched_mono', None))
         age = (self._mono() - smono) if smono is not None else None
         if timeless:
             # only the clock and the rules' own counters: always current, and
@@ -779,6 +785,47 @@ class RulesRuntime:
             out.append(Candidate(rid, prio, _num(st.want.get(rule.param)), forced))
         return out
 
+    _ONOFF_KEYS = ('min_on_s', 'min_off_s', 'max_starts_per_h')
+
+    def _rule_timers(self, dev: str, cid: str, prio: Optional[int] = None) -> Dict[str, Tuple[float, str]]:
+        """The strictest on/off timers of the armed, enabled, unpaused,
+        error-free rules on this channel of this device — with an effective
+        priority of at least ``prio`` when given — as {key: (value, rule)}
+        (A9-03, ADR-0059): the largest minimum run / stop time, the fewest
+        starts per hour."""
+        out: Dict[str, Tuple[float, str]] = {}
+        now = self._clock()
+        for rid, rule in list(self.rules.items()):
+            t = rule.timing
+            if not rule.enabled or rule.mode != 'armed' or rid in self.errors or not t.onoff():
+                continue
+            st = self.states.get((rid, dev))
+            if st is not None and st.paused_until is not None and now < st.paused_until:
+                continue
+            ch = next((self._chan(c, rule.target.get('command')) for c, _ in self._targets(rule) if c.id == dev), None)
+            if ch is None or ch[0] != cid:
+                continue
+            if prio is not None and self._eff_prio(rule, st)[0] < prio:
+                continue
+            for k in self._ONOFF_KEYS:
+                v = float(getattr(t, k, 0) or 0)
+                if not v:
+                    continue
+                if k not in out or (v < out[k][0] if k == 'max_starts_per_h' else v > out[k][0]):
+                    out[k] = (v, rid)
+        return out
+
+    @staticmethod
+    def _merged(ccfg: Dict[str, Any], timers: Dict[str, Tuple[float, str]]) -> Dict[str, Any]:
+        """The channel's own settings, made as strict as the rules' timers."""
+        if not timers:
+            return ccfg
+        m = dict(ccfg)
+        for k, (v, _) in timers.items():
+            cur = float(m.get(k) or 0)
+            m[k] = (min(cur, v) if cur else v) if k == 'max_starts_per_h' else max(cur, v)
+        return m
+
     def _gate(self, rule: RuleDef, cfg):
         """The referee's word for one rule on one unit, asked at the moment
         it would write: yield to a rule that wins the channel, or hold for
@@ -797,15 +844,31 @@ class RulesRuntime:
             others = self._candidates(cfg.id, cid, exclude=rule.id)
             for o in sorted(others, key=lambda c: (-c.prio, c.rule)):
                 if beats(o, me, combine):
-                    how = (f"{rule.param} {o.value:g} is {'lower' if combine == 'min' else 'higher'}"
-                           if combine in ('min', 'max') and o.value is not None else
-                           f"priority {o.prio}{' (forced)' if o.forced else ''} over {prio}")
+                    if combine in ('min', 'max') and o.value is not None:
+                        # a tie is not "lower": both ask the same (RULE-TIE-TEXT-1)
+                        how = (f"it asks the same {rule.param} {o.value:g}" if o.value == me.value else
+                               f"{rule.param} {o.value:g} is {'lower' if combine == 'min' else 'higher'}")
+                    else:
+                        how = f"priority {o.prio}{' (forced)' if o.forced else ''} over {prio}"
                     return ('yield', f"yields to {o.rule} on {cid}: {how}", o.rule)
             if urgent:
                 return None
-            why = self._chan_state(cfg.id, cid).hold(ccfg, turns_on(cdef, dict(want or {})), self._mono())
+            # a rule's write is held by the strictest rule of its rank or above
+            # on the channel, not only by its own timers (A9-03, ADR-0059)
+            eff = self._merged(ccfg, self._rule_timers(cfg.id, cid, prio))
+            why = self._chan_state(cfg.id, cid).hold(eff, turns_on(cdef, dict(want or {})), self._mono())
             return ('hold', f'{cid}: {why}', '') if why else None
         return gate
+
+    def _shares_timers(self, rule: RuleDef, cfg) -> bool:
+        """Rules' on/off timers hold this rule's writes on its channel: its
+        reasserts ask the gate too (ADR-0059) — also when its own timers are
+        the strictest, since the channel's on/off may be another writer's."""
+        ch = self._chan(cfg, rule.target.get('command'))
+        if ch is None:
+            return False
+        st = self.states.get((rule.id, cfg.id))
+        return bool(self._rule_timers(cfg.id, ch[0], self._eff_prio(rule, st)[0]))
 
     def channel_hold(self, cfg, command: str, params: Dict) -> Optional[str]:
         """For a command from outside (API, MQTT, HA): why the channel's
@@ -964,6 +1027,9 @@ class RulesRuntime:
             # and how long a pause still runs
             out.append({'channel': cid, 'label': ccfg.get('label', ''), 'combine': combine,
                         'commands': names, 'settings': ccfg,
+                        # the strictest rules' on/off timers a rule's write meets here (ADR-0059)
+                        'rule_timers': {k: {'value': v, 'rule': r_} for k, (v, r_)
+                                        in self._rule_timers(cfg.id, cid).items()},
                         'winner': w.rule if w else None, 'rules': sorted(rules, key=lambda x: -x['priority']),
                         'state': self._chan_state(cfg.id, cid).snapshot(now),
                         'owner': self.owner_of(cfg.id, names[0], now=wall) if names else None,
@@ -1112,7 +1178,8 @@ class RulesRuntime:
             st.gate = self._gate(rule, cfg)
             # the reassert meets the channel's pace (ADR-0022 D1) — asked only
             # when the channel has one: no gate call, no channel state otherwise
-            st.pace_reassert = bool(self._pace_of(cfg, rule.target.get('command')))
+            st.pace_reassert = bool(self._pace_of(cfg, rule.target.get('command'))) \
+                or self._shares_timers(rule, cfg)
             # read BEFORE the evaluation: any write landing after the referee
             # looked counts as foreign (ADR-0021 D1)
             seq = self._seq_of(cfg, rule.target.get('command'))
@@ -1130,8 +1197,16 @@ class RulesRuntime:
     def _act(self, rule: RuleDef, cfg, client, st: RuleState, d: Decision, now: float,
              seq: Optional[int] = None) -> None:
         key = (rule.id, cfg.id)
+        # an idle rule whose read-back stops (or starts) differing from its want
+        # is recorded too: the card shows the last recorded decision, and a
+        # "read-back 1 ≠ want 0, watching" taken just before a command settled
+        # stayed there for up to an hour after the device obeyed
+        # (RULE-REASON-STICKY-1)
+        drifting = d.action == 'idle' and st.drift_since is not None
+        drift_flip = d.action == 'idle' and drifting != self._last_drift.get(key, False)
+        self._last_drift[key] = drifting
         notable = d.changed or d.action in ('run', 'reassert', 'shadow') \
-            or d.action != self._last_action.get(key)
+            or d.action != self._last_action.get(key) or drift_flip
         self._last_action[key] = d.action
         rec = {'ts': round(now, 3), 'device': cfg.id, **{k: v for k, v in d.to_dict().items() if k != 'ts'}}
         if d.action in ('run', 'reassert'):
@@ -1141,12 +1216,20 @@ class RulesRuntime:
                 st.note_result(False)
             elif self._inflight_for(cfg.id):
                 # the last command to this device has not answered yet: this
-                # one waits for it (in order, never piled up) — sent next tick
-                st.pending = True
+                # one waits for it (in order, never piled up) — sent the first
+                # tick the device is free. Nothing left: the send the decision
+                # booked is taken back (its rate limit, start, urgency —
+                # A1-03, ADR-0059), and its number with it
+                st.unsend(st._last_undo)           # it works out `pending` (a reassert stays one)
+                st.send_no -= 1
                 rec['result'] = 'queued'
                 rec['reason'] += ' — the last command to this device is still running'
-                if st.rearm_urgent(queued=True):      # urgent_retries (opt-in): not at the rate limit
-                    rec['reason'] += ', sent again as urgent'
+                spell = (tuple(sorted((d.want or {}).items())), d.action)
+                queued = self.__dict__.setdefault('_queued_spell', {})
+                if queued.get(key) == spell and not d.changed:
+                    notable = False                   # one record per queued spell (and one Influx row)
+                    rec['_quiet'] = True
+                queued[key] = spell
             else:
                 self.__dict__.setdefault('_gen', {})
                 gen = (self.__dict__.get('_tick_gens') or {}).get(rule.id, 0)
@@ -1175,11 +1258,13 @@ class RulesRuntime:
                     self._poll_now(cfg, client, rule.target.get('_readback_group') or '')
                 except Exception:  # noqa: BLE001
                     pass
+        if rec.get('result') != 'queued':
+            (self.__dict__.get('_queued_spell') or {}).pop(key, None)
         if d.changed:
             self._event(rule, cfg, d)
         if d.changed and d.action not in ('run', 'reassert'):
             self._influx_event(rule, cfg, d, rec)
-        elif d.action in ('run', 'reassert') and rec.get('result') != 'sent':
+        elif d.action in ('run', 'reassert') and rec.get('result') != 'sent' and not rec.pop('_quiet', False):
             self._influx_event(rule, cfg, d, rec)     # a sent one is recorded with its result (_settle)
         if notable:
             self.decisions.setdefault(rule.id, deque(maxlen=200)).appendleft(rec)
@@ -1550,6 +1635,38 @@ class RulesRuntime:
             d = None if r is None else self._view(rid, r)
         return None if d is None else self._annotate(d)
 
+    def warnings(self, raw: Dict) -> List[str]:
+        """What a save should be told but does not refuse (ADR-0059): a timed
+        rule whose stale value starts its target, and two timed rules on one
+        channel that cannot tell on from off."""
+        try:
+            rule = parse_rule_def(dict(raw))
+        except Exception:  # noqa: BLE001 — validate() says what is wrong
+            return []
+        out: List[str] = []
+        t = rule.timing
+        if not t.onoff():
+            return out
+        off = rule.off_value()
+        if not isinstance(rule.on_stale, str) and off is not None and abs(float(rule.on_stale) - off) > 1e-9:
+            out.append(f"on_stale: {float(rule.on_stale):g} turns the target on when the signal is lost — "
+                       "the start waits for the on/off timers (minimum stop time, starts per hour, a rest)")
+        if rule.mode != 'armed' or not rule.enabled:
+            return out
+        for c, _ in self._targets(rule):
+            ch = self._chan(c, rule.target.get('command'))
+            if ch is None or ch[2].on:
+                continue
+            for rid, o in list(self.rules.items()):
+                if rid == rule.id or o.mode != 'armed' or not o.enabled or not o.timing.onoff():
+                    continue
+                if any(oc.id == c.id and (self._chan(oc, o.target.get('command')) or (None,))[0] == ch[0]
+                       for oc, _ in self._targets(o)):
+                    out.append(f"{rid} also drives {ch[0]} on {c.id} with on/off timers; the command does not "
+                               "declare what `on` is, so the channel cannot tell on from off and their timers "
+                               "do not see each other's writes")
+        return out
+
     def validate(self, raw: Dict, *, existing: Optional[str] = None) -> List[str]:
         errs = validate_rule_def(raw, validate_expr=_validate_expr)
         if errs:
@@ -1703,20 +1820,25 @@ class RulesRuntime:
                 same = self._view(rid, prev)
             else:
                 same = None
+                ep = write_gate.epoch(self.store.path)
                 try:
                     rows = self.store.rows_to_rewrite(holding=bool(self.rules))
                 except RulesFileUnreadable as e:
                     return [f"rules.yaml cannot be read ({e}) — repair the file first; nothing was saved"], None
-                # a rule that drove its target stops: release it once — a rule
-                # already disabled released when it was disabled, and may since
-                # have lost the channel to another rule it must not overwrite
-                if prev is not None and prev.mode == 'armed' and prev.enabled \
-                        and (raw.get('mode') != 'armed' or not raw.get('enabled', True)):
-                    self.__dict__.setdefault('released', {})[rid] = self._release(prev, f"{'shadow' if raw.get('mode') != 'armed' else 'disabled'} by {who}")
-                rules = [raw if str(r.get('id')) == rid else r for r in rows]
-                if prev is None:
-                    rules.append(raw)
-                self.store.save(rules)
+                # a restore running: refused before anything is released, and none can
+                # begin until the file is written (A5-08b); a caller that is leaving
+                # catches it and leaves in memory
+                with write_gate.writing(self.store.path, ep):
+                    # a rule that drove its target stops: release it once — a rule
+                    # already disabled released when it was disabled, and may since
+                    # have lost the channel to another rule it must not overwrite
+                    if prev is not None and prev.mode == 'armed' and prev.enabled \
+                            and (raw.get('mode') != 'armed' or not raw.get('enabled', True)):
+                        self.__dict__.setdefault('released', {})[rid] = self._release(prev, f"{'shadow' if raw.get('mode') != 'armed' else 'disabled'} by {who}")
+                    rules = [raw if str(r.get('id')) == rid else r for r in rows]
+                    if prev is None:
+                        rules.append(raw)
+                    self.store.save(rules, since=ep)
                 if prev is None or self._shape_changed(prev, parse_rule_def(raw)):
                     # a new shape starts from scratch — the debounce rebuilds it
                     for key in [k for k in self.states if k[0] == rid]:
@@ -1761,13 +1883,15 @@ class RulesRuntime:
             rule = self.rules.get(rid)
             if rule is None:
                 return False
+            ep = write_gate.epoch(self.store.path)
             try:
                 rows = self.store.rows_to_rewrite(holding=bool(self.rules))
             except RulesFileUnreadable as e:
                 raise ValueError(f"rules.yaml cannot be read ({e}) — repair the file first; nothing was saved") from e
-            if rule.mode == 'armed' and rule.enabled:
-                self.__dict__.setdefault('released', {})[rid] = self._release(rule, f"deleted by {who}")
-            self.store.save([r for r in rows if str(r.get('id')) != rid])
+            with write_gate.writing(self.store.path, ep):     # a restore running: 409, nothing released
+                if rule.mode == 'armed' and rule.enabled:
+                    self.__dict__.setdefault('released', {})[rid] = self._release(rule, f"deleted by {who}")
+                self.store.save([r for r in rows if str(r.get('id')) != rid], since=ep)
             for key in [k for k in self.states if k[0] == rid]:
                 self.states.pop(key)
             self.decisions.pop(rid, None)
@@ -1791,7 +1915,7 @@ class RulesRuntime:
                 return [f"cannot arm: {self.errors[rid]}"]
             if str(raw.get('mode', 'shadow')) == mode:
                 return []                              # already so: nothing to do, nothing to audit
-        errs, _ = self.upsert({**raw, 'mode': mode}, who=who, via=via)
+        errs = self._upsert_leaving({**raw, 'mode': mode}, mode == 'shadow', who=who, via=via)
         if errs and mode == 'shadow':
             errs = self._leave_unchecked(rid, {'mode': 'shadow'}, errs[0], who=who)
         if not errs:
@@ -1805,12 +1929,29 @@ class RulesRuntime:
                 return ["no such rule"]
             if bool(raw.get('enabled', True)) == bool(enabled):
                 return []                              # already so: nothing to do, nothing to audit
-        errs, _ = self.upsert({**raw, 'enabled': bool(enabled)}, who=who, via=via)
+        errs = self._upsert_leaving({**raw, 'enabled': bool(enabled)}, not enabled, who=who, via=via)
         if errs and not enabled:
             errs = self._leave_unchecked(rid, {'enabled': False}, errs[0], who=who)
         if not errs:
             self._audit(who, via, 'rule ' + ('enabled' if enabled else 'disabled'), rid, {})
         return errs
+
+    def _upsert_leaving(self, raw: Dict, leaving: bool, *, who: str, via: str) -> List[str]:
+        """upsert; a restore running refuses the save (409) — unless the rule is
+        leaving (to shadow, disabled), which is never refused: the caller then
+        leaves in memory through _leave_unchecked (A5-08b)."""
+        try:
+            errs, _ = self.upsert(raw, who=who, via=via)
+        except ConfigSaveBlocked as e:
+            if not leaving:
+                raise
+            return [str(e)]
+        return errs
+
+    def leave(self, rid: str, change: Dict[str, Any], why: str, *, who: str) -> List[str]:
+        """To shadow or disabled whatever refuses the save (its checks, an unreadable
+        rules.yaml, a restore running): for a route whose edit also leaves."""
+        return self._leave_unchecked(rid, change, why, who=who)
 
     def _leave_unchecked(self, rid: str, change: Dict[str, Any], why: str, *, who: str) -> List[str]:
         """To shadow, or disabled, for a rule its own checks refuse (a device it
@@ -1829,11 +1970,14 @@ class RulesRuntime:
                     prev, f"{'shadow' if change.get('mode') == 'shadow' else 'disabled'} by {who}")
             new = {**raw, **change}
             try:
+                ep = write_gate.epoch(self.store.path)
                 rows = self.store.rows_to_rewrite(holding=bool(self.rules))
-            except RulesFileUnreadable as e:
+                self.store.save([new if str(r.get('id')) == rid else r for r in rows], since=ep)
+            except (RulesFileUnreadable, ConfigSaveBlocked) as e:
                 # leaving is never refused: the rule stops driving now, in
                 # memory — the unreadable file is not written over, and says
-                # what it says again once repaired
+                # what it says again once repaired; a restore running (A5-08b)
+                # writes its own rules.yaml, which the reload after it follows
                 import dataclasses
                 if prev is not None:
                     left = dataclasses.replace(prev, **{k: v for k, v in change.items()
@@ -1846,12 +1990,16 @@ class RulesRuntime:
                 self._cancel_queued(rid)
                 if prev is not None:
                     self._publish_state(left)       # the card and MQTT say it now, not next tick
-                self._alert('error', 'rules:store',
-                            f"rules.yaml cannot be read ({e}): rule '{rid}' was "
-                            f"{'put in shadow' if change.get('mode') == 'shadow' else 'disabled'} in memory "
-                            f"only — repair the file, or the next reload follows what it says")
+                how = 'put in shadow' if change.get('mode') == 'shadow' else 'disabled'
+                if isinstance(e, ConfigSaveBlocked):
+                    self._alert('error', 'rules:store',
+                                f"rules.yaml was not written ({e}): rule '{rid}' was {how} in memory "
+                                f"only — the restored rules.yaml decides once the restore ends")
+                else:
+                    self._alert('error', 'rules:store',
+                                f"rules.yaml cannot be read ({e}): rule '{rid}' was {how} in memory "
+                                f"only — repair the file, or the next reload follows what it says")
                 return []
-            self.store.save([new if str(r.get('id')) == rid else r for r in rows])
             self.load()
         logger.warning("rule %s: %s although its checks refuse it (%s)", rid,
                        'put in shadow' if change.get('mode') == 'shadow' else 'disabled', why)
@@ -1982,6 +2130,9 @@ class RulesRuntime:
         for key, v in list(self.__dict__.get('_inflight', {}).items()):
             if key[0] == rid:
                 v[0].cancel()
+        qs = self.__dict__.get('_queued_spell') or {}
+        for key in [k for k in qs if k[0] == rid]:
+            del qs[key]                          # a rule that comes back records its first queue again
 
     def _release(self, rule: RuleDef, why: str) -> List[str]:
         """An armed rule stops driving its target: `on_disable: safe` runs the
@@ -2148,7 +2299,7 @@ class RulesRuntime:
         now = self._clock()
         signal, age, _s_mono = self._signal(rule, now)
         out = {'signal': signal, 'signal_age_s': None if age is None else round(age, 1),
-               'stale': signal is None or (age is not None and age > rule.stale_after_s), 'units': {}}
+               'stale': signal is None or age is None or age > rule.stale_after_s, 'units': {}}
         probe = RuleState(rule)
         live = next((st for (rid, _d), st in self.states.items() if rid == rule.id), None)
         if signal is not None and rule.kind == 'trim':

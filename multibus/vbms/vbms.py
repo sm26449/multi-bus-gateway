@@ -17,10 +17,11 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from typing import Any, Callable, Dict, List, Optional, Protocol
 
 from multibus.codec.can_encode import encode_signal
-from multibus.codec.can_signal import _get, is_can_row, parse_can_id
+from multibus.codec.can_signal import _get, is_can_row, wire_id, wire_id_fits, wire_key
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +30,7 @@ class CanTx(Protocol):
     """A CAN transmitter — the ONE seam that sends. Injected so the executor logic is
     tested with a fake and never touches a bus in a unit test."""
 
-    def send(self, can_id: int, data: bytes) -> None: ...
+    def send(self, can_id: int, data: bytes, extended: bool = False) -> None: ...
 
 
 class FrameValueError(ValueError):
@@ -75,7 +76,7 @@ def encode_value(buf: bytearray, row: Any, value: Any) -> None:
 
 
 def rows_by_can_id(rows: List[Any], tx_only: bool = True) -> Dict[int, List[Any]]:
-    """Group a profile's CAN rows by frame id. ``tx_only`` drops the inverter→BMS keepalive
+    """Group a profile's CAN rows by frame (``wire_key``: id and format). ``tx_only`` drops the inverter→BMS keepalive
     and anything a ``bms_profile`` transmit allow-list excludes (not yet modelled here: we take
     every modelled frame except an explicit ``direction: rx`` row)."""
     out: Dict[int, List[Any]] = {}
@@ -84,7 +85,9 @@ def rows_by_can_id(rows: List[Any], tx_only: bool = True) -> Dict[int, List[Any]
             continue
         if tx_only and str(_get(r, "direction") or "tx").lower() == "rx":
             continue
-        cid = parse_can_id(_get(r, "can_id"))
+        cid = wire_key(r)
+        if cid is not None and not wire_id_fits(r):    # refused before anything is built or sent
+            raise ValueError(f"{_get(r, 'name')}: CAN id {_get(r, 'can_id')} does not fit its frame format")
         if cid is not None and _get(r, "start_bit") is not None:
             out.setdefault(cid, []).append(r)
     return out
@@ -161,8 +164,12 @@ class VirtualBms:
         if not self._armed:
             return 0
         frames = self.build_frames(values)       # every frame is built before any is sent
-        for cid in sorted(frames):
-            tx.send(cid, frames[cid])
+        for key in sorted(frames):
+            cid, extended = wire_id(key)
+            if extended:
+                tx.send(cid, frames[key], True)
+            else:
+                tx.send(cid, frames[key])
         return len(frames)
 
 
@@ -175,7 +182,11 @@ class VbmsRuntime:
 
     def __init__(self, vbms: VirtualBms, tx: CanTx,
                  values_fn: Callable[[], Dict[str, Any]], *, period_s: float = 1.0,
-                 gate: Optional[Callable[[], Optional[str]]] = None):
+                 gate: Optional[Callable[[], Optional[str]]] = None,
+                 on_failed: Optional[Callable[[], None]] = None,
+                 on_sent: Optional[Callable[[], None]] = None):
+        self.on_sent = on_sent                 # told of every whole set that went out
+        self.on_failed = on_failed             # told of every cycle whose values did not go out
         self.vbms = vbms
         self.tx = tx
         self.values_fn = values_fn
@@ -188,9 +199,15 @@ class VbmsRuntime:
         self.revoked: Optional[str] = None
         self.refused: Optional[str] = None     # why the last cycle sent nothing, if it did not
         self.failures = 0                      # cycles lost to an error since the start
+        self.sent_at: Optional[float] = None   # monotonic time of the last WHOLE set handed to the bus
+
+    def _not_sent(self) -> None:
+        if self.on_failed is not None:
+            self.on_failed()
 
     def _tick_failed(self, cause: str) -> None:
         self.failures += 1
+        self._not_sent()
         if self.refused != cause:
             logger.error("virtual BMS %s: nothing (more) sent this cycle — %s; retrying next cycle",
                          getattr(self.vbms, "name", "?"), cause)
@@ -238,6 +255,9 @@ class VbmsRuntime:
                 try:
                     if values and self.vbms.transmit_once(self.tx, values):
                         sets += 1
+                        self.sent_at = time.monotonic()
+                        if self.on_sent is not None:
+                            self.on_sent()
                     self.refused = None
                 except FrameValueError as e:
                     # a set with a value the wire cannot carry is refused AS A WHOLE (design
@@ -246,6 +266,7 @@ class VbmsRuntime:
                         logger.error("virtual BMS %s: frame set refused, nothing sent — %s",
                                      getattr(self.vbms, "name", "?"), e)
                     self.refused = str(e)
+                    self._not_sent()
                 except Exception as e:  # noqa: BLE001 — the transmitter, mid-set or not
                     self._tick_failed(f"send: {type(e).__name__}: {e}")
                 stop.wait(self.period_s)

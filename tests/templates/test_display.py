@@ -105,9 +105,9 @@ def test_a_silent_unit_stops_alarming_and_zero_text_or_nan_say_nothing():
 
 
 def test_update_from_template_keeps_the_unit_of_a_rescaled_row():
-    from multibus.template_refresh import _refresh_rows
-    tpl = {"p": NS(name="p", label="Power", unit="W", scale=1, offset=0,
-                   description="", category="power", aggregates=None)}
+    from multibus.template_refresh import _refresh_rows, _TemplateRows
+    tpl = _TemplateRows([NS(name="p", label="Power", unit="W", scale=1, offset=0,
+                   description="", category="power", aggregates=None)])
     mine = [{"name": "p", "label": "old", "unit": "kW", "scale": 0.001}]
     theirs = [{"name": "p", "label": "old", "unit": "w", "scale": 1}]
     _refresh_rows(mine, tpl, ("label", "unit"))
@@ -117,15 +117,15 @@ def test_update_from_template_keeps_the_unit_of_a_rescaled_row():
 
 
 def test_update_from_template_carries_how_a_value_is_decoded():
-    from multibus.template_refresh import REGISTER_KEYS, _refresh_rows
+    from multibus.template_refresh import REGISTER_KEYS, _refresh_rows, _TemplateRows
     t = NS(name="defrost", label="Defrost", unit="", description="", category="status",
            scale=1, offset=0, aggregates=None, enum={0: "Off", 7: "On (step 7)"},
            bits=None, mask=None, shift=None, nan=32767)
     row = [{"name": "defrost", "enum": {"0": "Off"}}]
-    assert _refresh_rows(row, {"defrost": t}, REGISTER_KEYS) == 1
+    assert _refresh_rows(row, _TemplateRows([t]), REGISTER_KEYS) == 1
     assert row[0]["enum"] == {0: "Off", 7: "On (step 7)"} and row[0]["nan"] == 32767
     assert row[0]["enum"] is not t.enum                     # the template's map stays its own
-    assert _refresh_rows(row, {"defrost": t}, REGISTER_KEYS) == 0
+    assert _refresh_rows(row, _TemplateRows([t]), REGISTER_KEYS) == 0
 
 
 def test_update_from_template_adds_new_calculated_fields_only_when_asked(tmp_path):

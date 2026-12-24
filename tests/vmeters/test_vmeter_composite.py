@@ -33,6 +33,8 @@ import math
 import struct
 import time
 
+import pytest
+
 from multibus.encoder import RegisterEncoder
 from multibus.virtual_meter import RegisterDef, Template, VirtualMeter
 from multibus.virtual_meter_manager import make_multi_provider
@@ -699,3 +701,164 @@ def test_a_stamp_a_moment_ahead_is_fresh_a_stamp_far_ahead_is_not():
     vals["A"] = (10.0, now + 120)
     vm._rebuild_block()
     assert vm._unavail_spans == [(0, 2)]
+
+
+# ── audit 2026-12: undated inputs, exact sums, a legacy row that goes missing ─
+
+def _sum_vm(vals, typ="float", policy="fail", **kw):
+    reg = RegisterDef(addr=0, type=typ, source_kind="sum", source=["A", "B"])
+    return VirtualMeter(T([reg, live(8, "C")]), lambda n: vals.get(n), stale_after_s=15, on_stale=policy, **kw)
+
+
+def test_unstamped_sum_member_is_unavailable():
+    """CX-LOGIC-01: a member without a measurement time is of unknown age: the
+    sum must not wear the other member's."""
+    now = time.monotonic()
+    vals = {"A": (100.0, now), "B": (900.0, None), "C": (1.0, now)}
+    vm = _sum_vm(vals)
+    vm._rebuild_block()
+    assert vm._unavail_spans == [(0, 2)] and words_at(vm, 0) is None
+    assert vm._quality == {"fresh": 1, "stale": 1, "missing": 0}
+    row = vm.json_view()["values"]["addr_0"]
+    assert row["value"] is None and row["quality"] == "stale" and row["last_value"] == 1000.0
+    assert row["age_s"] is None and row["last_ts"] is None
+    vals["B"] = (900.0, now)
+    vm._rebuild_block()
+    assert vm._unavail_spans == [] and f32(words_at(vm, 0)) == 1000.0
+
+
+def test_unstamped_sum_member_under_sentinel_and_hold():
+    now = time.monotonic()
+    vals = {"A": (100.0, now), "B": (900.0, None), "C": (1.0, now)}
+    vm = _sum_vm(vals, policy="sentinel")
+    vm._rebuild_block()
+    assert math.isnan(f32(words_at(vm, 0)))
+    vals["B"] = (900.0, now)
+    vm = _sum_vm(vals, policy="hold", max_hold_s=20)
+    vm._rebuild_block()
+    vals["B"] = (5000.0, None)
+    vm._rebuild_block()
+    assert f32(words_at(vm, 0)) == 1000.0            # the last good sum, not the undated one
+
+
+def test_uint64_sum_preserves_low_bit():
+    """CX-LOGIC-05: whole numbers are added as whole numbers."""
+    now = time.monotonic()
+    vals = {"A": (9_007_199_254_740_992, now), "B": (1, now), "C": (1.0, now)}
+    vm = _sum_vm(vals, typ="uint64")
+    vm._rebuild_block()
+    w = words_at(vm, 0)
+    assert (w[0] << 48 | w[1] << 32 | w[2] << 16 | w[3]) == 9_007_199_254_740_993
+    assert vm.json_view()["values"]["addr_0"]["value"] == 9_007_199_254_740_993
+    vals["B"] = (0.5, now)                           # a fraction: ordinary arithmetic
+    vals["A"] = (2, now)
+    assert vm.json_view()["values"]["addr_0"]["value"] == 2.5
+
+
+def test_legacy_row_that_goes_missing_closes_the_gate_after_its_bound(monkeypatch):
+    """CX-NORTH-01 / A3-03: a power row whose source disappears may keep its last
+    words for its freshness bound, never for ever under the other rows' freshness."""
+    import multibus.outputs.virtual_meter as mod
+    clock = [time.monotonic()]
+    monkeypatch.setattr(mod.time, "monotonic", lambda: clock[0])
+    vals = {"P": (500.0, clock[0]), "U": (230.0, clock[0])}
+    vm = VirtualMeter(T([live(0, "P"), live(2, "U")]), lambda n: vals.get(n), stale_after_s=15, on_stale="legacy")
+    vm._rebuild_block()
+    assert vm._legacy_all_fresh is True
+    del vals["P"]
+    clock[0] += 10
+    vals["U"] = (230.0, clock[0])
+    vm._rebuild_block()
+    assert vm._legacy_all_fresh is True              # within the row's own bound: a gap, as before
+    clock[0] += 6
+    vals["U"] = (230.0, clock[0])
+    vm._rebuild_block()
+    assert vm._legacy_all_fresh is False             # 16 s without a reading
+    vals["P"] = (510.0, clock[0])
+    vm._rebuild_block()
+    assert vm._legacy_all_fresh is True
+
+
+def test_legacy_missing_row_honours_its_cadence_bound_and_a_pinned_counter(monkeypatch):
+    import multibus.outputs.virtual_meter as mod
+    clock = [time.monotonic()]
+    monkeypatch.setattr(mod.time, "monotonic", lambda: clock[0])
+    vals = {"slow": (1.0, clock[0], 150.0), "E": (7.0, clock[0]), "U": (230.0, clock[0])}
+    pinned = live(4, "E")
+    pinned.pin_on_stale = True
+    vm = VirtualMeter(T([live(0, "slow"), live(2, "U"), pinned]), lambda n: vals.get(n),
+                      stale_after_s=15, on_stale="legacy")
+    vm._rebuild_block()
+    del vals["slow"], vals["E"]
+    clock[0] += 100
+    vals["U"] = (230.0, clock[0])
+    vm._rebuild_block()
+    assert vm._legacy_all_fresh is True              # 100 s < the slow row's 150 s; the counter is pinned
+    clock[0] += 60
+    vals["U"] = (230.0, clock[0])
+    vm._rebuild_block()
+    assert vm._legacy_all_fresh is False
+
+
+def test_legacy_new_server_block_is_seeded_with_the_last_words():
+    """A3-03: a server restarted while a row is missing must not serve it as 0."""
+    now = time.monotonic()
+    vals = {"P": (500.0, now), "U": (230.0, now)}
+    vm = VirtualMeter(T([live(0, "P"), live(2, "U")]), lambda n: vals.get(n), stale_after_s=15, on_stale="legacy")
+    vm._rebuild_block()
+    del vals["P"]
+    vm._rebuild_block()
+    vm._attach_block([0] * 16, 0)                    # what a (re)started server hands over
+    vm._push_to_ctx()
+    assert f32(vm.served_words(0, 2)) == 500.0 and f32(vm.served_words(2, 2)) == 230.0
+
+
+@pytest.mark.parametrize("policy", ["fail", "hold", "sentinel", "legacy"])
+@pytest.mark.parametrize("extra", [{"timeless": True}, {"evaluated": "now"}])
+def test_a_sum_with_a_member_that_measures_nothing_stays_good(policy, extra):
+    """Review S1: `sum: [A, k]` with k a constant formula was stale for ever."""
+    from multibus.virtual_meter_manager import make_provider
+    now = time.monotonic()
+    extra = {k: now if v == "now" else v for k, v in extra.items()}
+    store = {1: {"name": "A", "value": 100.0, "mono": now}, 2: {"name": "B", "value": 30, "mono": None, **extra},
+             3: {"name": "C", "value": 1.0, "mono": now}}
+    for provider in (make_provider(store), make_multi_provider({}, {"m": store}, {}, "p")):
+        dot = "" if provider("A") else "m."
+        reg = RegisterDef(addr=0, type="float", source_kind="sum", source=[dot + "A", dot + "B"])
+        vm = VirtualMeter(T([reg, live(8, dot + "C")]), provider, stale_after_s=15, on_stale=policy)
+        vm._rebuild_block()
+        assert f32(words_at(vm, 0)) == 130.0
+        assert vm.json_view()["values"]["addr_0"]["quality"] == "good"
+        # …and the measured member still decides the sum's age
+        store[1]["mono"] = now - 100
+        assert vm.json_view()["values"]["addr_0"]["quality"] == "stale"
+        vm._rebuild_block()
+        if policy == "legacy":                       # second review 1: the flag kept a dead meter up
+            assert vm._legacy_all_fresh is False
+        elif policy == "fail":
+            assert (0, 2) in vm._unavail_spans
+        store[1]["mono"] = now
+    # a row of its own is still never fresh: it would keep a dead meter's server up
+    vm = VirtualMeter(T([live(0, "B")]), make_provider(store), stale_after_s=15, on_stale="fail")
+    vm._rebuild_block()
+    assert vm._unavail_spans == [(0, 2)]
+
+
+def test_the_json_sum_uses_the_registers_freshness_bound():
+    """Review M3: good on the registers, stale in JSON after 15 s."""
+    now = time.monotonic()
+    vals = {"A": (1.0, now - 60, 150.0), "B": (2.0, now - 60, 150.0), "C": (1.0, now)}
+    vm = _sum_vm(vals)
+    vm._rebuild_block()
+    assert vm._unavail_spans == [] and vm.json_view()["values"]["addr_0"]["quality"] == "good"
+
+
+@pytest.mark.parametrize("policy", ["fail", "legacy"])
+def test_a_sum_that_measures_nothing_never_keeps_a_meter_up(policy):
+    from multibus.virtual_meter_manager import make_provider
+    now = time.monotonic()
+    store = {1: {"name": "A", "value": 1, "mono": None, "evaluated": now}, 2: {"name": "B", "value": 2, "mono": None, "timeless": True}}
+    vm = VirtualMeter(T([RegisterDef(addr=0, type="float", source_kind="sum", source=["A", "B"])]), make_provider(store),
+                      stale_after_s=15, on_stale=policy)
+    vm._rebuild_block()
+    assert vm._quality["fresh"] == 0 and vm.json_view()["values"]["addr_0"]["quality"] == "stale"

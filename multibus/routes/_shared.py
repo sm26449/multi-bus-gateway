@@ -18,6 +18,7 @@
 closure routes still living in api.py)."""
 from __future__ import annotations
 
+import contextlib
 import hmac
 
 
@@ -41,6 +42,40 @@ def may_use_secrets(request, auth_state, api_key: str) -> bool:
     nothing to hide behind (anyone may save a new host and keep the password)."""
     open_box = not (getattr(auth_state, "enabled", False) or api_key)
     return open_box or secrets_visible(request, auth_state, api_key)
+
+
+@contextlib.contextmanager
+def saved_or_undone(config, obj, *names: str):
+    """Settings changed in memory and written in one step: a save that fails puts
+    the old values back, so a GET never shows as stored what is not (ADR-0064).
+    Not across a reload — what that loaded is newer (A5-08)."""
+    config._guard_apply()                         # before memory changes
+    before, gen = {n: getattr(obj, n) for n in names}, config.generation
+    try:
+        yield
+        config.save_yaml_config()
+    except Exception:
+        if config.generation == gen:
+            for n, v in before.items():
+                setattr(obj, n, v)
+        raise
+
+
+def blind_edit(request, auth_state, api_key: str, url: str, stored: str) -> str:
+    """Why an address edited from its redacted form must not be stored ('' = it
+    may): the credentials its editor could not see would be lost (ADR-0064)."""
+    from ..core.redact import drops_userinfo, holds_mask
+    if not url or not stored or url == stored:
+        return ''
+    if holds_mask(url) and not holds_mask(stored):
+        return "it still holds the mask (***) in place of its secret — enter the whole address"
+    # only a logged-in admin was shown the whole address for certain: with an API
+    # key and no login the page's reads carry no key, its writes do
+    saw_it = getattr(auth_state, "enabled", False) and getattr(request.state, "role", None) == "admin"
+    if not saw_it and drops_userinfo(url, stored):
+        return ("the stored address holds a user and password this page cannot show — enter them again "
+                "(to remove them: save an empty address first)")
+    return ''
 
 
 def device_influx(config, device: str):

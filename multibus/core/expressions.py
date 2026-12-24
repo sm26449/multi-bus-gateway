@@ -492,6 +492,23 @@ def compile_expression(expr):
         raise ExpressionError(str(e))
 
 
+def ageless(entry):
+    """What a store entry without a measurement time says of its age: True, it has
+    none (a constant formula); a monotonic time, when it was evaluated (a formula
+    that only asks ABOUT its inputs, as fresh(x)); None, unknown."""
+    if entry.get('timeless'):
+        return True
+    return entry.get('evaluated')
+
+
+def oldest_mono(touched):
+    """The monotonic time of a result's OLDEST input (a resolver's
+    ``touched_mono``), or None when it read no measurement or one of them was
+    measured at an unknown time: a dated input never vouches for it."""
+    touched = list(touched or [])
+    return min(touched) if touched and all(m is not None for m in touched) else None
+
+
 def evaluate_tree(tree, resolve, *, prev_resolve=None, dt=0.0, stale=None, fresh=None, age=None, memo=None):
     """Evaluate a PRE-PARSED expression tree (from compile_expression).
     ``stale(ref)`` (optional) says a reference's value is too old to trust —

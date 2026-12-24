@@ -167,6 +167,8 @@ Object.assign(JanitzaMonitor.prototype, {
         document.documentElement.setAttribute('data-theme', effectiveTheme);
         this.updateThemeIcons();
         this._applyDefaultColors();     // phase vars are theme-aware (IEC negru)
+        // a canvas keeps the colours it was drawn with: draw those on screen again
+        document.querySelectorAll('canvas').forEach(c => { if (c._redraw && c.clientWidth) c._redraw(); });
     },
 
     updateThemeIcons() {
@@ -709,6 +711,10 @@ Object.assign(JanitzaMonitor.prototype, {
             if (el.dataset.i18nOrigAria === undefined) el.dataset.i18nOrigAria = el.getAttribute('aria-label') || '';
             el.setAttribute('aria-label', this.t(el.getAttribute('data-i18n-aria'), el.dataset.i18nOrigAria));
         });
+        // the titlebar's names were just written afresh: say again that its
+        // counts are the last known ones
+        const lost = document.querySelector('.status-indicators.status-lost');
+        if (lost) { lost.classList.remove('status-lost'); this._statusMarkLost(true); }
     },
 
     // Secondary tab bars (.config-main-tabs): tab semantics + selection state
@@ -880,6 +886,7 @@ Object.assign(JanitzaMonitor.prototype, {
         await this._setDashDevice(this.dashDevice || null);
         // fleet overview: the dashboard's default face with 2+ devices
         await this.initFleet();
+        this.initOverview();
         this.updateDashboard();
         this.renderDashDeviceChips();
 
@@ -1049,7 +1056,9 @@ Object.assign(JanitzaMonitor.prototype, {
                 // a link on the page): keep them, redraw what is translated
                 if (this._secPaint) this._secPaint();
             } else {
-                this.loadSettingsConfig();
+                // coming from another page: what the gateway has now; a re-render
+                // here (a language switch) keeps edits that are not saved
+                this.loadSettingsConfig({ force: prevPage !== 'config' });
                 // a re-render (a language switch) stays on the sub-tab it was on
                 this.switchConfigTab(prevPage === 'config' && this._cfgTab ? this._cfgTab : 'mqtt');
             }
@@ -1169,6 +1178,8 @@ Object.assign(JanitzaMonitor.prototype, {
     // or the value as given when it is not a number — escape that).
     _fmtValue(value, unit) {
         if (typeof value !== 'number' || !isFinite(value)) return { text: value == null ? '—' : String(value), unit: unit || '', raw: true };
+        const moment = this._fmtMoment(value, unit);
+        if (moment) return moment;
         if (unit === 's' && Math.abs(value) >= 60) {
             const sec = Math.floor(Math.abs(value)), d = Math.floor(sec / 86400),
                 h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
@@ -1177,6 +1188,37 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         const f = this.formatValueWithUnit(value, unit || '');
         return { text: this._fmtNum(f.value, f.decimals), unit: f.unit || '' };
+    },
+
+    // Seconds that count from 1970 are a moment, not a duration (UI-TRUTH-3:
+    // "20811 d 2 h" for the time of a minimum). 1e9 s is 31 years as a duration
+    // and 2001 as a date; INT32 max is a register's "not available". Said in
+    // UTC, with the word: the page does not know the device's zone.
+    _fmtMoment(value, unit) {
+        if ((unit !== 's' && unit !== 'sec') || typeof value !== 'number') return null;
+        if (!(value >= 1e9 && value < 4.2e9) || value === 2147483647) return null;
+        return { text: new Date(value * 1000).toLocaleString(this._loc(),
+            { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'medium' }), unit: 'UTC', moment: true };
+    },
+
+    // fetch with an end: a frozen gateway neither answers nor fails. The limit
+    // covers the body too. For what a page polls or loads — never for a scan or
+    // an apply, which may rightly take long.
+    _fetchT(url, opts = {}, ms = 15000) {
+        return fetch(url, { ...opts, signal: AbortSignal.timeout(ms), limitMs: ms });    // limitMs: app-auth's second try
+    },
+
+    // the JSON of a list, or an error that says why there is none: a 500's
+    // body is not an empty list (A7-01)
+    async _getJson(url, ms = 15000) {
+        const r = await this._fetchT(url, {}, ms);
+        if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
+        return r.json();
+    },
+
+    _loadWhy(e) {
+        return e && (e.name === 'TimeoutError' || e.name === 'AbortError')
+            ? this.t('err.noAnswer', 'the gateway did not answer') : this._errMsg(e);
     },
 
     // one empty state for every page: an icon, a short title, one sentence
@@ -1581,36 +1623,48 @@ Object.assign(JanitzaMonitor.prototype, {
         }
     },
 
+    // the gateway answers over HTTP again while the socket waits out its
+    // back-off (up to 60 s): no longer "not answering", and dialled now
+    _wsRedial() {
+        if (!this._wsRetry) return;
+        clearTimeout(this._wsRetry);
+        this._wsRetry = null;
+        this.updateConnectionStatus(false);
+        this.connectWebSocket();
+    },
+
     connectWebSocket() {
         if (this._sessionDead) return;       // the login screen owns the page now
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = `${protocol}//${window.location.host}/ws`;
 
-        this.ws = new WebSocket(wsUrl);
+        const ws = this.ws = new WebSocket(wsUrl);
+        const clock = () => Date.now() / 1000;
+        const watch = LiveWatch.start(clock());
         let opened = false;                  // a handshake the server refused never opens
+        let ended = false;
 
-        this.ws.onopen = () => {
-            opened = true;
-            this.updateConnectionStatus(true);
-
-            // Show reconnected banner if was disconnected
-            if (this.wasDisconnected) {
-                this.showConnectionBanner('connected',
-                    this.t('conn.restored', '✓ Connection restored'));
-                this.wasDisconnected = false;
-            }
-        };
-
-        this.ws.onclose = () => {
-            this.updateConnectionStatus(false);
+        // the socket is over: closed by the other side, or silent (a frozen
+        // gateway and a dead path never close it — A7-02, live-watch.js)
+        const end = (silent) => {
+            if (ended) return;
+            ended = true;
+            clearInterval(timer);
+            ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null;
+            if (silent) { try { ws.close(); } catch (e) { /* already closing */ } }
+            // "not answering" only for a gateway that went quiet; a proxy that
+            // swallows the handshake while the pages load is "disconnected"
+            this.updateConnectionStatus(false, (silent && opened) || !!this._statusLost);
 
             // ONE toast per outage, not one per 3s retry (the retry loop below
-            // fires onclose on every failed attempt — same edge-triggered
-            // discipline loadStatus uses via _statusLost). The statusbar dot
-            // keeps showing the live state throughout.
+            // ends here on every failed attempt), and one between this and
+            // loadStatus, which notices the same outage over HTTP. The
+            // statusbar dot keeps showing the live state throughout.
             if (!this.wasDisconnected) {
                 this.wasDisconnected = true;
-                this.showConnectionBanner('disconnected',
+                this._wsToasted = !this._outageSaid;
+                this._outageSaid = true;         // until /api/status answers again
+                if (this._wsToasted) this.showConnectionBanner('disconnected',
                     this.t('conn.lost', '⚠ Connection lost. Reconnecting…'));
             }
 
@@ -1621,7 +1675,7 @@ Object.assign(JanitzaMonitor.prototype, {
             // A refusal while the session lives (an IP allowlist, a proxy
             // that rewrites Host, status unreachable) backs off 3, 6, 12…
             // up to 60 s instead of re-dialling every 3 s forever (WS-LOG-1).
-            const retry = (ms) => setTimeout(() => this.connectWebSocket(), ms);
+            const retry = (ms) => { this._wsRetry = setTimeout(() => { this._wsRetry = null; this.connectWebSocket(); }, ms); };
             if (opened) { this._wsRefused = 0; retry(3000); }
             else this._verifySession().then((alive) => {
                 if (!alive) return;
@@ -1630,11 +1684,37 @@ Object.assign(JanitzaMonitor.prototype, {
             });
         };
 
-        this.ws.onerror = (error) => {
+        const timer = setInterval(() => {
+            if (this._sessionDead || this.ws !== ws) { clearInterval(timer); return; }
+            const verdict = LiveWatch.tick(watch, clock());
+            if (verdict === 'lost') end(true);
+            else if (verdict === 'probe' && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
+        }, LiveWatch.TICK_S * 1000);
+
+        ws.onopen = () => {
+            opened = true;
+            LiveWatch.opened(watch, clock());
+            this.updateConnectionStatus(true);
+
+            // Show reconnected banner if was disconnected
+            if (this.wasDisconnected) {
+                if (this._wsToasted) this.showConnectionBanner('connected',
+                    this.t('conn.restored', '✓ Connection restored'));
+                this.wasDisconnected = this._wsToasted = false;
+                // the counts and the fleet too, not at their next round
+                this.loadStatus();
+                if (this.currentPage === 'dashboard' && this.refreshFleet) this.refreshFleet();
+            }
+        };
+
+        ws.onclose = () => end(false);
+
+        ws.onerror = (error) => {
             console.error('WebSocket error:', error);
         };
 
-        this.ws.onmessage = (event) => {
+        ws.onmessage = (event) => {
+            LiveWatch.heard(watch, clock());
             let msg;
             try { msg = JSON.parse(event.data); }
             catch (e) { return; }   // ignore malformed frames
@@ -1714,6 +1794,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     handleWebSocketMessage(msg) {
         if (msg.type === 'init' || msg.type === 'data') {
+            this._lastDataAt = Date.now();        // what "values as of" says after a loss
             // Route by device: primary messages feed currentValues (as always);
             // the ACTIVE dashboard device also feeds the dashboard store +
             // sparkline history. Everything else is ignored client-side.
@@ -1778,7 +1859,7 @@ Object.assign(JanitzaMonitor.prototype, {
         }
     },
 
-    updateConnectionStatus(connected) {
+    updateConnectionStatus(connected, silent = false) {
         const status = document.getElementById('connectionStatus');
         if (!status) return;
 
@@ -1791,27 +1872,41 @@ Object.assign(JanitzaMonitor.prototype, {
             status.classList.remove('connected');
             status.classList.add('disconnected');
             status.innerHTML = '<i class="bi bi-circle-fill" aria-hidden="true"></i> '
-                + this._esc(this.t('status.disconnected', 'disconnected'));
+                + this._esc(silent ? this.t('status.notAnswering', 'not answering') : this.t('status.disconnected', 'disconnected'));
         }
         // The dashboard keeps showing its last numbers after a disconnect with
         // nothing marking them stale — the page people actually watch. Dim it
         // and stamp WHEN the data is from (audit 2026-10-01).
-        document.body.classList.toggle('ws-stale', !connected);
+        this._wsDown = !connected;
+        this._paintStale();
+    },
+
+    // What of the dashboard is old, by how that part is fed: a device's widgets
+    // by the socket, the fleet by its own request (behind a proxy without
+    // WebSocket the fleet stays current). The badge says when the data is
+    // from — the last that arrived, not the last retry.
+    _paintStale() {
+        const fleet = !!(this._fleetVisible && this._fleetVisible());
+        document.body.classList.toggle('ws-stale', !!this._wsDown);
+        // the socket alone still moves the fleet's main values
+        document.body.classList.toggle('fleet-stale', !!(this._fleetLost && this._wsDown));
+        const lost = fleet ? this._fleetLost : this._wsDown;
+        const at = fleet ? this._fleetAt : this._lastDataAt;
         let badge = document.getElementById('staleBadge');
-        if (!connected) {
-            if (!badge) {
-                badge = document.createElement('div');
-                badge.id = 'staleBadge';
-                badge.className = 'stale-badge';
-                badge.setAttribute('role', 'status');
-                const grid = document.getElementById('dashboardGrid');
-                (grid?.parentElement || document.body).insertBefore(badge, grid || null);
-            }
-            badge.textContent = this.t('status.asOf', 'Live updates lost — values as of')
-                + ' ' + new Date().toLocaleTimeString(this._loc());
-        } else if (badge) {
-            badge.remove();
+        if (!lost) { if (badge) badge.remove(); return; }
+        if (!badge) {
+            badge = document.createElement('div');
+            badge.id = 'staleBadge';
+            badge.className = 'stale-badge';
+            badge.setAttribute('role', 'status');
+            const host = document.getElementById('fleetView') || document.getElementById('dashboardGrid');
+            (host?.parentElement || document.body).insertBefore(badge, host || null);
         }
+        const text = fleet && !this._wsDown
+            ? this.t('status.fleetLost', 'Device states and alarms are not being refreshed') + (at ? ' · ' + new Date(at).toLocaleTimeString(this._loc()) : '')
+            : at ? this.t('status.asOf', 'Live updates lost — values as of') + ' ' + new Date(at).toLocaleTimeString(this._loc())
+            : this.t('status.noLive', 'Live updates lost');
+        if (badge.textContent !== text) badge.textContent = text;
     },
 
     // ═══════════════════ Devices (Tier 2) ═══════════════════

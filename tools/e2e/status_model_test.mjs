@@ -263,5 +263,28 @@ const run = (snap, memo = {}) => M.assess({ now: 1000, ...snap }, memo);
   check('causes: only a critical device', !m.issues.find(i => i.key === 'rule:r').causedBy);
 }
 
+// UI-TRUTH-1: a value alarm is a problem here too, as on the dashboard
+{
+  const fl = (id, danger, warning, o = {}) => ({ id, enabled: true, health: 'ok', alarms: { danger, warning }, ...o });
+  const st = { devices: [dev('bat'), dev('umg'), dev('off', { health: 'down' })] };
+  const m = run({ status: st, fleet: { devices: [fl('bat', 2, 1), fl('umg', 0, 3), fl('off', 1, 0, { health: 'down' })] } });
+  const by = k => m.issues.find(i => i.key === k);
+  check('alarm: a danger alarm is an error', by('alarm:bat')?.sev === 'error', keys(m));
+  check('alarm: a warning is a warning', by('alarm:umg')?.sev === 'warn', keys(m));
+  check('alarm: a device that is down says only that', !by('alarm:off') && !!by('dev:off'), keys(m));
+  check('alarm: …and keeps its counts beside its state', m.devices.find(d => d.id === 'off').alarms?.danger === 1);
+  check('alarm: none for an inverter asleep', !run({ status: { devices: [dev('pv', { asleep: true })] }, fleet: { devices: [fl('pv', 1, 0)] } }).issues.length);
+  check('alarm: the row is a device row that opens it', by('alarm:bat')?.kind === 'device' && by('alarm:bat')?.open?.args?.[0] === 'bat');
+  check('alarm: the devices tab is marked', m.pills.devices.sev === 'error');
+  check('alarm: the device carries its counts', m.devices.find(d => d.id === 'bat').alarms?.danger === 2);
+  check('alarm: the communication state is untouched', m.devices.find(d => d.id === 'bat').state === 'ok');
+  check('alarm: known when the fleet answered', m.alarmsKnown === true);
+  check('alarm: unknown when it did not', run({ status: st }).alarmsKnown === false);
+  const sb = run({ health: { role: { role: 'standby' } }, status: st, fleet: { devices: [fl('bat', 2, 0)] } });
+  check('alarm: none on a standby', sb.issues.length === 0, keys(sb));
+  const dis = run({ status: { devices: [dev('bat', { enabled: false })] }, fleet: { devices: [fl('bat', 2, 0, { enabled: false })] } });
+  check('alarm: none for a disabled device', dis.issues.length === 0, keys(dis));
+}
+
 console.log(`${n - failed}/${n} passed`);
 process.exit(failed ? 1 : 0);

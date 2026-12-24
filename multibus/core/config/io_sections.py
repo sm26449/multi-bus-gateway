@@ -190,6 +190,8 @@ class ConfigSectionsMixin:
             self.opcua_primary = primary_opcua_kept(data["opcua_output"])
         if 'pq_recorder' in data:
             self.pq_recorder_primary = dict(data['pq_recorder'] or {})
+        if 'energy_overview' in data:
+            self.energy_overview = dict(data['energy_overview'] or {})
 
     def _parse_raw_entities(self, data):
         # the user device types BEFORE the devices: a device's type may be one

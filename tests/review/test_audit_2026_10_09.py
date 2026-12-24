@@ -365,11 +365,11 @@ def test_a_calculated_fields_section_must_exist_and_setup_words_must_be_whole():
 
 def test_update_from_template_drops_decoding_the_template_dropped():
     from types import SimpleNamespace as NS
-    from multibus.template_refresh import REGISTER_KEYS, _refresh_rows
+    from multibus.template_refresh import REGISTER_KEYS, _refresh_rows, _TemplateRows
     t = NS(name="x", label="X", unit="", description="", category="", scale=1, offset=0, aggregates=None,
            enum=None, bits=None, mask=None, shift=None, nan=None)
     row = [{"name": "x", "enum": {"0": "Off"}, "mask": 255}]
-    assert _refresh_rows(row, {"x": t}, REGISTER_KEYS) == 1
+    assert _refresh_rows(row, _TemplateRows([t]), REGISTER_KEYS) == 1
     assert "enum" not in row[0] and "mask" not in row[0]
 
 

@@ -20,11 +20,12 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async _loadBridges() {
         try {
-            const [b, t] = await Promise.all([fetch('/api/bridges'), fetch('/api/bridge-types')]);
-            this._bridges = (await b.json()).bridges || [];
-            this._bridgeTypes = (await t.json()).types || [];
-        } catch (e) { this._bridges = this._bridges || []; this._bridgeTypes = this._bridgeTypes || []; }
-        return this._bridges;
+            const [b, t] = await Promise.all([this._getJson('/api/bridges'), this._getJson('/api/bridge-types')]);
+            this._bridges = b.bridges || [];
+            this._bridgeTypes = t.types || [];
+            this._bridgesErr = null;
+        } catch (e) { this._bridgesErr = e; }      // what was read stays; unset is asked again (A7-01)
+        return this._bridges || [];
     },
 
     _bridgeType(id) { return (this._bridgeTypes || []).find(t => t.id === id) || {}; },
@@ -717,7 +718,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = (k, d, p) => this.t(k, d, p);
         const b = id ? (this._bridges || []).find(x => x.id === id) : null;
         this._bridgeEdit = { id, data: b ? JSON.parse(JSON.stringify(b)) : {
-            id: '', name: '', type: (this._bridgeTypes[0] || {}).id || 'rtu_transparent', host: '',
+            id: '', name: '', type: ((this._bridgeTypes || [])[0] || {}).id || 'rtu_transparent', host: '',
             ports: [], max_connections: 1, ...(preset || {}) } };
         document.getElementById('bridgeTitle').textContent = id
             ? t('bridges.editTitle', 'Edit bridge') : t('bridges.addTitle', 'Add a bridge');
@@ -818,11 +819,14 @@ Object.assign(JanitzaMonitor.prototype, {
         if (d.control_port) body.control_port = d.control_port;
         const fb = document.getElementById('bridgeFeedback');
         try {
-            const r = await fetch(e.id ? `/api/bridges/${encodeURIComponent(e.id)}` : '/api/bridges', {
+            const url = e.id ? `/api/bridges/${encodeURIComponent(e.id)}` : '/api/bridges';
+            // its devices go to another wire: one that does not return to safe
+            // first is asked about (ADR-0062)
+            const r = await this._leaseSend(q => fetch(url + (q ? '?' + q : ''), {
                 method: e.id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body) });
+                body: JSON.stringify(body) }));
             const res = await r.json().catch(() => ({}));
-            if (!r.ok) throw new Error((res.detail?.errors || [r.statusText]).join('\n'));
+            if (!r.ok) throw new Error(this._isLeaseRefusal(r, res) ? this._leaseText(res.detail) : (res.detail?.errors || [r.statusText]).join('\n'));
             this.closeModal('bridgeModal');
             this.showToast('success', t('bridges.saved', 'Bridge saved'),
                 (res.restarted || []).length ? t('bridges.restarted', 'its devices reconnected: {list}', { list: res.restarted.join(', ') }) : res.name || res.id);

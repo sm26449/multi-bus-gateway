@@ -62,7 +62,17 @@ class SetupRunner:
         self.steps = [s for s in (steps or []) if step_values(s)]
         self.device_id = device_id
         self.gate = gate or (lambda: None)       # → None when writing is allowed, else why not
-        self._lock = threading.Lock()
+        # Two locks (A2-36, ADR-0060). ``_run_lock`` serialises runs and is held
+        # across the writes and the pauses between them; ``_state`` guards the
+        # flags only and is never held across I/O. ``invalidate()`` is called
+        # from a read that holds the TRANSPORT lock (the recovery hook), while a
+        # run holding ``_run_lock`` needs that transport lock for its next frame:
+        # with one lock for both, two poll groups froze each other and every
+        # command on the bus. ``_gen`` moves on every invalidation, so one that
+        # lands during a run is not swallowed by that run's success.
+        self._run_lock = threading.Lock()
+        self._state = threading.Lock()
+        self._gen = 0
         self._done = False
         self._next_try = 0.0
         self._last_ok = 0.0
@@ -90,15 +100,18 @@ class SetupRunner:
     def invalidate(self, reason: str, force: bool = False) -> None:
         """The device may have forgotten: write the steps again (rate-limited).
         ``force`` (a new connection, an outage) skips the limit and the backoff."""
-        with self._lock:
+        with self._state:
             if force:
                 self._rearm_s = REARM_S
+                self._next_try = 0.0             # a failed run's retry pause too
+                self._gen += 1
                 if self._done:
                     self._done = False
                     logger.info("[%s] setup: %s — writing the setup steps again", self.device_id, reason)
                 return
             if not self._done or time.monotonic() - self._last_ok < self._rearm_s:
                 return
+            self._gen += 1
             self._done = False
             # refused again after a good run: either the device forgot, or it
             # never has these registers — back off so the second case does not
@@ -112,15 +125,17 @@ class SetupRunner:
         if not self.steps or self._done:
             return self._done
         # another poll group is writing it right now: read what exists, don't queue
-        if not self._lock.acquire(blocking=False):
+        if not self._run_lock.acquire(blocking=False):
             return self._done
         try:
-            if self._done or time.monotonic() < self._next_try:
-                return self._done
+            with self._state:
+                if self._done or time.monotonic() < self._next_try:
+                    return self._done
+                gen = self._gen
             why_not = self.gate()
             if why_not:
                 self.last_error = why_not
-                self._next_try = time.monotonic() + RETRY_S
+                self._pause_unless_invalidated(gen)
                 if why_not != self._gate_said:     # say it once, not every minute
                     logger.warning("[%s] setup not written: %s — the registers it provides stay unread",
                                    self.device_id, why_not)
@@ -138,7 +153,16 @@ class SetupRunner:
             self.runs += 1
             self.last_run_ts = time.time()
             if ok_all:
-                self._done, self._last_ok, self.last_error = True, time.monotonic(), ""
+                with self._state:
+                    # the device dropped again while we wrote: this run cannot
+                    # vouch for it — the next ensure() writes the steps again
+                    current = self._gen == gen
+                    if current:
+                        self._done, self._last_ok, self.last_error = True, time.monotonic(), ""
+                if not current:
+                    logger.info("[%s] setup written, but the device was lost meanwhile — again next time",
+                                self.device_id)
+                    return False
                 names = ", ".join(str(s.get("name") or s["address"]) for s in self.steps)
                 logger.info("[%s] setup written: %s", self.device_id, names)
                 rec = getattr(self.connection, "record_event", None)
@@ -146,11 +170,18 @@ class SetupRunner:
                     rec("info", "setup", f"setup written: {names}")
             else:
                 self.last_error = "; ".join(errors)
-                self._next_try = time.monotonic() + RETRY_S
+                self._pause_unless_invalidated(gen)
                 logger.warning("[%s] setup failed: %s", self.device_id, self.last_error)
             return self._done
         finally:
-            self._lock.release()
+            self._run_lock.release()
+
+    def _pause_unless_invalidated(self, gen: int) -> None:
+        """The retry pause after a run that wrote nothing — unless the device was
+        invalidated meanwhile (it came back): then it is tried again at once."""
+        with self._state:
+            if self._gen == gen:
+                self._next_try = time.monotonic() + RETRY_S
 
     def stats(self) -> Dict[str, Any]:
         return {"steps": [s.get("name") or s["address"] for s in self.steps], "done": self._done,

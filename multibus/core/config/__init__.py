@@ -104,6 +104,11 @@ class Config(BuildMixin, ComponentsMixin, EndpointsMixin, RawDevicesMixin,
         self._apply_owner = None
         self._apply_reason = ""
         self._generation = 0
+        # A5-08b (ADR-0058): the side stores (rules, sequences, VM, templates, passkeys,
+        # discovery, attributes) write through core.write_gate under this lock; the epoch
+        # moves when an apply starts and ends, so a read-modify-write that spans one is refused
+        self._side_lock = __import__("threading").RLock()
+        self._apply_epoch = 0
         self.load()
 
     _APPLY_BUSY = "a configuration restore or import is running — nothing was changed; try again in a moment"
@@ -116,13 +121,17 @@ class Config(BuildMixin, ComponentsMixin, EndpointsMixin, RawDevicesMixin,
         import threading
         prev = self._apply_owner
         self._apply_owner = threading.get_ident()
+        self._apply_epoch += 1
         try:
             # a write that passed its check before the line above finishes first; every later
-            # one sees the owner under the same lock and is refused
+            # one sees the owner under the same lock and is refused (config files, side stores)
             with self._file_lock:
+                pass
+            with self._side_lock:
                 pass
             yield self
         finally:
+            self._apply_epoch += 1          # a read taken during the apply is stale after it
             if self._apply_owner != "blocked":
                 self._apply_owner = prev
 
@@ -131,6 +140,7 @@ class Config(BuildMixin, ComponentsMixin, EndpointsMixin, RawDevicesMixin,
         partner's configuration restarts to run it)."""
         self._apply_reason = reason
         self._apply_owner = "blocked"
+        self._apply_epoch += 1
 
     def _guard_apply(self) -> None:
         import threading
@@ -139,6 +149,10 @@ class Config(BuildMixin, ComponentsMixin, EndpointsMixin, RawDevicesMixin,
             return
         raise ConfigSaveBlocked(self._apply_reason if owner == "blocked" and self._apply_reason
                                 else self._APPLY_BUSY)
+
+    @property
+    def apply_epoch(self) -> int:
+        return getattr(self, '_apply_epoch', 0)
 
     @property
     def generation(self) -> int:
@@ -168,6 +182,7 @@ class Config(BuildMixin, ComponentsMixin, EndpointsMixin, RawDevicesMixin,
         # a group removed from a device falls back to
         self.default_poll_groups: Dict[str, PollGroup] = {
             n: PollGroup(interval=g.interval, description=g.description) for n, g in self.poll_groups.items()}
+        self.energy_overview: Dict = {}        # who answers solar/grid/battery/load (ADR-0067)
         self.selected_registers: List[SelectedRegister] = []
         self.all_registers: Dict = {}
         self.devices: List[DeviceConfig] = []

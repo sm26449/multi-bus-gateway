@@ -318,21 +318,24 @@ def test_the_synchronous_writer_sees_none_of_them(tmp_path, monkeypatch):
 # ── D4: the undo is bound to its send ────────────────────────────────────────
 
 @needs_tc
-def test_a_newer_send_owns_the_state_only_pending_is_set(tmp_path, monkeypatch):
+def test_a_want_queued_behind_a_dropped_send_stays_pending_and_urgent(tmp_path, monkeypatch):
+    """Since A1-03 (ADR-0059) a want queued behind the rule's own send in flight
+    is not booked (its send number is given back): the drop of that send then
+    meets its own delta undo, and the queued urgent want is still pending."""
     cfg, app, client, ck, rt, invs = _plant(tmp_path, monkeypatch)
     gate = _busy(rt)
     _decide(app, ck, rt)                                   # send 1: 70 %, waits
     st = rt.states[('ov-u1', 'pv-u1')]
-    n1 = st.send_no
-    _decide(app, ck, rt, EMERG)                            # send 2: 50 % urgent, queued behind it
-    assert st.send_no == n1 + 1 and _last(rt)['result'] == 'queued'
-    sent2 = st.last_cmd_ts
+    n1, before = st.send_no, st._last_undo['last_cmd_ts']
+    _decide(app, ck, rt, EMERG)                            # 50 % urgent, queued behind it: not booked
+    assert st.send_no == n1 and _last(rt)['result'] == 'queued'
+    assert st.pending is True and st._urgent is True
     assert client.post('/api/rules/ov-u1/override', json={'seconds': 600}).status_code == 200
     gate.set()
     _drain(rt)
     assert [d['result'] for d in rt.decisions['ov-u1'] if d['action'] == 'run'][-1] == 'cancelled'
-    # the drop of send 1 does not touch what send 2 set
-    assert st.pending is True and st.last_cmd_ts == sent2 and st._sent_want['value'] == 50
+    # send 1 is taken back by its own undo; the 50 % is still wanted
+    assert st.pending is True and st.last_cmd_ts == before and st.want['value'] == 50
 
 
 def _onoff_state():

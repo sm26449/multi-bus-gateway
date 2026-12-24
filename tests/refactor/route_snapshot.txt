@@ -106,6 +106,9 @@ GET /api/meters/{device_id} get_meter
 GET /api/mqtt-discovery mqtt_discovery_list
 GET /api/opcua opcua_status
 GET /api/opcua/certificate opcua_certificate
+GET /api/overview get_overview
+GET /api/overview/config get_overview_config
+GET /api/overview/today get_overview_today
 GET /api/poll-groups get_poll_groups
 GET /api/pq/events pq_events
 GET /api/pq/status pq_status
@@ -287,6 +290,7 @@ PUT /api/devices/{device_id}/energy-meter set_device_energy_meter
 PUT /api/devices/{device_id}/meters set_device_meters
 PUT /api/endpoints/{endpoint_id} update_endpoint
 PUT /api/opcua opcua_settings
+PUT /api/overview/config set_overview_config
 PUT /api/role put_role
 PUT /api/rules/{rule_id} update_rule
 PUT /api/sequences/{sid} update_sequence

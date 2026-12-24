@@ -35,10 +35,11 @@ from multibus.devices.validation import (influx_block_errors, _INFLUX_NAME_RE,
 from multibus.transports.modbus.modbus_client import endpoint_bus_stats
 from multibus.payload import flag
 from multibus.devices.save_merge import keep_unsaid, merge_endpoint_routes
+from multibus.api.safe_return import ending
 from multibus.api.validation import _DEVICE_ID_RE, validate_commands, validate_channels
 from multibus.devices.device_validation import _is_serial_path, _serial_host_error
 from multibus.core.config import SERIAL_PROTOCOLS, NETWORK_PROTOCOLS
-from multibus.core.redact import SECRET_FIELDS as _SECRET_FIELDS
+from multibus.core.redact import SECRET_FIELDS as _SECRET_FIELDS, redact_url
 
 # verbatim from create_api (api/__init__.py): stable contract constants the
 # moved validators/CRUD read. _POLLED_MODBUS mirrors control/raw_writes.py.
@@ -124,7 +125,7 @@ def refill_endpoint_secrets(payload: Dict, prev: Optional[Dict]) -> Dict:
 class EndpointService:
     """Installations/endpoints view, validation and CRUD (ADR-0038 #1)."""
 
-    def __init__(self, *, config, registry, template_registry, logger, app, _group_commands, _group_cmd_prefix, _teardown_device, _autoselect_template_registers, _ensure_device_bucket, _start_device_client, _device_entry, _opcua_block, _dep_sources, _built_sig, _sync_device_discovery, _cancel_device_refreshes, _device_value_topics, _clear_device_values, _publish_attribute_meta, _refuse_if_used, _serialized_mutation, PROTOCOLS_BY_CONTEXT) -> None:
+    def __init__(self, *, config, registry, template_registry, logger, app, _group_commands, _group_cmd_prefix, _teardown_device, _autoselect_template_registers, _ensure_device_bucket, _start_device_client, _device_entry, _opcua_block, _dep_sources, _built_sig, _sync_device_discovery, _cancel_device_refreshes, _device_value_topics, _clear_device_values, _publish_attribute_meta, _refuse_if_used, _serialized_mutation, _safe, PROTOCOLS_BY_CONTEXT) -> None:
         # Compose §1's shared connection/claim validators directly (ADR-0040 E3):
         # the endpoint bus-claim check is the shared `endpoint_claim_errors`, no
         # longer injected from DeviceValidator. The namespace closes over the live
@@ -783,7 +784,8 @@ class EndpointService:
             url = str(url or '').strip()
             if not url or url == str(stored or '').strip() or _HTTP_URL_RE.match(url):
                 return None
-            return (f"{w}: '{url}' is not an http(s) URL — a Modbus host goes in host, "
+            shown = redact_url(url.rsplit('@', 1)[-1])      # "user:pw@host" has no scheme to redact by
+            return (f"{w}: '{shown}' is not an http(s) URL — a Modbus host goes in host, "
                     f"with protocol tcp")
 
 
@@ -1343,7 +1345,7 @@ class EndpointService:
             return None
 
 
-        def _update_endpoint_locked(endpoint_id: str, payload: Dict):
+        def _update_endpoint_locked(endpoint_id: str, payload: Dict, force: bool = False):
             prev_raw = config.get_raw_endpoint(endpoint_id)
             if prev_raw is None:
                 raise HTTPException(status_code=404, detail="endpoint not found")
@@ -1371,37 +1373,41 @@ class EndpointService:
             if restart is None:                       # cannot be told unit by unit
                 restart = set() if _endpoint_runtime_sig(prev_raw) == _endpoint_runtime_sig(raw) \
                     else old_ids | {d.id for d in config.preview_devices(endpoint=raw)}
-            for dev in config.endpoint_devices(endpoint_id):
-                if dev.id in restart:
-                    _i, _cfg, client = registry.find(dev.id)
-                    _teardown_device(dev.id, dev, client)
-                    registry.remove(dev.id)
-            try:
-                made = config.upsert_raw_endpoint(raw)
-            except ValueError as e:
-                # config restored the previous definition — restart the units this
-                # save stopped, so a failed edit doesn't leave them off
-                _start_endpoint_devices([d for d in config.endpoint_devices(endpoint_id) if d.id in restart])
-                raise HTTPException(status_code=422, detail={"errors": [str(e)]})
-            devices_out = []
-            for dev_cfg in made:
-                if dev_cfg.id in restart:
-                    devices_out += _start_endpoint_devices([dev_cfg])
-                else:
-                    # rebuilt by upsert; swapped in behind the RUNNING client so a
-                    # rename shows up without a restart
-                    registry.replace(dev_cfg.id, dev_cfg)
-                    devices_out.append(_device_entry(dev_cfg, registry.find(dev_cfg.id)[2]))
-            _sync_device_discovery()
-            restarted = sorted(restart & {d.id for d in made})
-            logger.info("endpoint %s: updated (%d unit(s))%s", endpoint_id, len(made),
-                        f" — restarted {', '.join(restarted)}; the others kept running" if restarted
-                        else " — settings only, pollers kept running")
-            out = {"status": "updated", "endpoint": _endpoint_entry(raw), "devices": devices_out,
-                   "restarted": restarted}
-            if warnings:
-                out["warnings"] = warnings
-            return out
+            # a unit that goes, stops or moves is returned to safe first; one that is
+            # only restarted keeps its lease (ADR-0062)
+            _ends = ending(config.endpoint_devices(endpoint_id), config.preview_devices(endpoint=raw))
+            with _safe.leaving(_ends, f"saving installation '{endpoint_id}'", force) as _left:
+                for dev in config.endpoint_devices(endpoint_id):
+                    if dev.id in restart:
+                        _i, _cfg, client = registry.find(dev.id)
+                        _teardown_device(dev.id, dev, client)
+                        registry.remove(dev.id)
+                try:
+                    made = config.upsert_raw_endpoint(raw)
+                except ValueError as e:
+                    # config restored the previous definition — restart the units this
+                    # save stopped, so a failed edit doesn't leave them off
+                    _start_endpoint_devices([d for d in config.endpoint_devices(endpoint_id) if d.id in restart])
+                    raise HTTPException(status_code=422, detail={"errors": [str(e)]})
+                devices_out = []
+                for dev_cfg in made:
+                    if dev_cfg.id in restart:
+                        devices_out += _start_endpoint_devices([dev_cfg])
+                    else:
+                        # rebuilt by upsert; swapped in behind the RUNNING client so a
+                        # rename shows up without a restart
+                        registry.replace(dev_cfg.id, dev_cfg)
+                        devices_out.append(_device_entry(dev_cfg, registry.find(dev_cfg.id)[2]))
+                _sync_device_discovery()
+                restarted = sorted(restart & {d.id for d in made})
+                logger.info("endpoint %s: updated (%d unit(s))%s", endpoint_id, len(made),
+                            f" — restarted {', '.join(restarted)}; the others kept running" if restarted
+                            else " — settings only, pollers kept running")
+                out = {"status": "updated", "endpoint": _endpoint_entry(raw), "devices": devices_out,
+                       "restarted": restarted}
+                if warnings:
+                    out["warnings"] = warnings
+                return _left.tell(out)
 
 
         def _units_to_restart(prev_raw: Dict, raw: Dict) -> Optional[set]:
@@ -1417,24 +1423,26 @@ class EndpointService:
 
 
         @_serialized_mutation
-        def _delete_endpoint_locked(endpoint_id: str):
+        def _delete_endpoint_locked(endpoint_id: str, force: bool = False):
             if config.get_raw_endpoint(endpoint_id) is None:
                 raise HTTPException(status_code=404, detail="endpoint not found")
             _refuse_if_used('installation', endpoint_id, f"installation '{endpoint_id}'", False)
-            _topics = set()
-            for d in config.endpoint_devices(endpoint_id):
-                _cancel_device_refreshes(d.id)
-                _topics |= _device_value_topics(d)
-            _stop_endpoint_devices(endpoint_id)
-            _clear_device_values(_topics)
-            try:
-                removed = config.delete_endpoint(endpoint_id)
-            except ValueError as e:
-                raise HTTPException(status_code=404, detail=str(e))
-            _sync_device_discovery()
-            _publish_attribute_meta()      # the installation's meta is no longer published: cleared
-            logger.info(f"endpoint {endpoint_id}: deleted ({len(removed)} unit(s))")
-            return {"status": "deleted", "removed_devices": removed}
+            _units = [d.id for d in config.endpoint_devices(endpoint_id)]
+            with _safe.leaving(_units, f"deleting installation '{endpoint_id}'", force) as _left:
+                _topics = set()
+                for d in config.endpoint_devices(endpoint_id):
+                    _cancel_device_refreshes(d.id)
+                    _topics |= _device_value_topics(d)
+                _stop_endpoint_devices(endpoint_id)
+                _clear_device_values(_topics)
+                try:
+                    removed = config.delete_endpoint(endpoint_id)
+                except ValueError as e:
+                    raise HTTPException(status_code=404, detail=str(e))
+                _sync_device_discovery()
+                _publish_attribute_meta()      # the installation's meta is no longer published: cleared
+                logger.info(f"endpoint {endpoint_id}: deleted ({len(removed)} unit(s))")
+                return _left.tell({"status": "deleted", "removed_devices": removed})
 
 
 

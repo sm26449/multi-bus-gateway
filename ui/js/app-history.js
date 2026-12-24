@@ -44,8 +44,8 @@ Object.assign(JanitzaMonitor.prototype, {
             inp.addEventListener('change', () => this.loadEnergy());
             document.getElementById('energyRefresh')?.addEventListener('click', () => this.loadEnergy());
         }
-        this._renderViewDeviceSelector('energyViewDevice', () => this.loadEnergy());
-        this.loadEnergy();
+        // the device first: with none primary, a question without one has no answer
+        this._renderViewDeviceSelector('energyViewDevice', () => this.loadEnergy()).finally(() => this.loadEnergy());
     },
 
     async loadEnergy() {
@@ -200,7 +200,8 @@ Object.assign(JanitzaMonitor.prototype, {
         const series = (d.daily || []).map((s, i) => ({ label: s.label || tlabel[s.name] || s.name, color: EPAL[i % EPAL.length], days: s.days || [] }));
         const dateSet = new Set(); series.forEach(s => s.days.forEach(x => dateSet.add(x.date)));
         const dates = [...dateSet].sort();
-        const css = getComputedStyle(document.body); const muted = (css.getPropertyValue('--text-muted') || 'var(--text-secondary)').trim() || 'var(--text-secondary)';
+        canvas._redraw = () => this.drawEnergyBars(canvas, d);
+        const muted = this._resolveCssColor('var(--text-secondary)');      // canvas reads no var()
         ctx.fillStyle = muted; ctx.font = '12px system-ui, sans-serif';
         if (!dates.length) { ctx.fillText(this.t('energy.noDaily'), 20, 28); return; }
         const byDate = series.map(s => { const mm = {}; s.days.forEach(x => mm[x.date] = x.delta); return mm; });
@@ -270,6 +271,9 @@ Object.assign(JanitzaMonitor.prototype, {
             }
         }
         this._renderViewDeviceSelector('histViewDevice', () => this._reloadHistoryForDevice());
+        // another device was looked at meanwhile (a device page, the Energy page):
+        // its measurements are not this one's
+        if (this._histOf !== undefined && this._histOf !== this._viewDeviceId()) { this.histRegisters = []; this.histSelected = []; }
         if (!this.histRegisters || !this.histRegisters.length) {
             this._loadHistoryRegisters();
         } else {
@@ -279,6 +283,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     _loadHistoryRegisters() {
+        this._histOf = this._viewDeviceId();
         fetch('/api/history/registers' + this._viewDeviceQS()).then(r => r.json()).then(d => {
             if (d.influx_enabled === false) { this._renderHistoryDisabled(); return; }
             this.histRegisters = d.registers || [];
@@ -432,7 +437,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     _clearCanvas(canvas) {
-        try { canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height); } catch (e) {}
+        try { canvas._redraw = null; canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height); } catch (e) {}
     },
 
     // the chart's margins: tick values on the left, times below. With a
@@ -473,8 +478,8 @@ Object.assign(JanitzaMonitor.prototype, {
         const { ml, mr, mt, mb, unitY } = this._histFrame(!!commonUnit);
         const px = t => ml + (t - t0) / ((t1 - t0) || 1) * (W - ml - mr);
         const py = v => mt + (1 - (v - vlo) / ((vhi - vlo) || 1)) * (H - mt - mb);
-        const css = getComputedStyle(document.body);
-        const muted = (css.getPropertyValue('--text-muted') || 'var(--text-secondary)').trim() || 'var(--text-secondary)';
+        canvas._redraw = () => this._renderHistory(null, opts);
+        const muted = this._resolveCssColor('var(--text-secondary)');      // canvas reads no var()
         ctx.font = '11px system-ui, sans-serif';
         ctx.strokeStyle = 'rgba(128,128,128,0.18)'; ctx.lineWidth = 1; ctx.fillStyle = muted; ctx.textAlign = 'left';
         for (let i = 0; i <= 4; i++) {

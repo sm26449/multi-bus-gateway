@@ -94,7 +94,8 @@ def test_a_deleted_device_takes_its_retained_values_with_it(tmp_path):
     pub.sent.clear()
     assert client.delete("/api/devices/hp").status_code == 200
     cleared = sorted(t.rsplit("/", 1)[-1] for t, p in pub.sent.items() if p == "" and "/config" not in t)
-    assert cleared == ["meta", "outdoor_temp", "water_flow"], pub.sent      # its attributes go too
+    # its attributes go too, and its liveness: a deleted device must not read "online"
+    assert cleared == ["availability", "last_seen", "meta", "outdoor_temp", "read_errors", "status", "water_flow"], pub.sent
 
 
 def test_clearing_a_topic_forgets_its_last_value():

@@ -41,6 +41,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
 
+from multibus.core import write_gate
 from multibus.transports.mqtt.mqtt_input import VAR_VALUE_RE, topic_matches
 
 logger = logging.getLogger(__name__)
@@ -182,12 +183,22 @@ class MqttDiscovery:
             else:
                 self.user_rules.append(r)
 
-    def _save(self) -> None:
-        data = {"enabled": self.enabled, "ignored": self.ignored, "rules": self.user_rules}
+    def reload(self) -> None:
+        """Read the state file again (after a restore or import wrote it)."""
+        with self._lock:
+            self._load()
+
+    def _save(self, enabled: Optional[bool] = None, ignored: Optional[List[str]] = None) -> None:
+        """Write the state (with ``enabled``/``ignored`` changed when given). Callers keep a
+        change in memory only once it is written: during a restore the write is refused
+        (ConfigSaveBlocked, 409 — A5-08b)."""
+        data = {"enabled": self.enabled if enabled is None else enabled,
+                "ignored": self.ignored if ignored is None else ignored, "rules": self.user_rules}
         tmp = self.path + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(data, f, indent=1)
-        os.replace(tmp, self.path)
+        with write_gate.writing(self.path):
+            with open(tmp, "w") as f:
+                json.dump(data, f, indent=1)
+            os.replace(tmp, self.path)
 
     def rules(self) -> List[Dict]:
         return BUILTIN + [{**r, "fn": _declared(r)} for r in self.user_rules]
@@ -220,16 +231,18 @@ class MqttDiscovery:
     # ── decisions ───────────────────────────────────────────────────────────
     def ignore(self, key: str, on: bool = True) -> None:
         with self._lock:
-            if on and key not in self.ignored:
-                self.ignored.append(key)
-            if not on and key in self.ignored:
-                self.ignored.remove(key)
-            self._save()
+            ignored = list(self.ignored)
+            if on and key not in ignored:
+                ignored.append(key)
+            if not on and key in ignored:
+                ignored.remove(key)
+            self._save(ignored=ignored)
+            self.ignored = ignored
 
     def set_enabled(self, on: bool) -> None:
         with self._lock:
+            self._save(enabled=bool(on))
             self.enabled = bool(on)
-            self._save()
 
     def listing(self, devices: List[Any], template_exists: Callable[[str], bool]) -> List[Dict]:
         """Every found device with its state: new | in_mbg | template_missing | ignored."""

@@ -6,7 +6,7 @@
     "name": "Samsung MIM-B19N Modbus interface (DVM / EHS)",
     "vendor": "Samsung",
     "model": "MIM-B19N / MIM-B19NT",
-    "version": "1.6.3",
+    "version": "1.6.5",
     "author": "",
     "description": "Samsung Modbus Interface Module on a DVM/EHS outdoor unit (R1-R2), read over Modbus RTU 9600 8E1. Outdoor block at 0-2, then the indoor unit at address 0 (a hydro kit / EHS, an indoor unit) at 50-79: on/off, mode, set and room temperatures, water in/out, water set point, domestic hot water. Indoor unit N sits at 50 + N*50 + offset (duplicate the rows for more units). The setup steps activate the module's extra values (NASA message ids written to 6000/7000 — a write to the interface module, not a command to the unit). Control registers are written only through the template's Commands (range-checked, spaced 2 s apart, verified by read-back): every write to a holding register is a control command to the unit, so none is enabled until you enable it on the device.",
     "source_document": "Samsung DB68-07538A-03 Installation manual, Modbus Interface Module MIM-B19N/MIM-B19NT, Table 2 (Modbus register table), p. 13-16; the addresses match a Node-RED flow that read the same unit (FC3, address 50 x28). Field-checked 2026-10-08 on a DVM-S with an HE hydro kit at IU 0: 0x7FFF on the hot water temperature = no tank sensor. Extra registers: Table 3 of DB68-07538A-03 (2022) for the official IDs; community IDs from ZimKev's MIM-B19N notes (EHS) and the 'More Hidden Registers' list.",
@@ -1340,6 +1340,42 @@
         "category": "water",
         "poll_group": "normal",
         "expr": "1 if compressor_frequency > 30 and iu0_water_delta_t > 8 else 0"
+      },
+      {
+        "name": "suction_superheat",
+        "label": "Suction superheat (suction − evaporating saturation)",
+        "unit": "K",
+        "decimals": 1,
+        "category": "compressor",
+        "poll_group": "normal",
+        "expr": "suction_temperature - evaporating_saturation_temperature"
+      },
+      {
+        "name": "discharge_superheat",
+        "label": "Discharge superheat (discharge − condensing saturation)",
+        "unit": "K",
+        "decimals": 1,
+        "category": "compressor",
+        "poll_group": "normal",
+        "expr": "discharge_temperature - condensing_saturation_temperature"
+      },
+      {
+        "name": "refrigerant_lift",
+        "label": "Lift (condensing − evaporating saturation)",
+        "unit": "K",
+        "decimals": 1,
+        "category": "compressor",
+        "poll_group": "normal",
+        "expr": "condensing_saturation_temperature - evaporating_saturation_temperature"
+      },
+      {
+        "name": "evaporator_approach",
+        "label": "Evaporator approach (outdoor − evaporating saturation)",
+        "unit": "K",
+        "decimals": 1,
+        "category": "compressor",
+        "poll_group": "normal",
+        "expr": "outdoor_temperature - evaporating_saturation_temperature"
       }
     ],
     "display": {
@@ -1384,6 +1420,10 @@
       ]
     },
     "notes": [
+      {
+        "level": "info",
+        "text": "suction_superheat, discharge_superheat, refrigerant_lift and evaporator_approach are derived from the community-ID refrigerant registers (pressures, saturation, suction, discharge): meaningful only while the compressor runs (read them with compressor_frequency > 0), and as good as those registers are on your unit."
+      },
       {
         "level": "info",
         "text": "The error-code enums on outdoor_error_code, iu0_error_code and outdoor_error_detail decode Samsung EHS / air-to-water fault codes to text. Source: third-party EHS fault-code tables (community: dwellsee, ukheatpumpservicing), NOT the official Samsung service manual; a few codes conflict between sources (marked '[src conflict]') and the list is not DVM-S-exact. The numeric code is kept in every label (e.g. 'Low water flow / flow switch (911)') and any unmapped code shows as 'unknown (N)', so the raw number is always verifiable against the Samsung service manual for your unit. Codes without a confirmed meaning (905, 906, 918, 971, 972, 974) are intentionally left unmapped.",
@@ -1503,6 +1543,7 @@
     "commands": {
       "power": {
         "label": "Heat pump on / off",
+        "on": "${value} != 0",
         "params": {
           "value": {
             "label": "Heat pump on / off",

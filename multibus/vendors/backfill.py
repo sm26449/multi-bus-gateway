@@ -90,6 +90,11 @@ PARAMS: list[tuple[str, int]] = [
 
 REGISTERS_PATH = os.environ.get("JANITZA_REGISTERS_PATH",
                                 "config/selected_registers.json")
+# the holes already tried, next to the selection it reads (A2-38, ADR-0060)
+STATE_PATH = os.environ.get("JANITZA_BACKFILL_STATE", "config/backfill_state.json")
+# interior holes healed per run: each one costs the meter seven HTTP requests,
+# and its web server shares a CPU with the Modbus TCP server (PQ-STALL-1)
+MAX_HOLES_PER_RUN = 3
 
 
 def load_registers() -> dict[int, object]:
@@ -156,15 +161,17 @@ def influx_latest_voltage_utc() -> float | None:
     return None
 
 
-def influx_interior_gap_utc(min_gap_sec: float) -> tuple[float, float] | None:
-    """Earliest INTERIOR gap ≥ min_gap_sec in the reference series over the
-    lookback window, as (start_utc, end_utc) — or None.
+def influx_interior_gaps_utc(min_gap_sec: float) -> list[tuple[float, float]]:
+    """Every INTERIOR gap ≥ min_gap_sec in the reference series over the
+    look-back window, oldest first, as (start_utc, end_utc).
 
     Audit DP-14: the tail-gap check alone missed the classic incident shape
     'Influx down 14:00-15:00, live writes resumed 15:00' — by the next cron
     tick the tail looked fresh and the hour-long hole was never repaired.
     aggregateWindow(createEmpty) marks the empty minutes; we return the
-    hole's bounds so the auto path can heal it."""
+    holes' bounds so the auto path can heal them. All of them (A2-38): only the
+    earliest was returned, and one the meter had no recording for hid every
+    later hole until it left the look-back."""
     from influxdb_client import InfluxDBClient
 
     every = max(60, int(min_gap_sec // 3))
@@ -175,8 +182,8 @@ def influx_interior_gap_utc(min_gap_sec: float) -> tuple[float, float] | None:
         f'|> aggregateWindow(every: {every}s, fn: count, createEmpty: true) '
         '|> keep(columns:["_time","_value"])'
     )
+    holes: list[tuple[float, float]] = []
     gap_start = None
-    last_time = None
     with InfluxDBClient(url=INFLUX_URL, token=INFLUX_TOKEN, org=INFLUX_ORG) as c:
         for table in c.query_api().query(flux):
             for rec in table.records:
@@ -185,17 +192,66 @@ def influx_interior_gap_utc(min_gap_sec: float) -> tuple[float, float] | None:
                 if empty and gap_start is None:
                     gap_start = t - every          # window END stamps the bucket
                 elif not empty and gap_start is not None:
+                    # the first non-empty bucket is stamped by its window END:
+                    # the hole ends where that bucket starts (review: ``t``
+                    # counted the meter's first real point as "inside")
                     if (t - every) - gap_start >= min_gap_sec:
-                        return gap_start, t
+                        holes.append((gap_start, t - every))
                     gap_start = None
-                last_time = t
     # a gap running to the edge of the window is the TAIL gap — the caller's
     # existing latest-point check owns that case
-    _ = last_time
-    return None
+    return holes
 
 
-def backfill(start_utc: float, end_utc: float, dry: bool, verbose: bool) -> int:
+def influx_interior_gap_utc(min_gap_sec: float) -> tuple[float, float] | None:
+    """The earliest interior hole, or None (kept for callers of the old name)."""
+    holes = influx_interior_gaps_utc(min_gap_sec)
+    return holes[0] if holes else None
+
+
+def hole_key(hole: tuple[float, float]) -> str:
+    """A hole's identity across runs: its END, to the minute. The heal writes
+    nothing outside the hole, so an unhealable hole keeps its bounds — but a
+    hole that began before the look-back has its START clipped to the window,
+    which moves every run; its end does not, and two holes never share one."""
+    return str(int(hole[1] // 60) * 60)
+
+
+def _load_state() -> dict:
+    try:
+        with open(STATE_PATH) as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) and isinstance(data.get("tried"), dict) else {"tried": {}}
+    except (OSError, ValueError):
+        return {"tried": {}}
+
+
+def _save_state(state: dict) -> None:
+    tmp = STATE_PATH + ".tmp"
+    try:
+        with open(tmp, "w") as fh:
+            json.dump(state, fh)
+        os.replace(tmp, STATE_PATH)
+    except OSError as e:
+        # not fatal: the worst case is the old behaviour (a hole retried)
+        print(f"  warning: could not remember the holes tried ({e})")
+
+
+def backfill(start_utc: float, end_utc: float, dry: bool, verbose: bool,
+             missing: tuple[float, float] | None = None) -> int:
+    """Backfill [start_utc, end_utc] from the meter; the number of points written
+    (in a dry run: that would be)."""
+    return len(backfill_times(start_utc, end_utc, dry, verbose, missing=missing))
+
+
+def backfill_times(start_utc: float, end_utc: float, dry: bool, verbose: bool,
+                   missing: tuple[float, float] | None = None) -> list[float]:
+    """Backfill [start_utc, end_utc] from the meter; the UTC time of every point
+    written. A dry run writes nothing and answers what it would write.
+
+    ``missing``: the hole itself. The fetch asks for a little more, so that
+    nothing at its edges is lost to rounding, but only points inside it are
+    written: the minutes beside it have live points (CX-INFLUX-02)."""
     from influxdb_client import InfluxDBClient  # noqa: F401
     from influxdb_client.client.write_api import SYNCHRONOUS
 
@@ -203,7 +259,7 @@ def backfill(start_utc: float, end_utc: float, dry: bool, verbose: bool) -> int:
 
     tz = meter_tz_offset()
     by_addr = load_registers()
-    written = 0
+    written: list[float] = []
     client = None if dry else InfluxDBClient(url=INFLUX_URL, token=INFLUX_TOKEN, org=INFLUX_ORG)
     try:
         wapi = None if dry else client.write_api(write_options=SYNCHRONOUS)
@@ -215,24 +271,72 @@ def backfill(start_utc: float, end_utc: float, dry: bool, verbose: bool) -> int:
                 print(f"  {param:9} @{addr}: not in the live selection — skipped")
                 continue
             pts = fetch_hist(param, start_utc, end_utc, tz)
+            if missing is not None:
+                pts = [p for p in pts if missing[0] <= p[1] < missing[1]]
             if verbose or dry:
                 span = (f"{datetime.fromtimestamp(pts[0][1], timezone.utc):%H:%M}"
                         f"–{datetime.fromtimestamp(pts[-1][1], timezone.utc):%H:%M}") if pts else "—"
                 print(f"  {param:9} {reg.name:11} -> {len(pts):3} pts  {span}")
             if dry:
+                written.extend(float(utc) for _val, utc in pts)
                 continue
             for val, utc in pts:
                 # the publisher's own schema + the backfill marker field
                 p = build_point(reg, float(val), float(utc),
                                 poll_group=reg.poll_group).field("backfilled", 1)
                 wapi.write(bucket=INFLUX_BUCKET, record=p)
-                written += 1
+                written.append(float(utc))
         if wapi:
             wapi.close()
     finally:
         if client:
             client.close()
     return written
+
+
+def _heal_holes(now: float, tail_age: float, dry: bool, verbose: bool) -> int:
+    """Heal the interior holes not tried before, at most MAX_HOLES_PER_RUN.
+
+    A hole the meter has no recording for gets nothing and stays a hole; it is remembered and not tried again (A2-38: the same hole was healed
+    every ten minutes for two days and every later hole was never reached)."""
+    state = _load_state()
+    horizon = now - MAX_LOOKBACK_H * 3600
+    def _keep(v) -> bool:
+        try:
+            return isinstance(v, dict) and float(v.get("end") or v.get("ts") or 0) >= horizon
+        except (TypeError, ValueError):
+            return False                  # a damaged entry is dropped, never fatal
+    state["tried"] = {k: v for k, v in state["tried"].items() if _keep(v)}
+    holes = influx_interior_gaps_utc(MIN_GAP_SEC)
+    todo = [h for h in holes if hole_key(h) not in state["tried"]]
+    if not todo:
+        print(f"[auto] no gap (last point {tail_age:.0f}s ago ≤ {MIN_GAP_SEC}s, "
+              f"no interior hole{'' if not holes else f' not tried before ({len(holes)} known)'}) "
+              f"— nothing to do")
+        if not dry:
+            _save_state(state)
+        return 0
+    for hole in todo[:MAX_HOLES_PER_RUN]:
+        print(f"[auto] interior hole detected: "
+              f"{datetime.fromtimestamp(hole[0], timezone.utc):%Y-%m-%d %H:%M} .. "
+              f"{datetime.fromtimestamp(hole[1], timezone.utc):%H:%M} UTC — healing")
+        try:
+            times = backfill_times(hole[0] - 120, hole[1] + 120, dry, verbose, missing=hole)
+        except Exception as e:  # noqa: BLE001 — the meter or Influx failed: not "tried", next run
+            print(f"  could not heal it now ({type(e).__name__}: {e}) — tried again next run")
+            continue
+        inside = len(times)
+        print(f"{'[dry-run] would write' if dry else 'wrote'} "
+              f"{inside} points across {len(PARAMS)} series")
+        if not dry and not inside:
+            print("  the meter has no recording for this hole — not retried")
+        if not dry:
+            state["tried"][hole_key(hole)] = {"inside": inside, "end": hole[1], "ts": round(now)}
+    if len(todo) > MAX_HOLES_PER_RUN:
+        print(f"[auto] {len(todo) - MAX_HOLES_PER_RUN} more hole(s) left for the next run")
+    if not dry:
+        _save_state(state)
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -255,6 +359,7 @@ def main(argv: list[str] | None = None) -> int:
             dt = dt.replace(tzinfo=timezone.utc)
         return dt.timestamp()
 
+    missing = None                 # a window asked for by hand is written whole
     if args.window:
         start_utc, end_utc = iso(args.window[0]), iso(args.window[1])
         print(f"[manual] window {args.window[0]} .. {args.window[1]} UTC")
@@ -265,29 +370,18 @@ def main(argv: list[str] | None = None) -> int:
             gap = now - latest
             if gap <= MIN_GAP_SEC:
                 # tail is fresh — but an INTERIOR hole (outage that already
-                # recovered) hides behind it (audit DP-14): scan for one
-                hole = influx_interior_gap_utc(MIN_GAP_SEC)
-                if hole is None:
-                    print(f"[auto] no gap (last point {gap:.0f}s ago ≤ {MIN_GAP_SEC}s, "
-                          f"no interior hole) — nothing to do")
-                    return 0
-                start_utc, end_utc = hole[0] - 120, hole[1] + 120
-                print(f"[auto] interior hole detected: "
-                      f"{datetime.fromtimestamp(hole[0], timezone.utc):%Y-%m-%d %H:%M} .. "
-                      f"{datetime.fromtimestamp(hole[1], timezone.utc):%H:%M} UTC — healing")
-                n = backfill(start_utc, end_utc, args.dry_run, args.verbose)
-                print(f"{'[dry-run] would write' if args.dry_run else 'wrote'} "
-                      f"{n} points across {len(PARAMS)} series")
-                return 0
+                # recovered) hides behind it (audit DP-14): scan for them
+                return _heal_holes(now, gap, args.dry_run, args.verbose)
             print(f"[auto] gap detected: {gap / 60:.1f} min since last point "
                   f"({datetime.fromtimestamp(latest, timezone.utc):%Y-%m-%d %H:%M} UTC)")
             start_utc = max(latest - 120, now - MAX_LOOKBACK_H * 3600)
+            missing = (latest, float("inf"))
         else:
             print(f"[auto] no recent data in {MAX_LOOKBACK_H}h — backfilling full lookback")
             start_utc = now - MAX_LOOKBACK_H * 3600
         end_utc = now
 
-    n = backfill(start_utc, end_utc, args.dry_run, args.verbose)
+    n = backfill(start_utc, end_utc, args.dry_run, args.verbose, missing=missing)
     print(f"{'[dry-run] would write' if args.dry_run else 'wrote'} {n} points across {len(PARAMS)} series")
     return 0
 

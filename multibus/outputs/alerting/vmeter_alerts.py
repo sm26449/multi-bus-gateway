@@ -80,7 +80,7 @@ def validate_thresholds(raw, where: str = "vmeter") -> list:
             errs.append(f"{where}.{k}: unknown (one of {', '.join(THRESHOLD_KEYS)})")
             continue
         try:
-            if isinstance(v, bool) or float(v) < 0:
+            if isinstance(v, bool) or not 0 <= float(v) < float('inf'):       # NaN fails both
                 raise ValueError
         except (TypeError, ValueError):
             errs.append(f"{where}.{k}: seconds, 0 or more (0 = off)")

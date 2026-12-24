@@ -629,3 +629,14 @@ def test_a_rule_that_could_not_be_loaded_is_repaired_by_a_put(tmp_path):
     r = client.put("/api/rules/ov-u2", json=dict(OV, id='ov-u2', mode='shadow'))
     assert r.status_code == 200, r.text
     assert 'ov-u2' not in rt.errors and rt.rules['ov-u2'].mode == 'shadow'
+
+
+@needs_tc
+def test_the_preview_calls_a_signal_of_unknown_age_stale(tmp_path, monkeypatch):
+    """CX-LOGIC-02 review M1: the editor said "not stale" where the rule itself
+    already falls back to its on_stale."""
+    _cfg, _app_, _client, _clock, rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)})
+    monkeypatch.setattr(rt, '_signal', lambda rule, now: (250.0, None, None))
+    assert rt.evaluate_now(dict(OV))['stale'] is True
+    monkeypatch.setattr(rt, '_signal', lambda rule, now: (250.0, 1.0, now - 1))
+    assert rt.evaluate_now(dict(OV))['stale'] is False

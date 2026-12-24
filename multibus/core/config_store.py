@@ -49,6 +49,8 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 import yaml
 
+from multibus.core import write_gate
+
 logger = logging.getLogger(__name__)
 
 _LOCKS: Dict[str, threading.RLock] = {}
@@ -149,12 +151,13 @@ class FileStore:
 
     def _save(self, doc: Dict[str, Any]) -> None:
         text = yaml.safe_dump(doc, default_flow_style=False, allow_unicode=True, sort_keys=False)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(self.path.suffix + '.tmp')
-        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            f.write(text)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, self.path)
+        with write_gate.writing(self.path):       # refused during a restore (A5-08b)
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.path)
         self._doc, self._rev, self.broken = doc, self.rev_of(text), None

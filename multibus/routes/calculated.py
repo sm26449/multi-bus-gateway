@@ -25,6 +25,7 @@ from typing import Dict
 
 from fastapi import APIRouter, Body, HTTPException
 
+from ..catalog.device_template import aggregate_errors
 from ..core import expressions
 
 _CALC_NAME_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_\[\]]*$')
@@ -142,6 +143,23 @@ def build(ctx) -> APIRouter:
                                   f"non-empty object")
                 else:
                     entry['enum'] = {str(k): str(v) for k, v in enum_map.items()}
+            # the section it is grouped under, its endpoint fan-out and its
+            # dashboard card: carried through like the routing above
+            # (CALC-SAVE-1 — one save used to drop all three)
+            category = it.get('category')
+            if category is not None and not isinstance(category, str):
+                errors.append(f"#{i+1} ({name or '?'}): category must be text")
+            elif category and category.strip():
+                entry['category'] = category.strip()
+            errors.extend(aggregate_errors(f"#{i+1} ({name or '?'})", it.get('aggregates')))
+            if it.get('aggregates'):
+                entry['aggregates'] = it['aggregates']
+            ui = it.get('ui')
+            if ui is not None and not isinstance(ui, dict):
+                errors.append(f"#{i+1} ({name or '?'}): ui must be an object "
+                              f"{{show_on_dashboard, widget}}")
+            elif ui:
+                entry['ui'] = ui
             for flag in ('mqtt', 'influxdb'):
                 if flag in it:
                     entry[flag] = bool(it[flag])

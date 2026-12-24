@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from multibus.core.config.util import (
+    open_like,
     validate_register_identity,
 )
 from multibus.core.config.models import (
@@ -53,7 +54,7 @@ class RegisterFilesMixin:
                     for name, g in self.poll_groups.items()
                 },
             }
-            with open(tmp, 'w') as f:
+            with open_like(tmp, path) as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
                 f.flush()
                 os.fsync(f.fileno())           # durable before the rename
@@ -131,7 +132,7 @@ class RegisterFilesMixin:
             data["poll_groups"] = merged
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(path.suffix + ".tmp")
-            with open(tmp, "w") as f:
+            with open_like(tmp, path) as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
                 f.flush()
                 os.fsync(f.fileno())           # durable before the rename
@@ -194,7 +195,7 @@ class RegisterFilesMixin:
             data["calculated"] = calculated
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(path.suffix + '.tmp')
-            with open(tmp, 'w') as f:
+            with open_like(tmp, path) as f:
                 json.dump(data, f, indent=2)
                 f.flush()
                 os.fsync(f.fileno())
@@ -218,7 +219,7 @@ class RegisterFilesMixin:
             self._guard_apply()               # under the lock: a bundle apply on another thread (A5-08)
             p.parent.mkdir(parents=True, exist_ok=True)
             tmp = p.with_suffix(p.suffix + '.tmp')
-            with open(tmp, 'w') as f:
+            with open_like(tmp, p) as f:
                 json.dump({"version": "1.0", "templates": templates}, f, indent=2)
                 f.flush()
                 os.fsync(f.fileno())
@@ -240,7 +241,7 @@ class RegisterFilesMixin:
             data["energy_fields"] = fields
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(path.suffix + ".tmp")
-            with open(tmp, "w") as f:
+            with open_like(tmp, path) as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
                 f.flush()
                 os.fsync(f.fileno())

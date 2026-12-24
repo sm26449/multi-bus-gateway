@@ -597,6 +597,10 @@ null
 "template": "samsung_mim_b19n",
 "template_notes": [
 {
+"level": "info",
+"text": "suction_superheat, discharge_superheat, refrigerant_lift and evaporator_approach are derived from the community-ID refrigerant registers (pressures, saturation, suction, discharge): meaningful only while the compressor runs (read them with compressor_frequency > 0), and as good as those registers are on your unit."
+},
+{
 "fields": [
 "outdoor_error_code",
 "iu0_error_code",
@@ -4937,6 +4941,10 @@ null
 "name": "Samsung MIM-B19N Modbus interface (DVM / EHS)",
 "notes": [
 {
+"level": "info",
+"text": "suction_superheat, discharge_superheat, refrigerant_lift and evaporator_approach are derived from the community-ID refrigerant registers (pressures, saturation, suction, discharge): meaningful only while the compressor runs (read them with compressor_frequency > 0), and as good as those registers are on your unit."
+},
+{
 "fields": [
 "outdoor_error_code",
 "iu0_error_code",
@@ -4999,7 +5007,7 @@ null
 "samsung-dvm"
 ],
 "vendor": "Samsung",
-"version": "1.6.3"
+"version": "1.6.5"
 },
 {
 "builtin": true,

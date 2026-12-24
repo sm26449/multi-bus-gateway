@@ -257,6 +257,36 @@ class CommandDispatcher:
             self._complete(j, 409, {'status': 'cancelled', 'reason': reason})
         return len(out)
 
+    def quiesce(self, devices=None, timeout: float = 5.0, reason: str = 'its device is being removed or changed '
+                                                                       '— nothing written') -> bool:
+        """Cancel what waits for these devices (None: for all) and wait for what
+        runs; reverts are left alone. False: one still runs at the end. A
+        running write arms its lease at its end, so who lists the leases of a
+        device that goes away asks here first (ADR-0062 D4)."""
+        def of(j: Job) -> bool:
+            return j.kind != 'revert' and (devices is None or j.device in devices)
+
+        def holds(j: Job) -> bool:
+            # a rule's write arms no lease (ADR-0019): waited for only at the stop
+            return of(j) and (devices is None or not str(j.ctx.get('via') or '').startswith('rule:'))
+        end = time.monotonic() + max(0.0, timeout)
+        out: List[Job] = []
+        with self._cond:
+            for lane in self._lanes.values():
+                for j in lane.jobs():
+                    if of(j):
+                        lane.remove(j)
+                        out.append(j)
+        for j in out:
+            self._complete(j, 409, {'status': 'cancelled', 'reason': reason})
+        while True:
+            with self._cond:
+                if not any(ln.running is not None and holds(ln.running) for ln in self._lanes.values()):
+                    return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.005)
+
     def close(self) -> None:
         """The gateway is shutting down: nothing new is taken but the
         dead-man's reverts, which the shutdown runs through the lanes while the

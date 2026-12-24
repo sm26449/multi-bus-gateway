@@ -68,6 +68,8 @@ def test_apply_enabling_sinks_repoints_rules_and_sequences(tmp_path, monkeypatch
     class _FakeMqtt:
         def __init__(self, **kw):
             self.config = cfg.mqtt
+        def keep_owed_in(self, path):
+            pass
         def connect(self):
             return False                                  # skip HA discovery / real I/O
         def disconnect(self):

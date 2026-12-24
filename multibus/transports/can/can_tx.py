@@ -50,6 +50,8 @@ class SocketCanTx:
     def send(self, can_id: int, data: bytes, extended: bool = False) -> None:
         if self._sock is None:
             raise OSError("CAN transmitter not open")
+        if not 0 <= can_id <= (0x1FFFFFFF if extended else 0x7FF):   # never cut to another id
+            raise ValueError(f"CAN id 0x{can_id:X} does not fit {29 if extended else 11} bits")
         cid = (can_id & 0x1FFFFFFF) | CAN_EFF_FLAG if extended else (can_id & 0x7FF)
         payload = bytes(data)[:8]
         self._sock.send(_CAN_FRAME.pack(cid, len(payload), payload.ljust(8, b"\x00")))

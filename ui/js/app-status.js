@@ -169,12 +169,18 @@ Object.assign(JanitzaMonitor.prototype, {
         const now = Date.now() / 1000;
         const routes = [
             ['status', '/api/status', 2], ['health', '/health', 2],
+            ['fleet', '/api/fleet', 5],              // the value alarms, as the dashboard counts them
             ['vm', '/api/virtual-meters', 5], ['res', '/api/status/resources', 5],
             ['rules', '/api/rules', 10], ['sequences', '/api/sequences', 10], ['bridges', '/api/bridges', 10],
             ['opcua', '/api/opcua', 10], ['bus', '/api/role/bus', 10],
             ['alerts', '/api/alerts?limit=10', 10], ['events', '/api/events?limit=300', 10],
         ].filter(([key, , every]) => !s.inflight[key] && (force || !s.tried[key] || now - s.tried[key] >= every - 0.5));
+        // the silence of /api/status: from the first question nobody answered.
+        // A page that was away (another page, a hidden tab) asked nothing, and
+        // nothing it did not ask was refused
+        if (s.tried.status && now - s.tried.status > 12) s.askedAt = null;
         await Promise.all(routes.map(async ([key, url]) => {
+            if (key === 'status' && !s.askedAt) s.askedAt = now;
             s.inflight[key] = true;
             s.tried[key] = now;
             const ctl = new AbortController();
@@ -182,9 +188,12 @@ Object.assign(JanitzaMonitor.prototype, {
             let val;
             try {
                 const r = await fetch(url, { signal: ctl.signal });
+                if (key === 'status' && !r.ok) { s.askedAt = null; s.httpErr = r.status; }
                 if (key === 'opcua' && r.status === 503) val = { unavailable: true };
                 else if (!r.ok) throw new Error('HTTP ' + r.status);
                 else val = await r.json();
+                // answered once it could be read (a proxy's page is no answer)
+                if (key === 'status') { s.askedAt = null; s.httpErr = null; }
             } catch (e) { val = undefined; }
             finally { clearTimeout(timer); s.inflight[key] = false; }
             if (val === undefined) { s.failed[key] = true; return; }
@@ -216,12 +225,18 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _statusPaint() {
         const s = this._st, D = s && s.data;
-        if (!D || !D.status || !window.StatusModel || !document.getElementById('stHead')) return;
+        if (!D || !window.StatusModel || !document.getElementById('stHead')) return;
         const now = Date.now() / 1000;
+        if (!D.status) {                          // never answered yet: say that much
+            const mute = this._stMute(now);
+            if (mute) this._morph(document.getElementById('stHead'), this._stMuteHead(mute, ''));
+            return;
+        }
         const m = s.model = StatusModel.assess({
             now, sample: s.at.status, status: D.status, health: D.health, vm: (D.vm && D.vm.instances) || [], res: D.res,
             rules: D.rules && D.rules.rules, sequences: D.sequences && D.sequences.sequences,
             bridges: D.bridges && D.bridges.bridges, opcua: D.opcua, alerts: D.alerts, events: D.events,
+            fleet: D.fleet, fleetFailed: !!s.failed.fleet,
         }, s.memo);
         const set = (id, html) => { const el = document.getElementById(id); if (el) this._morph(el, html); };
         set('stHead', this._stHead(m, now));
@@ -296,32 +311,59 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = this.t.bind(this);
         if (m.errors) return this.tn('status.nErrors', m.errors, '{n} errors') + (m.warnings ? ' · ' + this.tn('status.nWarnings', m.warnings, '{n} warnings') : '');
         if (m.warnings) return this.tn('status.nWarnings', m.warnings, '{n} warnings');
-        return m.standby ? t('status.standbyTitle', 'Standby') : t('status.allOk', 'All systems operational');
+        if (m.standby) return t('status.standbyTitle', 'Standby');
+        if (!m.alarmsKnown) return m.alarmsFailed ? t('status.alarmsUnknown', 'Device alarms unknown') : t('status.alarmsChecking', 'Checking the device alarms…');
+        return t('status.allOk', 'All systems operational');
+    },
+
+    // /api/status does not answer (for how long), or answers an error; null
+    // when it is fine. What the page shows is then what it last heard.
+    _stMute(now) {
+        const s = this._st;
+        if (s.askedAt && now - s.askedAt > 8) return { s: now - s.askedAt };
+        return s.httpErr ? { code: s.httpErr } : null;
+    },
+    _stMuteHead(mute, meta) {
+        const t = this.t.bind(this), at = this._st.at.status;
+        const title = mute.code ? t('status.gwHttp', 'The gateway answers with an error (HTTP {code})', { code: mute.code })
+            : t('status.gwSilent', 'The gateway is not answering');
+        const sub = [mute.code ? '' : t('status.noAnswer', 'no answer for {s}', { s: this._stDur(mute.s) }),
+            at ? t('status.lastHeard', 'what follows is from {t}', { t: this._stTime(at) }) : ''].filter(Boolean).join(' · ');
+        return `<div class="st-head st-error">
+            <div class="st-head-state">
+                <div class="st-head-title"><i aria-hidden="true" class="bi bi-x-octagon-fill st-bad"></i> ${this._esc(title)}</div>
+                <div class="st-head-sub">${this._esc(sub)}</div>
+            </div>${meta}</div>`;
     },
 
     // ── regions ──
     _stHead(m, now) {
         const t = this.t.bind(this), s = this._st, st = s.data.status || {}, res = s.data.res || {};
-        const cls = m.errors ? 'st-error' : m.warnings ? 'st-warn' : m.standby ? 'st-standby' : '';
-        const icon = m.errors ? 'bi-x-octagon-fill st-bad' : m.warnings ? 'bi-exclamation-triangle-fill st-warn-t' : m.standby ? 'bi-pause-circle' : 'bi-check-circle-fill';
+        const unknown = !m.errors && !m.warnings && !m.alarmsKnown;
+        const cls = m.errors ? 'st-error' : m.warnings || (unknown && m.alarmsFailed) ? 'st-warn' : m.standby || unknown ? 'st-standby' : '';
+        const icon = m.errors ? 'bi-x-octagon-fill st-bad' : m.warnings ? 'bi-exclamation-triangle-fill st-warn-t' : m.standby ? 'bi-pause-circle'
+            : unknown ? 'bi-question-circle' : 'bi-check-circle-fill';
         const sub = m.standby
             ? t('status.standbySub', 'Standby — the active gateway polls the devices; this one mirrors its configuration and waits.')
             : m.errors || m.warnings ? t('status.subIssues', 'The list below leads to each one.')
+            : unknown ? t('status.alarmsUnknownSub', 'Nothing else needs attention; the device alarms have not been read.')
             : t('status.subOk', 'Every enabled device, output and rule is working.');
         const age = s.at.status ? now - s.at.status : null;
         // the section header already says when; only a silence is news here
         const late = age != null && age > 10
             ? `<span class="st-late">${t('status.noAnswer', 'no answer for {s}', { s: this._stDur(age) })}</span>` : '';
         const role = m.role && m.role.role;
+        const mute = this._stMute(now);
+        const meta = `<div class="st-head-meta">
+                <span>v${this._esc(st.version || '')} · ${t('status.uptime', 'Uptime')} ${this._stDur(res.uptime_s)}${role ? ` · <span class="st-role${role === 'standby' ? ' st-role-standby' : ''}">${this._esc(t('status.role.' + role, role).toUpperCase())}</span>` : ''}</span>
+                ${mute ? '' : late}
+            </div>`;
+        if (mute) return this._stMuteHead(mute, meta);
         return `<div class="st-head ${cls}">
             <div class="st-head-state">
                 <div class="st-head-title"><i aria-hidden="true" class="bi ${icon}"></i> ${this._esc(this._stHeadline(m))}</div>
                 <div class="st-head-sub">${this._esc(sub)}</div>
-            </div>
-            <div class="st-head-meta">
-                <span>v${this._esc(st.version || '')} · ${t('status.uptime', 'Uptime')} ${this._stDur(res.uptime_s)}${role ? ` · <span class="st-role${role === 'standby' ? ' st-role-standby' : ''}">${this._esc(t('status.role.' + role, role).toUpperCase())}</span>` : ''}</span>
-                ${late}
-            </div></div>`;
+            </div>${meta}</div>`;
     },
 
     _stPills(m) {
@@ -418,7 +460,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const q = (s.search || '').trim().toLowerCase();
         const all = m.devices;
         const rows = all.filter(d => {
-            if (s.devFilter === 'problems' && d.sev === 'ok') return false;
+            if (s.devFilter === 'problems' && d.sev === 'ok' && !d.alarmSev) return false;
             if (s.devFilter === 'disabled' && d.word !== 'disabled') return false;
             if (s.devFilter === 'all' && d.word === 'disabled') return false;
             if (!q) return true;
@@ -438,8 +480,8 @@ Object.assign(JanitzaMonitor.prototype, {
             const fails = d.failed_reads || 0;
             const inst = d.endpoint_id ? `<span class="st-chip">${this._esc(instName.get(d.endpoint_id) || d.endpoint_id)}</span>` : '';
             const row = `<tr data-key="${this._esc(d.id)}" tabindex="0" data-key-enter ${this._act('openDeviceDetail', [d.id])}
-                    aria-label="${this._esc(`${d.name || d.id}: ${sw}`)}">
-                <td>${DeviceState.chip(d.state, this.t.bind(this), { extra: d.health_reason || '' })}</td>
+                    aria-label="${this._esc(`${d.name || d.id}: ${sw}${d.alarmSev ? ', ' + (d.alarmSev === 'error' ? t('status.why.alarms', 'alarms active: {n}', { n: d.alarms.danger }) : t('status.why.alarmWarnings', 'warnings active: {n}', { n: d.alarms.warning })) : ''}`)}">
+                <td>${DeviceState.chip(d.state, this.t.bind(this), { extra: d.health_reason || '' })}${d.alarmSev ? ' ' + this._fleetAlarmChips(d) : ''}</td>
                 <td><span class="st-name">${this._esc(d.name || d.id)}</span>${inst}</td>
                 <td class="st-muted st-hide-sm">${this._esc(proto(d))}</td>
                 <td class="num st-hide-sm">${d.poll_rate != null ? this._stNum(d.poll_rate, 2) + '/s'
@@ -936,11 +978,35 @@ Object.assign(JanitzaMonitor.prototype, {
         document.querySelector('.page.active')?.focus();
     },
 
-    async loadStatus() {
+    // One question at a time — unless something was written since the one in
+    // flight was asked: its answer may be older than the write.
+    loadStatus() {
+        const gen = this._writeGen || 0;
+        if (this._statusFetch && this._statusFetch.gen === gen) return this._statusFetch.p;
+        const p = this._loadStatusNow().finally(() => { if (this._statusFetch?.p === p) this._statusFetch = null; });
+        this._statusFetch = { gen, p };
+        return p;
+    },
+
+    // the titlebar's counts when /api/status does not answer: the last known
+    // ones, and said so (a recovered loadStatus writes the names again)
+    _statusMarkLost(lost) {
+        const box = document.querySelector('.status-indicators');
+        if (!box || box.classList.contains('status-lost') === lost) return;
+        box.classList.toggle('status-lost', lost);
+        if (!lost) return;
+        box.querySelectorAll('.status-item').forEach(el => {
+            const what = el.getAttribute('aria-label') || el.textContent.trim();
+            el.setAttribute('aria-label', this.t('status.lastKnown', '{what} — last known, not updated', { what }));
+        });
+    },
+
+    async _loadStatusNow() {
+        const seq = this._statusSeq = (this._statusSeq || 0) + 1;
         try {
-            const response = await fetch('/api/status');
-            if (!response.ok) throw new Error('HTTP ' + response.status);
-            const status = await response.json();
+            const status = await this._getJson('/api/status', 8000);
+            if (seq !== this._statusSeq) return;       // a newer question is out
+            this._statusMarkLost(false);
             // what a write needs (the master switch, a credential): the device
             // menus say why a write cannot run before a form is typed
             const was = JSON.stringify(this._gwWrites || null);
@@ -1045,19 +1111,28 @@ Object.assign(JanitzaMonitor.prototype, {
             this.status = status;
 
             // Recovered: tell the user once (the heartbeat is our liveness probe).
-            if (this._statusLost) {
-                this._statusLost = false;
+            this._outageSaid = false;
+            if (this._statusLost) { this._statusLost = false; this._wsRedial(); }
+            if (this._statusToasted) {
+                this._statusToasted = false;
                 this.showToast?.('success', this.t('conn.reconnected', 'Reconnected'),
                                  this.t('conn.reconnectedDesc', 'The gateway is responding again.'));
             }
         } catch (error) {
+            if (seq !== this._statusSeq) return;
             console.error('Failed to load status:', error);
+            this._statusMarkLost(true);
+            // a slow host, not a lost one: frames still arrive (a Pi under load)
+            if (error.name === 'TimeoutError' && !this._wsDown && Date.now() - (this._lastDataAt || 0) < 10000) return;
             // Surface a lost connection ONCE (not every 5s poll) so a blank/stale
             // UI isn't silent — otherwise a boot-time or mid-session backend
             // outage leaves the operator guessing.
             if (!this._statusLost) {
                 this._statusLost = true;
-                this.showToast?.('error', this.t('conn.lostTitle', 'Connection lost'),
+                // the live socket may have said it already: one toast per outage
+                this._statusToasted = !this._outageSaid;
+                this._outageSaid = true;
+                if (this._statusToasted) this.showToast?.('error', this.t('conn.lostTitle', 'Connection lost'),
                                  this.t('conn.lostDesc', 'Cannot reach the gateway — retrying every 5s…'));
             }
         }

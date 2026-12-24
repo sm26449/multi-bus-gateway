@@ -219,7 +219,10 @@ class DataCallbackFactory:
                         want -= sent
                         pending_clear.clear()
                         if want and mqtt_on and getattr(_pub.mqtt, 'connected', False):
-                            _pub.mqtt.clear_topics(want)
+                            for t in sorted(want):      # one by one: one refusal owes only itself
+                                done = _pub.mqtt.clear_topics({t})
+                                if isinstance(done, int) and done < 1:
+                                    pending_clear.add(t)
                         elif want:
                             # the broker is away (or this gateway is standby): the
                             # clear goes out at the next evaluation that can send it

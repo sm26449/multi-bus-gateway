@@ -4,13 +4,14 @@
   "id": "schneider_iem3000",
   "name": "Schneider iEM3000 (3-phase)",
   "vendor": "Schneider Electric",
-  "model": "iEM3155 / iEM3255 / iEM3455 / iEM3555",
-  "version": "1.1.0",
-  "description": "Schneider Electric iEM3000-series DIN-rail energy meter (Modbus models iEM3150/3155/3250/3255/3350/3355/3450/3455/3550/3555). HOLDING registers (FC03), big-endian / high-word-first. Instantaneous values are Float32; energy is INT64. Addresses are 0-based PDU (= Schneider register number − 1, e.g. Active power total register 3060 → address 3059). Schneider reports power float32 in kW and energy int64 in Wh; scales convert to canonical W / Wh (power /0.001; energy is already Wh, scale 1). Voltage/current/frequency float32 are already in V/A/Hz (scale 1). The core rows are verified register-for-register against the field-tested volkszaehler/mbmd iem3000 driver (which cites Schneider DOCA0005). Since 1.1.0 the template carries the rest of DOCA0005EN-07 (line voltages, power factor, partial/tariff/phase energy, digital I/O, overload alarm, identification, communication settings) plus a few community rows marked as such; the core rows are the default selection, the rest are opt-in. Settings are read-only here. Not mapped: DATETIME registers and the float32 energy block at 45099 (it repeats the int64 counters).",
+  "model": "iEM3150 / iEM3155 / iEM3255 / iEM3455 / iEM3555",
+  "version": "1.1.1",
+  "description": "Schneider Electric iEM3000-series DIN-rail energy meter (Modbus models iEM3150/3155/3250/3255/3350/3355/3450/3455/3550/3555). HOLDING registers (FC03), big-endian / high-word-first. Instantaneous values are Float32; energy is INT64. Addresses are 0-based PDU (= Schneider register number − 1, e.g. Active power total register 3060 → address 3059). Schneider reports power float32 in kW and energy int64 in Wh; scales convert to canonical W / Wh (power /0.001; energy is already Wh, scale 1). Voltage/current/frequency float32 are already in V/A/Hz (scale 1). The core rows are verified register-for-register against the field-tested volkszaehler/mbmd iem3000 driver (which cites Schneider DOCA0005). Since 1.1.0 the template carries the rest of DOCA0005EN-07 (line voltages, power factor, partial/tariff/phase energy, digital I/O, overload alarm, identification, communication settings) plus a few community rows marked as such; the core rows are the default selection, the rest are opt-in. Settings are read-only here. Not mapped: DATETIME registers and the float32 energy block at 45099 (it repeats the int64 counters). Since 1.1.1 (TPL-IEM3155-1, a field iEM3150 behind an RS485-TCP gateway): one read asks for at most 11 registers (12 were refused, 11 answered) and every INT64 counter treats the meter's not-available answer (FFC0 0000 FFC0 0000, a counter the model does not keep — export on the import-only iEM3150) and INT64 min as missing.",
   "kind": "meter",
   "source_document": "volkszaehler/mbmd meters/rs485/iem3000.go (field-tested; cites Schneider DOCA0005). Official register list saved at docs/vendor/meters/schneider-iem3000-modbus-register-list.pdf (image-only PDF, not machine-parsed).",
   "protocol": {
-   "byte_order": "big"
+   "byte_order": "big",
+   "max_registers_per_read": 11
   },
   "categories": {},
   "registers": [
@@ -285,7 +286,11 @@
      "ui": {
       "show_on_dashboard": true
      }
-    }
+    },
+    "nan": [
+     -9223372036854775808,
+     -18014394218708992
+    ]
    },
    {
     "address": 3207,
@@ -297,13 +302,17 @@
     "register_type": "holding",
     "category": "energy_active",
     "poll_group": "slow",
-    "description": "Total exported active energy",
+    "description": "Total exported active energy (not kept by the import-only iEM3150: it answers not-available)",
     "monotonic": true,
     "defaults": {
      "ui": {
       "show_on_dashboard": true
      }
-    }
+    },
+    "nan": [
+     -9223372036854775808,
+     -18014394218708992
+    ]
    },
    {
     "address": 3517,
@@ -321,7 +330,11 @@
      "ui": {
       "show_on_dashboard": true
      }
-    }
+    },
+    "nan": [
+     -9223372036854775808,
+     -18014394218708992
+    ]
    },
    {
     "address": 3521,
@@ -339,7 +352,11 @@
      "ui": {
       "show_on_dashboard": true
      }
-    }
+    },
+    "nan": [
+     -9223372036854775808,
+     -18014394218708992
+    ]
    },
    {
     "address": 3525,
@@ -357,7 +374,11 @@
      "ui": {
       "show_on_dashboard": true
      }
-    }
+    },
+    "nan": [
+     -9223372036854775808,
+     -18014394218708992
+    ]
    },
    {
     "address": 3219,
@@ -375,7 +396,11 @@
      "ui": {
       "show_on_dashboard": true
      }
-    }
+    },
+    "nan": [
+     -9223372036854775808,
+     -18014394218708992
+    ]
    },
    {
     "address": 3223,
@@ -393,7 +418,11 @@
      "ui": {
       "show_on_dashboard": true
      }
-    }
+    },
+    "nan": [
+     -9223372036854775808,
+     -18014394218708992
+    ]
    },
    {
     "address": 29,
@@ -607,7 +636,11 @@
     "category": "energy_active",
     "poll_group": "slow",
     "description": "Resettable (command 2020).",
-    "scale": 1.0
+    "scale": 1.0,
+    "nan": [
+     -9223372036854775808,
+     -18014394218708992
+    ]
    },
    {
     "address": 3271,
@@ -619,7 +652,11 @@
     "category": "energy_reactive",
     "poll_group": "slow",
     "description": "Resettable. Not on iEM3150/3250/3350.",
-    "scale": 1.0
+    "scale": 1.0,
+    "nan": [
+     -9223372036854775808,
+     -18014394218708992
+    ]
    },
    {
     "address": 3557,
@@ -663,7 +700,11 @@
     "poll_group": "slow",
     "description": "Multi-tariff models only (iEM3155/3255/3355).",
     "scale": 1.0,
-    "monotonic": true
+    "monotonic": true,
+    "nan": [
+     -9223372036854775808,
+     -18014394218708992
+    ]
    },
    {
     "address": 4199,
@@ -676,7 +717,11 @@
     "poll_group": "slow",
     "description": "Multi-tariff models only (iEM3155/3255/3355).",
     "scale": 1.0,
-    "monotonic": true
+    "monotonic": true,
+    "nan": [
+     -9223372036854775808,
+     -18014394218708992
+    ]
    },
    {
     "address": 4203,
@@ -689,7 +734,11 @@
     "poll_group": "slow",
     "description": "Multi-tariff models only (iEM3155/3255/3355).",
     "scale": 1.0,
-    "monotonic": true
+    "monotonic": true,
+    "nan": [
+     -9223372036854775808,
+     -18014394218708992
+    ]
    },
    {
     "address": 4207,
@@ -702,7 +751,11 @@
     "poll_group": "slow",
     "description": "Multi-tariff models only (iEM3155/3255/3355).",
     "scale": 1.0,
-    "monotonic": true
+    "monotonic": true,
+    "nan": [
+     -9223372036854775808,
+     -18014394218708992
+    ]
    },
    {
     "address": 45127,

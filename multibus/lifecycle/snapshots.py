@@ -36,6 +36,7 @@ import io
 import json
 import logging
 import os
+import re
 import threading
 import time
 import zipfile
@@ -46,7 +47,7 @@ from typing import Dict, List, Optional
 
 # the field names a sanitized export drops and a merge-import refills (shared with
 # the export route and the save merge; canonical in core.redact, ADR-0056)
-from multibus.core.redact import SECRET_FIELDS, is_redaction_of as _is_redaction_of, same_address  # noqa: F401
+from multibus.core.redact import SECRET_FIELDS, is_redaction_of as _is_redaction_of, redact_url, same_address  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,58 @@ BUNDLE_EXTRAS = ("calculated_templates.json",
 _INDEX = "index.json"
 _LKG_ZIP = "lkg.zip"
 _LKG_META = "lkg.json"
+_SNAP_ID = re.compile(r"\d{8}-\d{6}-\d{4,}")
+# one source's own selection inside a bundle. Not its path on disk: a version
+# before 3.101.8 writes every devices/…/selected_registers.json over the
+# DEVICE's selection, and skips a name it does not know (ADR-0065)
+_SOURCE_DIR = "source_registers"
+# raised when a bundle gains files an older reader skips: a standby that took one
+# with an older reader takes it again after its update
+BUNDLE_FORMAT = 2
+_SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
+def write_selections(z: zipfile.ZipFile, cfg_dir: Path, device_ids, registers_path_for,
+                     deleted: bool = False) -> None:
+    """Every register selection of the devices: the device's own and each
+    source's (CX-CFG-02). With ``deleted`` also those kept for a device or an
+    installation that is gone, for its restore (CX-CFG-03). A directory whose
+    name is no id is left out: the reader refuses a bundle that holds one."""
+    ids = list(device_ids)
+    base = Path(cfg_dir) / "devices"
+    if deleted and base.is_dir():
+        ids += [d.name for d in sorted(base.iterdir()) if d.is_dir() and d.name not in ids
+                and _is_id(d) and registers_path_for(d.name).parent == d]
+    for dev_id in ids:
+        p = registers_path_for(dev_id)
+        if p.is_file():
+            z.writestr(f"devices/{dev_id}/selected_registers.json", p.read_text())
+        for p in sorted((base / dev_id / "sources").glob("*/selected_registers.json")):
+            if _is_id(p.parent):
+                z.writestr(f"{_SOURCE_DIR}/{dev_id}/{p.parent.name}.json", p.read_text())
+
+
+def _is_id(d: Path) -> bool:
+    if _SEGMENT.fullmatch(d.name):
+        return True
+    logger.warning("%s is not an id the gateway makes: left out of the backup", d)
+    return False
+
+
+def _source_selection(name: str):
+    """(device, source) of a source selection in a bundle, or None. The path it
+    has on disk is understood too (an archive packed by hand)."""
+    parts = name.split("/")
+    if len(parts) == 3 and parts[0] == _SOURCE_DIR and name.endswith(".json"):
+        ids = parts[1], parts[2][:-len(".json")]
+    elif len(parts) == 5 and parts[0] == "devices" and parts[2] == "sources" \
+            and parts[4] == "selected_registers.json":
+        ids = parts[1], parts[3]
+    else:
+        return None
+    if not all(_SEGMENT.fullmatch(i) for i in ids):
+        raise ValueError(f"unsafe path in archive: {name}")
+    return ids
 
 
 def _reinject_secret_tree(incoming, live, any_peer: bool = False) -> None:
@@ -150,6 +203,13 @@ def validate_bundle(zf: zipfile.ZipFile, *, allow_nonlan: bool = False,
     from urllib.parse import urlsplit
     errors: List[str] = []
     names = zf.namelist()
+    for n in names:
+        try:
+            _source_selection(n)
+        except ValueError as e:
+            errors.append(str(e))
+    if errors:
+        return errors
     if "config.yaml" in names:
         try:
             data = yaml.safe_load(zf.read("config.yaml")) or {}
@@ -235,7 +295,7 @@ def validate_bundle(zf: zipfile.ZipFile, *, allow_nonlan: bool = False,
                             host = urlsplit(v).hostname or ""
                             err = lan_host_error(host) if lan_host_error else None
                             if err:
-                                errors.append(f"{where}.url: {v!r} — {err} (set security.allow_nonlan_http_devices to allow it)")
+                                errors.append(f"{where}.url: {redact_url(v)!r} — {err} (set security.allow_nonlan_http_devices to allow it)")
                         else:
                             _urls(v, f"{where}.{k}")
                 elif isinstance(node, list):
@@ -363,6 +423,7 @@ def write_bundle_files(zf: zipfile.ZipFile, *, cfg_dir: Path, user_tpl_dir: Path
     for n in names:
         if n.startswith("/") or ".." in Path(n).parts:
             raise ValueError(f"unsafe path in archive: {n}")
+        _source_selection(n)             # a bad id refuses the bundle before any write
 
     # Two-phase, all-or-nothing (REFAC-TXN-1): phase 1 writes every file to a
     # ``.tmp`` sibling and records the live file's prior bytes; phase 2 (_commit)
@@ -431,6 +492,8 @@ def write_bundle_files(zf: zipfile.ZipFile, *, cfg_dir: Path, user_tpl_dir: Path
                             base[k] = _merge_devices(base.get(k) or [], v)
                         elif k == "endpoints" and isinstance(v, list):
                             base[k] = _merge_endpoints(base.get(k) or [], v)
+                        elif k == "energy_overview":
+                            base[k] = v              # one whole: half of two setups is neither
                         elif isinstance(v, dict) and isinstance(base.get(k), dict):
                             if not same_address(v, base[k]):
                                 # another broker / host: the live secret stays here (R3)
@@ -454,6 +517,11 @@ def write_bundle_files(zf: zipfile.ZipFile, *, cfg_dir: Path, user_tpl_dir: Path
             _atomic(cfg_path, _yaml.dump(merged, default_flow_style=False,
                                          allow_unicode=True, sort_keys=False))
             summary["config"] = True
+        elif _source_selection(n):
+            dev_id, src_id = _source_selection(n)
+            _atomic(cfg_dir / "devices" / dev_id / "sources" / src_id / "selected_registers.json",
+                    zf.read(n))
+            summary["source_registers"] = summary.get("source_registers", 0) + 1
         elif n.startswith("devices/") and n.endswith("selected_registers.json"):
             dev_id = Path(n).parts[1]
             _atomic(registers_path_for(dev_id), zf.read(n))
@@ -744,6 +812,7 @@ class SnapshotStore:
         self._timer: Optional[threading.Timer] = None
         self._pending: Optional[Dict] = None
         self._seq = 0        # uniquifies ids created within the same second
+        self._recovered: Dict = {}   # entries read back from archives, by file signature
 
     # ── bundle ───────────────────────────────────────────────────────────────
 
@@ -755,10 +824,8 @@ class SnapshotStore:
             cfg = self.cfg_dir / "config.yaml"
             if cfg.exists():
                 z.writestr("config.yaml", cfg.read_text())
-            for dev_id in self._device_ids():
-                p = self._registers_path_for(dev_id)
-                if p.exists():
-                    z.writestr(f"devices/{dev_id}/selected_registers.json", p.read_text())
+            write_selections(z, self.cfg_dir, self._device_ids(), self._registers_path_for,
+                             deleted=True)
             # tombstones: a DELETED device's kept settings live at
             # devices/<id>/device.json (no longer in the active _device_ids
             # list). Without these the restore loses delete→restore recovery.
@@ -788,14 +855,64 @@ class SnapshotStore:
 
     # ── index ────────────────────────────────────────────────────────────────
 
-    def _read_index(self) -> List[Dict]:
+    @staticmethod
+    def _entry_ok(e) -> bool:
+        return (isinstance(e, dict) and isinstance(e.get("id"), str)
+                and isinstance(e.get("ts"), (int, float)))
+
+    def _load_index(self):
+        """(entries, damaged). Damaged: a file is there and is not the index we
+        write; what it still says is kept."""
         try:
-            return json.loads((self.dir / _INDEX).read_text())
-        except Exception:  # noqa: BLE001 — missing/corrupt index rebuilds empty
-            return []
+            data = json.loads((self.dir / _INDEX).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return [], False
+        except Exception:  # noqa: BLE001 — cut short, not JSON, unreadable
+            return [], True
+        rows = data if isinstance(data, list) else []
+        good = [e for e in rows if self._entry_ok(e)]
+        return good, not isinstance(data, list) or len(good) != len(rows)
+
+    def _read_index(self) -> List[Dict]:
+        """The index — completed from the archives themselves when it is damaged
+        or gone: a restore point must not disappear with a list (CX-CFG-04)."""
+        entries, damaged = self._load_index()
+        if damaged or not (self.dir / _INDEX).exists():
+            known = {e["id"] for e in entries}
+            entries += [e for e in map(self._entry_from_archive, sorted(self.dir.glob("*.zip")))
+                        if e and e["id"] not in known]
+        return entries
+
+    def _entry_from_archive(self, p: Path) -> Optional[Dict]:
+        """An index entry read back from an archive; None for a file that is not
+        one of ours or does not open. Who took it and why is lost."""
+        if not _SNAP_ID.fullmatch(p.stem):
+            return None
+        try:
+            st = p.stat()
+        except OSError:                              # pruned or deleted meanwhile
+            return None
+        sig = (p.name, st.st_mtime_ns, st.st_size)
+        hit = self._recovered.get(sig)
+        if hit is None:
+            try:
+                data = p.read_bytes()
+                digest = self._digest(data)          # reads every member: a torn one fails here
+                ts = time.mktime(time.strptime(p.stem[:15], "%Y%m%d-%H%M%S"))
+            except Exception as e:  # noqa: BLE001
+                logger.warning("snapshot %s does not open, left out of the list: %s", p.name, e)
+                return None
+            hit = self._recovered[sig] = {
+                "id": p.stem, "ts": ts, "trigger": "recovered", "user": "", "note": "",
+                "size": len(data), "digest": digest, "recovered": True}
+        return dict(hit)
 
     def _write_index(self, entries: List[Dict]) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
+        if self._load_index()[1]:                    # keep the damaged one to look at
+            os.replace(self.dir / _INDEX, self.dir / (_INDEX + ".damaged"))
+            logger.error("the snapshot index was damaged: rebuilt from the archives, "
+                         "the old file is kept as %s.damaged", _INDEX)
         tmp = self.dir / (_INDEX + ".tmp")
         with open(tmp, "w") as f:
             f.write(json.dumps(entries, indent=1, ensure_ascii=False))
@@ -850,18 +967,26 @@ class SnapshotStore:
                                  trigger, newest["id"])
                     return None
             ts = time.time()
-            self._seq += 1
-            sid = time.strftime("%Y%m%d-%H%M%S", time.localtime(ts)) + f"-{self._seq:04d}"
             self.dir.mkdir(parents=True, exist_ok=True)
+            # the sequence starts again at every boot and the clock can go back:
+            # an id already used is another restore point (CX-CFG-01)
+            taken = {e["id"] for e in self._read_index()}
+            while True:
+                self._seq += 1
+                sid = time.strftime("%Y%m%d-%H%M%S", time.localtime(ts)) + f"-{self._seq:04d}"
+                if sid not in taken and not (self.dir / f"{sid}.zip").exists():
+                    break
             _write_bytes_0600(self.dir / f"{sid}.zip", data)
             meta = {"id": sid, "ts": round(ts, 3), "trigger": trigger[:120],
                     "user": user[:40], "note": note[:200], "size": len(data), "digest": digest}
             entries = [e for e in self._read_index() if e["id"] != sid]
             entries.append(meta)
             entries.sort(key=lambda e: (e["ts"], e["id"]))
-            # prune beyond keep — oldest first, files then index
-            while len(entries) > self.keep:
-                old = entries.pop(0)
+            # prune beyond keep — oldest first, files then index; never the one
+            # just taken (with the clock set back it is the "oldest", and it may
+            # be the way back from the restore about to run)
+            while len(entries) > max(self.keep, 1):
+                old = entries.pop(1 if entries[0]["id"] == sid else 0)
                 try:
                     (self.dir / f"{old['id']}.zip").unlink(missing_ok=True)
                 except OSError:

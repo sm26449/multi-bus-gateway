@@ -412,3 +412,204 @@ def test_a_garbage_alarm_flag_reads_as_alarm_and_never_silences_the_bank(bad):
     v = m.tx_values(inst)
     assert v is not None and v["alarm_flags"] != 0       # alarm set, frames still go out
     inst.vbms.build_frames(v)                            # and it fits its field
+
+
+# ── CX-CAN-01: a pack's own limit that stops coming is not "no limit" ───────────────────
+
+@pytest.mark.parametrize("field, key", [(CCL, "ccl"), (DCL, "dcl")])
+def test_expired_mapped_zero_keeps_the_side_blocked(field, key):
+    from multibus.vbms.vbms_manager import DEFAULT_FIELD_MAP
+    m, inst, store, clock = _three(packs=["a"], min_packs=1, field_map={**DEFAULT_FIELD_MAP, "lim": key})
+    _pack(store, "a", lim=0)                             # the pack says: no current
+    assert _settle(m, inst, clock, 120)[field] == 0
+    del store[("a", "lim")]                              # that reading alone expires
+    v = _settle(m, inst, clock, 120)
+    st = m.status()["deye-vbms"]
+    assert st["packs_live"] == 1 and st["data_state"] == "ok"
+    assert v[field] == 0 and st["limits_missing"] == {field: ["a"]}
+    other = DCL if field == CCL else CCL
+    assert v[other] == 150                               # the side nobody mapped keeps its bank limit
+    store[("a", "lim")] = 40                             # it speaks again: from 0, up the ramp
+    assert 0 <= _settle(m, inst, clock, 1)[field] < 40
+    assert _settle(m, inst, clock, 120)[field] == 36     # 1 × 40 × 0.9
+    assert m.status()["deye-vbms"]["limits_missing"] == {}
+
+
+def test_one_mapped_pack_without_its_limit_blocks_the_bank_even_with_a_static_one():
+    assert derate({CCL: 100}, [{"ccl": 50}, {}], 2, {CCL: 60}, {"ccl"})[CCL] == 0
+    assert derate({CCL: 100}, [{"ccl": 50}, {}], 2, {CCL: 60})[CCL] == 90       # not mapped: as before
+
+
+_MAP = {"soc": "soc", "pack_voltage": "voltage"}
+
+
+@pytest.mark.parametrize("order", [("user", "prot"), ("prot", "user")])
+def test_two_mapped_limits_of_one_pack_the_lowest_counts_and_an_absent_one_is_zero(order):
+    m, inst, store, clock = _three(packs=["a"], min_packs=1, field_map={**_MAP, **{f: "ccl" for f in order}})
+    _pack(store, "a", user=80, prot=0)
+    assert _settle(m, inst, clock, 120)[CCL] == 0
+    store[("a", "prot")] = 50
+    assert _settle(m, inst, clock, 120)[CCL] == 45                          # 1 × 50 × 0.9
+    del store[("a", "prot")]
+    assert _settle(m, inst, clock, 120)[CCL] == 0
+    assert m.state(inst)["limits_missing"] == {CCL: ["a"]}
+
+
+@pytest.mark.parametrize("bad", ["n/a", float("nan"), -5])
+def test_a_limit_that_is_no_number_is_zero_and_said_a_real_zero_is_not_missing(bad):
+    m, inst, store, clock = _three(packs=["a"], min_packs=1, field_map={**_MAP, "lim": "ccl"})
+    _pack(store, "a", lim=bad)
+    assert _settle(m, inst, clock, 120)[CCL] == 0
+    assert m.status()["deye-vbms"]["limits_missing"] == {CCL: ["a"]}
+    store[("a", "lim")] = 0
+    assert _settle(m, inst, clock, 2)[CCL] == 0 and m.status()["deye-vbms"]["limits_missing"] == {}
+
+
+@pytest.mark.parametrize("fm, says", [
+    ({**_MAP, "lim": CCL}, "did you mean 'ccl'"), ({**_MAP, "lim": "CCL"}, "did you mean 'ccl'"),
+    ({**_MAP, "lim": "limit"}, "is not a bank field"), ({**_MAP, "soc2": "soc"}, "more than one field feeds 'soc'"),
+    ({"soc": "soc"}, "must feed 'voltage'")])
+def test_a_field_map_that_would_be_misread_is_refused(fm, says):
+    errs = structural_errors({**CONFIG["virtual_bms"][0], "field_map": fm})
+    assert any(says in e for e in errs), errs
+
+
+def test_the_default_map_and_two_limit_fields_are_valid():
+    from multibus.vbms.vbms_manager import DEFAULT_FIELD_MAP
+    for fm in (DEFAULT_FIELD_MAP, {**_MAP, "a": "ccl", "b": "ccl", "c": "dcl", "f": "alarm_flags"}):
+        assert structural_errors({**CONFIG["virtual_bms"][0], "field_map": fm}) == []
+
+
+# ── the ramp follows what was SENT ──────────────────────────────────────────────────────
+
+def _drive(m, inst, clock, tx, cycles):
+    """The real executor loop, one second a cycle; ``tx.down`` says which cycles fail."""
+    import types
+
+    from multibus.vbms.vbms import VbmsRuntime
+    n = {"i": 0}
+
+    def wait(_s):
+        clock.t += 1
+        n["i"] += 1
+        tx.cycle = n["i"]
+    stop = types.SimpleNamespace(is_set=lambda: n["i"] >= cycles, wait=wait)
+    inst.vbms.arm()
+    rt = VbmsRuntime(inst.vbms, tx, lambda: m.tx_values(inst), period_s=1.0, on_failed=lambda: m._after_cycle(inst, False), on_sent=lambda: m._after_cycle(inst, True))
+    inst.runtime = rt
+    rt.run(stop)
+
+
+class _BusTx(FakeTx):
+    down = range(0)
+    cycle = 0
+
+    def send(self, can_id, data):
+        if self.cycle in self.down:
+            raise OSError(100, "Network is down")
+        if can_id == 0x351:
+            self.sent.append((self.cycle, int.from_bytes(data[2:4], "little", signed=True) / 10))
+
+
+def test_after_a_bus_outage_the_limits_start_from_zero_again():
+    m, inst, store, clock = _three()
+    for dev in ("a", "b", "c"):
+        _pack(store, dev)
+    tx = _BusTx("x")
+    tx.down = range(10, 70)
+    _drive(m, inst, clock, tx, 80)
+    sent = dict(tx.sent)
+    assert sent[9] == 18 and 10 not in sent
+    assert [sent[70], sent[71], sent[72]] == [0, 2, 4]                       # not 138, not 150
+
+
+def test_one_lost_cycle_goes_on_from_the_last_limit_sent():
+    m, inst, store, clock = _three()
+    for dev in ("a", "b", "c"):
+        _pack(store, dev)
+    tx = _BusTx("x")
+    tx.down = range(10, 11)
+    _drive(m, inst, clock, tx, 14)
+    sent = dict(tx.sent)
+    assert sent[9] == 18 and sent[11] <= 22 and sent[13] == sent[11] + 4
+
+
+def test_while_nothing_goes_out_the_telemetry_shows_no_target():
+    m, inst, store, clock = _three()
+    for dev in ("a", "b", "c"):
+        _pack(store, dev)
+    tx = _BusTx("x")
+    tx.down = range(0, 99)
+    _drive(m, inst, clock, tx, 20)
+    st = m.state(inst)
+    assert st["values"][CCL] == 0 and st["values"][DCL] == 0
+    assert st["transmitting"] is False and "Network is down" in st["last_error"]
+
+
+@pytest.mark.parametrize("how", ["none", "values", "partial"])
+def test_a_lost_cycle_never_undoes_a_decrease(how):
+    """The pack says 0 A for one cycle, then 100 A. Whatever fails around it, the next limit
+    comes from 0 up the ramp: the 0 A frame may have been on the bus."""
+    m, inst, store, clock = _three(packs=["a"], min_packs=1, field_map={**_MAP, "lim": "ccl"})
+    _pack(store, "a", lim=100)
+
+    class Tx(_BusTx):
+        def send(self, can_id, data):
+            store[("a", "lim")] = 0 if self.cycle + 1 == 100 else 100          # what the next cycle reads
+            store[("a", "soc")] = "x" if how == "values" and self.cycle + 1 == 101 else 80
+            if how == "partial" and self.cycle == 100 and can_id != 0x351:
+                raise OSError(105, "No buffer space available")
+            super().send(can_id, data)
+    tx = Tx("x")
+    read = m.read_value
+
+    def read_once(dev, field):                                                # "x" lasts one cycle
+        v = read(dev, field)
+        if v == "x" and tx.cycle != 101:
+            return 80
+        return 100 if field == "lim" and tx.cycle > 100 else v
+    m.read_value = read_once
+    _drive(m, inst, clock, tx, 105)
+    sent = dict(tx.sent)
+    assert sent[99] == 90 and sent[100] == 0
+    after = [v for c, v in sorted(sent.items()) if c > 100]
+    assert after and after[0] <= 4 and all(b - a <= 4 for a, b in zip(after, after[1:])), after
+    assert (101 in sent) is (how != "values")
+
+
+def test_a_cycle_that_hangs_without_an_error_starts_from_zero_too():
+    m, inst, store, clock = _three()
+    for dev in ("a", "b", "c"):
+        _pack(store, dev)
+    assert _settle(m, inst, clock, 100)[CCL] == 150
+    clock.t += 60
+    assert m.tx_values(inst)[CCL] == 0
+
+
+def test_a_configured_instance_that_is_refused_is_still_listed_with_the_reason():
+    good = CONFIG["virtual_bms"][0]
+    bad = {**good, "field_map": {**_MAP, "lim": "CCL"}}
+    m = VbmsManager({"virtual_bms": [bad]}, lambda d, f: None, _load, tx_factory=FakeTx)
+    st = m.status()["deye-vbms"]
+    assert "did you mean 'ccl'" in st["not_built"] and st["armed"] is False and st["packs"] == good["packs"]
+    m.reconcile({"virtual_bms": [good]})
+    assert "not_built" not in m.status()["deye-vbms"]
+    m.reconcile({"virtual_bms": [bad]})
+    assert "not_built" in m.status()["deye-vbms"] and "deye-vbms" not in m.instances
+    m.reconcile({"virtual_bms": []})
+    assert m.status() == {}
+
+
+def test_a_repeated_id_never_hides_the_one_that_lives_and_reasons_are_words():
+    good = CONFIG["virtual_bms"][0]
+    bad = {**good, "field_map": {**_MAP, "lim": "CCL"}}
+    m = VbmsManager({"virtual_bms": [good, bad]}, lambda d, f: None, _load, tx_factory=FakeTx)
+    assert "deye-vbms" in m.instances and "not_built" not in m.status()["deye-vbms"]
+    no_profile = {k: v for k, v in good.items() if k != "profile"}
+    m = VbmsManager({"virtual_bms": [no_profile]}, lambda d, f: None, _load, tx_factory=FakeTx)
+    assert "a protocol profile is required" in m.status()["deye-vbms"]["not_built"]
+
+    def boom(name):
+        raise KeyError()
+    m = VbmsManager({"virtual_bms": [good]}, lambda d, f: None, boom, tx_factory=FakeTx)
+    assert m.status()["deye-vbms"]["not_built"].startswith("KeyError")

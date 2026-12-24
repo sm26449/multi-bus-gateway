@@ -95,7 +95,17 @@
             else if (!held && opts && opts.ifMatch && MUTATING.has(m)) headers['If-Match'] = opts.ifMatch;
             const init = { method: m, headers };
             if (body !== undefined) init.body = typeof body === 'string' ? body : JSON.stringify(body);
-            const r = await doFetch(path, init);
+            let r = await doFetch(path, init);
+            // the device did not return to its safe value (ADR-0062): the page
+            // asks, and a yes sends the same request once more with force
+            if (r.status === 409 && typeof store.onLeases === 'function') {
+                let d = {};
+                try { d = await r.clone().json(); } catch (e) { /* no body */ }
+                const det = (d && d.detail) || {};
+                if (((Array.isArray(det.leases) && det.leases.length) || det.busy) && await store.onLeases(det)) {
+                    r = await doFetch(path + (String(path).includes('?') ? '&' : '?') + 'force=true', init);
+                }
+            }
             if (!held || st.id !== String(id)) return r;
             // a dry run stores nothing: its answer moves nothing held (a
             // 412 is still told — the version is stale before any Save)
@@ -134,6 +144,7 @@
 
         const store = {
             onConflict: null,
+            onLeases: null,          // (detail) → go on anyway? (a promise of true / false)
             get id() { return st.id; },
             get etag() { return st.etag; },
             get entry() { return st.entry; },

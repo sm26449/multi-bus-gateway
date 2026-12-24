@@ -24,7 +24,7 @@ import re
 import time
 import threading
 from collections import deque
-from typing import Dict, Any, Optional, List
+from typing import Any, Callable, Dict, List, Optional
 
 from multibus.core.redact import redact_url
 from multibus.core.config import InfluxDBConfig, SelectedRegister
@@ -38,6 +38,70 @@ RETRY_INITIAL_DELAY = 2
 RETRY_MAX_DELAY = 60
 RETRY_BACKOFF_FACTOR = 2
 RECONNECT_CHECK_INTERVAL = 30
+CLOSE_WAIT_S = 12.0                       # one client timeout (10 s) and a little
+
+
+def track_batches(api: Any) -> Any:
+    """Remember every batch the client made and has not finished: it keeps them only inside its
+    threads, where a close that runs out of time cannot reach them."""
+    api.unfinished = {}
+    respond, send = api._to_response, api._http
+
+    def made(data, delay):
+        api.unfinished[id(data)] = data
+        return respond(data, delay)
+
+    def sent(item):
+        try:
+            return send(item)
+        finally:                          # a failure comes back through the error callback
+            api.unfinished.pop(id(item), None)
+
+    api._to_response, api._http = made, sent
+    return api
+
+
+def close_writer(api: Any, rebuffer: Callable[..., int], wait_s: float = CLOSE_WAIT_S) -> None:
+    """Close a batching write API in bounded time; what it could not send goes to the replay buffer.
+
+    The client waits up to five minutes for its queue, each batch after its own delay and
+    retries: longer than a container's stop, which then lost the queue AND the buffer that is
+    written to disk after it."""
+    options = getattr(api, "_write_options", None)
+    if options is not None:
+        options.jitter_interval = 0
+        options.max_retries = 0
+        options.max_close_wait = int(wait_s * 1000)
+    api.close()
+    for item in list(getattr(api, "unfinished", {}).values()):    # sent twice is the same point
+        rebuffer(item.data, bucket=item.key.bucket, precision=item.key.precision)
+
+
+_NS_PER = {"ns": 1, "us": 1_000, "ms": 1_000_000, "s": 1_000_000_000}
+
+
+def _scale_line_time(line: str, factor: int) -> str:
+    head, _, last = line.rpartition(' ')
+    try:
+        return f"{head} {int(last) * factor}" if head else line
+    except ValueError:                     # no timestamp: the server stamps it
+        return line
+
+
+def line_in_ns(line: str, precision: Optional[str]) -> str:
+    """A line-protocol record with its timestamp in nanoseconds. The line does
+    not say its own unit, and the replay sends every buffered line as ns: a
+    millisecond PQ event kept as it was landed in 1970 (CX-INFLUX-01)."""
+    factor = _NS_PER.get(str(precision or "ns"), 1)
+    return line if factor == 1 else _scale_line_time(line, factor)
+
+
+def _persisted_line_in_ns(line: str) -> str:
+    """A line from the on-disk buffer. A version before 3.101.8 kept PQ points
+    in milliseconds there; the unit was not stored, but a time of our own points
+    in ms (13 digits) is 1970 in ns, so it cannot be anything else."""
+    last = line.rpartition(' ')[2]
+    return _scale_line_time(line, _NS_PER["ms"]) if len(last) == 13 and last.isdigit() else line
 
 
 class InfluxDBPublisher:
@@ -177,14 +241,17 @@ class InfluxDBPublisher:
                 bucket = conf[0]
         except Exception:  # noqa: BLE001
             pass
-        recovered = self._rebuffer_batch(data, bucket=bucket)
+        precision = conf[2] if isinstance(conf, (list, tuple)) and len(conf) > 2 else None
+        recovered = self._rebuffer_batch(data, bucket=bucket, precision=precision)
         logger.error(f"InfluxDB batch failed permanently ({exception}) — "
                      f"recovered {recovered} points into the replay buffer")
         self._handle_write_error(exception)
 
-    def _rebuffer_batch(self, data, bucket: Optional[str] = None) -> int:
+    def _rebuffer_batch(self, data, bucket: Optional[str] = None,
+                        precision: Optional[str] = None) -> int:
         """Recover a failed batch (bytes/str/list of line protocol) into the
-        replay buffer, preserving each point's own timestamp. Never raises."""
+        replay buffer, preserving each point's own timestamp. ``precision`` is
+        the batch's own; the buffer holds nanoseconds only. Never raises."""
         try:
             if isinstance(data, bytes):
                 data = data.decode('utf-8', 'replace')
@@ -199,7 +266,7 @@ class InfluxDBPublisher:
         now = time.time()
         recovered = 0
         for line in lines:
-            line = line.strip()
+            line = line_in_ns(line.strip(), precision)
             if not line:
                 continue
             try:
@@ -267,6 +334,7 @@ class InfluxDBPublisher:
                 retry_callback=self._on_write_retry,
             )
 
+            track_batches(new_write_api)
             with self.lock:                       # swap references only
                 old_write_api, old_client = self.write_api, self.client
                 self.client, self.write_api = new_client, new_write_api
@@ -278,12 +346,13 @@ class InfluxDBPublisher:
             # Retire old objects after the swap, outside the lock: closing a
             # batching write_api can block while it flushes/abandons retries
             # (its dead batches come back through _on_write_error → buffer).
-            for obj in (old_write_api, old_client):
-                if obj:
-                    try:
-                        obj.close()
-                    except Exception:  # noqa: BLE001
-                        pass
+            try:
+                if old_write_api:
+                    close_writer(old_write_api, self._rebuffer_batch)
+                if old_client:
+                    old_client.close()
+            except Exception:  # noqa: BLE001 — retiring what is replaced must not undo the connect
+                logger.debug("InfluxDB: closing the replaced client failed", exc_info=True)
 
         except ImportError:
             logger.warning("influxdb-client not installed. Install with: pip install influxdb-client")
@@ -335,7 +404,10 @@ class InfluxDBPublisher:
                         continue
                     try:
                         ts, bucket, line = json.loads(row)
-                        rows.append((float(ts), bucket, line))
+                        fixed = _persisted_line_in_ns(line)
+                        if fixed != line:       # its age was computed from the wrong unit
+                            ts = int(fixed.rpartition(' ')[2]) / 1e9
+                        rows.append((float(ts), bucket, fixed))
                     except Exception:  # noqa: BLE001
                         continue
             # Load everything; _prune_buffer_locked applies the DATA-relative
@@ -713,7 +785,8 @@ class InfluxDBPublisher:
             except Exception as e:  # noqa: BLE001
                 logger.warning(f"InfluxDB enqueue failed, buffering point: {e}")
                 self._handle_write_error(e)
-        self._buffer_line(point.to_line_protocol(), ts, bucket=bucket)
+        self._buffer_line(line_in_ns(point.to_line_protocol(), getattr(point, 'write_precision', None)),
+                          ts, bucket=bucket)
 
     def write_point(self, point, ts: Optional[float] = None,
                     bucket: Optional[str] = None) -> None:
@@ -905,9 +978,9 @@ class InfluxDBPublisher:
         # file right before points landed in it).
         if self.write_api:
             try:
-                self.write_api.close()
+                close_writer(self.write_api, self._rebuffer_batch)
             except Exception:  # noqa: BLE001 — best-effort close on shutdown
-                pass
+                logger.warning("InfluxDB: closing the writer failed", exc_info=True)
             self.write_api = None
 
         if self.connected:
@@ -1109,6 +1182,61 @@ class InfluxDBPublisher:
                 client.close()
             except Exception:  # noqa: BLE001
                 pass
+
+    def counters_around(self, items: List[Dict[str, Any]], midnight: float) -> List[Optional[Dict[str, Any]]]:
+        """For each counter ``{bucket, device, name}``: its last value before ``midnight`` (up to 7
+        days back), its first and its last since, as ``{before, first, last}`` of (value, epoch).
+        None in its place: that one was not answered (a bucket gone, a silent database)."""
+        from datetime import datetime, timezone
+
+        def lit(s):
+            return str(s or "").replace("\\", "").replace('"', "").replace("$", "")
+
+        def at(t):
+            return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            from influxdb_client import InfluxDBClient
+            client = InfluxDBClient(url=self.config.url, token=self.config.token,
+                                    org=self.config.org, timeout=5_000)
+        except Exception as ex:  # noqa: BLE001
+            logger.warning(f"InfluxDB: energy today not read: {ex}")
+            return [None] * len(items)
+        out: List[Optional[Dict[str, Any]]] = []
+        until, said = time.monotonic() + 15.0, False
+
+        def ask(flux):
+            got: Dict[str, Any] = {}
+            for table in client.query_api().query(flux, org=self.config.org):
+                for rec in table.records:
+                    if rec.get_value() is not None:
+                        got[rec.values.get("result")] = (float(rec.get_value()), rec.get_time().timestamp())
+            return got
+        try:
+            for it in items:
+                if time.monotonic() > until:
+                    out.append(None)
+                    continue
+                sel = (f'filter(fn: (r) => r["_field"] == "value" and r["name"] == "{lit(it["name"])}"'
+                       + (f' and r["device"] == "{lit(it["device"])}"' if it.get("device") else '') + ')')
+                src = f'from(bucket: "{lit(it.get("bucket") or self.config.bucket)}") |> range('
+                parts = [("before", f'start: {at(midnight - 7 * 86400)}, stop: {at(midnight)}', 'last'),
+                         ("first", f'start: {at(midnight)}', 'first'), ("last", f'start: {at(midnight)}', 'last')]
+                # one point per series first (cheap: the store answers it), then the one
+                # of all series (a point's poll group or address may have changed)
+                flux = "\n".join(
+                    f'{src}{rng}) |> {sel} |> {fn}() |> toFloat() |> group() |> sort(columns: ["_time"]) '
+                    f'|> {fn}() |> keep(columns: ["_time", "_value"]) |> yield(name: "{k}")'
+                    for k, rng, fn in parts)
+                try:
+                    out.append(ask(flux))
+                except Exception as ex:  # noqa: BLE001 — the others are still asked
+                    out.append(None)
+                    if not said:
+                        said = True
+                        logger.warning(f"InfluxDB: energy today of {it['name']} not read: {str(ex)[:200]}")
+            return out
+        finally:
+            client.close()
 
     _NAME_RE = re.compile(r"[^A-Za-z0-9_\[\]]")   # register names may contain [ ]
 

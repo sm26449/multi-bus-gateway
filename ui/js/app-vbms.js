@@ -55,14 +55,26 @@ Object.assign(JanitzaMonitor.prototype, {
     // armed + running → transmitting (ok); armed + !running → listen-only / transmitter refused
     // (warn); disarmed → silent (neutral). An honest badge, never a reassuring green when idle.
     _vbmsState(s) {
-        const t = (k, d) => this.t(k, d);
+        const t = (k, d, p) => this.t(k, d, p);
+        // configured, but its settings are refused: it does not exist for the gateway until corrected
+        if (s.not_built) return { dot: 'var(--danger,#c62828)', pill: 'bad', text: t('vbms.status.notBuilt', 'Not started · settings refused'), tip: s.not_built };
         if (!s.armed) return { dot: 'var(--muted,#8a94a6)', pill: 'off', text: t('vbms.status.disarmed', 'Disarmed'), tip: t('vbms.status.disarmedTip', 'Silent — it is not transmitting, so the inverter sees no BMS on this bus.') };
+        // the last cycle failed (the bus is down, a value does not fit): said before anything about
+        // what it "sends" — the loop is alive, the frames are not going out
+        if (s.running && s.last_error) return { dot: 'var(--danger,#c62828)', pill: 'bad', text: t('vbms.status.armedFailing', 'Armed · sending fails'), tip: s.last_error };
+        const missing = Object.entries(s.limits_missing || {});
+        if (s.running && s.data_state === 'ok' && missing.length) {
+            const side = f => (f === 'charge_current_limit' ? t('vbms.sideCharge', 'charge') : t('vbms.sideDischarge', 'discharge'));
+            return { dot: 'var(--warning,#b7791f)', pill: 'warn', text: t('vbms.status.armedNoLimit', 'Armed · a pack gives no limit'), tip: t('vbms.status.armedNoLimitTip', 'A battery pack that should give its current limit gives none now, so that limit is sent as 0: {packs}', { packs: missing.map(([f, ds]) => `${side(f)}: ${ds.join(', ')}`).join('; ') }) };
+        }
         // armed and running, but the bank cannot be vouched for (too few live packs): it is
         // sending zero limits, or nothing at all — never the green "transmitting"
         if (s.running && s.data_state === 'silent') return { dot: 'var(--warning,#b7791f)', pill: 'warn', text: t('vbms.status.armedSilent', 'Armed · silent — source packs missing'), tip: t('vbms.status.armedSilentTip', 'Too few source packs are live, so nothing is sent: the inverter sees a BMS loss. It resumes when the packs are back.') };
         if (s.running && s.data_state === 'hold') return { dot: 'var(--warning,#b7791f)', pill: 'warn', text: t('vbms.status.armedHold', 'Armed · sending zero limits'), tip: t('vbms.status.armedHoldTip', 'Too few source packs are live: charge and discharge limits are sent as 0. It goes silent if they do not come back.') };
+        // alive, no error, but no whole set lately (just armed, or the loop hangs)
+        if (s.running && s.transmitting === false) return { dot: 'var(--warning,#b7791f)', pill: 'warn', text: t('vbms.status.armedWaiting', 'Armed · nothing sent yet'), tip: t('vbms.status.armedWaitingTip', 'No complete set of frames has gone out in the last seconds.') };
         if (s.running) return { dot: 'var(--success,#2e7d32)', pill: 'ok', text: t('vbms.status.armedTx', 'Armed · transmitting'), tip: t('vbms.status.armedTxTip', 'Transmitting its limits and readings to the inverter over CAN.') };
-        return { dot: 'var(--warning,#b7791f)', pill: 'warn', text: t('vbms.status.armedIdle', 'Armed · not transmitting'), tip: t('vbms.status.armedIdleTip', 'Armed, but the transmitter is not running — the CAN interface is in listen-only. Take it out of listen-only on the host, then disarm and arm again.') };
+        return { dot: 'var(--warning,#b7791f)', pill: 'warn', text: t('vbms.status.armedIdle', 'Armed · not transmitting'), tip: s.last_error || t('vbms.status.armedIdleTip', 'Armed, but the transmitter is not running — the CAN interface is in listen-only. Take it out of listen-only on the host, then disarm and arm again.') };
     },
 
     _vbmsCardHtml(id, s) {
@@ -81,7 +93,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     <span class="sink-pill ${st.pill}" title="${this._esc(st.tip)}">${this._esc(st.text)}</span>
                 </h3>
                 <div class="header-actions" style="display:flex;gap:6px;flex-wrap:wrap;">
-                    ${s.armed
+                    ${s.not_built ? '' : s.armed
                         ? `<button data-admin class="btn btn-secondary btn-sm" ${this._act('setVbmsArmed', [id, false])}><i aria-hidden="true" class="bi bi-shield-slash"></i> ${this._esc(t('vbms.disarm', 'Disarm'))}</button>`
                         : `<button data-admin class="btn btn-primary btn-sm" ${this._act('setVbmsArmed', [id, true])}><i aria-hidden="true" class="bi bi-shield-check"></i> ${this._esc(t('vbms.arm', 'Arm…'))}</button>`}
                     <button data-admin class="btn btn-ghost btn-sm" ${this._act('openVbmsModal', [id])} ${s.armed ? `disabled title="${this._esc(t('vbms.armedEditTip', 'Disarm first to edit'))}"` : ''}><i aria-hidden="true" class="bi bi-pencil"></i> ${this._esc(t('common.edit', 'Edit'))}</button>
@@ -93,7 +105,8 @@ Object.assign(JanitzaMonitor.prototype, {
                     <span class="field-hint" style="min-width:110px;">${this._esc(t('vbms.channel', 'CAN interface'))}</span> <code>${this._esc(s.channel || '—')}</code></div>
                 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                     <span class="field-hint" style="min-width:110px;">${this._esc(t('vbms.packs', 'Source packs'))}</span> ${packsHtml}</div>
-                <div style="margin-top:8px;">
+                ${s.not_built ? `<p style="margin:8px 0 0;">${this._esc(s.not_built)}</p><p class="field-hint">${this._esc(t('vbms.notBuiltFix', 'The edit form does not show every setting. If it is refused again, correct the virtual_bms block in config.yaml, or delete this one and create it again.'))}</p>` : ''}
+                <div style="margin-top:8px;"${s.not_built ? ' hidden' : ''}>
                     <button class="btn btn-ghost btn-sm" data-vbms-pvbtn="${this._esc(id)}" aria-expanded="false" ${this._act('toggleVbmsPreview', [id])}><i aria-hidden="true" class="bi bi-table"></i> <span>${this._esc(t('vbms.showAgg', 'Show aggregation'))}</span></button>
                     <div class="vbms-preview" data-vbms-pv="${this._esc(id)}" hidden style="margin-top:8px;"></div>
                 </div>

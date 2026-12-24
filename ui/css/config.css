@@ -1853,3 +1853,8 @@ th[aria-sort="ascending"] .find-sort, th[aria-sort="descending"] .find-sort { co
     color: var(--warning); border: 1px solid currentColor; line-height: 1.5; }
 .vbms-exp-note { margin: 6px 0 0; padding: 6px 10px; border-left: 3px solid var(--warning);
     background: var(--bg-hover); color: var(--text-secondary); font-size: 12.5px; border-radius: 4px; }
+
+/* a settings section that could not be read (ADR-0064) */
+.cfg-load-failed { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px;
+    border-left: 3px solid var(--danger, #c0392b); color: var(--danger-text, #c0392b); font-size: 13px; }
+.cfg-load-failed span { flex: 1 1 240px; }

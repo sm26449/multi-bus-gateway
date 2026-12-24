@@ -147,3 +147,10 @@ def test_validate_collision_skips_a_reader_that_is_a_pack():
                   sources=src, reader_frames={"bms-can": {0x355}})
     assert any("circular" in e for e in errs)
     assert not any("collide" in e for e in errs)
+
+
+def test_a_reader_of_the_same_number_in_the_other_format_is_no_second_master():
+    ext = 0x351 | 0x80000000
+    clash = _errsf(_valid(channel="can0"), reader_frames={"bms-can": {ext}}, facts={**_FACTS, "tx_frame_ids": {ext}})
+    assert any("0x351 (29-bit)" in e for e in clash)
+    assert _errsf(_valid(channel="can0"), reader_frames={"bms-can": {ext}}) == []

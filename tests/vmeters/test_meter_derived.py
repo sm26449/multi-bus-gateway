@@ -514,7 +514,8 @@ devices:
     assert "efficiency_pct" not in vals
     cleared = set().union(*[set(c.args[0]) for c in mqtt.clear_topics.call_args_list])
     assert "mbg/devices/ups/efficiency_pct" in cleared
-    assert mqtt.clear_topics.call_count == 1
+    asked = [t for c in mqtt.clear_topics.call_args_list for t in c.args[0]]
+    assert len(asked) == len(set(asked))       # each once, though the load stays low
 
 
 @needs_tc

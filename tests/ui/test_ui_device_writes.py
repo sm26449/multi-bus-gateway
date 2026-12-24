@@ -95,10 +95,10 @@ def test_no_raw_write_to_a_device_url():
 # sites), and every /api/ string found there must match the pattern — and
 # none may name a device. A new one is added here, or goes through devWrite.
 _NOT_A_DEVICE = {
-    ('app-settings.js', 'saveAndApply'): r'/api/config/',
     ('app-rules.js', '_ruleOp'): r'/api/(rules|sequences)',
     ('app-rules.js', '_ruleYamlCall'): r'/api/rules/yaml/(load|dump)$',   # state-free helpers (ADR-0051)
     ('app-endpoints.js', 'saveEndpoint'): r'/api/endpoints',
+    ('app-bridges.js', 'saveBridge'): r'/api/bridges',
     ('app-attributes.js', 'attrSave'): r'/api/attributes/',
     ('app-attributes.js', 'attrDelete'): r'/api/attributes/',
     ('app-usedby.js', '_ubRawDelete'): r'/api/(endpoints|device-templates)/',
@@ -153,7 +153,8 @@ def _resolve(expr, params, body, methods, owner, depth=0):
     """The code a URL expression is built from: itself, its local variable's
     assignment, a helper's body, or — for a parameter — every call site's
     argument (one level up)."""
-    expr = expr.strip()
+    # what _leaseSend adds for the second try is a query, never a path (ADR-0062)
+    expr = expr.strip().removesuffix("+ (q ? '?' + q : '')").strip()
     out = [expr]
     if depth > 2:
         return out
@@ -268,3 +269,27 @@ def test_the_checker_sees_what_it_should():
     # a method chosen at run time is a write; a URL in a variable is not "literal"
     assert [u for u, _ in _raw_writes("fetch(url, { method: editing ? 'PUT' : 'POST' })")] == ['url']
     assert not _literal_url('url') and _literal_url("e ? `/api/bridges/${x}` : '/api/bridges'")
+
+
+def test_the_settings_helper_only_writes_settings():
+    """`_cfgPost` writes with a time limit (`_fetchT`), which the fetch() scan above
+    does not see: its URLs are the settings' own, and nobody else writes that way."""
+    methods, seen, bad = _all_methods(), 0, []
+    for p in _files():
+        for name, _params, body in _methods(p.read_text(encoding='utf-8')):
+            if name == 'saveSecurity':               # its two, one after the other
+                assert set(re.findall(r"\['\w+', '(/api/[^']+)', \w+\]", body)) == {
+                    '/api/config/ui-security', '/api/config/security'}
+                continue
+            for m in re.finditer(r'this\._cfgPost\s*\(', body):
+                url = _first_arg(_call_args(body, m.end() - 1)).strip()
+                urls = _api_strings(url) if _literal_url(url) else \
+                    [u for fn in re.findall(rf"\[\s*{re.escape(url)}\b[^\]]*\]\s*=\s*this\.(\w+)\(", body)
+                     for _f, _p, b in methods.get(fn, []) for u in _api_strings(b)]
+                seen += 1
+                if not urls or any(not re.match(r'/api/(config/|opcua$)', u) for u in urls):
+                    bad.append(f"{p.name} {name}(): _cfgPost({url[:60]}) → {urls}")
+            for m in re.finditer(r'\b_fetchT\s*\(', body):
+                if _WRITE.search(_call_args(body, m.end() - 1)) and name != '_cfgPost':
+                    bad.append(f"{p.name} {name}(): a write through _fetchT")
+    assert seen >= 6 and not bad, "\n".join(bad)

@@ -74,7 +74,7 @@ SECTIONS.A = async () => {
   const n = page.reqs.length;
   await page.fill('#cfgPreviewMaxRequests', '0');
   await page.click('[data-action="savePreviewBudget"]');
-  await page.waitForFunction(() => /1–20/.test(document.getElementById('previewBudgetFeedback').textContent));
+  await page.waitForFunction(() => /between 1 and 20/.test(document.getElementById('previewBudgetFeedback').textContent));
   check('A3 a value out of range is said at the page, nothing sent', !page.reqs.slice(n).length);
   await page.fill('#cfgPreviewMaxRequests', '6');
   await page.fill('#cfgPreviewListen', '20');

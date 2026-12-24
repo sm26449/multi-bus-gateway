@@ -57,6 +57,7 @@ const fx = {
                                ports: [{ port: 1, label: 'RS485-1', devices: [{ id: 'h1' }, { id: 'h2' }], busy: { pct: 12, level: 'ok' } }] }] }),
   opcua: () => ({ enabled: false, running: false }),
   bus: () => ({ role: 'active', listened: [], polled: [{ bus: '/dev/ttyUSB0', devices: ['sensor-01'], answering: true }] }),
+  fleet: () => ({ devices: [], endpoints: [] }),
   alerts: () => ({ status: { enabled: true, channels: ['mqtt'], thresholds: { latency_ms: 1500 } }, alerts: [{ ts: Date.now() / 1000 - 60, severity: 'error', source: 'Heat pump', message: 'down' }] }),
   extraEvents: [],
   events: () => ({ events: [
@@ -67,7 +68,7 @@ const fx = {
     ...Array.from({ length: 57 }, (_, i) => ({ ts: T0 - 600 - i * 3600, level: i % 3 ? 'info' : 'warn',
       source: `sensor-${String(i % 5 + 1).padStart(2, '0')}`, message: i % 3 ? `poll ok ${i}` : `slow answer ${i}`, kind: '' }))] }),
 };
-const ROUTES = [['/api/status/resources', 'res'], ['/api/status', 'status'], ['/health', 'health'], ['/api/virtual-meters', 'vm'],
+const ROUTES = [['/api/fleet', 'fleet'], ['/api/status/resources', 'res'], ['/api/status', 'status'], ['/health', 'health'], ['/api/virtual-meters', 'vm'],
   ['/api/rules', 'rules'], ['/api/sequences', 'sequences'], ['/api/bridges', 'bridges'], ['/api/opcua', 'opcua'],
   ['/api/role/bus', 'bus'], ['/api/alerts', 'alerts'], ['/api/events', 'events']];
 let statusHits = 0;

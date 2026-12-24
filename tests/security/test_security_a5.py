@@ -148,7 +148,7 @@ CONFIG = {
     "PUT /api/device-types/{type_id}", "PUT /api/devices/{device_id}",
     "PUT /api/devices/{device_id}/channels/{key}", "PUT /api/devices/{device_id}/commands/{name}",
     "PUT /api/devices/{device_id}/commands/{name}/enabled", "PUT /api/devices/{device_id}/energy-meter",
-    "PUT /api/devices/{device_id}/meters", "PUT /api/endpoints/{endpoint_id}", "PUT /api/opcua",
+    "PUT /api/devices/{device_id}/meters", "PUT /api/endpoints/{endpoint_id}", "PUT /api/opcua", "PUT /api/overview/config",
     "PUT /api/rules/{rule_id}", "PUT /api/sequences/{sid}", "PUT /api/virtual-meters/template/{template_id}",
 }
 ACTION = {

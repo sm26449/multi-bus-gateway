@@ -18,6 +18,8 @@
 """Multi-Bus Gateway — main application."""
 
 import os
+import signal
+import sys
 import time
 import logging
 import argparse
@@ -27,6 +29,7 @@ from pathlib import Path
 import uvicorn
 
 from multibus.core.config import Config
+from multibus.devices import client_start
 from multibus.devices.device_runtime import build_device_client
 from multibus.outputs.mqtt_publisher import MQTTPublisher
 from multibus.outputs.influxdb_publisher import InfluxDBPublisher
@@ -305,6 +308,8 @@ class GatewayApp:
             import socket
             if tcp:
                 for i in range(30):  # Wait up to 30 seconds for network
+                    if client_start.retired(client):
+                        return                   # edited or deleted meanwhile
                     try:
                         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                         s.settimeout(1)
@@ -318,14 +323,18 @@ class GatewayApp:
                         else:
                             logger.warning(f"{label} device {host}:{port} not reachable after 30s")
             logger.info(f"Attempting {label} connection...")
-            if client.connect():
+            # Polling starts regardless of the first connect outcome: each read
+            # reconnects on demand, so a meter that is down at boot (or comes
+            # up later) is picked up automatically — no dead-on-arrival boot.
+            # Only a client let go meanwhile does not start (ADR-0062 D6).
+            ok = client_start.start(client)
+            if ok is None:
+                logger.info(f"{label}: let go before it connected - not started")
+                return
+            if ok:
                 logger.info(f"{label} connected")
             else:
                 logger.warning(f"{label} connection failed - pollers will keep retrying")
-            # Start polling regardless of the first connect outcome: each read
-            # reconnects on demand, so a meter that is down at boot (or comes
-            # up later) is picked up automatically — no dead-on-arrival boot.
-            client.start_polling()
             logger.info(f"{label} polling started")
 
     def start(self):
@@ -420,7 +429,13 @@ class GatewayApp:
         # controller that will not survive this restart must not leave its
         # limit in place until boot recovery (F-28, 3.83.0)
         _lm = getattr(getattr(self, 'app', None), 'state', None)
+        _cd = getattr(_lm, 'command_dispatch', None)
         _lm = getattr(_lm, 'lease_manager', None)
+        if _cd is not None:
+            # a write that runs now arms its lease at its end: wait for it before
+            # the leases are listed; nothing new is taken but the reverts
+            _cd.close()
+            _cd.quiesce(timeout=3.0, reason='the gateway is stopping — nothing written')
         if _lm is not None:
             try:
                 _lm.stop(revert_now=True)
@@ -428,7 +443,6 @@ class GatewayApp:
                 logger.exception("write-lease shutdown revert failed")
         # then what still waits for a bus: cancelled, never written while the
         # devices disconnect (ADR-0018 D12); an intent does not survive a restart
-        _cd = getattr(getattr(getattr(self, 'app', None), 'state', None), 'command_dispatch', None)
         if _cd is not None:
             _cd.stop()
         if self.vmeter_manager:
@@ -446,12 +460,13 @@ class GatewayApp:
         _threads = []
         for _device, client in getattr(self, 'devices', []):
             if client:
-                t = threading.Thread(target=client.disconnect, daemon=True,
+                t = threading.Thread(target=client_start.retire, args=(client,), daemon=True,
                                      name=f"Shutdown-{getattr(_device, 'id', '?')}")
                 t.start()
                 _threads.append(t)
+        _until = time.monotonic() + 8                     # for all of them, not each
         for t in _threads:
-            t.join(timeout=8)
+            t.join(timeout=max(0.0, _until - time.monotonic()))
             if t.is_alive():
                 logger.warning("%s still disconnecting — proceeding with shutdown", t.name)
 
@@ -547,8 +562,15 @@ def main():
         proxy_headers=bool(monitor.config.ui.trusted_proxies),
         forwarded_allow_ips=(",".join(monitor.config.ui.trusted_proxies)
                              if monitor.config.ui.trusted_proxies else None),
+        # a page left open (its WebSocket, a log stream) must not hold the stop
+        timeout_graceful_shutdown=5,
         **ssl_kwargs,
     ))
+    # uvicorn takes SIGTERM while it runs, then puts the previous handler back
+    # and raises the signal AGAIN: with the default handler that ended Python
+    # here, before monitor.stop() — unless it is PID 1, whom the kernel spares
+    # (CX-RES-01). This one only repeats "stop", so run() returns.
+    signal.signal(signal.SIGTERM, lambda *_a: setattr(server, 'should_exit', True))
     try:
         server.run()
     finally:
@@ -603,5 +625,15 @@ def _ensure_self_signed(cert_path: str, key_path: str):
         logger.info(f"Generated self-signed certificate (openssl) at {cert_path}")
 
 
+def _leave() -> None:
+    """End the process once everything is stopped and saved. Python would first wait, without
+    limit, for the worker threads of libraries (the InfluxDB client keeps one in a timer)."""
+    logging.shutdown()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)
+
+
 if __name__ == "__main__":
     main()
+    _leave()

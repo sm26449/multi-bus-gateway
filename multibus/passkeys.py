@@ -39,6 +39,8 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from multibus.core import write_gate
+
 logger = logging.getLogger(__name__)
 
 _CHALLENGE_TTL_S = 120
@@ -129,17 +131,22 @@ class PasskeyStore:
             self._creds = []
             self._load()
 
-    def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+    def _save(self, creds: Optional[List[Dict]] = None) -> None:
+        """Write ``creds`` (default: the ones in memory). Callers changing the list write
+        the new one first and keep it only when written: a restore running refuses the
+        write (ConfigSaveBlocked, 409 — A5-08b) and memory stays as the file is."""
+        creds = self._creds if creds is None else creds
         tmp = self.path.with_suffix(".json.tmp")
-        # WebAuthn credential metadata is identity material — 0600 from the
-        # start (os.open with the mode avoids the open→chmod race).
-        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"credentials": self._creds}, f, indent=1)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, self.path)
+        with write_gate.writing(self.path):
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            # WebAuthn credential metadata is identity material — 0600 from the
+            # start (os.open with the mode avoids the open→chmod race).
+            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump({"credentials": creds}, f, indent=1)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self.path)
 
     # ── CRUD ─────────────────────────────────────────────────────────────────
 
@@ -156,9 +163,9 @@ class PasskeyStore:
                 # another account would replace (destroy) the owner's passkey
                 # (F-17, 3.83.0)
                 raise ValueError("this passkey is already registered to another account")
-            self._creds = [c for c in self._creds if c["id"] != entry["id"]]
-            self._creds.append(entry)
-            self._save()
+            new = [c for c in self._creds if c["id"] != entry["id"]] + [entry]
+            self._save(new)
+            self._creds = new
         return entry
 
     def list(self, *, user: Optional[str] = None) -> List[Dict]:
@@ -180,11 +187,12 @@ class PasskeyStore:
 
     def update_sign_count(self, cred_id_b64u: str, new_count: int) -> None:
         with self._lock:
-            for c in self._creds:
-                if c["id"] == cred_id_b64u:
-                    c["sign_count"] = int(new_count)
-                    self._save()
-                    return
+            if not any(c["id"] == cred_id_b64u for c in self._creds):
+                return
+            new = [{**c, "sign_count": int(new_count)} if c["id"] == cred_id_b64u else c
+                   for c in self._creds]
+            self._save(new)
+            self._creds = new
 
     def delete(self, cred_id_b64u: str, *, user: Optional[str] = None) -> bool:
         """Remove a credential; when ``user`` is given, only that user's own."""
@@ -194,8 +202,8 @@ class PasskeyStore:
                             and (user is None or c["user"] == user))]
             if len(keep) == len(self._creds):
                 return False
+            self._save(keep)
             self._creds = keep
-            self._save()
             return True
 
     @property

@@ -152,7 +152,7 @@ each pipeline connects — click one for details.
 
 Open `http://<host>:8080`. The top navigation is one row:
 
-**Dashboard** · **Assets ▾** (Devices, Virtual Meters, Virtual BMS
+**Dashboard** · **Analysis ▾** (Energy, History) · **Assets ▾** (Devices, Virtual Meters, Virtual BMS
 *Experimental*) · **Configuration ▾** (Rules, Templates) · **System ▾**
 (Diagnostics, Settings) · **Status**.
 
@@ -162,7 +162,14 @@ it). Each page has its own address (`#/devices`, `#/rules`, `#/config`…), so
 Back, Forward, a reload and a bookmark land on the same view; a device's
 dashboard view is `#/dashboard/<device>`. The pages:
 
-- **Dashboard** — a **site strip** (one card per installation with its live
+- **Dashboard** — the **energy overview** once an administrator has set it up
+  (**Set up** on the dashboard): solar, grid, battery and consumption now, two
+  bars that say where the power comes from and where it goes, and the energy of
+  today (from InfluxDB). For each one choose the device or installation that
+  measures it, its power, and what a positive value means; the reading under it
+  says at once whether that is right. Say "there is none here" for a missing
+  battery or solar: without that no consumption is calculated. Below it, a
+  **site strip** (one card per installation with its live
   aggregate power and units online, plus devices pinned to the overview via
   the pin on their fleet row — each pinned card is personalizable: pick the
   metric it shows, give it a label, reorder; the gateway's own pipeline
@@ -1791,7 +1798,11 @@ an import or restore disarms every instance.
 - the current limits are capped to what the admitted packs can carry: from
   each pack's own limit when known (`pack_limits`, or a per-pack `ccl`/`dcl`
   through `field_map`: `min(n × min Lᵢ × share_factor, Σ Lᵢ)`), otherwise the
-  bank limit × admitted / configured packs;
+  bank limit × admitted / configured packs. A limit mapped through `field_map`
+  that a pack does not give counts as 0 A: that side stays at 0 and the page
+  names the pack;
+- after a few seconds in which nothing could be sent, the limits start from 0
+  again when the bus is back;
 - with fewer than `min_packs` admitted packs (default all but one) both
   limits and both enables are sent as 0 for `fallback.hold_s` (5 s), then
   nothing is sent until enough packs are back (*Armed · sending zero
@@ -2015,6 +2026,15 @@ itself crashes, the registers revert to safe on the next boot. This is the
 correct primitive for export-limit / power-setpoint control loops: a crashed
 controller can't leave a dangerous setpoint standing. Active leases:
 `GET /api/writes/leases`.
+
+**A device that goes away is returned to safe first.** Deleting a device (or a
+component, an installation, one of its units), switching it off, or giving it
+another address or template first writes the safe value of its live leases. If
+the device does not confirm, nothing is changed: 409, with the leases listed.
+`?force=true` — the page asks a second time — goes on; the value then stays on
+the device, and an alert says which one to set by hand. A restart of the device
+keeps its lease. An import or a restore cannot be refused: it does the same as
+with `force`.
 
 ---
 

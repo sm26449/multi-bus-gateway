@@ -40,6 +40,7 @@ from fastapi import APIRouter, Body, HTTPException, Request, Response
 
 from multibus.catalog.device_template import mppt_count_of as _mppt_count_of
 from multibus.core.config import heartbeat_seconds
+from multibus.devices import client_start
 from multibus.devices.save_merge import BridgeConflict
 from multibus.payload import flag
 
@@ -55,6 +56,7 @@ def build(ctx) -> APIRouter:
     template_registry = ctx.template_registry
     attributes = ctx.attributes
     _find_device = ctx.find_device
+    _safe, _lease_ending = ctx.safe_return, ctx.lease_ending
     _sync_device_discovery = ctx.sync_device_discovery
     _apply_rest_push = ctx.apply_rest_push
     _component_view = ctx.component_view
@@ -374,7 +376,7 @@ def build(ctx) -> APIRouter:
     @ctx.device_write
     @ctx.serialized_mutation
     @ctx.field_errors
-    def update_device(device_id: str, payload: Dict = Body(...), dry_run: bool = False):
+    def update_device(device_id: str, payload: Dict = Body(...), dry_run: bool = False, force: bool = False):
         """Update a device: stop its poller, persist, restart. The primary
         (UMG512) is editable too — its connection maps to the flat Modbus
         config; its routing identity stays fixed. `?dry_run=true`: everything
@@ -386,7 +388,7 @@ def build(ctx) -> APIRouter:
         if dev_cfg is None:
             raise HTTPException(status_code=404, detail="device not found")
         # a stale If-Match was answered 412 by @ctx.device_write, under the lock
-        return _update_device_locked(device_id, payload, dry_run)
+        return _update_device_locked(device_id, payload, dry_run, force)
 
 
     @r.patch("/api/devices/{device_id}")
@@ -394,7 +396,7 @@ def build(ctx) -> APIRouter:
     @ctx.serialized_mutation
     @ctx.field_errors
     def patch_device(device_id: str, request: Request, payload: Dict = Body(...), dry_run: bool = False,
-                     intent: Optional[str] = None):
+                     intent: Optional[str] = None, force: bool = False):
         """Edit a device in sections (ADR-0031 §4–§5): {sections: {connection?,
         polling?: {enabled, poll_groups}, identity?: {name, type}, outputs?:
         {mqtt, influxdb, ha_discovery, http_output, opcua, rest_push},
@@ -549,67 +551,73 @@ def build(ctx) -> APIRouter:
         if not changes and not restart:
             return {"status": "unchanged", "restarted": False, "changes": [],
                     "device": _device_entry(dev_cfg, client)}
-        if pg_changes:
-            # the intervals (already checked) live in the device's register
-            # file: written FIRST, so a file that cannot be written stores
-            # nothing at all — never an entry saved without its intervals
-            try:
-                config.save_device_poll_groups(device_id, pg_clean)
-            except Exception as e:  # noqa: BLE001 — a corrupt file, a full disk: said, nothing stored
-                logger.warning("device %s: poll intervals not written (%s) — the edit is not saved", device_id, e)
-                raise HTTPException(status_code=422 if isinstance(e, ValueError) else 503, detail={
-                    "errors": [f"polling.poll_groups: the register file could not be written ({type(e).__name__}: "
-                               f"{e}) — nothing was saved"],
-                    "fields": {"polling.poll_groups": "could not be written"}})
-        new_cfg = dev_cfg
-        if entry_changed:
-            try:
-                new_cfg = config.upsert_raw_device(raw)        # the one config write
-            except ValueError as e:
-                det: Dict[str, Any] = {"errors": [str(e)]}
-                if pg_changes:
-                    # the intervals went in: they apply, and the answer says so
-                    _reload_poll_groups(dev_cfg, client)
-                    det["partial"] = {"saved": ["polling.poll_groups"], "failed": ["entry"]}
-                raise HTTPException(status_code=422, detail=det)
-        if restart:
-            if client:
-                client.disconnect()
-            _autoselect_template_registers(new_cfg)
-            _ensure_device_bucket(new_cfg)
-            new_client = _start_device_client(new_cfg)
-            registry.replace(device_id, new_cfg, client=new_client, add_if_missing=True)
-            _apply_rest_push(new_cfg)
-            _restart_devices(comps)
-        else:
-            registry.replace(device_id, new_cfg)            # keep the running client
-            new_client = registry.find(device_id)[2]
-            if 'rest_push' in plan:
-                _apply_rest_push(new_cfg)
+        # off, on another wire or another map: its leases are returned to safe
+        # first, on the wire they were taken on (ADR-0062)
+        family = [dev_cfg] + config.component_devices(device_id)
+        ends = _lease_ending(family, built + family[1:])
+        with _safe.leaving(ends, f"saving '{device_id}'", force) as left:
             if pg_changes:
-                _reload_poll_groups(new_cfg, new_client)
-        _sync_device_discovery()
-        if 'type' in ident:
-            try:
-                attributes.invalidate()
-                _publish_attribute_meta()
-            except Exception:  # noqa: BLE001 — publishing never fails a save
-                logger.exception("attributes meta after a type change")
-        logger.info(f"device {device_id}: patched ({', '.join(sorted({c['section'] for c in changes}))})"
-                    f"{' — restarted' if restart else ' — kept running'}"
-                    f"{' [replace: counter reset marker]' if intent == 'replace' else ''}")
-        return {"status": "updated", "restarted": restart, "changes": changes,
-                "device": _device_entry(new_cfg, new_client)}
+                # the intervals (already checked) live in the device's register
+                # file: written FIRST, so a file that cannot be written stores
+                # nothing at all — never an entry saved without its intervals
+                try:
+                    config.save_device_poll_groups(device_id, pg_clean)
+                except Exception as e:  # noqa: BLE001 — a corrupt file, a full disk: said, nothing stored
+                    logger.warning("device %s: poll intervals not written (%s) — the edit is not saved", device_id, e)
+                    raise HTTPException(status_code=422 if isinstance(e, ValueError) else 503, detail={
+                        "errors": [f"polling.poll_groups: the register file could not be written ({type(e).__name__}: "
+                                   f"{e}) — nothing was saved"],
+                        "fields": {"polling.poll_groups": "could not be written"}})
+            new_cfg = dev_cfg
+            if entry_changed:
+                try:
+                    new_cfg = config.upsert_raw_device(raw)        # the one config write
+                except ValueError as e:
+                    det: Dict[str, Any] = {"errors": [str(e)]}
+                    if pg_changes:
+                        # the intervals went in: they apply, and the answer says so
+                        _reload_poll_groups(dev_cfg, client)
+                        det["partial"] = {"saved": ["polling.poll_groups"], "failed": ["entry"]}
+                    raise HTTPException(status_code=422, detail=det)
+            if restart:
+                client_start.retire(client)
+                _autoselect_template_registers(new_cfg)
+                _ensure_device_bucket(new_cfg)
+                new_client = _start_device_client(new_cfg)
+                registry.replace(device_id, new_cfg, client=new_client, add_if_missing=True)
+                _apply_rest_push(new_cfg)
+                _restart_devices(comps)
+            else:
+                registry.replace(device_id, new_cfg)            # keep the running client
+                new_client = registry.find(device_id)[2]
+                if 'rest_push' in plan:
+                    _apply_rest_push(new_cfg)
+                if pg_changes:
+                    _reload_poll_groups(new_cfg, new_client)
+            _sync_device_discovery()
+            if 'type' in ident:
+                try:
+                    attributes.invalidate()
+                    _publish_attribute_meta()
+                except Exception:  # noqa: BLE001 — publishing never fails a save
+                    logger.exception("attributes meta after a type change")
+            logger.info(f"device {device_id}: patched ({', '.join(sorted({c['section'] for c in changes}))})"
+                        f"{' — restarted' if restart else ' — kept running'}"
+                        f"{' [replace: counter reset marker]' if intent == 'replace' else ''}")
+            return left.tell({"status": "updated", "restarted": restart, "changes": changes,
+                              "device": _device_entry(new_cfg, new_client)})
 
 
     @r.delete("/api/devices/{device_id}")
     @ctx.device_write
-    def delete_device(device_id: str, request: Request, dry_run: bool = False):
+    def delete_device(device_id: str, request: Request, dry_run: bool = False, force: bool = False):
         """Delete a non-primary device (its selected-registers file is kept
         on disk for safety). Refused (409) while a rule, a sequence, another
         device's formula, a device it measures or a virtual meter uses it or
-        one of its components. `?dry_run=true`: the same checks, nothing
-        removed.
+        one of its components, or while a write lease of theirs could not be
+        returned to its safe value (`leases`; `?force=true` removes it anyway,
+        ADR-0062). `?dry_run=true`: the same checks, nothing removed, with the
+        live leases listed.
 
         Asked first outside the device lock (a dry run never takes it, and a
         disable or a write lock never waits on the walk), then asked again
@@ -619,7 +627,7 @@ def build(ctx) -> APIRouter:
         ans = _refuse_if_used('device', device_id, f"'{device_id}'", dry_run)
         if ans is not None:
             return ans
-        return _delete_device_locked(device_id, _if_match)
+        return _delete_device_locked(device_id, _if_match, force)
 
 
     @r.get("/api/devices/{device_id}")

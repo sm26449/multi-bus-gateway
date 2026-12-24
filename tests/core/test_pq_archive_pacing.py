@@ -15,8 +15,11 @@ import json
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+from multibus.config import ModbusConfig, PollGroup, SelectedRegister
+from multibus.modbus_client import ModbusClient
 from multibus.pq_recorder import PqRecorder, PqRecorderManager
 
 EV1 = [1000.0, 1000.1, 20.0, 25.0, 1.0, 230.0, 0, 0x200000]
@@ -177,18 +180,44 @@ def test_manager_passes_pacing_keys_and_realtime_stats(tmp_path):
             rec.archive_defer_latency_ms, rec.archive_max_defer_s) == (60, 5, 5, 2000, 600)
 
 
+class _Meter:
+    """A Modbus meter that answers at once (no socket)."""
+    def is_socket_open(self):
+        return True
+
+    def connect(self):
+        return True
+
+    def close(self):
+        pass
+
+    def read_holding_registers(self, address, count, device_id):
+        return SimpleNamespace(registers=[0] * count, isError=lambda: False)
+
+    read_input_registers = read_holding_registers
+
+
 def test_realtime_poller_keeps_cadence_during_a_slow_archive(tmp_path):
-    """A slow archive (each mk_hww blocks 0.4 s, ~1000 samples written) runs on the
-    recorder thread; a realtime poller on its own thread keeps its 20 ms cadence —
-    nothing in the gateway serializes the two."""
+    """The meter's web server holds the archive request; the gateway's own Modbus poller
+    of that meter keeps completing polls meanwhile. The archive is held by an event, not
+    by a sleep, so a busy host cannot fail this and a poller waiting for the archive cannot pass."""
+    client = ModbusClient(
+        ModbusConfig(host='192.0.2.90', port=502, unit_id=1),
+        registers=[SelectedRegister(address=100, name='w', label='W', unit='W', data_type='int16',
+                                    register_type='holding', poll_group='realtime')],
+        poll_groups={'realtime': PollGroup(interval=0.05)})
+    client.connection._new_client = _Meter
+    polls = threading.Semaphore(0)
+    client.publish_callback = lambda group, data: polls.release()
     influx = _Influx()
     rec = PqRecorder(
         device_id="jz", base_url="http://meter", poll_s=30,
         archive_waveforms=True, influx_bucket="b", influx_device_tag="t",
         mqtt_topic_prefix="", get_influx=lambda: influx, get_mqtt=lambda: None,
-        event_log=MagicMock(), state_dir=tmp_path, archive_settle_s=0, archive_gap_s=0)
+        event_log=MagicMock(), state_dir=tmp_path, archive_settle_s=0, archive_gap_s=0,
+        get_realtime_stats=client.get_stats)
     rec._high_water = 1.0                              # not a first sync
-    in_archive = threading.Event()
+    in_archive, answer = threading.Event(), threading.Event()
 
     def fetch(path, timeout=15.0):
         if path == "/lib/events/getevt.html":
@@ -198,31 +227,27 @@ def test_realtime_poller_keeps_cadence_during_a_slow_archive(tmp_path):
         if path == "/lib/events/hww.html":
             return {"hww": [[WINDOW, WINDOW + 50.0]]}
         in_archive.set()
-        time.sleep(0.4)
+        assert answer.wait(60)
         return {"data": [[WINDOW + i * 0.01, 230.0] for i in range(1000)]}
     rec._fetch_json = fetch
-
-    stop = threading.Event()
-    ticks = []
-
-    def realtime():
-        while not stop.is_set():
-            ticks.append(time.monotonic())
-            time.sleep(0.02)
-    rt = threading.Thread(target=realtime, daemon=True)
-    rt.start()
-    rec.start()
     try:
-        assert in_archive.wait(5)
-        deadline = time.monotonic() + 5
+        client.start_polling()
+        assert polls.acquire(timeout=30), "the poller never read the meter"
+        rec.start()
+        assert in_archive.wait(30)
+        while polls.acquire(blocking=False):            # only polls made from here on count
+            pass
+        for n in range(3):
+            assert polls.acquire(timeout=30), f"poll {n + 1} did not complete while the archive was held"
+        assert rec.status()["archive_pending"] and not influx.points      # it was held all along
+        answer.set()
+        deadline = time.monotonic() + 30
         while rec.status()["archive_pending"] and time.monotonic() < deadline:
-            time.sleep(0.05)
+            time.sleep(0.02)
         assert rec.status()["archive_pending"] == 0
     finally:
+        answer.set()
         rec.stop()
-        stop.set()
-        rt.join(2)
+        client.disconnect()
         rec.join(5)
-    gaps = [b - a for a, b in zip(ticks, ticks[1:])]
     assert len(influx.points) == 2000
-    assert max(gaps) < 0.3, f"realtime stalled {max(gaps):.2f}s during the archive"

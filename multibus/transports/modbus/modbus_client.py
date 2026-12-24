@@ -523,13 +523,15 @@ class ModbusConnection:
         if _serial:
             # keyed by the line itself, so an alias shares it (ADD-15)
             from multibus.transports.serial.bus_claims import canonical_serial
-            self._tp = transport_for(f"serial:{canonical_serial(getattr(config, 'serial_port', ''))}", 0,
-                                     _shared and bool(getattr(config, 'serial_port', '')), 0,
-                                     self.settle_s)
+            self._tp_args = (f"serial:{canonical_serial(getattr(config, 'serial_port', ''))}", 0,
+                             _shared and bool(getattr(config, 'serial_port', '')), 0, self.settle_s)
         else:
             # datagrams to host:port are not the stream to host:port
-            self._tp = transport_for(f"udp:{config.host}" if _proto == 'udp' else config.host,
-                                     config.port, _shared, self.lane, self.settle_s)
+            self._tp_args = (f"udp:{config.host}" if _proto == 'udp' else config.host,
+                             config.port, _shared, self.lane, self.settle_s)
+        self._tp = transport_for(*self._tp_args)
+        self._claimed = True          # this unit's one share of the access point (_claim / disconnect)
+        self._claim_lock = threading.Lock()
         self.lock = self._tp.lock
         self.successful_reads = 0
         self.failed_reads = 0
@@ -758,7 +760,10 @@ class ModbusConnection:
         test_shared_transport); it just can't land mid-transaction anymore.
         The class comment always promised this; connect() was the one path
         that didn't keep it (audit 2026-10-01)."""
+        self._claim()
         with self.lock:
+            if self._retired:                             # let go for good (ADR-0062 D6)
+                return False
             try:
                 if self.client:
                     try:
@@ -781,10 +786,26 @@ class ModbusConnection:
                 logger.error(f"Modbus connection error: {e}")
                 return False
 
+    def _claim(self) -> None:
+        """Take this unit's share of the access point again after a disconnect
+        (a standby made active): the count says who still needs the socket."""
+        with self._claim_lock:
+            if self._claimed or self._retired:
+                return
+            if self._tp.key:
+                self._tp = transport_for(*self._tp_args)
+                self.lock = self._tp.lock
+            self._claimed = True
+
     def disconnect(self):
         """Give up this unit's claim on the access point, closing the socket
         only when the last unit lets go — stopping one inverter must not take
-        its three siblings off the master with it."""
+        its three siblings off the master with it. Once: a second disconnect
+        would give up a sibling's claim (ADR-0062 D6)."""
+        with self._claim_lock:
+            if not self._claimed:
+                return
+            self._claimed = False
         with self.lock:
             last = release_transport(self._tp)
             if last:
@@ -940,6 +961,8 @@ class ModbusConnection:
         """(Re)establish the socket; close a dead client first. Caller holds lock.
         Every read, write, probe and scan comes through here: a standby
         gateway closes the socket and puts nothing on the wire."""
+        if self._retired:                    # let go while its caller waited for the lock
+            return False
         if not gateway_role.wire_allowed():
             if self.client:
                 try:
@@ -1714,7 +1737,7 @@ class ModbusClient:
         self._wire_connection()
 
         self.pollers: List[RegisterPoller] = []
-        self.connected = False
+        self._detached = False       # this unit let go (disconnect); see ``connected``
         # Serializes start_polling / reconnect / reload_registers / disconnect
         # (external audit): two concurrent Applies used to interleave the
         # stop-clear-start sequences and leave a DOUBLED poller set (every
@@ -1722,10 +1745,37 @@ class ModbusClient:
         # RLock: reconnect() calls start_polling() while holding it.
         self._lifecycle_lock = threading.RLock()
 
+    # The transport's own flag, not a copy taken at boot (A2-01, ADR-0060): the
+    # pollers reconnect inside ModbusConnection._ensure_connected(), which only
+    # ever sets the transport flag — a copy kept here said "not connected" for
+    # the life of the process after one refused boot connect, and the device
+    # read ``degraded`` (``reconnecting``/``partial``) while it polled fine.
+    # The transport may be SHARED by several units on one access point, so this
+    # unit never writes its flag: letting go (disconnect) is this unit's own
+    # ``_detached``, and the socket closes only when the last unit lets go.
+    # One unit's read exception clears the SHARED transport flag until the socket
+    # is reopened; a sibling whose own last read succeeded is still connected
+    # (review: pv-u1 must not read "reconnecting" because pv-u4 timed out).
+    @property
+    def connected(self) -> bool:
+        conn = self.__dict__.get('connection')
+        if conn is None or self.__dict__.get('_detached', False):
+            return False
+        if conn.connected:
+            return True
+        ok = getattr(conn, 'last_success_ts', None)
+        bad = getattr(conn, 'last_failure_ts', None)
+        return ok is not None and (bad is None or ok > bad)
+
+    @connected.setter
+    def connected(self, value: bool) -> None:
+        self._detached = not value
+
     def connect(self) -> bool:
-        """Connect to Janitza device."""
-        self.connected = self.connection.connect()
-        return self.connected
+        """Connect to Janitza device. A refused connect is not a let-go: the
+        pollers keep reconnecting, and the flag follows the transport."""
+        self._detached = False
+        return bool(self.connection.connect())
 
     def disconnect(self):
         """Disconnect and stop all pollers."""
@@ -1966,6 +2016,8 @@ class ModbusClient:
         logger.info("Modbus reconnecting...")
         self._lifecycle_lock.acquire()
         try:
+            if self.__dict__.get('_retired'):          # let go for good: its successor has the wire
+                return False
             return self._reconnect_locked()
         finally:
             self._lifecycle_lock.release()
@@ -2004,7 +2056,6 @@ class ModbusClient:
         # Disconnect + retire: read/write paths refuse a retired connection.
         self.connection._retired = True
         self.connection.disconnect()
-        self.connected = False
 
         # Create new connection with current config
         self.connection = ModbusConnection(self.config, trace_label=self.device_id,
@@ -2016,14 +2067,15 @@ class ModbusClient:
         # connect would leave the device permanently unpolled after a momentary
         # blip at save/apply/restore time (the boot path self-heals the same
         # way). The return value is only the immediate-connect report.
-        self.connected = self.connection.connect()
+        self._detached = False
+        ok = bool(self.connection.connect())
         self.start_polling()
-        if self.connected:
+        if ok:
             logger.info("Modbus reconnected successfully")
         else:
             logger.warning("Modbus immediate reconnect failed — pollers will retry")
 
-        return self.connected
+        return ok
 
     def reload_registers(self):
         """Reload registers and restart pollers without full reconnect."""

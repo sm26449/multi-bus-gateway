@@ -6,7 +6,7 @@ others or the event loop."""
 import asyncio
 import json
 import logging
-from typing import Dict, Set
+from typing import Callable, Dict, Optional, Set
 
 from fastapi import WebSocket
 
@@ -23,14 +23,21 @@ class WebSocketManager:
     def __init__(self):
         self.active_connections: Set[WebSocket] = set()
         self.lock = asyncio.Lock()
+        self._allowed: Dict[WebSocket, Callable[[], bool]] = {}   # may this one still listen?
+        self._closing: Set[asyncio.Task] = set()    # a task nobody holds may be collected
 
-    async def connect(self, websocket: WebSocket) -> bool:
+    async def connect(self, websocket: WebSocket,
+                      allowed: Optional[Callable[[], bool]] = None) -> bool:
+        """``allowed`` is asked before every message: a session ended or expired
+        after the connection was made gets nothing more (CX-SEC-02)."""
         await websocket.accept()
         async with self.lock:
             n = len(self.active_connections)
             refused = n >= self.MAX_CONNECTIONS
             if not refused:
                 self.active_connections.add(websocket)
+                if allowed is not None:
+                    self._allowed[websocket] = allowed
         if refused:
             # refuse rather than accumulate to FD exhaustion. Close OUTSIDE the
             # lock — the close handshake against a wedged client must not hold
@@ -44,7 +51,12 @@ class WebSocketManager:
     async def disconnect(self, websocket: WebSocket):
         async with self.lock:
             self.active_connections.discard(websocket)
+            self._allowed.pop(websocket, None)
         logger.info(f"WebSocket disconnected. Active: {len(self.active_connections)}")
+
+    def may_listen(self, websocket: WebSocket) -> bool:
+        allowed = self._allowed.get(websocket)
+        return allowed is None or allowed()
 
     async def broadcast(self, message: Dict):
         """Broadcast message to all connected clients."""
@@ -53,7 +65,13 @@ class WebSocketManager:
         # connect/disconnect and every other broadcast. Each send is bounded by
         # a timeout so one stuck socket can't block the whole fan-out.
         async with self.lock:
+            ended = [c for c in self.active_connections if not self.may_listen(c)]
+            for conn in ended:
+                self.active_connections.discard(conn)
+                self._allowed.pop(conn, None)
             conns = list(self.active_connections)
+        for conn in ended:
+            self._close_later(conn, 1008)
         if not conns:
             return
         data = json.dumps(message)
@@ -73,3 +91,21 @@ class WebSocketManager:
             async with self.lock:
                 for conn in disconnected:
                     self.active_connections.discard(conn)
+                    self._allowed.pop(conn, None)
+            # …and closed: its endpoint still answers pings, so a page dropped
+            # after a stall would read "connected" over values that never move
+            # again (UI-TRUTH-4). Not awaited — a wedged client's close must not
+            # hold the next broadcast.
+            for conn in disconnected:
+                self._close_later(conn, 1011)
+
+    def _close_later(self, conn, code: int) -> None:
+        task = asyncio.create_task(self._close_dropped(conn, code))
+        self._closing.add(task)
+        task.add_done_callback(self._closing.discard)
+
+    async def _close_dropped(self, conn, code: int = 1011):
+        try:
+            await asyncio.wait_for(conn.close(code=code), timeout=5)
+        except Exception:  # noqa: BLE001 — already closed, or never will be
+            pass

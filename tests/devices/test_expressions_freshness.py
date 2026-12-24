@@ -130,3 +130,118 @@ def test_a_template_refuses_a_pasted_name_or_topic():
                                            {'address': 2, 'name': 'p', 'data_type': 'float', 'topic': 'a/p' + U(0x200B)}]}}
     errs = ' | '.join(extra_errors(t))
     assert 'not a plain letter' in errs and 'invisible' in errs, errs
+
+
+# -- audit 2026-12, CX-LOGIC-02: a value without a measurement time ----------
+
+def _undated_engine(calcs):
+    from multibus.calc_engine import CalcEngine
+    now = time.monotonic()
+    store = {
+        1: {'name': 'cached', 'value': 100.0, 'timestamp': '2026-12-01T00:00:00', 'mono': None, 'interval': 5},
+        2: {'name': 'backup', 'value': 40.0, 'timestamp': '2026-12-01T00:00:01', 'mono': now - 1, 'interval': 5},
+    }
+    eng = CalcEngine(SimpleNamespace(load_calculated=lambda d: calcs), store_for=lambda d: store,
+                     publishers=lambda: (None, None))
+    eng.load('dev')
+
+    def run():
+        eng.run('dev', 'normal', store, topic_prefix='', bucket=None, device_tag=None,
+                device_id='dev', mqtt_on=False, influx_on=False)
+        return {e['name']: e for e in store.values() if e.get('calculated')}
+    return eng, store, run
+
+
+def test_first_skips_an_undated_primary():
+    eng, store, run = _undated_engine([{'name': 'p', 'expr': 'first(cached, backup)'},
+                                       {'name': 'f', 'expr': 'fresh(cached)'},
+                                       {'name': 'n', 'expr': 'count_fresh(cached, backup)'}])
+    by = run()
+    assert by['p']['value'] == 40.0
+    assert by['f']['value'] == 0 and by['n']['value'] == 1
+    r = eng.resolver(store)
+    assert r.is_stale('cached') is True and r.age_of('cached') is None
+    del store[2]                                     # nothing fresh: still the one value there is
+    assert run()['p']['value'] == 100.0
+
+
+def test_a_formula_with_an_undated_input_has_no_known_age():
+    eng, store, run = _undated_engine([{'name': 's', 'expr': 'cached + backup'}])
+    by = run()
+    assert by['s']['value'] == 140.0 and by['s']['mono'] is None
+    r = eng.resolver(store)
+    assert r.is_stale('s') is True                   # and whoever reads it knows
+
+
+def test_a_formula_that_measures_nothing_is_not_an_undated_measurement():
+    eng, store, run = _undated_engine([{'name': 'k', 'expr': '2 * 3'}, {'name': 's', 'expr': 'k + backup'},
+                                       {'name': 'p', 'expr': 'first(k, backup)'}])
+    run()
+    by = run()
+    assert by['s']['value'] == 46.0 and by['s']['mono'] is not None
+    assert by['p']['value'] == 6
+    assert eng.resolver(store).is_stale('k') is False
+
+
+def test_a_rule_signal_with_an_undated_input_is_stale():
+    """The signal's age is its oldest input's: one of unknown age makes it unknown
+    (the rule then does what its on_stale says), never the dated one's."""
+    from multibus.control.rules_runtime import RulesRuntime
+    eng, store, _run = _undated_engine([])
+    rt = RulesRuntime.__new__(RulesRuntime)
+    rt._resolver_factory = lambda s: eng.resolver(store)
+    rt._mono = time.monotonic
+    rule = SimpleNamespace(id='r', kind='steps', signal='dev.cached + dev.backup', when='', release=None)
+    val, age, mono = rt._signal(rule, 0.0)
+    assert val == 140.0 and age is None and mono is None
+    rule.signal = 'dev.backup * 2'
+    val, age, mono = rt._signal(rule, 0.0)
+    assert val == 80.0 and age is not None and age < 5
+
+
+def test_a_formula_about_its_inputs_ages_with_its_own_evaluation(monkeypatch):
+    """Review S2: fresh(x) kept its last answer for ever as "never stale" once its
+    own device stopped being read; prev(x) is a measurement of unknown age."""
+    import multibus.devices.calc_engine as mod
+    eng, store, run = _undated_engine([{'name': 'ok', 'expr': 'fresh(backup)'}, {'name': 'old', 'expr': 'age(backup)'},
+                                       {'name': 'dflt', 'expr': 'first(absent, 0)'}, {'name': 'k', 'expr': '30'},
+                                       {'name': 'was', 'expr': 'prev(backup)'}, {'name': 'sum', 'expr': 'backup + ok'}])
+    run()
+    by = run()
+    r = eng.resolver(store)
+    assert [n for n in ('ok', 'old', 'dflt', 'k') if r.is_stale(n)] == [] and r.is_stale('was') is True
+    assert by['sum']['mono'] is not None                      # a flag does not make the sum undated
+    assert 'timeless' not in by['ok'] and by['ok']['mono'] is None and by['k']['timeless'] is True
+    now = time.monotonic()
+    monkeypatch.setattr(mod.time, 'monotonic', lambda: now + 3600)
+    assert r.is_stale('ok') and r.is_stale('dflt') and not r.is_stale('k')
+
+
+def test_the_mirror_carries_when_a_formula_was_evaluated():
+    from multibus.lifecycle import state_mirror
+    store = {1: {'name': 'ok', 'value': 1, 'ts': 5.0, 'mono': None, 'evaluated': time.monotonic() - 40}}
+    got = {}
+    dev = SimpleNamespace(id='d', enabled=True, sources=[], protocol='tcp', primary=False)
+    reg = SimpleNamespace(store_for=lambda _d: store, ensure_store=lambda _d: got)
+    cfg = SimpleNamespace(devices=[dev])
+    out = state_mirror.export_values(cfg, reg)
+    assert out, 'the fake device is not exported'
+    assert 'evaluated' not in out['d']['1'] and 39 < out['d']['1']['evaluated_age_s'] < 45
+    state_mirror.import_values(cfg, reg, out)
+    assert got[1]['mono'] is None and 39 < time.monotonic() - got[1]['evaluated'] < 45
+
+
+def test_a_formula_of_a_formula_does_not_become_a_measurement():
+    """Second review 2: b = a * 1 made a measured value of a default, and kept a
+    meter up with 0; a constant's constant did so in two steps."""
+    eng, store, run = _undated_engine([{'name': 'a', 'expr': 'first(absent, 0)'}, {'name': 'b', 'expr': 'a * 1'},
+                                       {'name': 'c', 'expr': 'b + a'}, {'name': 'k', 'expr': '30'},
+                                       {'name': 'k2', 'expr': 'k'}, {'name': 'k3', 'expr': 'k2 + k'},
+                                       {'name': 'm', 'expr': 'backup + a + k2'}, {'name': 'u', 'expr': 'cached + a'}])
+    for _ in range(3):
+        by = run()
+    assert [n for n in by if by[n]['mono'] is not None] == ['m']
+    assert [n for n in by if by[n].get('timeless')] == ['k', 'k2', 'k3']
+    assert [n for n in by if by[n].get('evaluated')] == ['a', 'b', 'c']
+    assert by['b']['evaluated'] <= by['a']['evaluated']            # as old as what it read
+    assert eng.resolver(store).is_stale('u') is True

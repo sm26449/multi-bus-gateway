@@ -126,6 +126,7 @@ class DeviceReadModel:
             the same device after a restart are byte-identical. There used to be two
             copies of this logic and they drifted, invisibly, until a restart
             brought a device back decoding differently."""
+            from multibus.devices import client_start
             from multibus.devices.device_runtime import build_device_client
             client = build_device_client(
                 config, template_registry, dev_cfg,
@@ -147,11 +148,13 @@ class DeviceReadModel:
                 logger.warning("device %s: calculated fields not loaded — %s", dev_cfg.id, e)
 
             def _bg():
-                if client.connect():
+                ok = client_start.start(client)
+                if ok is None:
+                    logger.info(f"device {dev_cfg.id}: let go before it connected — not started")
+                elif ok:
                     logger.info(f"device {dev_cfg.id}: connected")
                 else:
                     logger.warning(f"device {dev_cfg.id}: connect failed — pollers will retry")
-                client.start_polling()
 
             threading.Thread(target=_bg, daemon=True,
                              name=f"Device-Init-{dev_cfg.id}").start()

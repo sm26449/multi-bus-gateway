@@ -14,7 +14,7 @@ from typing import Dict, List
 from multibus.codec.value_decode import valid_bound
 from multibus.core.protocols import _can_kwargs, normalize_register_type
 from multibus.core.config.models import PollGroup, SelectedRegister
-from multibus.core.config.util import validate_register_identity
+from multibus.core.config.util import open_like, validate_register_identity
 
 logger = logging.getLogger("multibus.core.config")
 
@@ -148,7 +148,7 @@ class RegisterIoMixin:
                 },
             }
             tmp = self.registers_path.with_suffix(self.registers_path.suffix + '.tmp')
-            with open(tmp, 'w') as f:                   # atomic: crash-safe write
+            with open_like(tmp, self.registers_path) as f:   # atomic: crash-safe write
                 json.dump(data, f, indent=2, ensure_ascii=False)
                 f.flush()
                 os.fsync(f.fileno())           # durable before the rename

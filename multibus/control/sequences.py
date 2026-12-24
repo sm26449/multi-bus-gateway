@@ -29,6 +29,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import yaml
 
 from multibus.core import expressions
+from multibus.core import write_gate
 from multibus.core import role as gateway_role
 from multibus.control.commands import CommandDef, ExprError, ParamDef, evaluate, normalize_params
 
@@ -178,10 +179,13 @@ class SequenceStore:
         items = data.get('sequences') if isinstance(data, dict) else None
         return [dict(x) for x in items or [] if isinstance(x, dict)]
 
-    def save(self, items: List[Dict]) -> None:
+    def save(self, items: List[Dict], since: Optional[int] = None) -> None:
+        """Refused (ConfigSaveBlocked) while another thread applies a bundle, or when one ran
+        since ``since`` (``write_gate.epoch`` taken before the load) — A5-08b."""
         tmp = self.path.with_suffix('.yaml.tmp')
-        tmp.write_text(yaml.safe_dump({'sequences': items}, sort_keys=False, allow_unicode=True), encoding='utf-8')
-        tmp.replace(self.path)
+        with write_gate.writing(self.path, since):
+            tmp.write_text(yaml.safe_dump({'sequences': items}, sort_keys=False, allow_unicode=True), encoding='utf-8')
+            tmp.replace(self.path)
 
 
 # ── running ──────────────────────────────────────────────────────────────────

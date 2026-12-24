@@ -95,6 +95,12 @@ The on/off timers need one of these. **The emergency path never waits for
 a timer:** a stale signal asking for the safe values, a `fast` step, or a
 rest goes out at once.
 
+**A lost signal does not start a timed target at once.** On a rule
+with on/off timers, a numeric `on_stale` that turns the target *on* is an
+ordinary start: it waits for the minimum stop time, a rest and the starts per
+hour. `max_on_s` holds while the signal is stale too. Saving such a rule says
+so in a warning. A stale value that stops the target still goes out at once.
+
 In `rules.yaml` written by hand, write `off_value`. YAML reads a bare
 `off`, `on`, `yes` or `no` as true / false, so `off: 0` would silently
 become a different key. A rule with such a key is refused with that reason.
@@ -160,7 +166,9 @@ exclusive (`< 25` and `> 35`, never both true at once).
 Two settings decide what happens when things go wrong:
 - `on_stale`: the signal's inputs stopped updating. `hold` keeps the last
   decision; `safe` returns to the safe value; a number asks for that value
-  ("fail closed").
+  ("fail closed"). While stale the rule still watches the read-back: a want
+  the device stops holding (a restart, another writer) is sent again after
+  `reassert_s`, on a fresh read-back only — a stale rule asks for no sweep.
 - `signal_valid`: `{min, max, max_step}` makes an implausible reading (a
   0 V at night, a single +27 V glitch) leave the state unchanged instead of
   acting on it.
@@ -536,6 +544,16 @@ again it is sent, without a new debounce.
 must be spared (the Delta drive: `min_off_s: 5`, `max_starts_per_h: 30`).
 Every writer obeys it: rules, forces, outside commands. Only the emergency
 path skips it (a stale safe, a `fast` step).
+
+**Rules sharing a channel share their timers.** A rule's write also
+meets the strictest on/off timers (`min_on_s`, `min_off_s`,
+`max_starts_per_h`) of the armed rules on the same channel with the same or a
+higher priority: a rule cannot stop within another rule's minimum run time
+what that rule started, nor start inside its minimum stop time. A lower
+rule's timers never hold a higher one (nor a force), and outside commands
+keep the channel's own settings. `GET /api/channels/<device>` shows them as
+`rule_timers`. This needs the command to say what "on" is (below); saving a
+second timed rule on a channel that cannot tell gives a warning.
 
 A command says what "on" means with `on: "${value} > 0"`. `run_at 0` stops
 the motor; `set_frequency` neither starts nor stops it.

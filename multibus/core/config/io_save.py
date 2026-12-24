@@ -193,6 +193,9 @@ class ConfigWriterMixin:
         if self.alerts:
             data['alerts'] = self.alerts
 
+        if self.energy_overview:
+            data['energy_overview'] = self.energy_overview
+
         # Preserve the optional virtual_bms block across saves (ADR-0037).
         if self.virtual_bms:
             data['virtual_bms'] = self.virtual_bms

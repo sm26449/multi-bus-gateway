@@ -115,3 +115,36 @@ def test_main_boots_and_serves_health(tmp_path):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=10)
+
+
+def test_sigterm_runs_the_gateways_own_cleanup_once(tmp_path):
+    """CX-RES-01: uvicorn raises SIGTERM again after its own shutdown; with the
+    default handler back in place that killed Python before main.stop() — no
+    lease reverted, no buffered point flushed. (As PID 1 the kernel hides it.)"""
+    port, cfg, logf = _free_port(), tmp_path / "config.yaml", tmp_path / "out.log"
+    with open(logf, "w") as out:
+        proc = subprocess.Popen([sys.executable, "main.py", "-c", str(cfg), "--host", "127.0.0.1",
+                                 "--port", str(port)], cwd=REPO, stdout=out, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.time() + 40
+            while time.time() < deadline:
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2):
+                        break
+                except Exception:  # noqa: BLE001
+                    assert proc.poll() is None, logf.read_text()
+                    time.sleep(0.3)
+            # a page left open must not hold the shutdown (review 8)
+            held = socket.create_connection(("127.0.0.1", port))
+            held.sendall(b"GET /api/logs/stream HTTP/1.1\r\nHost: x\r\n\r\n")
+            time.sleep(0.5)                          # the request is being answered
+            proc.terminate()
+            rc = proc.wait(timeout=25)
+            held.close()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=10)
+    text = logf.read_text()
+    assert text.count("Shutting down...") == 1 and "Shutdown complete" in text, text[-1500:]
+    assert rc == 0

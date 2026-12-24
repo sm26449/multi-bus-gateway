@@ -1550,6 +1550,10 @@ class SeplosV2Client:
         if self.mode == 'listen':
             last = self._oldest_wanted()[1]       # the stalest command the map reads (SV2-7)
         age = None if last is None else round(time.monotonic() - last, 1)
+        # wall time of the last answer heard: "last seen", and what closes an
+        # episode carried over a restart (ADR-0060)
+        seen = (None if self.last_rx_mono is None
+                else round(time.time() - (time.monotonic() - self.last_rx_mono), 3))
         failed = s.timeouts + s.checksum_errors + s.frame_errors + s.rtn_errors + s.decode_errors + s.io_errors
         rate = None
         if self.mode == 'poll':
@@ -1581,6 +1585,7 @@ class SeplosV2Client:
             'updates': self.updates,
             'poll_rate': rate,
             'staleness_age_s': age,
+            'last_success_ts': seen,
             'last_latency_ms': None if s.last_response_ms is None else round(s.last_response_ms, 1),
             'error_counts': {
                 'timeouts': s.timeouts, 'checksum_errors': s.checksum_errors,

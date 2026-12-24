@@ -40,6 +40,15 @@ def holds_mask(url) -> bool:
     return isinstance(url, str) and any(m.lower() in url.lower() for m in MASKED_URL_MARKS)
 
 
+def drops_userinfo(new, stored) -> bool:
+    """Whether ``new`` is on the host of ``stored`` but without its user:password."""
+    try:
+        a, b = urlsplit(str(new or '')), urlsplit(str(stored or ''))
+        return bool('@' in b.netloc and '@' not in a.netloc and a.hostname == b.hostname)
+    except ValueError:
+        return False
+
+
 # Query keys whose *value* is a secret (matched case-insensitively, substring).
 _SECRET_KEYS = ("token", "key", "secret", "password", "passwd", "pwd", "sig",
                 "signature", "auth", "access", "credential", "sas",

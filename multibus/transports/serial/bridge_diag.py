@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import threading
 import time
 import urllib.error
@@ -356,7 +357,7 @@ def validate_thresholds(raw: Any, where: str) -> List[str]:
                 errs.append(f"{where}.enabled: true or false")
         elif k in THRESHOLD_KEYS:
             try:
-                if float(v) <= 0:
+                if isinstance(v, bool) or not 0 < float(v) < math.inf:       # NaN fails both
                     raise ValueError
             except (TypeError, ValueError):
                 errs.append(f"{where}.{k}: a number above 0")

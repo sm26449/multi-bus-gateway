@@ -431,6 +431,34 @@ def test_ws_broadcast_sends_outside_lock_and_drops_bad(monkeypatch):
     assert bad not in m.active_connections        # wedged client dropped
 
 
+def test_ws_a_dropped_client_is_closed_and_never_holds_the_broadcast():
+    """UI-TRUTH-4: dropped from the fan-out but left open, its endpoint went on
+    answering pings: the page read "connected" over values that never moved."""
+    import asyncio
+    from multibus.api import WebSocketManager
+
+    class BadWS:
+        def __init__(self): self.closing, self.release, self.code = asyncio.Event(), asyncio.Event(), None
+        async def send_text(self, d): raise RuntimeError("wedged")
+        async def close(self, code=1000):
+            self.code = code
+            self.closing.set()
+            await self.release.wait()             # a close that hangs, as a wedged peer's does
+
+    async def run():
+        m, bad = WebSocketManager(), BadWS()
+        m.active_connections = {bad}
+        await asyncio.wait_for(m.broadcast({"x": 1}), timeout=1)      # not held by the close
+        await asyncio.wait_for(bad.closing.wait(), timeout=1)
+        assert bad.code == 1011 and len(m._closing) == 1
+        bad.release.set()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert not m._closing                     # nothing kept once it is closed
+
+    asyncio.run(run())
+
+
 # ── Perf win: interval floor (0 would flood the bus) ─────────────────────────
 
 def test_poller_clamps_zero_interval():

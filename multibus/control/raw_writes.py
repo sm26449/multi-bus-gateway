@@ -159,6 +159,19 @@ class RawWriteExecutor:
             return "no value (no refusal from the device: the shared endpoint's turn, a stop or a retired connection)"
 
         def _execute_raw(ctx: Dict[str, Any], job=None) -> Tuple[int, Dict[str, Any]]:
+            """One raw write, from its turn to its lease: refused while the device
+            is being removed or moved (ADR-0062 D4), a revert excepted."""
+            if ctx.get('is_revert'):
+                return _execute_raw_open(ctx, job)
+            with registry.writing(ctx['dev'].id) as open_:
+                if not open_:
+                    return 409, {'command': f"raw:{ctx['rtype']}@{int(ctx['address'])}", 'device': ctx['dev'].id,
+                                 'params': {'value': ctx['value']}, 'via': ctx['via'], 'by': ctx['who'],
+                                 'status': 'cancelled', 'ts': round(time.time(), 3),
+                                 'reason': f"device {ctx['dev'].id} is being removed or changed — nothing written"}
+                return _execute_raw_open(ctx, job)
+
+        def _execute_raw_open(ctx: Dict[str, Any], job=None) -> Tuple[int, Dict[str, Any]]:
             """One raw write under the bus lock, in its lane (D5): the lease still
             current (a revert), the role,
             D4 again (a template edited since admission), the rate token, the
@@ -227,7 +240,9 @@ class RawWriteExecutor:
                     ok, err, words = c.write_value(address, rtype, data_type, value, scale=scale, offset=offset,
                                                    prefer_fc6=bool(ctx.get('prefer_fc6')))
                     read_back, verified, rb_why = None, None, None
-                    if ok and not is_revert:
+                    # a return to safe that someone waits for (a device going away, a
+                    # shutdown) is read back too: "written" is not yet "holds it"
+                    if ok and (not is_revert or ctx.get('deadline') is not None):
                         try:
                             raw_back = c.read_register(address, data_type, rtype)
                             if raw_back is None:
@@ -239,7 +254,11 @@ class RawWriteExecutor:
                                 verified = read_back == _coil_truthy(value)
                             else:
                                 read_back = float(raw_back) / (scale or 1.0) + offset
-                                verified = abs(read_back - float(value)) <= max(1e-6, abs(float(value)) * 1e-4)
+                                near = max(1e-6, abs(float(value)) * 1e-4)
+                                if is_revert and 'float' not in data_type and 'double' not in data_type:
+                                    # the nearest the register can hold is the safe value
+                                    near = max(near, 0.5 / abs(scale or 1.0) + 1e-9)
+                                verified = abs(read_back - float(value)) <= near
                         except Exception as e:  # noqa: BLE001
                             rb_why = f"{type(e).__name__}: {e}"
                         if rb_why is not None:
@@ -294,7 +313,11 @@ class RawWriteExecutor:
             if via == 'api':
                 # the dead-man of this register: armed / renewed, or cancelled
                 lease_ms = int(ctx.get('lease_ms') or 0)
-                if lease_ms > 0:
+                if lease_ms > 0 and not registry.still_as(ctx['dev']):
+                    # a forced change overtook this write (ADR-0062 D6)
+                    logger.error("MODBUS WRITE %s %s@%s: no lease — the device was removed or changed while it was "
+                                 "written; set it by hand", dev_id, rtype, address)
+                elif lease_ms > 0:
                     _lease_mgr.arm(dev_id, rtype, address, lease_ms,
                                    _make_lease_revert(dev_id, rtype, address, data_type, scale, ctx.get('safe'),
                                                       off=offset),
@@ -374,19 +397,20 @@ class RawWriteExecutor:
                     # past the budget: withdrawn if it has not started; one that
                     # runs gives up at the same deadline. Either way the lease
                     # stays on disk for boot recovery
-                    if _cmd_dispatch.withdraw(job, 'the shutdown budget ran out before the bus was free '
-                                                   '— left for boot recovery'):
-                        raise TimeoutError(f"device {dev}: the bus stayed busy past the shutdown budget; "
-                                           "left for boot recovery")
+                    if _cmd_dispatch.withdraw(job, 'the time given ran out before the bus was free '
+                                                   '— the lease is kept'):
+                        raise TimeoutError(f"device {dev}: the bus stayed busy for all the time given; "
+                                           "the lease is kept")
                     got = job.wait(0)
                     if got is None:
-                        raise TimeoutError(f"device {dev}: the revert still runs past the shutdown budget; "
-                                           "left for boot recovery")
+                        raise TimeoutError(f"device {dev}: the revert still runs past the time given; "
+                                           "the lease is kept")
                 code, res = got
                 if res.get('lease_renewed'):
                     return
                 if res.get('status') not in ('success', 'mismatch', 'unverified'):
                     raise RuntimeError(f"lease-revert failed: {res.get('reason') or res.get('status')}")
+                return res['status']
             return _revert
 
 

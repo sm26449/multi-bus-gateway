@@ -39,6 +39,9 @@ import yaml
 from multibus.catalog.canonical_fields import is_cumulative_field
 from multibus.codec.encoder import RegisterEncoder
 from multibus.codec.register_parser import RegisterParser
+from multibus.core import write_gate
+from multibus.core.config.models import ConfigSaveBlocked
+from multibus.core.expressions import ageless
 from multibus.core.role import is_active
 from .virtual_meter import VirtualMeter, _parse_source, load_template
 from multibus.outputs.alerting.vmeter_alerts import overrides_from
@@ -83,8 +86,10 @@ MAX_DERIVED_STALE_S = 300.0
 
 
 def _lookup(store: dict, name: str) -> Optional[tuple]:
-    """(value, MONOTONIC_ts, derived_bound) for a register NAME in one live
-    cache, else None.
+    """(value, MONOTONIC_ts, derived_bound, ageless) for a register NAME in one
+    live cache, else None. ``ageless``: expressions.ageless — of use to a sum's
+    member only; a row of its own without a measurement time is never fresh, or a
+    constant would keep a dead meter's server up.
 
     The freshness clock is the driver's MONOTONIC stamp ('mono') — immune to
     any wall-clock/NTP step. It is None when the driver gave no measurement
@@ -104,7 +109,9 @@ def _lookup(store: dict, name: str) -> Optional[tuple]:
         _iv = info.get("interval")
         bound = (min(GROUP_STALE_MULT * float(_iv), MAX_DERIVED_STALE_S)
                  if _iv else None)
-        return value, info.get("mono"), bound  # mono None → not fresh
+        # mono None → not fresh; the fourth says whether a sum may still add it
+        mono, none = info.get("mono"), ageless(info)
+        return (value, mono, bound) if mono is not None or none is None else (value, None, bound, none)
     return None
 
 
@@ -147,12 +154,12 @@ def make_multi_provider(default_store: dict, stores: dict, primary_store: dict,
                 # looser one (both exist to prevent false-stale flapping)
                 dev_bound = bounds_for(dev) if bounds_for else None
                 cands = [b for b in (got[2], dev_bound) if b is not None]
-                return got[0], got[1], (max(cands) if cands else None)
+                return (got[0], got[1], (max(cands) if cands else None), *got[3:])
             # unknown prefix → the dot belongs to the register name itself
         got = _lookup(default_store, name)
         if got is None:
             return None
-        return got                             # (value, mono, derived_bound)
+        return got                             # (value, mono, derived_bound, ageless)
     return provider
 
 
@@ -203,6 +210,7 @@ class VirtualMeterManager:
         # serializes load→modify→save cycles on virtual_meters.yaml (see
         # _cfg_mutation); always taken OUTSIDE _meters_lock when both are held
         self._cfg_lock = threading.RLock()
+        self._read_epoch = threading.local()       # write_gate epoch of this thread's last load
         self.mqtt_publisher = mqtt_publisher        # optional: publish state to MQTT
         self.modbus_client = modbus_client          # optional: publish data-acquisition health
         self._states_stop = threading.Event()
@@ -552,6 +560,9 @@ class VirtualMeterManager:
                 for i in (cfg.get("instances") or []) if isinstance(i, dict) and i.get("template")}
 
     def _load_cfg(self) -> dict:
+        # the apply epoch at this read (A5-08b): a save in the same thread is refused when a
+        # restore ran in between — every mutation loads, then saves, in one thread
+        self._read_epoch.epoch = write_gate.epoch(self.config_path)
         if not self.config_path.exists():
             return {"instances": []}
         try:
@@ -563,11 +574,20 @@ class VirtualMeterManager:
         # atomic write — this file decides which meters run (can feed an ESS), so
         # never leave it half-written or let a concurrent reader see a torn file.
         tmp = self.config_path.with_suffix(".yaml.tmp")
-        with open(tmp, "w") as f:
-            f.write(yaml.safe_dump(cfg, sort_keys=False))
-            f.flush()
-            os.fsync(f.fileno())               # durable before the rename —
-        os.replace(tmp, self.config_path)      # power-loss must not zero the file
+        with write_gate.writing(self.config_path, getattr(self._read_epoch, "epoch", None)):
+            with open(tmp, "w") as f:
+                f.write(yaml.safe_dump(cfg, sort_keys=False))
+                f.flush()
+                os.fsync(f.fileno())               # durable before the rename —
+            os.replace(tmp, self.config_path)      # power-loss must not zero the file
+
+    def _rollback_cfg(self, cfg: dict) -> None:
+        """Put the pre-change instance back after a failed start. A restore that began
+        since writes its own virtual_meters.yaml, which wins (A5-08b)."""
+        try:
+            self._save_cfg(cfg)
+        except ConfigSaveBlocked as e:
+            logger.warning("virtual meters: rollback not written — %s", e)
 
     def overview(self) -> list[dict]:
         """All configured instances merged with live running status + preview."""
@@ -818,8 +838,9 @@ class VirtualMeterManager:
             return {"error": f"internal: produced invalid YAML: {e}"}
         self.templates_dir.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".yaml.tmp")
-        tmp.write_text(text)
-        os.replace(tmp, path)                          # atomic — never a torn template
+        with write_gate.writing(path):                 # refused during a restore (A5-08b)
+            tmp.write_text(text)
+            os.replace(tmp, path)                      # atomic — never a torn template
         reloaded = self._reload_instance(template_id)
         return {"saved": True, "id": template_id, "registers": len(norm), "reloaded": reloaded}
 
@@ -831,7 +852,8 @@ class VirtualMeterManager:
             return {"error": f"unknown template {template_id}"}
         if any(i.get("template") == template_id for i in self._load_cfg().get("instances", [])):
             return {"error": "template in use by an instance — remove the instance first"}
-        path.unlink()
+        with write_gate.writing(path):
+            path.unlink()
         return {"deleted": True, "id": template_id}
 
     # ── observability + portability ──────────────────────────────────────
@@ -960,8 +982,9 @@ class VirtualMeterManager:
             return {"error": "template has no registers"}
         self.templates_dir.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".yaml.tmp")
-        tmp.write_text(text)
-        os.replace(tmp, path)                          # atomic
+        with write_gate.writing(path):
+            tmp.write_text(text)
+            os.replace(tmp, path)                      # atomic
         return {"imported": True, "id": tid, "name": t.name, "registers": len(t.registers)}
 
     def _reload_instance(self, template_id: str) -> bool:
@@ -1142,7 +1165,7 @@ class VirtualMeterManager:
                 # bad config (audit 2026-08-14 M3)
                 inst.clear()
                 inst.update(old)
-                self._save_cfg(cfg)
+                self._rollback_cfg(cfg)
                 return {"error": f"failed to start (enable reverted): {e}"}
         elif not on and template_id in running:
             vm = running[template_id]
@@ -1277,7 +1300,7 @@ class VirtualMeterManager:
                 # later enable/restart doesn't reuse a bad port/unit
                 inst.clear()
                 inst.update(old)
-                self._save_cfg(cfg)
+                self._rollback_cfg(cfg)
                 return {"error": f"failed to restart (reverted): {e}"}
         return {"template": template_id, "updated": True, "restarted": restarted,
                 "port": inst.get("port"), "unit_id": inst.get("unit_id", 1),

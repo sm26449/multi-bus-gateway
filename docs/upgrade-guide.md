@@ -9,14 +9,14 @@ An upgrade is just a new image over the same mounted config:
 
 ```bash
 # published image (default): pick the release, pull it, restart on it
-MBG_VERSION=3.101.0-rc1 docker compose pull multi-bus-gateway
-MBG_VERSION=3.101.0-rc1 docker compose up -d multi-bus-gateway
+MBG_VERSION=3.102.1 docker compose pull multi-bus-gateway
+MBG_VERSION=3.102.1 docker compose up -d multi-bus-gateway
 
 # from source: same, with a local build
 git pull && docker compose build multi-bus-gateway && docker compose up -d multi-bus-gateway
 ```
 
-Put `MBG_VERSION=<version>` (e.g. `3.101.0-rc1`) in `.env` to pin the tag for every later
+Put `MBG_VERSION=<version>` (e.g. `3.102.1`) in `.env` to pin the tag for every later
 `docker compose up`; `latest` follows the newest release. **Rolling back** is
 the same command with the previous tag (`MBG_VERSION=3.98.2 …`) — read the
 downgrade warning below first, then restore the matching config snapshot

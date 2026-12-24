@@ -26,6 +26,8 @@ from typing import Dict
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
+from ._shared import saved_or_undone
+
 
 def build(ctx) -> APIRouter:
     r = APIRouter(tags=["config"])
@@ -80,13 +82,13 @@ def build(ctx) -> APIRouter:
                     not (isinstance(v, str) and hexre.match(v)) for v in cats.values()):
                 raise HTTPException(status_code=422, detail={"errors": [
                     "categories values must be hex colors (#rrggbb)"]})
-            config.ui.default_colors = {"phase_convention": conv,
-                                        "phase_custom": dc.get("phase_custom") or [],
-                                        "categories": cats}
-        config.ui.timezone = tz
+            colors = {"phase_convention": conv, "phase_custom": dc.get("phase_custom") or [], "categories": cats}
+        else:
+            colors = config.ui.default_colors
+        with saved_or_undone(config, config.ui, "default_colors", "timezone"):
+            config.ui.default_colors, config.ui.timezone = colors, tz
         from ..core import clock
         clock.set_timezone(tz)          # rules and calculated fields read the hour in it
-        config.save_yaml_config()
         return {"status": "ok", "timezone": tz, "applies": "live",
                 "default_colors": config.ui.default_colors}
 

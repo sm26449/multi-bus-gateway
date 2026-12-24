@@ -207,5 +207,24 @@ const ignored = tag => ({ ETag: tag, 'MBG-If-Match': 'ignored' });
   check('own tag: the held device always sends the held tag', g.last().headers['If-Match'] === '"t1"' && s.etag === '"t2"');
 }
 
+// a device that did not return to its safe value (ADR-0062): asked, then forced
+{
+  const g = gateway();
+  const s = M.createStore({ fetch: g.fetch });
+  const refusal = [409, { detail: { errors: ['x'], leases: [{ device: 'em2', address: 7, safe_value: 1 }] } }, {}];
+  let asked = 0, yes = false;
+  s.onLeases = async () => { asked++; return yes; };
+  g.queue.push(refusal);
+  let r = await s.devWrite('em2', 'DELETE', '/api/devices/em2');
+  check('leases: a no leaves the refusal', r.status === 409 && asked === 1);
+  yes = true;
+  g.queue.push(refusal, [200, {}, {}]);
+  r = await s.devWrite('em2', 'DELETE', '/api/devices/em2?a=1');
+  check('leases: a yes sends the same request once more with force', r.status === 200 && /\?a=1&force=true$/.test(g.last().path || g.last().url || ''));
+  g.queue.push([409, { detail: { errors: ['used'], dependents: {} } }, {}]);
+  r = await s.devWrite('em2', 'DELETE', '/api/devices/em2');
+  check('leases: another 409 is not asked about', r.status === 409 && asked === 2);
+}
+
 console.log(`\n${n - failed}/${n} passed`);
 process.exit(failed ? 1 : 0);

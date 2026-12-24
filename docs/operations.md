@@ -74,6 +74,7 @@ Everything the gateway itself owns is in the mounted **`./config`**:
 | `passkeys.json` | WebAuthn credentials | `0600`; only in with-secrets backups and snapshots |
 | `sessions.json` | login sessions (token hashes) | `0600`; restore keeps everyone logged in — optional |
 | `write_leases.json` | active dead-man leases | ephemeral by design; leaves out |
+| `mqtt_clears_owed.json` | retained topics to delete once the broker answers (only while some are owed) | ephemeral by design; leaves out |
 | `snapshots/` | automatic + manual snapshot ZIPs, `lkg.zip`, `index.json` | restore points, not sharing exports |
 | `audit.jsonl`, `events.jsonl` | audit trail (1 MB × 5) and event log | not in any bundle — copy them if you need them |
 | `influx_buffer.jsonl` | the persisted store-and-forward buffer | replayed on the next start; don't restore a stale one |

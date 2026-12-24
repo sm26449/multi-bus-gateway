@@ -165,13 +165,16 @@ def _down(a: float) -> float:
 
 
 def derate(control: Dict[str, Any], admitted: List[Dict[str, Any]], n_configured: int,
-           pack_limits: Dict[str, Any]) -> Dict[str, Any]:
+           pack_limits: Dict[str, Any], mapped: Iterable[str] = ()) -> Dict[str, Any]:
     """Cap the resolved CCL/DCL to what the ADMITTED packs can carry (design §4.6, static).
 
     Per pack i and side: ``L_i = min(live reading_i, pack_limits[side])`` (whichever exist).
     When every admitted pack has an ``L_i``: ``cap = min(n × min_i L_i × k, Σ L_i)``.
     Otherwise the per-pack capability is unknown and the configured bank limit is scaled by
-    ``n / N`` — the safe reading of a bank limit set for N packs. The result is
+    ``n / N`` — the safe reading of a bank limit set for N packs. That holds only where nobody
+    said the packs give a limit: a side in ``mapped`` (its reading is in the ``field_map``)
+    whose reading is absent or expired counts as 0 — the last thing that pack said may have been
+    "none" (CX-CAN-01). The result is
     ``min(resolved, cap)``: never higher than what was resolved. Mutates and returns
     ``control``."""
     n = len(admitted)
@@ -182,8 +185,10 @@ def derate(control: Dict[str, Any], admitted: List[Dict[str, Any]], n_configured
             continue
         per: List[Optional[float]] = []
         for p in admitted:
-            vals = [v for v in (_reading(p.get(key)), _reading(pack_limits.get(field)))
-                    if v is not None]
+            live = _reading(p.get(key))
+            if live is None and key in mapped:
+                live = 0.0
+            vals = [v for v in (live, _reading(pack_limits.get(field))) if v is not None]
             per.append(min(vals) if vals else None)
         known = [v for v in per if v is not None]
         if n and len(known) == n:
@@ -198,22 +203,52 @@ def derate(control: Dict[str, Any], admitted: List[Dict[str, Any]], n_configured
 
 
 class LimitRamp:
-    """Slew-limit increases of the current limits; decreases pass at once (design §4.9)."""
+    """Slew-limit increases of the current limits; decreases pass at once (design §4.9). It
+    follows what went OUT: the caller says ``sent()`` or ``failed()`` after each ``apply``."""
 
-    def __init__(self, slew_a_per_s: float, max_dt_s: float):
+    def __init__(self, slew_a_per_s: float, max_dt_s: float, lost_after_s: float = math.inf):
         self.slew = float(slew_a_per_s)
         self.max_dt_s = float(max_dt_s)
+        self.lost_after_s = float(lost_after_s)     # nothing sent for this long: from 0 again
         self._last: Dict[str, float] = {}
-        self._t: Optional[float] = None
+        self._t: Optional[float] = None             # when ``_last`` was (last) sent
+        self._undo: Optional[tuple] = None          # what ``apply`` replaced, until it is known sent
+        self._failing = False
 
     def reset(self) -> None:
         """The next ``apply`` starts from 0 (a restart, a re-arm, a return from failure)."""
-        self._last.clear()
-        self._t = None
+        self._last = {}
+        self._t = self._undo = None
+        self._failing = False
+
+    def sent(self) -> None:
+        """The last ``apply`` is on the bus, whole."""
+        self._undo = None
+        self._failing = False
+
+    def failed(self, now: float) -> None:
+        """The last cycle did not go out whole. An increase it asked for does not count; a decrease
+        does, because the frame with the limits may have left before the one that failed. After
+        ``lost_after_s`` with nothing sent the way back is from 0: the inverter may have dropped
+        its BMS, and must not find the full limit in the first frame."""
+        if self._undo is not None:
+            before, self._t = self._undo
+            self._last = {f: min(v, self._last.get(f, v)) for f, v in before.items()}
+            self._undo = None
+        self._failing = True
+        if self._lost(now):
+            self._last, self._t = {}, None
+
+    def _lost(self, now: float) -> bool:
+        return self._t is None or now - self._t >= self.lost_after_s
 
     def apply(self, values: Dict[str, Any], now: float) -> Dict[str, Any]:
         """The limits to send now; remembers them. The elapsed time is capped at
-        ``max_dt_s`` so a gap between calls is never a jump."""
+        ``max_dt_s`` so a gap between calls is never a jump; a gap of ``lost_after_s`` (a cycle
+        that hung without an error) starts from 0 like any other silence."""
+        if self._lost(now):
+            self._last, self._t = {}, None
+        self._undo = (dict(self._last), self._t)
         dt = 0.0 if self._t is None else min(max(0.0, now - self._t), self.max_dt_s)
         out = dict(values)
         for field, _key in CURRENT_LIMITS:
@@ -232,6 +267,8 @@ class LimitRamp:
         """``values`` with the limits no higher than the last ones sent — for telemetry;
         does not advance the ramp. Without a ramp in progress it is ``values``."""
         if not self._last:
+            if self._failing:     # nothing goes out: not the target either
+                return {**values, **{f: 0 for f, _k in CURRENT_LIMITS if values.get(f) is not None}}
             return values
         out = dict(values)
         for field, _key in CURRENT_LIMITS:

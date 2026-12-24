@@ -108,6 +108,9 @@ _DECOY_HASH = hash_password(secrets.token_urlsafe(16))
 # request, and rewriting the file each time would hammer the disk for a value
 # whose precision is irrelevant against a 7-day TTL.
 _SLIDE_FLUSH_S = 300
+REVOKE_UNSAVED = ("the session is ended, but this could not be written to disk: a restart before it can "
+                  "be written would bring it back — check the disk")
+_REVOKE_RETRY_S = 10          # a revocation that could not be stored is tried again
 
 
 def _token_key(token: str) -> str:
@@ -132,6 +135,8 @@ class AuthState:
         self._locked_until: Dict[str, float] = {}           # ip -> epoch
         self._store_path = store_path
         self._last_flush = 0.0
+        self._last_retry = 0.0
+        self._unsaved = False       # a revocation is not on disk yet: tried again (CX-SEC-01)
         self.reload(ui_config)
         self._load_sessions()
 
@@ -155,11 +160,12 @@ class AuthState:
             # a corrupt store must never block boot — everyone just re-logs-in
             logger.warning("session store unreadable (%s) — starting empty", e)
 
-    def _save_sessions_locked(self) -> None:
+    def _save_sessions_locked(self) -> bool:
         """Persist under self._lock. Atomic + 0600 like the other secret-bearing
-        writers (passkeys/config); losing a write worst-cases as a re-login."""
+        writers (passkeys/config); losing a login's write worst-cases as a
+        re-login. False when it is not on disk."""
         if not self._store_path:
-            return
+            return True
         try:
             tmp = self._store_path + ".tmp"
             payload = json.dumps({"version": 1, "sessions": {
@@ -171,8 +177,31 @@ class AuthState:
                 os.fsync(f.fileno())
             os.replace(tmp, self._store_path)
             self._last_flush = time.time()
+            self._unsaved = False
+            return True
         except Exception as e:  # noqa: BLE001
             logger.warning("session store write failed: %s", e)
+            return False
+
+    def _save_revocation_locked(self) -> bool:
+        """Persist a REVOCATION: the file on disk must not bring the session back
+        at the next start (CX-SEC-01). When it cannot be rewritten (a full disk)
+        it is removed — everyone logs in again after a restart. When not even
+        that works, False: the caller says so, and it is tried again."""
+        if self._save_sessions_locked():
+            return True
+        self._unsaved = True
+        try:
+            os.unlink(self._store_path)
+            logger.warning("session store removed: it still held a revoked session and could not "
+                           "be rewritten — every user logs in again after a restart")
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError as e:
+            logger.error("SECURITY: a revoked session is still in %s (%s) — a restart before it "
+                         "can be written would bring it back; tried again", self._store_path, e)
+            return False
 
     def reload(self, ui_config) -> None:
         """Pick up config changes (enable flag, credentials, lockout params).
@@ -302,7 +331,10 @@ class AuthState:
             # (losing a slide worst-cases as an expiry a few minutes short of
             # 7 days after an unclean stop; irrelevant, and logins/logouts
             # flush immediately anyway)
-            if now - self._last_flush > _SLIDE_FLUSH_S:
+            if self._unsaved and now - self._last_retry > _REVOKE_RETRY_S:
+                self._last_retry = now
+                self._save_revocation_locked()
+            elif not self._unsaved and now - self._last_flush > _SLIDE_FLUSH_S:
                 self._save_sessions_locked()
             return role
 
@@ -348,10 +380,18 @@ class AuthState:
                 return None
             return entry[0], entry[2]
 
-    def logout(self, token: str) -> None:
+    def logout(self, token: str) -> bool:
+        """End one session. False: ended here, but the store could not be
+        written, so a restart may bring it back."""
         with self._lock:
             self._sessions.pop(_token_key(token), None)
-            self._save_sessions_locked()
+            return self._save_revocation_locked()
+
+    @property
+    def revocation_unsaved(self) -> bool:
+        """A revoked session is still in the file on disk."""
+        with self._lock:
+            return self._unsaved and bool(self._store_path) and os.path.exists(self._store_path)
 
     def revoke_all_sessions(self) -> int:
         """Invalidate every live session (e.g. after a credential rotation, so a
@@ -360,5 +400,5 @@ class AuthState:
         with self._lock:
             n = len(self._sessions)
             self._sessions.clear()
-            self._save_sessions_locked()
+            self._save_revocation_locked()
             return n

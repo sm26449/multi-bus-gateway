@@ -35,6 +35,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple   # noqa: F401 — verb
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from multibus.catalog.device_kind import device_kind as _device_kind
+from multibus.devices import client_start
 from multibus.payload import flag
 
 logger = logging.getLogger("multibus.api")
@@ -62,6 +63,7 @@ def build(ctx) -> APIRouter:
     _component_or_404 = ctx.component_or_404
     _refuse_if_used = ctx.refuse_if_used
     _drop_component_runtime = ctx.drop_component_runtime
+    _safe = ctx.safe_return
     _reload_linked_to = ctx.reload_linked_to
     _device_type_of = ctx.device_type_of
     _publish_attribute_meta = ctx.publish_attribute_meta
@@ -164,7 +166,7 @@ def build(ctx) -> APIRouter:
     @r.patch("/api/devices/{device_id}/components/{component_id}")
     @ctx.device_write
     @ctx.serialized_mutation
-    def update_component(device_id: str, component_id: str, payload: Dict = Body(...)):
+    def update_component(device_id: str, component_id: str, payload: Dict = Body(...), force: bool = False):
         """Rename a component or switch it on or off: {name?, enabled?}."""
         dev, client = _component_or_404(device_id, component_id)
         changes: Dict[str, Any] = {}
@@ -175,41 +177,45 @@ def build(ctx) -> APIRouter:
             changes['name'] = name
         if 'enabled' in payload:
             changes['enabled'] = flag(payload, 'enabled')
-        try:
-            new = config.update_component(device_id, component_id, changes)
-        except ValueError as e:
-            raise HTTPException(status_code=422, detail={"errors": [str(e)]})
-        if client:
-            client.disconnect()
-        registry.replace(component_id, new, client=_start_device_client(new), add_if_missing=True)
-        _sync_device_discovery()
-        return {"status": "updated", "component": _component_view(new)}
+        # switched off: its leases are returned to safe first (ADR-0062)
+        off = [component_id] if dev.enabled and changes.get('enabled') is False else []
+        with _safe.leaving(off, f"switching off '{component_id}'", force) as left:
+            try:
+                new = config.update_component(device_id, component_id, changes)
+            except ValueError as e:
+                raise HTTPException(status_code=422, detail={"errors": [str(e)]})
+            client_start.retire(client)
+            registry.replace(component_id, new, client=_start_device_client(new), add_if_missing=True)
+            _sync_device_discovery()
+            return left.tell({"status": "updated", "component": _component_view(new)})
 
     @r.delete("/api/devices/{device_id}/components/{component_id}")
     @ctx.device_write
-    def delete_component(device_id: str, component_id: str, dry_run: bool = False):
+    def delete_component(device_id: str, component_id: str, dry_run: bool = False, force: bool = False):
         """Remove a component. Its measurements stay on disk: adding the same
         instance again resumes them. Refused (409) while anything uses it
-        (asked outside the device lock, then again under it)."""
+        (asked outside the device lock, then again under it), or while a write
+        lease of it could not be returned to safe (`?force=true`: ADR-0062)."""
         _component_or_404(device_id, component_id)
         ans = _refuse_if_used('device', component_id, f"'{component_id}'", dry_run)
         if ans is not None:
             return ans
-        return _delete_component_locked(device_id, component_id)
+        return _delete_component_locked(device_id, component_id, force)
 
     @ctx.serialized_mutation
-    def _delete_component_locked(device_id: str, component_id: str):
+    def _delete_component_locked(device_id: str, component_id: str, force: bool = False):
         dev, _client = _component_or_404(device_id, component_id)
         _refuse_if_used('device', component_id, f"'{component_id}'", False)
-        _drop_component_runtime(dev)
-        try:
-            config.remove_component(device_id, component_id)
-        except ValueError as e:
-            raise HTTPException(status_code=422, detail={"errors": [str(e)]})
-        _reload_linked_to(component_id)         # gone from the config now
-        _sync_device_discovery()
-        logger.info(f"device {device_id}: component {component_id} removed")
-        return {"status": "deleted", "id": component_id}
+        with _safe.leaving([component_id], f"deleting '{component_id}'", force) as left:
+            _drop_component_runtime(dev)
+            try:
+                config.remove_component(device_id, component_id)
+            except ValueError as e:
+                raise HTTPException(status_code=422, detail={"errors": [str(e)]})
+            _reload_linked_to(component_id)         # gone from the config now
+            _sync_device_discovery()
+            logger.info(f"device {device_id}: component {component_id} removed")
+            return left.tell({"status": "deleted", "id": component_id})
 
     @r.post("/api/devices/{device_id}/components/discover")
     @ctx.device_runtime

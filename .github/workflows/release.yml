@@ -11,11 +11,9 @@ on:
   push:
     tags: ["v*"]
 
+# The token can only read the repository; the image job alone may publish and sign.
 permissions:
   contents: read
-  packages: write
-  id-token: write        # signed provenance (Sigstore) for the pushed images
-  attestations: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -44,16 +42,23 @@ jobs:
       - name: Lint (ruff)
         run: ruff check .
       - name: Run test suite
-        run: python -m pytest -q --timeout=120 -p randomly
+        run: python -m pytest -q --timeout=120 -p randomly --cov=multibus --cov=main --cov-report=term --cov-fail-under=72
       - name: Known vulnerabilities in the pinned runtime set
         uses: pypa/gh-action-pip-audit@1220774d901786e6f652ae159f7b6bc8fea6d266 # v1.1.0
         with:
           inputs: requirements.lock
           require-hashes: true
 
+  # Both images are pushed without a tag, scanned by digest on both architectures, signed,
+  # and only then tagged: what gets the version (and `latest`) is byte for byte what was scanned.
   image:
     needs: [test]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write        # signed provenance (Sigstore) for the pushed images
+      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -82,23 +87,13 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
           # SLSA provenance + SBOM attestations travel with the image
           provenance: true
           sbom: true
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-      - name: Signed build provenance (gateway)
-        # a Sigstore-signed SLSA attestation in the repository's attestation
-        # store — verifiable with `gh attestation verify oci://ghcr.io/… --owner sm26449`
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: ghcr.io/${{ github.repository }}
-          subject-digest: ${{ steps.build.outputs.digest }}
-          push-to-registry: true
 
       - id: meta-bridge
         uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
@@ -118,8 +113,7 @@ jobs:
           build-args: |
             BRIDGE_VERSION=${{ steps.meta-bridge.outputs.version }}
           platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta-bridge.outputs.tags }}
+          outputs: type=image,name=ghcr.io/${{ github.repository }}-serial-bridge,push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta-bridge.outputs.labels }}
           # SLSA provenance + SBOM attestations travel with the image
           provenance: true
@@ -127,9 +121,81 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Scan gateway (amd64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/amd64
+        with:
+          image-ref: ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Scan gateway (arm64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/arm64
+        with:
+          image-ref: ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Scan serial-bridge (amd64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/amd64
+        with:
+          image-ref: ghcr.io/${{ github.repository }}-serial-bridge@${{ steps.build-bridge.outputs.digest }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Scan serial-bridge (arm64)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_PLATFORM: linux/arm64
+        with:
+          image-ref: ghcr.io/${{ github.repository }}-serial-bridge@${{ steps.build-bridge.outputs.digest }}
+          format: table
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Signed build provenance (gateway)
+        # a Sigstore-signed SLSA attestation in the repository's attestation
+        # store — verifiable with `gh attestation verify oci://ghcr.io/… --owner sm26449`
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
       - name: Signed build provenance (serial-bridge)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/${{ github.repository }}-serial-bridge
           subject-digest: ${{ steps.build-bridge.outputs.digest }}
           push-to-registry: true
+
+      - name: Tag what was scanned and signed
+        env:
+          GATEWAY: ghcr.io/${{ github.repository }}@${{ steps.build.outputs.digest }}
+          GATEWAY_TAGS: ${{ steps.meta.outputs.tags }}
+          BRIDGE: ghcr.io/${{ github.repository }}-serial-bridge@${{ steps.build-bridge.outputs.digest }}
+          BRIDGE_TAGS: ${{ steps.meta-bridge.outputs.tags }}
+        run: |
+          set -euo pipefail
+          promote() {   # IMAGE@DIGEST TAG…
+            local from=$1 t got; shift
+            for t in "$@"; do
+              docker buildx imagetools create --tag "$t" "$from"
+              got=$(docker buildx imagetools inspect "$t" --format '{{json .Manifest}}' | jq -r .digest)
+              [ "$got" = "${from#*@}" ] || { echo "$t is $got, not the scanned ${from#*@}"; exit 1; }
+            done
+          }
+          promote "$GATEWAY" $GATEWAY_TAGS
+          promote "$BRIDGE" $BRIDGE_TAGS

@@ -66,6 +66,7 @@ from multibus.api.middleware import Middleware  # noqa: E402 — HTTP middleware
 from multibus.api.read_model import DeviceReadModel  # noqa: E402 — device read-model + write decorators (P0.8b squeeze)
 from multibus.api.lifecycle import Lifecycle  # noqa: E402 — restart + role-change/take-over hooks (P0.8b squeeze)
 from multibus.api.view import DeviceView  # noqa: E402 — device-row view seam (P0.8b squeeze)
+from multibus.outputs.mqtt_publisher import OWED_CLEARS_FILE  # noqa: E402
 
 _POLLED_MODBUS = NETWORK_PROTOCOLS + SERIAL_PROTOCOLS      # every Modbus way but listening
 # what each kind of editor may offer — one place, served to the UI
@@ -117,6 +118,8 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     # never rebound; /api/config/apply mutates _pub.mqtt / _pub.influx and
     # every reader (services, routes, calc engine) sees the swap.
     _pub = PublisherHolder(mqtt_publisher, influxdb_publisher)
+    if hasattr(mqtt_publisher, 'keep_owed_in'):       # the clears a broker outage left (CX-MQTT-01)
+        mqtt_publisher.keep_owed_in(config.config_path.parent / OWED_CLEARS_FILE)
 
     # WebSocket manager
     ws_manager = WebSocketManager()
@@ -207,6 +210,10 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     # the response stays byte-identical. Inert until a service raises one.
     from multibus.api.errors import register_error_handlers
     register_error_handlers(app)
+    # the stores beside config.yaml (rules, sequences, VM, templates, passkeys, discovery,
+    # attributes) answer to this configuration's apply guard (A5-08b, ADR-0058)
+    from multibus.core import write_gate
+    write_gate.register(config)
 
     # CORS — the UI is same-origin so it needs no CORS; the wildcard only eases
     # read-only third-party access. Credentials are OFF (wildcard + credentials is
@@ -432,6 +439,19 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
                              state_dir=config.config_path.parent,
                              scope=lambda: getattr(config, 'gateway_id', '') or '')
     app.state.alert_mgr = alert_mgr
+
+    # a lease revert that keeps failing is said, not only logged once (A9-05, ADR-0059)
+    def _lease_failing(*, device, register_type, address, attempts, for_s, reason):
+        alert_mgr.fire('warn', f"lease:{device}:{address}", 'lease',
+                       f"{device}: the safe value after its write lease ({register_type} {address}) "
+                       f"has not been confirmed for {int(for_s)} s ({attempts} attempts): {reason}",
+                       transition=True, context={'device_id': device})
+
+    def _lease_recovered(*, device, register_type, address, attempts, for_s, reason):
+        alert_mgr.fire('info', f"lease:{device}:{address}", 'lease',
+                       f"{device}: the lease revert ({register_type} {address}) is over after {int(for_s)} s",
+                       transition=True, context={'device_id': device})
+    _lease_mgr.on_failing, _lease_mgr.on_recovered = _lease_failing, _lease_recovered
     # a device block a hand edit left unreadable was ignored at load (the
     # device kept): said where the operator looks, not only in the log
     for _where, _why in sorted((getattr(config, 'ignored_blocks', None) or {}).items()):
@@ -648,6 +668,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
                 return
             if r.get('status') not in ('success', 'mismatch'):
                 raise RuntimeError(f"lease-revert failed: {r.get('reason')}")
+            return r['status']
         return _revert
 
     # Boot recovery: any write-lease left on disk means a previous run may have
@@ -989,6 +1010,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         logger.error("rules.yaml: %s", e)
     app.state.rules_runtime = rules_runtime
     _late_hooks['rules_reload'] = _rules_reload         # devices changed: rebind targets
+    app.state.rules_reload = _rules_reload               # a restore wrote rules.yaml (A5-08b)
 
     # ── sequences: commands in order, with waits and checks (rules phase 3 §4)
     from multibus.control.sequences import SequenceRunner, SequenceStore
@@ -1270,8 +1292,13 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     # squeeze). Built just before EndpointService so _es gets the device funcs it
     # injects directly; five collaborators bound later (the _es.* validators,
     # _cancel_device_refreshes, _restart_devices, _view.entry) are late thunks.
+    # a device that goes away is first returned to safe (ADR-0062)
+    from multibus.api.safe_return import SafeReturn, ending as _lease_ending
+    _safe = SafeReturn(app=app, registry=registry, lease_mgr=_lease_mgr, dispatch=_cmd_dispatch,
+                       stop_refreshes=_cs._stop_refreshes)
     _ds = DeviceService(
         app=app,
+        _safe=_safe,
         config=config,
         registry=registry,
         template_registry=template_registry,
@@ -1341,7 +1368,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         _cancel_device_refreshes=_cancel_device_refreshes,
         _device_value_topics=_device_value_topics, _clear_device_values=_clear_device_values,
         _publish_attribute_meta=_publish_attribute_meta, _refuse_if_used=_refuse_if_used,
-        _serialized_mutation=_serialized_mutation,
+        _serialized_mutation=_serialized_mutation, _safe=_safe,
         PROTOCOLS_BY_CONTEXT=PROTOCOLS_BY_CONTEXT)
     # facade aliases — call sites (routes, earlier closures) unchanged
     _display_of = _es._display_of
@@ -1407,7 +1434,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         config=config, app=app, attributes=attributes, audit_log=audit_log,
         auth_state=auth_state, event_log=event_log, modbus_client=modbus_client,
         _pub=_pub, template_registry=template_registry,
-        _publish_attribute_meta=_publish_attribute_meta, _reload_state=_reload_state)
+        _publish_attribute_meta=_publish_attribute_meta, _reload_state=_reload_state, _safe=_safe)
 
     # /api/config/snapshots/* → routes/snapshots.py (P0.8b Lot G)
 
@@ -1426,8 +1453,8 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         if not _ip_allowed(peer):
             await websocket.close(code=1008)       # policy violation
             return
+        token = websocket.cookies.get(_auth.COOKIE_NAME, "")
         if auth_state is not None and auth_state.enabled:
-            token = websocket.cookies.get(_auth.COOKIE_NAME, "")
             if auth_state.role_for(token) is None:
                 await websocket.close(code=1008)
                 return
@@ -1442,7 +1469,12 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
             if _o and _o != websocket.headers.get("host", "").lower():
                 await websocket.close(code=1008)
                 return
-        if not await ws_manager.connect(websocket):
+        def _allowed() -> bool:
+            # not role_for: an open socket must not keep its own session alive
+            return (auth_state is None or not auth_state.enabled
+                    or auth_state.identity_for(token) is not None)
+
+        if not await ws_manager.connect(websocket, _allowed):
             return                       # refused at the connection cap
         try:
             # Send initial data
@@ -1460,6 +1492,9 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
 
             # Keep connection alive
             while True:
+                if not ws_manager.may_listen(websocket):       # with no broadcast to notice it
+                    await websocket.close(code=1008)
+                    break
                 try:
                     # Wait for messages (ping/pong handled automatically)
                     data = await asyncio.wait_for(websocket.receive_text(), timeout=30)
@@ -1511,7 +1546,8 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
                          config_apply as config_apply_routes, config_bundle as config_bundle_routes,
                          commands as commands_routes, components as components_routes,
                          writes as writes_routes, endpoints as endpoints_routes,
-                         dependents as dependents_routes, device_tests as device_tests_routes)
+                         dependents as dependents_routes, device_tests as device_tests_routes,
+                         overview as overview_routes)
 
     # restart + role-change / take-over hooks → api/lifecycle.py (Lifecycle, P0.8b squeeze).
     _lifecycle = Lifecycle(
@@ -1611,6 +1647,8 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         start_device_client=_start_device_client,
         gw_role=gw_role,
         lease_mgr=_lease_mgr,
+        safe_return=_safe,
+        lease_ending=_lease_ending,
         cmd_dispatch=_cmd_dispatch,
         write_rate_ok=_write_rate_ok,
         write_rule=_write_rule,
@@ -1670,7 +1708,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
                  attributes_routes, snapshots_routes, mqtt_discovery_routes, meters_routes,
                  device_outputs_routes, config_apply_routes, config_bundle_routes,
                  commands_routes, components_routes, writes_routes, endpoints_routes,
-                 dependents_routes, device_tests_routes):
+                 dependents_routes, device_tests_routes, overview_routes):
         app.include_router(_mod.build(ctx))
     app.include_router(auth_routes.build_passkeys(ctx))
     from multibus.routes import device_types as device_types_routes      # ADR-0027

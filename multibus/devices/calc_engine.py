@@ -244,7 +244,8 @@ class CalcEngine:
         measurement timestamp of every input it resolves, so a calc result can
         inherit the OLDEST contributing input's freshness (a formula must not
         launder a dead device's frozen value as fresh). Clear the list before
-        each evaluation."""
+        each evaluation. ``resolve.touched_mono`` holds None for an input
+        measured at an unknown time (expressions.oldest_mono)."""
         def _index(store):
             # snapshot before iterating: a poller thread may insert a new address
             # concurrently (dict changed size during iteration otherwise)
@@ -253,7 +254,7 @@ class CalcEngine:
                 nm = it.get('name')
                 if nm:
                     out[nm] = (it.get('value'), it.get('timestamp'),
-                               it.get('mono'), it.get('interval'))
+                               it.get('mono'), it.get('interval'), expressions.ageless(it))
             return out
         def _totals_index(endpoint_id):
             from .endpoint_aggregator import latest_totals
@@ -262,7 +263,7 @@ class CalcEngine:
                 return {}
             agg, wall, mono, interval = got
             ts = datetime.fromtimestamp(wall).isoformat()
-            return {k: (v, ts, mono, interval) for k, v in agg.items()
+            return {k: (v, ts, mono, interval, None) for k, v in agg.items()
                     if isinstance(v, (int, float)) and not isinstance(v, bool)}
         this_map = _index(this_store)
         others: Dict[str, Dict] = {}
@@ -283,9 +284,14 @@ class CalcEngine:
             pair = _pair(name)
             if pair is None:
                 return True
-            _v, _ts, mono, interval = pair
+            _v, _ts, mono, interval, none = pair
             if mono is None:
-                return False
+                # no measurement time: the age is unknown, so it is not fresh
+                # (CX-LOGIC-02) — unless nothing was measured: a constant has no
+                # age, the answer of fresh(x) is as old as its evaluation
+                if none is True or none is None:
+                    return none is None
+                mono = none
             return (time.monotonic() - mono) > max(3.0 * float(interval or 5), 60.0)
 
         def age_of(name):
@@ -300,18 +306,22 @@ class CalcEngine:
             pair = _pair(name)
             if pair is None:
                 return None
-            value, ts, mono, interval = pair
+            value, ts, mono, interval, none = pair
             if ts is not None:
                 resolve.touched_ts.append(ts)
-            if mono is not None:
-                resolve.touched_mono.append(mono)
+            if value is not None and none is not True:
+                # None: measured, but no one knows when
+                resolve.touched_mono.append(mono if mono is not None else none)
+                resolve.touched_real.append(mono is not None or none is None)
             if interval is not None:
                 resolve.touched_interval.append(interval)
             return value
         resolve.touched_ts = []
         resolve.touched_mono = []
+        resolve.touched_real = []              # measured, or only an answer of a formula about its inputs
         resolve.touched_interval = []
         resolve.is_stale = is_stale
+        resolve.ageless = lambda name: (_pair(name) or (None,) * 5)[4] is True
         resolve.age_of = age_of
         return resolve
 
@@ -421,11 +431,10 @@ class CalcEngine:
                 rating = None
         vals, verdict = evaluate_pair(ps, resolve, state, rating)
         _ts = [x for x in (resolve.touched_ts or []) if x]
-        _mono = [x for x in (resolve.touched_mono or []) if x is not None]
         _iv = [x for x in (resolve.touched_interval or []) if x is not None]
         result_ts = min(_ts) if _ts else datetime.now().isoformat()
         ts_num = datetime.fromisoformat(min(_ts)).timestamp() if _ts else None
-        mono = min(_mono) if _mono else None
+        mono = expressions.oldest_mono(resolve.touched_mono)
         interval = max(_iv) if _iv else None
         for e in pair:
             reg = e['_reg']
@@ -487,10 +496,14 @@ class CalcEngine:
             dt = (now_mono - st['ts_mono']) if st['ts_mono'] is not None else 0.0
             prevmap = st['prev']
 
-            def _prev(name, _m=prevmap):                # refs are stored with the device id as written
+            _before = []
+
+            def _prev(name, _m=prevmap, _b=_before):    # refs are stored with the device id as written
+                _b.append(name)
                 return _m.get(expressions.unprepare_ref(name))
             resolve.touched_ts = []                # collect input freshness this run
             resolve.touched_mono = []
+            resolve.touched_real = []
             resolve.touched_interval = []
             try:
                 # reuse the AST compiled at load() — no re-parse per poll
@@ -516,6 +529,7 @@ class CalcEngine:
             # skipped would otherwise stamp the result with its age)
             _touched_ts = list(resolve.touched_ts)
             _touched_mono = list(getattr(resolve, 'touched_mono', []))
+            _touched_real = list(resolve.touched_real)
             _touched_iv = list(getattr(resolve, 'touched_interval', []))
             # Snapshot this run's inputs + time so prev()/dt work next round — even
             # when we skipped (e.g. the very first run has no history yet).
@@ -545,19 +559,32 @@ class CalcEngine:
             # time; None when no input carried one → the vmeter fails closed
             # rather than treating a fabricated now() as fresh.
             _in_num = [datetime.fromisoformat(t).timestamp() for t in _in_ts]
-            _in_mono = _touched_mono
             _ts = min(_in_num) if _in_num else None
-            _mono = min(_in_mono) if _in_mono else None
+            _mono = expressions.oldest_mono(_touched_mono)
+            _said = {}
+            if not any(_touched_real):
+                # No measured value went in. Constants alone: no age. A formula that
+                # only asked ABOUT its inputs (fresh, age, a default) was true when it
+                # was evaluated; prev() is a measurement of unknown age.
+                _evaluated, _mono = _mono, None
+                if not _before:
+                    _said = ({'timeless': True} if all(resolve.ageless(x) for x in e.get('_refs') or [])
+                             else {'evaluated': _evaluated if _evaluated is not None else now_mono})
             # the result refreshes no faster than its SLOWEST input — carry that
             # cadence so the vmeter derives the right per-row bound
             _in_iv = _touched_iv
             _interval = max(_in_iv) if _in_iv else None
+            if 'evaluated' in _said and _interval is None:      # evaluated at the pace of its own group
+                _interval = next((x['interval'] for x in list(values_store.values())
+                                  if x.get('poll_group') == reg.poll_group and x.get('interval')
+                                  and not x.get('calculated')), None)
             values_store[reg.address] = {
                 'value': val, 'name': reg.name, 'label': reg.label,
                 'unit': reg.unit, 'poll_group': reg.poll_group,
                 'timestamp': _result_ts, 'calculated': True,
                 'ts': _ts, 'mono': _mono, 'interval': _interval,
                 'aggregates': getattr(reg, 'aggregates', None),
+                **_said,
             }
             # same item shape as the poller batch: downstream publishers stamp
             # points with the OLDEST input's time, not a fabricated now()

@@ -407,8 +407,8 @@ Cu compose aceeași imagine e implicită: `docker-compose.yml` numește
 `ghcr.io/sm26449/multi-bus-gateway:${MBG_VERSION:-latest}`, deci
 
 ```bash
-MBG_VERSION=3.101.0-rc1 docker compose pull
-MBG_VERSION=3.101.0-rc1 docker compose up -d     # sau MBG_VERSION=<versiune> în .env
+MBG_VERSION=3.102.1 docker compose pull
+MBG_VERSION=3.102.1 docker compose up -d     # sau MBG_VERSION=<versiune> în .env
 ```
 
 rulează un release fără niciun build (`docker compose build` construiește

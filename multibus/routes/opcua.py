@@ -8,6 +8,7 @@ from typing import Dict
 
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 from ..payload import flag
+from ._shared import saved_or_undone
 
 PUBLIC_URL = re.compile(r'^opc\.tcp://[A-Za-z0-9.\-]+(:\d{1,5})?(/[^\s]*)?$')
 
@@ -50,11 +51,12 @@ def build(ctx) -> APIRouter:
             errs.append("public_url: opc.tcp://<host>:<port>/<path> — the load balancer's address, or empty")
         if errs:
             raise HTTPException(status_code=422, detail={"errors": errs})
-        o.enabled = flag(payload, 'enabled', o.enabled)
-        o.port, o.encryption, o.update_s, o.host = int(port), enc, float(upd), host
-        o.public_url = public_url
-        o.allow_anonymous = flag(payload, 'allow_anonymous', o.allow_anonymous)
-        ctx.config.save_yaml_config()
+        with saved_or_undone(ctx.config, o, 'enabled', 'port', 'encryption', 'update_s', 'host', 'public_url',
+                             'allow_anonymous'):
+            o.enabled = flag(payload, 'enabled', o.enabled)
+            o.port, o.encryption, o.update_s, o.host = int(port), enc, float(upd), host
+            o.public_url = public_url
+            o.allow_anonymous = flag(payload, 'allow_anonymous', o.allow_anonymous)
         try:
             ctx.app.state.audit_log.append(user=getattr(request.state, 'user', None) or 'anon', ip='-',
                                            action='opcua settings', target='opcua', status='ok',

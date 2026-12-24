@@ -395,7 +395,7 @@ from the first boot) and InfluxDB self-configures. Want minimal?
 `docker compose up -d multi-bus-gateway mosquitto`. Your own broker or
 Influx? Repoint the gateway from the UI whenever you like — the bundled
 ones are ordinary containers. Pin a release with `MBG_VERSION=<version>`
-(e.g. `3.101.0-rc1`) in `.env`; every install path in detail: [docs/install.md](docs/install.md),
+(e.g. `3.102.1`) in `.env`; every install path in detail: [docs/install.md](docs/install.md),
 day-two operations: [docs/operations.md](docs/operations.md).
 
 Already running a stack on the shared network (existing broker + Influx)?

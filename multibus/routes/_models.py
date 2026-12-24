@@ -157,7 +157,7 @@ class InfluxDBConfigUpdate(BaseModel):
     token: Optional[str] = None
     org: Optional[str] = None
     bucket: Optional[str] = None
-    write_interval: Optional[int] = None
+    write_interval: Optional[int] = Field(default=None, ge=0)   # seconds; 0 = no minimum gap
     publish_mode: Optional[str] = None
     # ADR-0029: whole seconds 0..86400, 0 = off — config.heartbeat_seconds,
     # the check every heartbeat value goes through ("60", true, 1.5, NaN refused)
@@ -168,9 +168,10 @@ class InfluxDBConfigUpdate(BaseModel):
     def _no_nan(cls, data):
         # NaN/inf as text, so the 422 that refuses it can itself be sent as
         # JSON (a non-finite float in the error body made it a 500)
-        v = data.get("heartbeat_interval") if isinstance(data, dict) else None
-        if isinstance(v, float) and not math.isfinite(v):
-            data = {**data, "heartbeat_interval": str(v)}
+        for k in ("heartbeat_interval", "write_interval"):
+            v = data.get(k) if isinstance(data, dict) else None
+            if isinstance(v, float) and not math.isfinite(v):
+                data = {**data, k: str(v)}
         return data
 
     @field_validator("heartbeat_interval", mode="before")

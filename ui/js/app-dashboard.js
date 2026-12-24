@@ -553,6 +553,8 @@ Object.assign(JanitzaMonitor.prototype, {
         if (typeof numValue === 'string' && numValue !== '') {
             return { text: numValue, unit: '', isText: true };
         }
+        const moment = this._fmtMoment(numValue, reg.unit);
+        if (moment) return { ...moment, isText: true };
         const fmt = this.formatValueWithUnit(numValue, reg.unit);
         return { text: this._fmtNum(fmt.value, fmt.decimals), unit: fmt.unit, isText: false };
     },

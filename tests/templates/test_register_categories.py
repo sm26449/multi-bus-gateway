@@ -52,3 +52,20 @@ def test_the_selection_carries_its_category_and_the_sources_their_census(tmp_pat
     assert src['solar_api']['catalog'] >= src['solar_api']['selected']
     assert src['solar_api']['interval_s'] == 2 and src['solar_api']['protocol'] == 'http'
     assert src['sunspec']['interval_s'] == 20 and src['sunspec']['selected'] > 0
+
+
+@needs_tc
+def test_a_calculated_value_is_grouped_under_its_declared_category(tmp_path):
+    """CALC-UI-CAT-1: a calc's stored ``category`` (template-shipped or the
+    operator's) decides its section on the dashboard and the unit page; the
+    name/unit guess only fills in when it declares none."""
+    cfg, client = make_app(tmp_path)
+    body = {"calculated": [
+        {"name": "suction_superheat", "expr": "1 + 1", "unit": "K", "category": "compressor"},
+        {"name": "plain_k", "expr": "1 + 1", "unit": "K"},
+    ]}
+    assert client.post("/api/devices/umg512/calculated", json=body).status_code == 200
+    rows = client.get("/api/registers/selected?device=umg512").json()["registers"]
+    by = {r["name"]: r for r in rows if r.get("calculated")}
+    assert by["suction_superheat"]["category"] == "compressor"
+    assert by["plain_k"]["category"] == canonical_category("plain_k", "K")

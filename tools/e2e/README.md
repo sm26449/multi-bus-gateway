@@ -45,10 +45,10 @@ before running.** The `*_model_test.mjs` files are logic/DOM-model checks (no br
 | **Virtual BMS** | `vbms_create`, `vbms_crud`, `vbms_arm` | `vbmsdev` + `MBG_FX_VCAN=1` | `#/vbms` |
 | Rules & control | `rules_e2e`, `rules_layers`, `rules_schedule`, `rules_trim`, `ov_tuning`, `rules_tuning` (safety), `sequences` | `drive` | Configuration → Rules |
 | Named commands | `commands_e2e`, `command_binding`, `command_ownership_lead`, `mqtt_commands` | `cmdui` | see script header |
-| **Status / health / alerts** | `status_page`, `status_issues_expand`, `alertd_settings`, `influx_heartbeat` | `safety` | Status subtabs `#stTab-outputs` (alerts/outputs), `#stTab-gateway`, `#stTab-automation` |
+| **Status / health / alerts** | `status_page`, `ui_truth` (pauses its container), `lease_refused`, `status_issues_expand`, `alertd_settings`, `influx_heartbeat` | `safety` | Status subtabs `#stTab-outputs` (alerts/outputs), `#stTab-gateway`, `#stTab-automation` |
 | Fleet | `fleet_attention_strip`, `fleet_stable_dom`, `fleet_stale_values` | `safety` | fleet view |
 | Bridges & serial | `bridges_e2e`, `bridges_p3`, `bridge_ports`, `serial_ports`, `rtu_tap_device` | `safety` | `#/devices` (bridge flows) |
-| Config lifecycle (import/restore/apply, F20) | `undo_restore`, `f20_disclosure`, `settings_apply_feedback`, `security_settings` | `safety` | `#/config` |
+| Config lifecycle (import/restore/apply, F20) | `undo_restore`, `f20_disclosure`, `settings_save`, `settings_apply_feedback`, `security_settings` | `safety` | `#/config` |
 | Endpoints (Fronius) | `endpoint_page`, `endpoint_outputs`, `fronius_endpoint` | `endpoint` / `fronius` | endpoint page |
 | Attributes & templates | `attributes_e2e`, `template_advanced`, `template_notes`, `canonical_unit` | `safety` / `types` | `#/templates` |
 | OPC UA / FUXA | `opcua_e2e`, `opcua_output`, `fuxa_ui_check` | `safety` | see script header |

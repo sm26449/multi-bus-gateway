@@ -44,8 +44,12 @@ class _Poller:
 
 def _mc(pollers, connected=True, last_success=None, last_failure=None, registers=(1,)):
     mc = ModbusClient(ModbusConfig(), registers=list(registers), poll_groups={})
+    # its own transport: ``connected`` reads the transport flag (ADR-0060), and
+    # the default host's transport is shared with every other test's client
+    from multibus.transports.modbus.modbus_client import _EndpointTransport
+    mc.connection._tp = _EndpointTransport()
     mc.pollers = pollers
-    mc.connected = connected
+    mc.connection.connected = connected
     mc.connection.last_success_ts = last_success
     # staleness is judged on the monotonic clock now — mirror the wall offset
     # the test expresses (last_success = now - N) onto a monotonic stamp
@@ -72,7 +76,14 @@ def test_data_health_cold_start_is_ok_until_a_failure():
 
 
 def test_data_health_disconnected_is_degraded():
-    assert _mc([_Poller(0.25)], connected=False, last_success=time.time()).data_health(30)["status"] == "degraded"
+    # this unit's own read failed after its last success: its link is down
+    now = time.time()
+    mc = _mc([_Poller(0.25)], connected=False, last_success=now - 1, last_failure=now)
+    assert mc.data_health(30)["status"] == "degraded"
+    # only the SHARED flag is down (a sibling's exception) and this unit's own
+    # last read succeeded: still connected (ADR-0060 review)
+    mc = _mc([_Poller(0.25)], connected=False, last_success=now)
+    assert mc.data_health(30)["status"] == "ok"
 
 
 def test_data_health_no_registers_is_idle():
@@ -254,7 +265,8 @@ def _client(api_key=None):
 
 @_needs_tc
 def test_write_guard_open_when_no_key():
-    assert _client(None).post("/api/config/apply").status_code != 401
+    r = _client(None).post("/api/config/apply")
+    assert r.status_code == 200 and r.json()["status"] == "ok"
 
 
 @_needs_tc
@@ -265,21 +277,22 @@ def test_write_guard_blocks_write_without_key():
 @_needs_tc
 def test_write_guard_allows_write_with_key():
     r = _client("secret123").post("/api/config/apply", headers={"X-API-Key": "secret123"})
-    assert r.status_code != 401
+    assert r.status_code == 200 and r.json()["status"] == "ok"
 
 
 @_needs_tc
 def test_write_guard_get_always_open():
     c = _client("secret123")
-    assert c.get("/health").status_code != 401
-    assert c.get("/api/status").status_code != 401
+    assert c.get("/health").json()["status"] == "ok"
+    assert c.get("/api/status").json()["version"]
 
 
 @_needs_tc
 def test_write_guard_readonly_post_open():
     # on-demand register query is POST but read-only => allowlisted
     r = _client("secret123").post("/api/query/register", json={"address": 19000, "data_type": "float"})
-    assert r.status_code != 401
+    # past the guard, into the handler: there is no Modbus client here
+    assert r.status_code == 503 and r.json()["detail"] == "Modbus client not available"
 
 
 @_needs_tc

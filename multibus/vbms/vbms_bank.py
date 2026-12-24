@@ -44,6 +44,10 @@ SENT_AS = {
 }
 
 
+# what a ``field_map`` may feed: the measured keys above, a pack's own current limits, its modules
+PACK_KEYS = frozenset(SENT_AS) | {"ccl", "dcl", "modules"}
+
+
 def _vals(packs: List[Dict[str, Any]], field: str) -> List[float]:
     return [p[field] for p in packs if p.get(field) is not None]
 

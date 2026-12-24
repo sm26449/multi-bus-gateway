@@ -103,7 +103,10 @@ def build(ctx) -> APIRouter:
                 'unit': unit, 'data_type': 'float',
                 'poll_group': str(e.get('poll_group') or 'normal'),
                 'register_type': 'calc', 'calculated': True,
-                'category': canonical_category(name, unit),
+                # the section its template (or the operator) files it under;
+                # the name/unit guess only when it declares none (CALC-UI-CAT-1)
+                'category': str(e.get('category') or '').strip() or canonical_category(name, unit),
+                'category_declared': bool(str(e.get('category') or '').strip()),
                 'json_path': '', 'topic': '', 'scale': 1.0, 'offset': 0.0,
                 'scale_from': '', 'nan': None, 'monotonic': False,
                 'enum': e.get('enum'), 'bits': None, 'mask': None, 'shift': None,
@@ -142,6 +145,8 @@ def build(ctx) -> APIRouter:
         by_name = {r.name: getattr(r, 'category', '') for r in (tpl.registers or [])}
         for row in rows:
             c = by_name.get(row.get('name'))
+            if not c and row.get('calculated') and row.get('category_declared'):
+                c = row.get('category')          # a calc's own section, with its label and icon
             # a template that DECLARES its sections groups its fields its own
             # way (a pack's cells) — that wins even for a canonical name; the
             # canonical category is for maps that declare none

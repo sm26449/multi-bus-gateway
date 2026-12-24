@@ -41,10 +41,26 @@ gap between the kept wire and the live config is the retarget the write heads re
 """
 from __future__ import annotations
 
+import contextlib
 import threading
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+import time
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 _KEEP = object()          # sentinel: replace() keeps the running client
+
+
+def _maps(dev) -> tuple:
+    return (dev.template or '', tuple(sorted(str(getattr(s, 'template', '') or '') for s in (dev.sources or []))))
+
+
+def lease_ends(old, new) -> bool:
+    """Whether going from ``old`` to ``new`` (None: removed) leaves the device's
+    leases without their revert: it stops, answers on another wire (the revert
+    would write to other hardware) or is read by another map (whose registers and
+    commands are not the ones the lease was taken on)."""
+    from multibus.core.config.models import device_wire_identity
+    return (new is None or (old.enabled and not new.enabled)
+            or device_wire_identity(old) != device_wire_identity(new) or _maps(old) != _maps(new))
 
 
 class DeviceRegistry:
@@ -55,6 +71,51 @@ class DeviceRegistry:
         self.values: Dict[str, Dict[int, Dict]] = {} # device_id -> live store
         self.applied_wire: Dict[str, tuple] = {}     # device_id -> wire its client was built with
         self.lock = threading.Lock()
+        # devices being removed or moved to another wire: the write heads refuse
+        # everything but a return to safe (ADR-0062 D4)
+        self.closing: Set[str] = set()
+        self._writing: Dict[str, int] = {}           # device_id -> writes running now
+
+    @contextlib.contextmanager
+    def writing(self, device_id: str):
+        """Held by a write head from its first check to the lease it arms;
+        yields False (write nothing) for a device in ``closing``."""
+        with self.lock:
+            open_ = device_id not in self.closing
+            if open_:
+                self._writing[device_id] = self._writing.get(device_id, 0) + 1
+        try:
+            yield open_
+        finally:
+            if open_:
+                with self.lock:
+                    n = self._writing.get(device_id, 1) - 1
+                    if n > 0:
+                        self._writing[device_id] = n
+                    else:
+                        self._writing.pop(device_id, None)
+
+    def is_closing(self, device_id: str) -> bool:
+        with self.lock:
+            return device_id in self.closing
+
+    def still_as(self, dev_cfg) -> bool:
+        """Whether this device is still the one ``dev_cfg`` describes: a write that
+        ran while its device was removed, switched off, moved or given another map
+        arms no dead-man and no refresh (ADR-0062 D8)."""
+        _i, cur, _c = self.find(dev_cfg.id)
+        return cur is not None and (cur is dev_cfg or not lease_ends(dev_cfg, cur))
+
+    def writes_ended(self, device_ids, timeout: float) -> bool:
+        """Wait for the writes that run on these devices; False past ``timeout``."""
+        end = time.monotonic() + max(0.0, timeout)
+        while True:
+            with self.lock:
+                if not any(d in self._writing for d in device_ids):
+                    return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(0.005)
 
     def client_rebuilt(self, dev_cfg) -> None:
         """A client that was reconnected IN PLACE onto ``dev_cfg``'s wire (the primary's
@@ -210,7 +271,11 @@ def client_is_live(client) -> bool:
         health = client.data_health()
     except Exception:  # noqa: BLE001 — liveness must never break the caller
         return bool(getattr(client, 'connected', False))
-    if health.get('status') in ('down', 'idle'):
+    # ``stale`` is a listen-only client (an RTU tap, Seplos listen, CAN) that
+    # hears nothing — never heard its unit, or went quiet. Its transport flag
+    # only says "port open", so it is not live either (A2-03, ADR-0060): the
+    # device-down alert, MQTT availability and the endpoint census follow.
+    if health.get('status') in ('down', 'idle', 'stale'):
         return False
     if health.get('last_success_ts') is None:
         return bool(getattr(client, 'connected', False))

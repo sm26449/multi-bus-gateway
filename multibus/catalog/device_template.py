@@ -43,6 +43,7 @@ from typing import Any, Dict, List, Optional
 
 from multibus.codec.value_decode import valid_bound
 from multibus.paths import DEVICE_TEMPLATES_DIR
+from multibus.core import write_gate
 
 logger = logging.getLogger(__name__)
 
@@ -1076,7 +1077,7 @@ _HA_STATE_CLASSES = ('', 'measurement', 'total', 'total_increasing', 'none')
 _HA_ENTITY_CATEGORIES = ('', 'diagnostic', 'config', 'none')
 
 
-def _aggregate_errors(where: str, agg: Any) -> List[str]:
+def aggregate_errors(where: str, agg: Any) -> List[str]:
     if agg is None:
         return []
     if not isinstance(agg, dict) or not agg:
@@ -1099,7 +1100,7 @@ def _register_extra_errors(regs: List[Any], calcs: List[Any]) -> List[str]:
         if not isinstance(r, dict):
             continue
         where = f"register #{i} (name {r.get('name')!r})"
-        errors.extend(_aggregate_errors(where, r.get('aggregates')))
+        errors.extend(aggregate_errors(where, r.get('aggregates')))
         wt = r.get('write_topic')
         if wt is not None and (not isinstance(wt, str) or any(c in wt for c in '+#')):
             errors.append(f"{where}: write_topic is one topic, no + or #")
@@ -1172,7 +1173,7 @@ def _register_extra_errors(regs: List[Any], calcs: List[Any]) -> List[str]:
         if not isinstance(c, dict):
             continue
         where = f"calculated #{i} (name {c.get('name')!r})"
-        errors.extend(_aggregate_errors(where, c.get('aggregates')))
+        errors.extend(aggregate_errors(where, c.get('aggregates')))
         ui = c.get('ui')
         if ui is not None and not isinstance(ui, dict):
             errors.append(f"{where}: ui must be an object {{show_on_dashboard, widget}}")
@@ -1646,7 +1647,15 @@ class TemplateRegistry:
                     continue
                 try:
                     t = load_template(str(f), builtin=builtin)
-                    if t.id in self._templates:
+                    prev = self._templates.get(t.id)
+                    if (prev is not None and not builtin and not prev.builtin and not prev.component_of
+                            and f.name == f"{t.id}.json"):
+                        # two user files carry this id: the one a save writes wins,
+                        # whatever the other is called (a save stopped before it
+                        # removed the old name, CX-TPL-02)
+                        self.load_errors[Path(prev.path).name] = (
+                            f"id {t.id!r} is provided by {f.name}; this older copy is ignored")
+                    elif prev is not None:
                         raise ValueError(
                             f"id {t.id!r} already provided by "
                             f"{self._templates[t.id].path}")
@@ -1742,26 +1751,31 @@ class TemplateRegistry:
         existing = self.get(t.id)
         if existing and existing.builtin:
             raise ValueError(f"template {t.id!r} is built-in (read-only) — duplicate it under a new id")
-        self.user_dir.mkdir(parents=True, exist_ok=True)
-        path = self.user_dir / f"{t.id}.json"
-        # a user file named differently but carrying this id (a hand copy, an
-        # old upload) would shadow the fresh save at the next reload and
-        # resurrect a deleted template (F-20, 3.83.0): remove such twins
-        if existing and existing.path and Path(existing.path) != path \
-                and Path(existing.path).parent == self.user_dir:
-            Path(existing.path).unlink(missing_ok=True)
-        for twin in self._user_files_with_id(t.id):
-            if twin != path:
-                twin.unlink(missing_ok=True)
-        # atomic temp+rename — a crash mid-write must not truncate the template
-        # (the API.md-0-bytes failure class)
-        _body = json.dumps(t.to_dict(), indent=1, ensure_ascii=False) + "\n"
-        _tmp = path.with_suffix(".json.tmp")
-        with open(_tmp, "w", encoding="utf-8") as _f:
-            _f.write(_body)
-            _f.flush()
-            os.fsync(_f.fileno())
-        os.replace(_tmp, path)
+        # every file change, twins included, under the apply guard (A5-08b)
+        with write_gate.writing(self.user_dir / f"{t.id}.json"):
+            self.user_dir.mkdir(parents=True, exist_ok=True)
+            path = self.user_dir / f"{t.id}.json"
+            # atomic temp+rename — a crash mid-write must not truncate the template
+            # (the API.md-0-bytes failure class)
+            _body = json.dumps(t.to_dict(), indent=1, ensure_ascii=False) + "\n"
+            _tmp = path.with_suffix(".json.tmp")
+            with open(_tmp, "w", encoding="utf-8") as _f:
+                _f.write(_body)
+                _f.flush()
+                os.fsync(_f.fileno())
+            os.replace(_tmp, path)
+            # only now that the save is on disk (CX-TPL-02): a user file named
+            # differently but carrying this id (a hand copy, an old upload) would
+            # resurrect a deleted template (F-20, 3.83.0): remove such twins
+            twins = {p for p in self._user_files_with_id(t.id) if p != path}
+            if existing and existing.path and Path(existing.path) != path \
+                    and Path(existing.path).parent == self.user_dir:
+                twins.add(Path(existing.path))
+            for twin in twins:
+                try:
+                    twin.unlink(missing_ok=True)
+                except OSError as e:      # the save stands and wins at reload
+                    logger.warning("device template %s: old copy %s not removed: %s", t.id, twin.name, e)
         t.path = str(path)
         self._put(t)
         logger.info("device template %s saved (%d registers)", t.id, len(t.registers))
@@ -1793,9 +1807,10 @@ class TemplateRegistry:
             raise ValueError(f"{template_id!r} is a component of {t.component_of!r} — edit that template")
         if t.builtin:
             raise ValueError(f"template {template_id!r} is built-in (read-only)")
-        Path(t.path).unlink(missing_ok=True)
-        for twin in self._user_files_with_id(template_id):      # F-20: no resurrection
-            twin.unlink(missing_ok=True)
+        with write_gate.writing(t.path):                          # A5-08b
+            Path(t.path).unlink(missing_ok=True)
+            for twin in self._user_files_with_id(template_id):  # F-20: no resurrection
+                twin.unlink(missing_ok=True)
         del self._templates[template_id]
         self._drop_components(template_id)
         logger.info("device template %s deleted", template_id)

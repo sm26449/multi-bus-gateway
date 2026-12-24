@@ -344,6 +344,8 @@ CHANGED_TEMPLATE_VALUES["janitza_umg512_pro"] = {"version": "1.1.0"}
 # Full register maps, core rows still the default selection (2026-11-24)
 CHANGED_TEMPLATE_VALUES["eastron_sdm120"] = {"version": "0.10.0", "registers": 35}
 CHANGED_TEMPLATE_VALUES["schneider_iem3000"] = {"version": "1.1.0", "registers": 76}
+# iEM3000 1.1.1: an iEM3150 in the field — 11 registers per read, not-available counters (TPL-IEM3155-1)
+CHANGED_TEMPLATE_VALUES["schneider_iem3000"].update(version="1.1.1", model="iEM3150 / iEM3155 / iEM3255 / iEM3455 / iEM3555")
 # ADR-0027 (L2): every bundled template declares its kind — the four that did
 # not now say what their device kind always was (generic maps: other)
 for _tid, _k in (("delta_vfd_el", "drive"), ("samsung_mim_b19n", "heat_pump"),

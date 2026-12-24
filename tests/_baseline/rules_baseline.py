@@ -5,6 +5,9 @@
 # engine against. Never edit; replace only when a later lot changes the baseline.
 # Changed since: RULE-RB-1 (the read-back match-skip needs a read-back taken
 # after the rule's last write) — an unconditional fix, so the baseline has it.
+# Changed since: ADR-0059 A1-01/A1-02 (a stale spell is `stale_since`, max_on_s
+# rests inside it, a blind start of a timed target is not urgent; the closed loop
+# runs while stale, with no sweep) — unconditional fixes, so the baseline has them.
 """Rules — the declarative controller (docs/rules-design.md).
 
 A rule decides WHEN a command runs and with WHAT parameters. This module is
@@ -920,9 +923,13 @@ class RuleState:
             self.ignored += 1
         stale = self.last_valid_ts is None or (now - self.last_valid_ts) > r.stale_after_s
         if stale:
-            if self.state != STALE:
+            if self.stale_since is None:
                 self._pre_stale = (self.state, self.want)
                 self.stale_since = now
+            rested = self._rest(now, signal, actual, dict(actual_age_s=actual_age_s, actual_stale_s=actual_stale_s))
+            if rested is not None:
+                return rested
+            if self.state != STALE:
                 if r.on_stale == 'hold':
                     want, why = self.want, 'holding the last want'
                 elif r.on_stale == 'safe':
@@ -940,11 +947,12 @@ class RuleState:
                 self._transition(STALE, want, now)
                 # a stale SAFE/fixed want is the fail-closed emergency path —
                 # it must not sit out a rate-limit window (audit 2026-10-01)
-                self._urgent = r.on_stale != 'hold'
+                self._urgent = r.on_stale != 'hold' and not (r.timing.onoff() and self._is_on(want) is True)
                 self._deb_target, self._deb_count = None, 0
                 return self._act(now, 'stale', 'signal stale — ' + why,
                                  signal, actual, changed=True, actual_age_s=actual_age_s, actual_stale_s=actual_stale_s)
-            return self._act(now, 'stale', f'signal stale for {int(now - (self.stale_since or now))} s', signal, actual)
+            return self._act(now, 'stale', f'signal stale for {int(now - (self.stale_since or now))} s', signal, actual,
+                             actual_age_s=actual_age_s, actual_stale_s=actual_stale_s)
         if not valid:
             return Decision(self._wall, 'ignored', 'sample outside the valid range', self.state, signal, self.want, actual)
         self.stale_since = None
@@ -1261,25 +1269,33 @@ class RuleState:
                     and now - self.last_cmd_ts < r.timing.min_interval_s:
                 return Decision(ts, 'hold', f'rate limit — {int(r.timing.min_interval_s - (now - self.last_cmd_ts))} s to go', self.state, signal, self.want, actual, changed)
             return self._send(now, 'run', (reason + ' — ' if reason else '') + f'{self.state}: want {self._said(self.want)}', signal, actual, changed)
-        if forced:
+        if forced and forced != 'stale':
             return Decision(ts, forced, reason, self.state, signal, self.want, actual, changed)
+        blind = forced == 'stale'
+
+        def say(action, why):
+            if blind:
+                action, why = 'stale', reason or why
+            return Decision(ts, action, why, self.state, signal, self.want, actual, changed if blind else False)
         # closed loop: only when we have commanded something and can read it back
         if self.commanded is None or not isinstance(self.want.get(p), (int, float)):
-            return Decision(ts, 'idle', 'holding', self.state, signal, self.want, actual)
+            return say('idle', 'holding')
         if not fresh or _num(actual) is None:
             self.drift_since = None
+            if blind:
+                return say('stale', 'read-back missing or old')
             return Decision(ts, 'sweep', 'read-back missing or old — asking for a sweep', self.state, signal, self.want, actual)
         if abs(_num(actual) - float(self.want[p])) > r.tolerance:
             if self.drift_since is None:
                 self.drift_since = now
             if r.timing.reassert_s > 0 and now - self.drift_since >= r.timing.reassert_s:
                 if self.last_cmd_ts is not None and r.timing.min_interval_s > 0 and now - self.last_cmd_ts < r.timing.min_interval_s:
-                    return Decision(ts, 'hold', 'drift seen, rate limit', self.state, signal, self.want, actual)
+                    return say('hold', 'drift seen, rate limit')
                 self.drift_since = None
                 return self._send(now, 'reassert', f'read-back {_num(actual):g} ≠ want {self.want[p]:g} for {int(r.timing.reassert_s)} s', signal, actual, False)
-            return Decision(ts, 'idle', f'read-back {_num(actual):g} ≠ want {self.want[p]:g}, watching', self.state, signal, self.want, actual)
+            return say('idle', f'read-back {_num(actual):g} ≠ want {self.want[p]:g}, watching')
         self.drift_since = None
-        return Decision(ts, 'idle', 'read-back matches', self.state, signal, self.want, actual)
+        return say('idle', 'read-back matches')
 
     def _send(self, now: float, action: str, reason: str, signal, actual, changed: bool) -> Decision:
         self._note_sent(now, self.want)

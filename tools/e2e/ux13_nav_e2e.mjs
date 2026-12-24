@@ -32,11 +32,13 @@ try {
 
   check('one row inside the titlebar (no second bar)', await page.evaluate(() =>
     !!document.querySelector('.titlebar .nav-group #mainNav') && !document.querySelector('.nav-bar')));
-  check('top-level = Dashboard + Status + three group triggers', await page.evaluate(() => {
+  check('top-level = Dashboard + Status + four group triggers', await page.evaluate(() => {
     const direct = [...document.querySelectorAll('#mainNav > .nav-tab[data-page]')].map(a => a.dataset.page).join(',');
     return direct === 'dashboard,status'
-      && !!document.getElementById('navAssets') && !!document.getElementById('navCfg') && !!document.getElementById('navSys');
+      && !!document.getElementById('navData') && !!document.getElementById('navAssets') && !!document.getElementById('navCfg') && !!document.getElementById('navSys');
   }));
+  check('Analysis = Energy/History', await page.evaluate(() =>
+    [...document.querySelectorAll('#navDataMenu .nav-tab[data-page]')].map(a => a.dataset.page).join(',') === 'energy,history'));
   check('Assets = Devices/Virtual Meters/Virtual BMS', await page.evaluate(() =>
     [...document.querySelectorAll('#navAssetsMenu .nav-tab[data-page]')].map(a => a.dataset.page).join(',') === 'devices,vmeters,vbms'));
   check('Configuration = Rules/Templates', await page.evaluate(() =>
@@ -102,7 +104,7 @@ try {
   check('phone: Navigation disclosure shown, collapsed', await disc.isVisible() && await disc.getAttribute('aria-expanded') === 'false');
   await disc.click(); await page.waitForTimeout(200);
   check('phone: every destination (all submenus flattened) is reachable', await page.evaluate(() =>
-    ['dashboard', 'devices', 'vmeters', 'vbms', 'rules', 'templates', 'diagnostics', 'config', 'status']
+    ['dashboard', 'energy', 'history', 'devices', 'vmeters', 'vbms', 'rules', 'templates', 'diagnostics', 'config', 'status']
       .every(p => { const a = document.querySelector(`#mainNav .nav-tab[data-page="${p}"] span`); return a && a.offsetParent; })));
   check('phone: the group triggers are hidden (flattened)', await page.evaluate(() =>
     !document.getElementById('navAssets').offsetParent && !document.getElementById('navCfg').offsetParent && !document.getElementById('navSys').offsetParent));

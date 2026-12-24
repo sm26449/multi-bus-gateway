@@ -106,6 +106,32 @@ def frame_key(row: Any) -> Optional[Tuple[int, bool]]:
     return cid, bool(_get(row, 'can_id_extended', False))
 
 
+_EXT_BIT = 0x80000000        # a 29-bit id in a one-number frame key (SocketCAN's own flag)
+
+
+def wire_key(row: Any) -> Optional[int]:
+    """One number for the frame a row rides on: a 29-bit id is another frame than the 11-bit id
+    of the same number (CX-CAN-02)."""
+    fk = frame_key(row)
+    return None if fk is None else fk[0] | (_EXT_BIT if fk[1] else 0)
+
+
+def wire_id_fits(row: Any) -> bool:
+    """The row's id is one its frame format can carry (11 or 29 bits)."""
+    fk = frame_key(row)
+    return fk is not None and 0 <= fk[0] <= (EXT_ID_MAX if fk[1] else STD_ID_MAX)
+
+
+def wire_id(key: int) -> Tuple[int, bool]:
+    """(id, extended) of a ``wire_key``."""
+    return key & ~_EXT_BIT, bool(key & _EXT_BIT)
+
+
+def wire_name(key: int) -> str:
+    cid, ext = wire_id(key)
+    return f"0x{cid:X}" + (" (29-bit)" if ext else "")
+
+
 # ── bit positions ────────────────────────────────────────────────────────────
 
 def _motorola_pos(start_bit: int) -> int:
