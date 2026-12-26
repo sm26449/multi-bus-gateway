@@ -5,20 +5,176 @@
 // vmeters domain — augments JanitzaMonitor.prototype
 Object.assign(JanitzaMonitor.prototype, {
 
-    // "3h ago" for event timestamps — a bare "stopped" pill read as CURRENT
+    // "3 h ago" for event timestamps — a bare "stopped" pill read as CURRENT
     // state when it was really this morning's history (live confusion, 28.07)
     _relTime(ts) {
-        const s = Math.max(0, Math.floor(Date.now() / 1000 - ts));
-        const ago = (t) => this.t('common.agoShort', '{t} ago', { t });
-        if (s < 90) return ago(`${s}s`);
-        if (s < 5400) return ago(`${Math.round(s / 60)}m`);
-        if (s < 129600) return ago(`${Math.round(s / 3600)}h`);
-        return ago(`${Math.round(s / 86400)}d`);
+        return this._ago(Math.max(0, Date.now() / 1000 - ts));
+    },
+
+    // While the page is open its states and values follow the gateway. Only what
+    // changed is touched: open cards, their tab, the focus and a selection stay.
+    _vmFollow() {
+        if (this._vmTimer) return;
+        this._vmTimer = setInterval(() => {
+            if (this.currentPage !== 'vmeters') { clearInterval(this._vmTimer); this._vmTimer = null; return; }
+            this._vmRefresh();
+        }, 5000);
+    },
+
+    // somebody is in a dialog, or a switch waits for its answer
+    _vmBusy(el) {
+        return document.hidden || !!document.querySelector('.modal.active')
+            || (this._isAdminView() && !!el.querySelector('input[data-vm]:disabled'));
+    },
+
+    // what the page's frame is drawn from; when it changes the page is drawn again
+    _vmSig(data) {
+        return JSON.stringify([data.port_range || {}, (data.instances || []).map(i => [i.template, i.name, i.device])]);
+    },
+
+    async _vmRefresh() {
+        const el = document.getElementById('vmetersContent');
+        if (!el || this._vmRefreshing || this._vmBusy(el)) return;
+        this._vmRefreshing = true;
+        const drawn = this._vmDrawn;
+        try {
+            const data = await this._getJson('/api/virtual-meters');
+            // drawn again, left or touched while it was asked: this answer is old
+            if (drawn !== this._vmDrawn || this.currentPage !== 'vmeters' || this._vmBusy(el)) return;
+            if (!document.getElementById('vmSubtabs') || this._vmSig(data) !== this._vmSigDrawn) { await this.renderVirtualMeters(); return; }
+            el.querySelector(':scope > .load-old')?.remove();
+            this._vmInsts = Object.fromEntries((data.instances || []).map(i => [i.template, i]));
+            el.querySelectorAll('.vm-acc').forEach(card => {
+                const m = this._vmInsts[card.dataset.mid];
+                const p = this._vmCardParts(m);
+                this._morph(card.querySelector('.vm-badge'), p.badge);
+                this._morph(card.querySelector('.vm-head-summary'), p.summary);
+                this._morph(card.querySelector('[data-vmsubpanel="overview"]'), p.overview);
+                this._morph(card.querySelector('[data-vmsubpanel="live"]'), p.live);
+                card.querySelector('input[data-vm]').checked = !!m.enabled;
+            });
+        } catch (e) {
+            // the list stays, and says it is not fresh
+            if (drawn === this._vmDrawn && document.getElementById('vmSubtabs')) this._markOld(el, e);
+        } finally { this._vmRefreshing = false; }
+    },
+
+    // what one meter shows and a refresh renews: its state, the numbers in its
+    // header, the overview and the values it serves
+    _vmCardParts(m) {
+        const mid = this._esc(m.template);
+        const devName = id => ((this._vmAddCtx?.devices || []).find(d => d.id === id)?.name) || id;
+        // One status component app-wide (same pill as the Outputs sinks) —
+        // LISTENING/STALE/DOWN said six different ways was pure noise.
+        const badge = m.state === 'ok'
+            ? `<span class="sink-pill ok">${this.t('vmeter.listening', 'listening')}</span>`
+            : m.state === 'stale'
+            ? `<span class="sink-pill warn" title="${this.t('vmeter.staleTip', 'source stale — meter stopped responding (consumer fail-safe)')}">${this.t('vmeter.stale', 'stale')}</span>`
+            : m.state === 'down'
+            ? `<span class="sink-pill bad" title="${this.t('vmeter.downTip', 'enabled but not serving — crashed or failed to start')}">${this.t('vmeter.down', 'down')}</span>`
+            : (m.enabled ? `<span class="sink-pill warn">${this.t('vmeter.starting', 'starting…')}</span>`
+                         : `<span class="sink-pill off">${this.t('vmeter.disabled', 'disabled')}</span>`);
+        const prev = Object.entries(m.preview || {})
+            .map(([k, v]) => `<tr><td style="padding:2px 10px 2px 0;color:var(--text-secondary);">${this._esc(k)}</td>`
+                + `<td style="padding:2px 0;text-align:right;font-variant-numeric:tabular-nums;">`
+                + `${v === null || v === undefined ? '—' : (typeof v === 'number' ? v.toFixed(2) : this._esc(v)) + ((m.preview_units || {})[k] ? ` ${this._esc(m.preview_units[k])}` : '')}</td></tr>`)
+            .join('');
+        const conns = m.connections || [];
+        const connRows = conns.length
+            ? conns.map(c => `<tr><td style="padding:2px 14px 2px 0;color:var(--text-secondary);font-family:monospace;">${this._esc(c.ip)}${c.port ? ':' + c.port : ''}</td>`
+                + `<td style="padding:2px 0;color:var(--text-secondary);font-variant-numeric:tabular-nums;white-space:nowrap;" title="${this._esc(this.t('vmeter.connUptime', 'connection uptime'))}">${this.t('vmeter.up', 'up')} ${this._span(c.connected_s)}</td></tr>`).join('')
+            : `<tr><td style="color:var(--text-secondary);">${this.t('vmeter.noConns', 'no active connections')}</td></tr>`;
+        const summary = `:${m.port ?? '—'} · ${this._esc(this.tn('vmeter.sumConns', conns.length, '{n} connections'))}`
+            + (m.running ? ` · ${this._esc(this.tn('vmeter.sumReqs', m.requests ?? 0, '{n} requests'))} · ${m.req_rate ?? 0}/s` : '');
+        const t = this.t.bind(this);
+        const overview = `
+            <div style="display:flex;gap:24px 30px;flex-wrap:wrap;font-size:13px;margin-bottom:14px;">
+              <div><div style="color:var(--text-secondary);font-size:12px;">${t('vmeter.sourceDevice', 'Source device')}</div><b>${this._esc(devName(m.device))}</b> <span class="dev-chip">${this._esc(m.device)}</span></div>
+              ${m.device_fallback ? `<div><div style="color:var(--text-secondary);font-size:12px;">${t('vmeter.fallbackTo', 'Failover to')}</div><b>${this._esc(devName(m.device_fallback))}</b> <span class="dev-chip">${this._esc(m.device_fallback)}</span>${this._fbRouteBadge(m)}</div>` : ''}
+              <div><div style="color:var(--text-secondary);font-size:12px;">${this.t('lbl.template', "Template")}</div><b>${mid}</b></div>
+              <div><div style="color:var(--text-secondary);font-size:12px;">${this.t('lbl.serving', "Serving")}</div><b>:${m.port ?? '—'}</b> · ${t('vmeter.unitLc', 'unit')} <b>${m.unit_id ?? 1}</b></div>
+              <div><div style="color:var(--text-secondary);font-size:12px;">${this.t('lbl.status', "Status")}</div>${badge}</div>
+              <div><div style="color:var(--text-secondary);font-size:12px;">${this.t('lbl.throughput', "Throughput")}</div><b>${m.running ? (m.requests ?? 0) : '—'}</b> ${t('vmeter.requestsLc', 'requests')} · <b>${m.running ? (m.req_rate ?? 0) : 0}</b>/s</div>
+              <div><div style="color:var(--text-secondary);font-size:12px;">${this.t('lbl.freshness', "Freshness")}</div>${this.t('vmeter.freshness', 'stale after <b>{s}s</b> · <b>{refresh}</b> refresh', { s: m.stale_after_s ?? 15, refresh: this._fmtInterval(m.update_interval_s ?? 1) })}</div>
+              ${m.ha_mode === 'balanced' || m.waits_for_active ? `<div><div style="color:var(--text-secondary);font-size:12px;">${t('vmeter.haMode', 'In a high-availability pair')}</div><b>${this._esc(m.ha_mode)}</b>${m.waits_for_active ? ` · ${t('vmeter.waitsActive', 'waits for the active role')}` : ''}</div>` : ''}
+              ${m.errors ? `<div style="color:var(--danger-text,#c0392b);"><div style="font-size:12px;">${this.t('lbl.errors', "Errors")}</div><b>${m.errors}</b></div>` : ''}
+            </div>
+            ${m.last_error ? `<div style="color:var(--warning-text,#c77700);font-size:12.5px;margin-bottom:10px;" title="${this._esc(m.last_error.message || '')}"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(m.last_error.kind || '')}${m.last_error.ts ? ` <span style="color:var(--text-secondary);">· ${this._relTime(m.last_error.ts)}</span>` : ''}</div>` : ''}
+            <div style="font-size:12.5px;margin-bottom:14px;">
+              <div style="color:var(--text-secondary);margin-bottom:4px;"><i aria-hidden="true" class="bi bi-plug"></i> ${t('vmeter.connections', 'Connections ({n})', { n: conns.length })}</div>
+              <table>${connRows}</table></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button data-admin class="btn btn-ghost btn-sm" data-vm-editinst="${mid}"><i aria-hidden="true" class="bi bi-sliders"></i> ${t('common.edit', 'Edit')}</button>
+              <button data-admin class="btn btn-ghost btn-sm" data-vm-del="${mid}"><i aria-hidden="true" class="bi bi-trash"></i> ${t('common.delete', 'Delete')}</button>
+            </div>`;
+        const live = prev
+            ? `<div style="font-size:13px;"><div style="color:var(--text-secondary);margin-bottom:6px;">${this.t('vmeter.liveServed', 'Live values served (source → served value)')}</div><table>${prev}</table></div>`
+            : `<p style="color:var(--text-secondary);">${this.t('msg.noLiveValues', "No live values yet.")}</p>`;
+        return { badge, summary, overview, live };
+    },
+
+    _vmCardHtml(m) {
+        const mid = this._esc(m.template);
+        const devName = id => ((this._vmAddCtx?.devices || []).find(d => d.id === id)?.name) || id;
+        const t = this.t.bind(this);
+        const { badge, summary, overview, live } = this._vmCardParts(m);
+        return `
+        <div class="settings-card vm-acc" data-mid="${mid}" style="margin-bottom:12px;">
+          <div class="settings-card-header vm-acc-head" tabindex="0" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;">
+            <div class="vm-head-l" style="display:flex;align-items:center;gap:10px;min-width:0;">
+              <i aria-hidden="true" class="bi bi-chevron-right vm-acc-chev" style="transition:transform .15s ease;color:var(--text-secondary);"></i>
+              <h3 style="margin:0;font-size:15px;min-width:0;overflow-wrap:anywhere;"><i aria-hidden="true" class="bi bi-hdd-network"></i> ${this._esc(m.name || m.template)}</h3>
+              <span class="dev-chip" title="${t('vmeter.sourceDevice', 'Source device')}"><i aria-hidden="true" class="bi bi-arrow-left-short"></i>${this._esc(devName(m.device))}</span>
+              <span class="vm-badge">${badge}</span>
+            </div>
+            <div class="vm-head-r" style="display:flex;align-items:center;gap:14px;">
+              <span class="vm-head-summary" style="font-size:12px;color:var(--text-secondary);font-variant-numeric:tabular-nums;white-space:nowrap;">${summary}</span>
+              <label class="toggle-switch" title="${this._esc(this.t('vmeter.enableToggle', 'Enable / disable'))}">
+                <input type="checkbox" data-vm="${mid}" aria-label="${this._esc(this.t('vmeter.enableX', 'Enable virtual meter {id}', { id: m.template }))}" ${m.enabled ? 'checked' : ''} ${this._isAdminView() ? '' : 'disabled'}>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </div>
+          <div class="settings-card-body vm-acc-body" hidden>
+            <div class="config-tabs vm-subtabs" style="margin-bottom:14px;">
+              <button class="config-tab active" data-vmsub="overview">${t('vmeter.tab.overview', 'Overview')}</button>
+              <button class="config-tab" data-vmsub="live">${t('vmeter.tab.live', 'Live value')}</button>
+              <button class="config-tab" data-vmsub="logs">${t('vmeter.tab.logs', 'Logs')}</button>
+              <button class="config-tab" data-vmsub="stats">${t('vmeter.tab.stats', 'Stats & Debug')}</button>
+            </div>
+            <div data-vmsubpanel="overview">${overview}</div>
+            <div data-vmsubpanel="live" hidden>${live}</div>
+            <div data-vmsubpanel="logs" hidden><div class="vm-log-host"></div></div>
+            <div data-vmsubpanel="stats" hidden><div class="vm-stat-host"></div></div>
+          </div>
+        </div>`;
+    },
+
+    // which cards are open, on which tab: a redraw puts them back
+    _vmOpenState(el) {
+        return {
+            tab: el.querySelector('#vmSubtabs .config-main-tab.active')?.dataset.vmtab,
+            open: [...el.querySelectorAll('.vm-acc')].filter(c => !c.querySelector('.vm-acc-body').hidden)
+                .map(c => [c.dataset.mid, c.querySelector('.vm-subtabs .config-tab.active')?.dataset.vmsub]),
+        };
+    },
+
+    _vmRestoreState(el, st) {
+        if (st.tab && st.tab !== 'meters') this.vmShowTab(st.tab);
+        for (const [mid, sub] of st.open) {
+            const card = [...el.querySelectorAll('.vm-acc')].find(c => c.dataset.mid === mid);
+            if (!card) continue;
+            card.querySelector('.vm-acc-body').hidden = false;
+            card.querySelector('.vm-acc-chev').style.transform = 'rotate(90deg)';
+            if (sub && sub !== 'overview') this._switchVmSub(card, mid, sub);
+        }
     },
 
     async renderVirtualMeters() {
         const el = document.getElementById('vmetersContent');
         if (!el) return;
+        this._vmDrawn = (this._vmDrawn || 0) + 1;     // a refresh already on its way is dropped
+        this._vmFollow();
         this._stopVmPolls();                          // re-render → drop stale timers
         const refreshBtn = document.getElementById('vmRefreshBtn');
         if (refreshBtn && !refreshBtn._wired) {
@@ -27,20 +183,21 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         let data;
         try {
-            data = await (await fetch('/api/virtual-meters')).json();
+            data = await this._getJson('/api/virtual-meters');
         } catch (e) {
-            el.innerHTML = `<p style="color:var(--danger-text,#c0392b);">${this.t('msg.loadVmeters', "Could not load virtual meters.")}</p>`;
+            el.innerHTML = this._loadFailed(this.t('msg.loadVmeters', "Could not load virtual meters."), e);
             return;
         }
         const insts = data.instances || [];
         this._vmInsts = Object.fromEntries(insts.map(i => [i.template, i]));   // for the edit modal
         let templates = [];
-        try { templates = (await (await fetch('/api/virtual-meters/templates')).json()).templates || []; } catch (e) {}
+        let tplErr = null;
+        try { templates = (await this._getJson('/api/virtual-meters/templates')).templates || []; } catch (e) { tplErr = e; }
         // Source devices (Phase 3): a meter re-serves ONE device's live values.
         let devices = [];
         try { devices = (await this._fetchDevices(true)) || []; } catch (e) {}
         const primaryId = this._primaryDeviceId();
-        const devName = id => (devices.find(d => d.id === id)?.name) || id;
+        this._vmSigDrawn = this._vmSig(data);
         const configured = new Set(insts.map(i => i.template));
         const pr = data.port_range || {};
         this._vmPortRange = pr;                       // reused by the template editor
@@ -51,6 +208,8 @@ Object.assign(JanitzaMonitor.prototype, {
         // a disabled button says why — every template in use, or no port left
         const whyNot = noFree
             ? this.t('vmeter.noFreePort', 'No free port in range — widen VMETER_PORT_END.')
+            : tplErr
+                ? this.t('vmeter.tplFailed', 'The template list could not be loaded: {why}', { why: this._loadWhy(tplErr) })
             : !templates.length
                 ? this.t('vmeter.whyNoTpl', 'An instance serves a template — create one first.')
                 : this.t('vmeter.whyAllUsed', 'Every template already has an instance — each instance serves its own template; create another one.');
@@ -83,91 +242,13 @@ Object.assign(JanitzaMonitor.prototype, {
                     body: canAdd
                         ? this.t('vmeter.noneConfigured', 'No virtual meters configured. Use “Add instance”.')
                         : this.t('vmeter.noneNoPort', '“Add instance” is unavailable: every port of the published range is in use. Widen VMETER_PORT_END (and publish the new ports), then add an instance here.') }))
-            : insts.map(m => {
-            const mid = this._esc(m.template);
-            // One status component app-wide (same pill as the Outputs sinks) —
-            // LISTENING/STALE/DOWN said six different ways was pure noise.
-            const badge = m.state === 'ok'
-                ? `<span class="sink-pill ok">${this.t('vmeter.listening', 'listening')}</span>`
-                : m.state === 'stale'
-                ? `<span class="sink-pill warn" title="${this.t('vmeter.staleTip', 'source stale — meter stopped responding (consumer fail-safe)')}">${this.t('vmeter.stale', 'stale')}</span>`
-                : m.state === 'down'
-                ? `<span class="sink-pill bad" title="${this.t('vmeter.downTip', 'enabled but not serving — crashed or failed to start')}">${this.t('vmeter.down', 'down')}</span>`
-                : (m.enabled ? `<span class="sink-pill warn">${this.t('vmeter.starting', 'starting…')}</span>`
-                             : `<span class="sink-pill off">${this.t('vmeter.disabled', 'disabled')}</span>`);
-            const prev = Object.entries(m.preview || {})
-                .map(([k, v]) => `<tr><td style="padding:2px 10px 2px 0;color:var(--text-secondary);">${this._esc(k)}</td>`
-                    + `<td style="padding:2px 0;text-align:right;font-variant-numeric:tabular-nums;">`
-                    + `${v === null || v === undefined ? '—' : (typeof v === 'number' ? v.toFixed(2) : this._esc(v))}</td></tr>`)
-                .join('');
-            const conns = m.connections || [];
-            const connRows = conns.length
-                ? conns.map(c => `<tr><td style="padding:2px 14px 2px 0;color:var(--text-secondary);font-family:monospace;">${this._esc(c.ip)}${c.port ? ':' + c.port : ''}</td>`
-                    + `<td style="padding:2px 0;color:var(--text-secondary);font-variant-numeric:tabular-nums;white-space:nowrap;" title="${this._esc(this.t('vmeter.connUptime', 'connection uptime'))}">${this.t('vmeter.up', 'up')} ${this._dur(c.connected_s)}</td></tr>`).join('')
-                : `<tr><td style="color:var(--text-secondary);">${this.t('vmeter.noConns', 'no active connections')}</td></tr>`;
-            const summary = `:${m.port ?? '—'} · ${conns.length} conn${conns.length === 1 ? '' : 's'}`
-                + (m.running ? ` · ${m.requests ?? 0} req · ${m.req_rate ?? 0}/s` : '');
-            const t = this.t.bind(this);
-            const overview = `
-                <div style="display:flex;gap:24px 30px;flex-wrap:wrap;font-size:13px;margin-bottom:14px;">
-                  <div><div style="color:var(--text-secondary);font-size:11.5px;">${t('vmeter.sourceDevice', 'Source device')}</div><b>${this._esc(devName(m.device))}</b> <span class="dev-chip">${this._esc(m.device)}</span></div>
-                  ${m.device_fallback ? `<div><div style="color:var(--text-secondary);font-size:11.5px;">${t('vmeter.fallbackTo', 'Failover to')}</div><b>${this._esc(devName(m.device_fallback))}</b> <span class="dev-chip">${this._esc(m.device_fallback)}</span>${this._fbRouteBadge(m)}</div>` : ''}
-                  <div><div style="color:var(--text-secondary);font-size:11.5px;">${this.t('lbl.template', "Template")}</div><b>${mid}</b></div>
-                  <div><div style="color:var(--text-secondary);font-size:11.5px;">${this.t('lbl.serving', "Serving")}</div><b>:${m.port ?? '—'}</b> · unit <b>${m.unit_id ?? 1}</b></div>
-                  <div><div style="color:var(--text-secondary);font-size:11.5px;">${this.t('lbl.status', "Status")}</div>${badge}</div>
-                  <div><div style="color:var(--text-secondary);font-size:11.5px;">${this.t('lbl.throughput', "Throughput")}</div><b>${m.running ? (m.requests ?? 0) : '—'}</b> req · <b>${m.running ? (m.req_rate ?? 0) : 0}</b>/s</div>
-                  <div><div style="color:var(--text-secondary);font-size:11.5px;">${this.t('lbl.freshness', "Freshness")}</div>${this.t('vmeter.freshness', 'stale after <b>{s}s</b> · <b>{refresh}</b> refresh', { s: m.stale_after_s ?? 15, refresh: this._fmtInterval(m.update_interval_s ?? 1) })}</div>
-                  ${m.ha_mode === 'balanced' || m.waits_for_active ? `<div><div style="color:var(--text-secondary);font-size:11.5px;">${t('vmeter.haMode', 'In a high-availability pair')}</div><b>${this._esc(m.ha_mode)}</b>${m.waits_for_active ? ` · ${t('vmeter.waitsActive', 'waits for the active role')}` : ''}</div>` : ''}
-                  ${m.errors ? `<div style="color:var(--danger-text,#c0392b);"><div style="font-size:11.5px;">${this.t('lbl.errors', "Errors")}</div><b>${m.errors}</b></div>` : ''}
-                </div>
-                ${m.last_error ? `<div style="color:var(--warning-text,#c77700);font-size:12.5px;margin-bottom:10px;" title="${this._esc(m.last_error.message || '')}"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(m.last_error.kind || '')}${m.last_error.ts ? ` <span style="color:var(--text-secondary);">· ${this._relTime(m.last_error.ts)}</span>` : ''}</div>` : ''}
-                <div style="font-size:12.5px;margin-bottom:14px;">
-                  <div style="color:var(--text-secondary);margin-bottom:4px;"><i aria-hidden="true" class="bi bi-plug"></i> ${t('vmeter.connections', 'Connections ({n})', { n: conns.length })}</div>
-                  <table>${connRows}</table></div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                  <button data-admin class="btn btn-ghost btn-sm" data-vm-editinst="${mid}"><i aria-hidden="true" class="bi bi-sliders"></i> ${t('common.edit', 'Edit')}</button>
-                  <button data-admin class="btn btn-ghost btn-sm" data-vm-del="${mid}"><i aria-hidden="true" class="bi bi-trash"></i> ${t('common.delete', 'Delete')}</button>
-                </div>`;
-            const live = prev
-                ? `<div style="font-size:13px;"><div style="color:var(--text-secondary);margin-bottom:6px;">${this.t('vmeter.liveServed', 'Live values served (source → served value)')}</div><table>${prev}</table></div>`
-                : `<p style="color:var(--text-secondary);">${this.t('msg.noLiveValues', "No live values yet.")}</p>`;
-            return `
-            <div class="settings-card vm-acc" data-mid="${mid}" style="margin-bottom:12px;">
-              <div class="settings-card-header vm-acc-head" tabindex="0" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;">
-                <div class="vm-head-l" style="display:flex;align-items:center;gap:10px;min-width:0;">
-                  <i aria-hidden="true" class="bi bi-chevron-right vm-acc-chev" style="transition:transform .15s ease;color:var(--text-secondary);"></i>
-                  <h3 style="margin:0;font-size:15px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><i aria-hidden="true" class="bi bi-hdd-network"></i> ${this._esc(m.name || m.template)}</h3>
-                  <span class="dev-chip" title="${t('vmeter.sourceDevice', 'Source device')}"><i aria-hidden="true" class="bi bi-arrow-left-short"></i>${this._esc(devName(m.device))}</span>
-                  ${badge}
-                </div>
-                <div class="vm-head-r" style="display:flex;align-items:center;gap:14px;">
-                  <span class="vm-head-summary" style="font-size:12px;color:var(--text-secondary);font-variant-numeric:tabular-nums;white-space:nowrap;">${summary}</span>
-                  <label class="toggle-switch" title="${this._esc(this.t('vmeter.enableToggle', 'Enable / disable'))}">
-                    <input type="checkbox" data-vm="${mid}" aria-label="Enable virtual meter ${mid}" ${m.enabled ? 'checked' : ''} ${this._isAdminView() ? '' : 'disabled'}>
-                    <span class="toggle-slider"></span>
-                  </label>
-                </div>
-              </div>
-              <div class="settings-card-body vm-acc-body" hidden>
-                <div class="config-tabs vm-subtabs" style="margin-bottom:14px;">
-                  <button class="config-tab active" data-vmsub="overview">${t('vmeter.tab.overview', 'Overview')}</button>
-                  <button class="config-tab" data-vmsub="live">${t('vmeter.tab.live', 'Live value')}</button>
-                  <button class="config-tab" data-vmsub="logs">${t('vmeter.tab.logs', 'Logs')}</button>
-                  <button class="config-tab" data-vmsub="stats">${t('vmeter.tab.stats', 'Stats & Debug')}</button>
-                </div>
-                <div data-vmsubpanel="overview">${overview}</div>
-                <div data-vmsubpanel="live" hidden>${live}</div>
-                <div data-vmsubpanel="logs" hidden><div class="vm-log-host"></div></div>
-                <div data-vmsubpanel="stats" hidden><div class="vm-stat-host"></div></div>
-              </div>
-            </div>`;
-        }).join('');
+            : insts.map(m => this._vmCardHtml(m)).join('');
         // ── Templates section (define / edit / delete) ──
         const tmplCards = templates.map(t => `
             <div class="settings-card" style="margin-bottom:10px;">
               <div class="settings-card-body" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
                 <div><b>${this._esc(t.name)}</b><br>
-                  <span style="color:var(--text-secondary);font-size:12px;">id <code>${this._esc(t.id)}</code> · ${t.kind} · ${t.registers} measurements</span></div>
+                  <span style="color:var(--text-secondary);font-size:12px;">id <code>${this._esc(t.id)}</code> · ${this._esc(t.kind)} · ${t.registers} ${this._esc(this.t('vmeter.measurements', 'measurements'))}</span></div>
                 <div style="display:flex;gap:8px;">
                   <button data-admin class="btn btn-ghost btn-sm" data-vm-edit="${this._esc(t.id)}"><i aria-hidden="true" class="bi bi-pencil"></i> ${this.t('common.edit', 'Edit')}</button>
                   <button class="btn btn-ghost btn-sm" data-vm-export="${this._esc(t.id)}" ${this._ib(this.t('templates.exportOne', 'Export template'), t.name || t.id)}><i aria-hidden="true" class="bi bi-download"></i></button>
@@ -186,6 +267,7 @@ Object.assign(JanitzaMonitor.prototype, {
               <p style="color:var(--text-secondary);font-size:12.5px;margin:0 0 10px;">${this.t('vmeter.templatesLead', 'Map a device\'s live measurements into the layout a consumer expects. Editing a template that an instance uses reloads it live. Export shares a template as YAML; Import validates before saving.')}</p>
               <input type="file" id="vmImportFile" accept=".yaml,.yml" style="display:none;">
               ${tmplCards || `<p style="color:var(--text-secondary);">${this.t('msg.noTemplatesYet', "No templates yet.")}</p>`}`;
+        const kept = this._vmOpenState(el);
         el.innerHTML = `
             <style>
               .vm-log-row{cursor:pointer;}
@@ -222,6 +304,7 @@ Object.assign(JanitzaMonitor.prototype, {
         // add-instance → modal
         const addBtn = document.getElementById('vmAddInstanceBtn');
         if (addBtn) addBtn.addEventListener('click', () => this.openAddInstanceModal());
+        this._vmRestoreState(el, kept);
     },
 
     // Wire the meter accordions: expand/collapse, per-meter sub-tabs
@@ -260,6 +343,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     confirmLabel: this.t('vmeter.disable', 'Disable'),
                 })) { cb.checked = true; return; }
                 cb.disabled = true;
+                this._vmDrawn++;                          // a refresh asked before this one is old
                 try {
                     const r = await fetch(`/api/virtual-meters/${encodeURIComponent(mid)}/toggle?on=${on}`, { method: 'POST' });
                     const d = await r.json().catch(() => ({}));
@@ -459,9 +543,9 @@ Object.assign(JanitzaMonitor.prototype, {
         const routes = m.failover || [];
         if (!m.running || !routes.length) return '';
         const onFb = routes.filter(r => r.active && !r.on_primary).length;
-        if (onFb > 0) return ` <span class="sink-pill warn" title="${onFb}/${routes.length} registers currently served from the failover device">⇢ ${onFb}/${routes.length} on fallback</span>`;
+        if (onFb > 0) return ` <span class="sink-pill warn" title="${this._esc(this.t('vmeter.onFallbackTip', '{n} of {all} values are served from the failover device now', { n: onFb, all: routes.length }))}">⇢ ${onFb}/${routes.length} ${this._esc(this.t('vmeter.onFallback', 'on the failover device'))}</span>`;
         const bound = routes.filter(r => r.active).length;
-        return bound ? ` <span class="sink-pill" title="all ${routes.length} failover registers on the primary source">✓ on primary</span>` : '';
+        return bound ? ` <span class="sink-pill" title="${this._esc(this.t('vmeter.onPrimaryTip', 'Every value comes from the source device ({all})', { all: routes.length }))}">✓ ${this._esc(this.t('vmeter.onPrimary', 'on the source device'))}</span>` : '';
     },
 
     // Options for a failover-device <select>: "(none)" + every device EXCEPT the
@@ -559,7 +643,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 body: JSON.stringify(body) });
             const d = await r.json().catch(() => ({}));
             if (r.ok) {
-                this.showToast('success', this.t('toast.instanceUpdated', 'Instance updated'), `${template}${d.restarted ? ' · restarted' : ''}`);
+                this.showToast('success', this.t('toast.instanceUpdated', 'Instance updated'), `${template}${d.restarted ? ` · ${this.t('vmeter.restartedLc', 'restarted')}` : ''}`);
                 this.closeModal('vmEditInstanceModal');
             } else {
                 this.showToast('error', this.t('toast.updateFailed', 'Update failed'), this._respError(r, d));
@@ -635,7 +719,7 @@ Object.assign(JanitzaMonitor.prototype, {
             host.innerHTML = `
               <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap;">
                 <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-secondary);">
-                  <input type="checkbox" class="vm-log-live" checked> live</label>
+                  <input type="checkbox" class="vm-log-live" checked> ${this._esc(this.t('vmeter.followLive', 'live'))}</label>
                 <span class="vm-log-meta" style="color:var(--text-secondary);font-size:12.5px;margin-left:auto;"></span>
               </div>
               <div style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap;">
@@ -650,7 +734,7 @@ Object.assign(JanitzaMonitor.prototype, {
         this._vmDecodeSel = null;
         if (panel) panel.innerHTML = `<div class="settings-card" style="padding:16px;color:var(--text-secondary);">
             <div style="font-size:13px;margin-bottom:4px;"><i aria-hidden="true" class="bi bi-braces"></i> ${this.t('vmeter.decode', 'Decode')}</div>
-            <div style="font-size:12.5px;line-height:1.5;">${this.t('vmeter.decodeHint', 'Click any row on the left to decode that Modbus read — raw words → value → the source variable each maps to.')}</div></div>`;
+            <div style="font-size:12.5px;line-height:1.5;">${this.t('vmeter.decodeHint', 'Press Decode on any row on the left: raw words, the value, and the source variable each maps to.')}</div></div>`;
         if (!out._decodeWired) {                  // delegated: click a row → decode in side panel
             out._decodeWired = true;
             out.addEventListener('click', (e) => {
@@ -669,7 +753,7 @@ Object.assign(JanitzaMonitor.prototype, {
             try { d = await (await fetch(`/api/virtual-meters/${encodeURIComponent(id)}/stats?limit=200`)).json(); }
             catch (e) { out.innerHTML = `<p style="color:var(--danger-text,#c0392b);">${this.t('msg.couldNotLoad', "Could not load.")}</p>`; return; }
             if (d.error) { out.innerHTML = `<p style="color:var(--text-secondary);">${this._esc(d.error)}</p>`; return; }
-            if (meta) meta.textContent = `${d.total} reqs · ${d.errors} errors · :${d.port} unit ${d.unit_id}`;
+            if (meta) meta.textContent = `${this.t('vmeter.logMeta', '{total} requests · {errors} errors · port {port}, unit {unit}', { total: d.total, errors: d.errors, port: d.port, unit: d.unit_id })}`;
             const qs = (d.queries || []).slice().reverse();
             const rows = qs.map(q => {
                 const ms = String(Math.floor((q.ts % 1) * 1000)).padStart(3, '0');
@@ -677,21 +761,27 @@ Object.assign(JanitzaMonitor.prototype, {
                 const resp = q.resp ? q.resp.slice(0, 6).join(' ') + (q.count > 6 ? ' …' : '') : '—';
                 const res = q.err ? '<span style="color:var(--danger-text,#c0392b);font-weight:600;">EXC</span>'
                                   : '<span style="color:var(--success-text);">OK</span>';
-                return `<tr class="vm-log-row${q.err ? ' err' : ''}" data-addr="${q.addr}" data-count="${q.count}" title="${this._esc(this.t('vmeter.decodeRow', 'click to decode this read'))}" style="border-bottom:1px solid var(--border-light);">
+                return `<tr class="vm-log-row${q.err ? ' err' : ''}" data-ts="${q.ts}" data-addr="${q.addr}" data-count="${q.count}" style="border-bottom:1px solid var(--border-light);">
                   <td style="padding:3px 10px 3px 0;color:var(--text-secondary);font-variant-numeric:tabular-nums;">${t}</td>
                   <td style="padding:3px 10px 3px 0;">FC${q.fc}</td>
                   <td style="padding:3px 10px 3px 0;font-variant-numeric:tabular-nums;">${q.addr}</td>
                   <td style="padding:3px 10px 3px 0;font-variant-numeric:tabular-nums;">${q.count}</td>
                   <td style="padding:3px 10px 3px 0;">${res}</td>
                   <td style="padding:3px 10px 3px 0;color:var(--text-secondary);font-variant-numeric:tabular-nums;">${q.lat_us}µs</td>
-                  <td style="padding:3px 10px 3px 0;font-family:monospace;font-size:12px;color:#5a6470;">${this._esc(resp)}</td>
-                  <td style="padding:3px 0;text-align:right;"><span class="vm-view">decode ›</span></td></tr>`;
+                  <td style="padding:3px 10px 3px 0;font-family:monospace;font-size:12px;color:var(--text-secondary);">${this._esc(resp)}</td>
+                  <td style="padding:3px 0;text-align:right;"><button type="button" class="btn btn-ghost btn-sm vm-view" aria-label="${this._esc(this.t('vmeter.decodeRow', 'Decode this read'))} · ${q.addr}">${this._esc(this.t('vmeter.decode', 'Decode'))}</button></td></tr>`;
             }).join('');
+            // redrawn every 2 s: the reader's place and the button under the keyboard stay
+            const top = out.firstElementChild?.scrollTop || 0;
+            const held = document.activeElement?.closest?.('.vm-log-row');
+            const heldTs = held && out.contains(held) ? held.dataset.ts : null;
             out.innerHTML = `<div style="max-height:62vh;overflow:auto;">
               <table style="width:100%;min-width:560px;font-size:12.5px;border-collapse:collapse;">
                 <thead><tr style="text-align:left;color:var(--text-secondary);border-bottom:2px solid var(--border);position:sticky;top:0;background:var(--bg-secondary);">
-                  <th style="padding:4px 10px 4px 0;">time</th><th>fc</th><th>addr</th><th>count</th><th>result</th><th>latency</th><th>response</th><th></th>
+                  <th style="padding:4px 10px 4px 0;">${this.t('lbl.time', 'Time')}</th><th>FC</th><th>${this.t('lbl.address', 'Address')}</th><th>${this.t('vmeter.colCount', 'Count')}</th><th>${this.t('vmeter.colResult', 'Result')}</th><th>${this.t('vmeter.colLatency', 'Latency')}</th><th>${this.t('vmeter.colResponse', 'Response')}</th><th><span class="sr-only">${this.t('vmeter.decode', 'Decode')}</span></th>
                 </tr></thead><tbody>${rows || `<tr><td colspan="8" style="color:var(--text-secondary);padding:8px 0;">${this.t('msg.noQueries', "No queries yet.")}</td></tr>`}</tbody></table></div>`;
+            out.firstElementChild.scrollTop = top;
+            if (heldTs) out.querySelector(`.vm-log-row[data-ts="${heldTs}"] .vm-view`)?.focus({ preventScroll: true });
             // keep the decoded row highlighted across live refreshes
             if (this._vmDecodeSel) {
                 const sel = out.querySelector(`.vm-log-row[data-addr="${this._vmDecodeSel.addr}"][data-count="${this._vmDecodeSel.count}"]`);
@@ -713,7 +803,7 @@ Object.assign(JanitzaMonitor.prototype, {
             host.innerHTML = `
               <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;">
                 <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-secondary);">
-                  <input type="checkbox" class="vm-stat-live" checked> live</label>
+                  <input type="checkbox" class="vm-stat-live" checked> ${this._esc(this.t('vmeter.followLive', 'live'))}</label>
               </div>
               <div class="vm-stat-content"></div>`;
         }
@@ -730,12 +820,12 @@ Object.assign(JanitzaMonitor.prototype, {
             const rps = upt ? d.total / upt : 0;
             const kb = (n) => n > 1024 ? (n / 1024).toFixed(1) + ' KB' : n + ' B';
             const cards = [
-                ['Total requests', d.total, ''],
-                ['Errors', d.errors, d.errors ? 'var(--danger-text)' : 'var(--success-text)'],
-                ['Avg rate', rps.toFixed(2) + '/s', ''],
-                ['RX', kb(d.bytes_rx), ''],
-                ['TX', kb(d.bytes_tx), ''],
-                ['Uptime', upt + ' s', ''],
+                [this.t('vmeter.statTotal', 'Total requests'), d.total, ''],
+                [this.t('vmeter.statErrors', 'Errors'), d.errors, d.errors ? 'var(--danger-text)' : 'var(--success-text)'],
+                [this.t('vmeter.statRate', 'Average rate'), rps.toFixed(2) + '/s', ''],
+                [this.t('vmeter.statRx', 'Received'), kb(d.bytes_rx), ''],
+                [this.t('vmeter.statTx', 'Sent'), kb(d.bytes_tx), ''],
+                [this.t('vmeter.statUptime', 'Uptime'), upt + ' s', ''],
             ].map(([k, v, c]) => `<div class="settings-card" style="flex:1;min-width:120px;padding:12px;">
                 <div style="color:var(--text-secondary);font-size:12px;">${k}</div>
                 <div style="font-size:22px;font-weight:600;color:${c || 'inherit'};font-variant-numeric:tabular-nums;">${v}</div></div>`).join('');
@@ -744,26 +834,26 @@ Object.assign(JanitzaMonitor.prototype, {
             const top = d.top_addrs || [];
             const maxc = Math.max(1, ...top.map(t => t[1]));
             const bars = top.map(([addr, c]) => `<div style="display:flex;align-items:center;gap:8px;margin:3px 0;font-size:12.5px;">
-                <code style="width:70px;text-align:right;color:#5a6470;">${addr}</code>
+                <code style="width:70px;text-align:right;color:var(--text-secondary);">${addr}</code>
                 <div style="flex:1;background:var(--border-light);border-radius:3px;overflow:hidden;"><div style="width:${(c / maxc * 100).toFixed(1)}%;background:#3b82f6;height:14px;"></div></div>
                 <span style="width:52px;text-align:right;font-variant-numeric:tabular-nums;color:var(--text-secondary);">${c}</span></div>`).join('');
-            const evColor = { error: 'var(--danger-text,#c0392b)', warn: 'var(--warning-text,#c77700)', info: 'var(--text-secondary,#5a6470)' };
+            const evColor = { error: 'var(--danger-text,#c0392b)', warn: 'var(--warning-text,#c77700)', info: '#5a6470' };
             const events = (d.events || []).slice().reverse();   // newest first
             const evRows = events.map(e => {
                 const t = e.ts ? new Date(e.ts * 1000).toLocaleTimeString(this._loc()) : '';
                 const c = evColor[e.level] || '#5a6470';
                 return `<tr>
                   <td style="white-space:nowrap;color:var(--text-secondary);font-variant-numeric:tabular-nums;">${t}</td>
-                  <td><span style="display:inline-block;padding:1px 7px;border-radius:3px;font-size:11px;font-weight:600;color:#fff;background:${c};">${this._esc(e.level || '')}</span></td>
-                  <td><code style="color:#5a6470;">${this._esc(e.kind || '')}</code></td>
+                  <td><span style="display:inline-block;padding:1px 7px;border-radius:3px;font-size:12px;font-weight:600;color:#fff;background:${c};">${this._esc(e.level || '')}</span></td>
+                  <td><code style="color:var(--text-secondary);">${this._esc(e.kind || '')}</code></td>
                   <td style="color:var(--text-primary);">${this._esc(e.message || '')}</td></tr>`;
             }).join('');
             out.innerHTML = `
               <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:18px;">${cards}</div>
               <div class="settings-card" style="padding:14px;margin-bottom:16px;">
-                <div style="color:var(--text-secondary);font-size:12.5px;margin-bottom:8px;">Requests / second (last ${rate.length}s)</div>${spark}</div>
+                <div style="color:var(--text-secondary);font-size:12.5px;margin-bottom:8px;">${this.t('vmeter.rateTitle', 'Requests per second (last {n} s)', { n: rate.length })}</div>${spark}</div>
               <div class="settings-card" style="padding:14px;margin-bottom:16px;">
-                <div style="color:var(--text-secondary);font-size:12.5px;margin-bottom:8px;">Recent events &amp; errors (last ${events.length}) — what happened to this meter</div>
+                <div style="color:var(--text-secondary);font-size:12.5px;margin-bottom:8px;">${this.t('vmeter.eventsTitle', 'Recent events and errors (last {n})', { n: events.length })}</div>
                 ${events.length ? `<div style="overflow-x:auto;"><table class="data-table" style="width:100%;font-size:12.5px;">
                   <thead><tr><th>${this.t('lbl.time', "Time")}</th><th>${this.t('lbl.level', "Level")}</th><th>${this.t('lbl.kind', "Kind")}</th><th>${this.t('lbl.message', "Message")}</th></tr></thead>
                   <tbody>${evRows}</tbody></table></div>`
@@ -785,10 +875,10 @@ Object.assign(JanitzaMonitor.prototype, {
         const step = n > 1 ? w / (n - 1) : w;
         const pts = values.map((v, i) => `${(i * step).toFixed(1)},${(h - (v / max) * (h - 6) - 3).toFixed(1)}`).join(' ');
         const area = `0,${h} ${pts} ${((n - 1) * step).toFixed(1)},${h}`;
-        return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none" role="img" aria-label="requests per second, peak ${max}" style="display:block;">
+        return `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none" role="img" aria-label="${this._esc(this.t('vmeter.ratePeak', 'requests per second, highest {n}', { n: max }))}" style="display:block;">
           <polygon points="${area}" fill="rgba(59,130,246,0.13)"/>
           <polyline points="${pts}" fill="none" stroke="#3b82f6" stroke-width="1.5"/>
-          <text x="3" y="13" font-size="11" fill="var(--text-secondary)">peak ${max}/s</text></svg>`;
+          <text x="3" y="13" font-size="11" fill="var(--text-secondary)">max ${max}/s</text></svg>`;
     },
 
     // ── Decode a logged read: raw words → value → the source variable ──────
@@ -801,12 +891,12 @@ Object.assign(JanitzaMonitor.prototype, {
               <td style="padding:3px 10px 3px 0;font-variant-numeric:tabular-nums;color:var(--text-secondary);white-space:nowrap;">${r.addr} <span style="opacity:.55;">0x${(r.addr).toString(16)}</span></td>
               <td style="padding:3px 10px 3px 0;font-family:monospace;">${this._esc(r.source)}</td>
               <td style="padding:3px 10px 3px 0;color:var(--text-secondary);white-space:nowrap;">${this._esc(r.type)}${scale}</td>
-              <td style="padding:3px 10px 3px 0;font-family:monospace;font-size:11.5px;color:#5a6470;">${this._esc(words)}</td>
+              <td style="padding:3px 10px 3px 0;font-family:monospace;font-size:12px;color:var(--text-secondary);">${this._esc(words)}</td>
               <td style="padding:3px 0;font-weight:600;font-variant-numeric:tabular-nums;">${this._esc(val)}</td></tr>`;
         }).join('');
         return `<div style="overflow:auto;"><table style="width:100%;border-collapse:collapse;font-size:12.5px;">
             <thead><tr style="text-align:left;color:var(--text-secondary);border-bottom:2px solid var(--border);">
-              <th style="padding:4px 10px 4px 0;">addr</th><th>source / variable</th><th>type</th><th>raw words</th><th>value</th>
+              <th style="padding:4px 10px 4px 0;">${this.t('lbl.address', 'Address')}</th><th>${this.t('lbl.source', 'Source')}</th><th>${this.t('lbl.type', 'Type')}</th><th>${this.t('vmeter.colWords', 'Raw words')}</th><th>${this.t('lbl.value', 'Value')}</th>
             </tr></thead><tbody>${rows || `<tr><td colspan="5" style="color:var(--text-secondary);padding:8px 0;">${this.t('msg.noRangeMap', "No measurements map into this range.")}</td></tr>`}</tbody></table></div>`;
     },
 
@@ -814,7 +904,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const panel = panelEl || document.getElementById('vmDecodePanel');
         if (!panel || !id || !Number.isFinite(addr)) return;
         const wrap = (inner) => `<div class="settings-card" style="padding:14px;">
-            <h4 style="margin:0 0 8px;font-size:13.5px;"><i aria-hidden="true" class="bi bi-braces"></i> Decode · addr ${addr} · count ${count}</h4>${inner}</div>`;
+            <h4 style="margin:0 0 8px;font-size:13.5px;"><i aria-hidden="true" class="bi bi-braces"></i> ${this._esc(this.t('vmeter.decodeHead', 'Decode · address {addr} · count {count}', { addr, count }))}</h4>${inner}</div>`;
         panel.innerHTML = wrap(`<p style="color:var(--text-secondary);font-size:12.5px;margin:0;">${this.t('vmeter.decoding', 'Decoding…')}</p>`);
         let d;
         try {
@@ -856,7 +946,7 @@ Object.assign(JanitzaMonitor.prototype, {
             this._vmSourceGroups = groups.concat(others.filter(g => g.sources.length));
             this._vmDeviceIds = new Set(devices.map(d => d.id));
         } catch (e) {
-            this._vmSourceGroups = [{ device: '', label: 'Live values', sources: this._vmSources }];
+            this._vmSourceGroups = [{ device: '', label: this.t('vmeter.srcLive', 'Live values'), sources: this._vmSources }];
             this._vmDeviceIds = new Set();
         }
         const isNew = !templateId;
@@ -899,7 +989,7 @@ Object.assign(JanitzaMonitor.prototype, {
               </select></div>
             <div class="form-group"><label class="form-label" for="vmfPort">${this.t('lbl.port', "Port")}</label>
               <input id="vmfPort" class="input" type="number" value="${defPort}" min="${pr.start ?? ''}" max="${pr.end ?? ''}">
-              ${portHint ? `<span class="hint-text" style="font-size:11px;">${portHint}</span>` : ''}</div>
+              ${portHint ? `<span class="hint-text" style="font-size:12px;">${portHint}</span>` : ''}</div>
             <div class="form-group"><label class="form-label" for="vmfUnit">${this.t('lbl.unitIdLc', "Unit id")}</label>
               <input id="vmfUnit" class="input" type="number" value="${t.unit_id ?? 1}"></div>
             <div class="form-group"><label class="form-label" for="vmfBind">${this.t('vmeter.bind', 'Bind')}</label>
@@ -956,7 +1046,7 @@ Object.assign(JanitzaMonitor.prototype, {
         // Grouped source options: bare names = the instance's own device;
         // `device.register` values = explicit cross-device (composite) sources.
         const groups = this._vmSourceGroups
-            || [{ device: '', label: 'Live values', sources: this._vmSources }];
+            || [{ device: '', label: this.t('vmeter.srcLive', 'Live values'), sources: this._vmSources }];
         const optFor = (s, val) => {
             const v = (s.value === null || s.value === undefined) ? '—'
                 : (typeof s.value === 'number' ? s.value.toFixed(1) : s.value);
@@ -967,6 +1057,11 @@ Object.assign(JanitzaMonitor.prototype, {
             `<optgroup label="${this._esc(g.label)}">`
             + g.sources.map(s => optFor(s, g.device ? `${g.device}.${s.name}` : s.name)).join('')
             + '</optgroup>').join('');
+        // a stored source with no value now (an inverter at night, a restart) stays the choice: without
+        // it the browser would pick the first of the list and the save would rewire the register
+        const known = groups.some(g => g.sources.some(s => (g.device ? `${g.device}.${s.name}` : s.name) === reg.source));
+        const keptOpt = reg.source_kind === 'live' && reg.source && !known
+            ? `<option value="${this._esc(reg.source)}" selected>${this._esc(reg.source)} — ${this._esc(this.t('vmeter.srcNoValue', 'no value now'))}</option>` : '';
         const addrHex = '0x' + Number(reg.addr || 0).toString(16).padStart(4, '0');
         const isLive = reg.source_kind === 'live';
         const srcVal = isLive ? '' : (Array.isArray(reg.source) ? reg.source.join(', ') : String(reg.source ?? ''));
@@ -984,10 +1079,10 @@ Object.assign(JanitzaMonitor.prototype, {
             <option value="failover" ${reg.source_kind === 'failover' ? 'selected' : ''}>${this.t('lbl.failoverLive', "Failover (live…)")}</option>
           </select></td>
           <td>
-            <select class="input input-sm vm-src-live" aria-label="${this._esc(`${this.t('lbl.valueSource', 'Value / Source')} · ${addrHex}`)}" style="min-width:240px;${isLive ? '' : 'display:none;'}">${srcOpts || '<option value="">(no live values)</option>'}</select>
+            <select class="input input-sm vm-src-live" aria-label="${this._esc(`${this.t('lbl.valueSource', 'Value / Source')} · ${addrHex}`)}" style="min-width:240px;${isLive ? '' : 'display:none;'}">${(keptOpt + srcOpts) || `<option value="">${this._esc(this.t('vmeter.noLiveValues', '(no live values)'))}</option>`}</select>
             <input class="input input-sm vm-src-val" aria-label="${this._esc(`${this.t('lbl.valueSource', 'Value / Source')} · ${addrHex}`)}" style="width:200px;${isLive ? 'display:none;' : ''}" placeholder="${listPh(reg.source_kind)}" value="${this._esc(srcVal)}">
           </td>
-          <td><input class="input input-sm vm-scale" aria-label="${this._esc(`${this.t('lbl.scale', 'Scale')} · ${addrHex}`)}" style="width:64px;" value="${reg.scale ?? 1}"></td>
+          <td><input class="input input-sm vm-scale" aria-label="${this._esc(`${this.t('lbl.scale', 'Scale')} · ${addrHex}`)}" style="width:64px;" value="${this._esc(reg.scale ?? 1)}"></td>
           <td><input class="input input-sm vm-len" aria-label="${this._esc(`${this.t('vmeter.colLen', 'Len')} · ${addrHex}`)}" type="number" style="width:52px;" value="${reg.length ?? 1}"></td>
           <td><input class="input input-sm vm-stale" aria-label="${this._esc(`${this.t('vmeter.rowStale', 'Stale s')} · ${addrHex}`)}" type="number" style="width:64px;" min="1" placeholder="auto" value="${reg.stale_after_s ?? ''}"></td>
           <td><input class="input input-sm vm-note" aria-label="${this._esc(`${this.t('lbl.note', 'Note')} · ${addrHex}`)}" style="width:130px;" value="${this._esc(reg.note || '')}"></td>
@@ -1009,7 +1104,7 @@ Object.assign(JanitzaMonitor.prototype, {
             this._addTemplateRow({
                 addr: this._nextTemplateAddr(),
                 type: tr.querySelector('.vm-type').value,
-                scale: parseFloat(tr.querySelector('.vm-scale').value) || 1,
+                scale: this._vmScale(tr) ?? tr.querySelector('.vm-scale').value,
                 length: parseInt(tr.querySelector('.vm-len').value, 10) || 1,
                 note: tr.querySelector('.vm-note').value,
                 source_kind: kind2,
@@ -1018,6 +1113,13 @@ Object.assign(JanitzaMonitor.prototype, {
                 stale_after_s: tr.querySelector('.vm-stale')?.value || undefined,
             });
         });
+    },
+
+    // the scale as typed ("0,1" is 0.1); empty is 1; null = not a usable number
+    _vmScale(tr) {
+        const s = tr.querySelector('.vm-scale').value.trim().replace(',', '.');
+        const n = s === '' ? 1 : Number(s);
+        return Number.isFinite(n) && n !== 0 ? n : null;
     },
 
     async saveTemplate() {
@@ -1031,6 +1133,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!name) { this.showToast('error', this.t('toast.nameRequired', 'Name required'), ''); return; }
         const registers = [];
         const unknownDevs = new Set();
+        const badScale = [];
         document.querySelectorAll('#vmRegRows tr').forEach(tr => {
             const kind = tr.querySelector('.vm-kind').value;
             const source = kind === 'live' ? tr.querySelector('.vm-src-live').value
@@ -1038,12 +1141,13 @@ Object.assign(JanitzaMonitor.prototype, {
             const row = {
                 addr: tr.querySelector('.vm-addr').value.trim(),
                 type: tr.querySelector('.vm-type').value,
-                scale: parseFloat(tr.querySelector('.vm-scale').value) || 1,
+                scale: this._vmScale(tr),
                 length: parseInt(tr.querySelector('.vm-len').value, 10) || 1,
                 note: tr.querySelector('.vm-note').value.trim(),
                 source_kind: kind,
                 source,
             };
+            if (row.scale === null) badScale.push(row.addr);
             const st = tr.querySelector('.vm-stale')?.value;
             if (st) row.stale_after_s = Number(st);
             // soft validation: a dotted source whose prefix is not a known
@@ -1057,6 +1161,10 @@ Object.assign(JanitzaMonitor.prototype, {
             }
             registers.push(row);
         });
+        if (badScale.length) {
+            this.showToast('error', this.t('vmeter.badScale', 'Scale'), this.t('vmeter.badScaleBody', 'The scale must be a number other than 0: {list}', { list: badScale.join(', ') }));
+            return;
+        }
         if (!registers.length) { this.showToast('error', this.t('toast.noMeasurements', 'No measurements'), this.t('toast.addOneMeasurement', 'Add at least one measurement')); return; }
         if (unknownDevs.size && !await this.confirmAction({
             title: this.t('vmeter.unknownDevTitle', 'Unknown device'),
@@ -1071,9 +1179,13 @@ Object.assign(JanitzaMonitor.prototype, {
         try {
             const r = await fetch(`/api/virtual-meters/template/${encodeURIComponent(id)}`, {
                 method: 'PUT', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ id, name, byte_order, port, unit_id, bind, registers })
+                body: JSON.stringify({ id, name, byte_order, port, unit_id, bind, registers, create: !document.getElementById('vmfId').readOnly })
             });
             const j = await r.json();
+            if (r.status === 409 && !j.detail?.config_blocked) {
+                this.showToast('error', this.t('toast.saveFailed', 'Save Failed'), this.t('vmeter.idTaken', 'A template with the id {id} already exists. Choose another id, or edit that one.', { id }));
+                return;
+            }
             if (r.ok) {
                 this.showToast('success', this.t('toast.templateSaved', 'Template saved'),
                     `${id} (${j.registers} ${this.t('vmeter.registersLc', 'registers')})${j.reloaded ? ' — ' + this.t('vmeter.reloadedLive', 'reloaded live') : ''}`);

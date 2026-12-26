@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* UX-10: the overview must keep live updates stable under the operator's focus.
  * renderFleet now patches keyed groups/rows in place via _morph instead of
  * replacing the whole subtree (ui/js/app-fleet.js), so a focused pin/row survives

@@ -21,6 +21,23 @@ from multibus.core.config import (MODBUS_PROTOCOLS, NETWORK_PROTOCOLS, SERIAL_PR
 from multibus.devices.device_validation import _vmap_mode
 
 
+def same_address(config, conn: Dict, own_id: str = '') -> List[str]:
+    """The devices that already read this very unit over the network: allowed
+    (a meter takes more than one client), said so it is not done unknowingly."""
+    def key(proto, host, port, unit):
+        try:
+            return (str(host or '').strip().lower(), int(port or 502), int(1 if unit is None else unit))
+        except (TypeError, ValueError):
+            return None
+    if conn.get('protocol') not in NETWORK_PROTOCOLS or not str(conn.get('host') or '').strip():
+        return []
+    mine = key(conn['protocol'], conn.get('host'), conn.get('port'), conn.get('unit_id'))
+    return [] if mine is None else [
+        d.id for d in config.devices
+        if d.id != own_id and getattr(d, 'protocol', '') in NETWORK_PROTOCOLS
+        and key(d.protocol, d.connection.host, d.connection.port, d.connection.unit_id) == mine]
+
+
 def build_connection_claim_validators(config, template_registry) -> SimpleNamespace:
     """The connection-conflict and bus-claim validators, bound to ``config`` and
     ``template_registry``. Returned as a namespace; the api-layer validators
@@ -59,7 +76,9 @@ def build_connection_claim_validators(config, template_registry) -> SimpleNamesp
         id), but that reader opens the line once, with the first tap's settings:
         a second tap must agree on them or it would silently decode garbage.
         A line is its canonical path: a tty and its by-id link are one (ADD-13)."""
-        from multibus.transports.serial.bus_claims import canonical_serial
+        from multibus.transports.serial.bus_claims import canonical_serial, serial_path_error
+        if serial_path_error(sp):
+            return ["connection." + serial_path_error(sp)]
         line = canonical_serial(sp)
         for d in config.devices:
             dproto = getattr(d, 'protocol', '')
@@ -111,6 +130,7 @@ def build_connection_claim_validators(config, template_registry) -> SimpleNamesp
         slave and answer for each other. And, as on a serial line, a bus is
         either polled or tapped: a tap listens to another master, and the
         bridge's one connection cannot be both ours to ask and ours to hear."""
+        from multibus.transports.serial.bus_claims import same_bus
         _host = str(conn.get('host', '')).strip().lower()
         try:
             _port = int(conn.get('port', 502))
@@ -121,9 +141,10 @@ def build_connection_claim_validators(config, template_registry) -> SimpleNamesp
             dproto = getattr(d, 'protocol', '')
             if (getattr(d, 'id', None) == existing_id
                     or dproto not in NETWORK_PROTOCOLS + ('rtu_tap',) + VIRTUAL_MAP_OVER_TCP
-                    or str(getattr(d.connection, 'host', '')).strip().lower() != _host
                     or int(getattr(d.connection, 'port', 0) or 0) != _port
-                    or (dproto == 'udp') != (protocol == 'udp')):     # a UDP port is not the TCP one
+                    or (dproto == 'udp') != (protocol == 'udp')       # a UDP port is not the TCP one
+                    # a name and its address are one host (L3.7-F1)
+                    or not same_bus(f"{str(getattr(d.connection, 'host', '')).strip().lower()}:{_port}", f"{_host}:{_port}")):
                 continue
             _vm = _virtual_map_conflict(protocol, dproto, conn, d, f"{_host}:{_port}")
             if _vm is not None:

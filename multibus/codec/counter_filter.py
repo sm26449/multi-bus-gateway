@@ -175,6 +175,11 @@ class MonotonicFilter:
         return value
 
 
+# which day it is where the plant is: core/clock.py puts the installation's own here (ui.timezone);
+# alone, the machine's. A container on UTC changes day at dusk in America, at 02:00 in Bucharest.
+local_day = lambda: time.localtime()[:3]  # noqa: E731
+
+
 class DailyCounterFilter:
     """Hold-the-day's-maximum guard for a *day* counter that a source
     recomputes from whatever is awake.
@@ -194,23 +199,38 @@ class DailyCounterFilter:
     like MonotonicFilter (no persistence: the first read re-seeds).
     """
 
-    __slots__ = ("reset_below", "_max", "just_reset")
+    __slots__ = ("reset_below", "_max", "just_reset", "_day", "_low")
 
     def __init__(self, reset_below: float = 0.02):
         self.reset_below = min(max(float(reset_below), 0.0), 1.0)
         self._max: Optional[float] = None
         self.just_reset = False
+        self._day = None                       # the local day the held maximum was REACHED on
+        self._low: Optional[float] = None      # the last value held back, on a later day
 
     def feed(self, value):
         """Return the value to publish, or ``None`` to hold the day's maximum."""
         self.just_reset = False
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             return value
-        if self._max is None or value >= self._max:
-            self._max = value
+        today = local_day()
+        if self._max is None or value > self._max:
+            self._max, self._day, self._low = value, today, None
             return value
+        if value == self._max:                 # yesterday's total, still served after midnight, stays yesterday's
+            self._low = None
+            return value
+        if today != self._day:
+            # the reset itself was never seen (the link was down over midnight). On another day a
+            # lower counter that COUNTS is the new day; one that stands still is still yesterday's
+            # partial sum (AUD-ACQ-4)
+            if self._low is not None and value > self._low:
+                self._max, self._day, self._low = value, today, None
+                self.just_reset = True
+                return value
+            self._low = value
         if value <= self._max * self.reset_below:        # a new day: adopt the reset
-            self._max = value
+            self._max, self._day, self._low = value, today, None
             self.just_reset = True
             return value
         return None                                       # sunset: hold the maximum

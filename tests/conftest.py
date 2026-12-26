@@ -98,6 +98,15 @@ def _cancel_leaked_timers():
 
 
 @pytest.fixture(autouse=True)
+def _the_real_clock_again():
+    """A test that sets the wall clock (``clock.set_now``) and does not put it back leaves
+    every later test in 1970: a device silent for a day was "asleep" (TEST-CLOCK-1)."""
+    yield
+    from multibus.core import clock
+    clock.set_now(None)
+
+
+@pytest.fixture(autouse=True)
 def _forget_device_ids():
     """create_api tells the expression engine which device ids exist (a
     process-wide provider); one test's devices must not shape another's."""
@@ -127,6 +136,8 @@ def _reset_attribute_providers():
     _ex.set_attr_provider(None)
     _ex._SUN_CACHE.clear()
     _ea.set_sun_provider(None)
+    _ea.set_sleeper_provider(None)
+    _ea._asleep_ids.clear()
     _ea._last_fresh_elev.clear()
 
 

@@ -15,9 +15,11 @@ stopped at 14:00 is down, and stays down until night.
 """
 from __future__ import annotations
 
+import time
 from typing import Any, Callable, Iterable, Optional
 
-from multibus.core.sun import ASLEEP_BELOW_DEG, NIGHT_BELOW_DEG
+from multibus.core import clock
+from multibus.core.sun import ASLEEP_BELOW_DEG, NIGHT_BELOW_DEG, elevation_at
 
 # a sleeper back while the sun is low is "recovered" only after it has stayed live this long:
 # a DataManager's night wake (about a minute and a half) is not a recovery
@@ -27,6 +29,7 @@ UP_HOLD_LOW_SUN_S = 300.0
 # device quiet for a day is down, not asleep.
 MAX_ASLEEP_S = 20 * 3600.0
 SLEEPS_KEY = "sleeps_with_sun"
+_STARTED = time.time()          # a device never read has been quiet at least since then
 
 
 def _proto(tpl) -> dict:
@@ -69,3 +72,14 @@ def asleep(elev: Optional[float], last_live_elev: Optional[float],
     return elev < NIGHT_BELOW_DEG or (last_live_elev is not None
                                       and last_live_elev < ASLEEP_BELOW_DEG)
 
+
+def quiet_is_sleep(dev_cfg, get_template: Callable[[str], Any], quiet_for: Optional[float],
+                   sun: Callable[..., Optional[float]] = elevation_at) -> bool:
+    """A device quiet for ``quiet_for`` s (None: never read) is asleep. The alerts remember the sun's
+    height when it was last live; here it is worked out from the time, so a page that has just been
+    opened gives the same answer."""
+    if not sleeps_with_sun(dev_cfg, get_template):
+        return False
+    now = clock.now()
+    seen = now - quiet_for if quiet_for is not None else min(_STARTED, now)
+    return asleep(sun(dev_cfg.id), sun(dev_cfg.id, seen), now - seen)

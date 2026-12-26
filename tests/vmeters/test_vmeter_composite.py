@@ -433,6 +433,10 @@ def test_delete_guard_blocks_device_referenced_by_composite(tmp_path):
 
     class _Stub:
         templates_dir = tdir
+
+        def template_file(self, tid):
+            return tdir / f"{tid}.yaml"
+
         def _load_cfg(self):
             return {"instances": [{"template": "comp", "port": 1503}]}
 

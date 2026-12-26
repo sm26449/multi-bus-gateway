@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* End-to-end checks for the dashboard fix batch (3.85.0): a slow answer for
  * a device the operator left never lands on the new one (registers and
  * values), the value history reads the device on screen, cards open their
@@ -59,7 +61,7 @@ try {
   const later = page.locator('button:has-text("Later")');
   if (await later.count()) await later.first().click().catch(() => {});
   const st = await page.evaluate(() => ({ d: window.app.dashDevice, ls: localStorage.getItem('mbg-dash-device') }));
-  check('ghost device not restored', st.d === null && st.ls === null, JSON.stringify(st));
+  check('ghost device not restored', !st.d && !st.ls, JSON.stringify(st));
   check('dashboard fell back to the primary',
     await page.evaluate(() => window.app._dashIsPrimary()));
   check('primary id comes from the server', await page.evaluate(() => !!window.app._primaryDeviceId()));

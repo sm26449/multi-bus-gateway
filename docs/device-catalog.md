@@ -4,13 +4,14 @@
 
 Every built-in device map, with its Modbus transport (function code + byte/word order), the exact register table, and the **source it was verified against**. We do not fabricate maps — each entry cites its provenance. **Confidence varies by entry:** some are *vendor-verified* (confirmed against the manufacturer manual or a field-tested driver — e.g. ABB B23 vs the ABB manual, Schneider iEM3000 vs volkszaehler/mbmd, Carlo Gavazzi EM24 vs Victron), while others are *community-sourced* and their description says to verify against your specific unit's manual before billing-grade use (e.g. the Eastron SDM entries). Read each entry's Source line. `scale` is a divisor — engineering value = raw / scale.
 
-**31 device maps.**
+**35 device maps.**
 
 | Map | Vendor | Model | Registers | Transport |
 |---|---|---|---|---|
 | [Janitza UMG 512-PRO](#janitza-umg-512-pro) | Janitza electronics GmbH | UMG 512-PRO | 4126 | FC03 / big |
 | [ABB B21 (single-phase)](#abb-b21-single-phase) | ABB | B21 (System pro M compact) | 10 | FC03 / big |
 | [ABB B23 (3-phase)](#abb-b23-3-phase) | ABB | B23 (System pro M compact) | 32 | FC03 / big |
+| [ABB Terra AC wallbox](#abb-terra-ac-wallbox) | ABB | Terra AC (firmware 1.8 and newer, models with Modbus) | 17 | FC03 / big |
 | [BLE sensor (Theengs / BTHome → MQTT)](#ble-sensor-theengs--bthome--mqtt) | Theengs | BLE advertisement sensor | 5 | MQTT |
 | [Carlo Gavazzi EM24 (AV5/AV53, 3-phase)](#carlo-gavazzi-em24-av5av53-3-phase) | Carlo Gavazzi | EM24-DIN AV5(3) | 17 | FC03 / little |
 | [Delta VFD-EL frequency drive](#delta-vfd-el-frequency-drive) | Delta Electronics | VFD-EL (e.g. VFD022EL43A) | 16 | FC03 / big |
@@ -24,13 +25,14 @@ Every built-in device map, with its Modbus transport (function code + byte/word 
 | [Fronius installation (Solar API site totals)](#fronius-installation-solar-api-site-totals) | — | — | 9 | HTTP/JSON |
 | [Fronius SunSpec inverter (int+SF, via datalogger)](#fronius-sunspec-inverter-intsf-via-datalogger) | Fronius | Symo / Primo / Eco (SunSpec 103) | 69 | FC03 / big |
 | [Fronius SunSpec meter (int+SF, via datalogger)](#fronius-sunspec-meter-intsf-via-datalogger) | Fronius | Smart Meter 63A/50kA (SunSpec 203) | 48 | FC03 / big |
+| [go-e Charger (Modbus TCP)](#go-e-charger-modbus-tcp) | go-e | go-e Charger Gemini / HOMEfix / HOME+ (Modbus TCP API v2) | 16 | FC03+FC04 / big |
 | [Huawei DTSU666-H meter (via SUN2000)](#huawei-dtsu666-h-meter-via-sun2000) | Huawei | DTSU666-H / DDSU666-H power meter behind a SUN2000 | 21 | FC03 / big |
 | [Huawei LUNA2000 battery (via SUN2000)](#huawei-luna2000-battery-via-sun2000) | Huawei | LUNA2000 behind a SUN2000 hybrid inverter | 23 | FC03 / big |
 | [Huawei SUN2000 inverter](#huawei-sun2000-inverter) | Huawei | SUN2000 (KTL-L1 / KTL-M0/M1/M2 and similar) | 56 | FC03 / big |
 | [Generic MQTT (JSON)](#generic-mqtt-json) | Generic | MQTT JSON source | 3 | MQTT |
 | [Pylontech CAN (BMS → inverter link, listen-only)](#pylontech-can-bms--inverter-link-listen-only) | Pylontech (protocol) | Pylontech-compatible BMS CAN | 30 | CAN (listen-only) |
 | [Samsung MIM-B19N Modbus interface (DVM / EHS)](#samsung-mim-b19n-modbus-interface-dvm--ehs) | Samsung | MIM-B19N / MIM-B19NT | 60 | FC03 / big |
-| [Schneider iEM3000 (3-phase)](#schneider-iem3000-3-phase) | Schneider Electric | iEM3155 / iEM3255 / iEM3455 / iEM3555 | 76 | FC03 / big |
+| [Schneider iEM3000 (3-phase)](#schneider-iem3000-3-phase) | Schneider Electric | iEM3150 / iEM3155 / iEM3255 / iEM3455 / iEM3555 | 76 | FC03 / big |
 | [Seplos BMS V3 bank (via seplos-bms-mqtt)](#seplos-bms-v3-bank-via-seplos-bms-mqtt) | Seplos | BMS V3 bank | 28 | MQTT |
 | [Seplos BMS V3 (via seplos-bms-mqtt)](#seplos-bms-v3-via-seplos-bms-mqtt) | Seplos | BMS V3 | 58 | MQTT |
 | [Seplos BMS V2 pack (ASCII protocol, read-only)](#seplos-bms-v2-pack-ascii-protocol-read-only) | Seplos | BMS V2 | 107 | Seplos V2 ASCII (virtual map) |
@@ -38,6 +40,8 @@ Every built-in device map, with its Modbus transport (function code + byte/word 
 | [Seplos BMS V3 pack (RTU tap, listen-only)](#seplos-bms-v3-pack-rtu-tap-listen-only) | Seplos | BMS V3 | 84 | RTU tap FC01+FC04 / big |
 | [Tasmota device (relays, energy, Wi-Fi)](#tasmota-device-relays-energy-wi-fi) | Tasmota | any Tasmota device | 12 | MQTT |
 | [Victron GX (Venus OS) over MQTT](#victron-gx-venus-os-over-mqtt) | Victron Energy | GX device (Cerbo, Ekrano, Venus GX) | 38 | MQTT |
+| [Waveshare Modbus relay, 8 channels](#waveshare-modbus-relay-8-channels) | Waveshare | Modbus RTU Relay 8-ch / Modbus POE ETH Relay | 10 | FC01+FC03 / big |
+| [Waveshare Modbus relay, 8 channels + 8 inputs](#waveshare-modbus-relay-8-channels--8-inputs) | Waveshare | Modbus RTU Relay (D), 8-ch | 26 | FC01+FC02+FC03 / big |
 | [Zigbee sensor (zigbee2mqtt)](#zigbee-sensor-zigbee2mqtt) | Zigbee2MQTT | climate / battery sensor | 6 | MQTT |
 
 ---
@@ -55,7 +59,7 @@ _Large built-in map (4126 registers) — not dumped here._ Categories: thd_harmo
 
 ## ABB B21 (single-phase)
 
-**id** `abb_b21` · **vendor** ABB · **model** B21 (System pro M compact) · **version** 1.0.0 · **registers** 10
+**id** `abb_b21` · **vendor** ABB · **model** B21 (System pro M compact) · **version** 1.0.1 · **registers** 10
 
 - **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
 - **Source / provenance:** ABB B-series Modbus (2CDC512084D0101); cross-checked vs steefan85/ABB_B23_Energy_Meter and roastedelectrons/ABBEnergyMeter
@@ -118,6 +122,42 @@ _Large built-in map (4126 registers) — not dumped here._ Categories: thd_harmo
 | 23355 / 0x5B3B | `power_factor_l1` | Power factor L1 | int16 | 1000 | — | normal |
 | 23356 / 0x5B3C | `power_factor_l2` | Power factor L2 | int16 | 1000 | — | normal |
 | 23357 / 0x5B3D | `power_factor_l3` | Power factor L3 | int16 | 1000 | — | normal |
+
+## ABB Terra AC wallbox
+
+**id** `abb_terra_ac` · **vendor** ABB · **model** Terra AC (firmware 1.8 and newer, models with Modbus) · **version** 0.1.0 · **registers** 17
+
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** ABB Terra AC Charger Modbus Communication v1.11 (March 2025); error codes from the Terra AC user manual V004, section 6.2. Not checked on a charger.
+
+> ABB Terra AC wallbox over Modbus TCP or RTU: charging state, error, socket, currents, voltages, power, session energy and the limits in force; charge at a current or pause in one command (charge_at, the one for rules). Switch Modbus on in the Terra Config app first. No command is enabled until you enable it on the device.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 16390 / 0x4006 | `installation_current_max` | Highest current allowed | uint32 | 1000 | A | fast |
+| 16392 / 0x4008 | `error_code` | Error | uint32 | 1 | — | fast |
+| 16394 / 0x400A | `socket_state` | Socket and cable | uint32 | 1 | — | fast |
+| 16396 / 0x400C | `charging_state_word` | Charging state word | uint32 | 1 | — | fast |
+| 16398 / 0x400E | `current_limit_actual` | Current limit in force | uint32 | 1000 | A | fast |
+| 16400 / 0x4010 | `current_l1` | Current L1 | uint32 | 1000 | A | fast |
+| 16402 / 0x4012 | `current_l2` | Current L2 | uint32 | 1000 | A | fast |
+| 16404 / 0x4014 | `current_l3` | Current L3 | uint32 | 1000 | A | fast |
+| 16406 / 0x4016 | `voltage_l1_n` | Voltage L1 | uint32 | 10 | V | fast |
+| 16408 / 0x4018 | `voltage_l2_n` | Voltage L2 | uint32 | 10 | V | fast |
+| 16410 / 0x401A | `voltage_l3_n` | Voltage L3 | uint32 | 10 | V | fast |
+| 16412 / 0x401C | `ev_power` | Charging power | uint32 | 1 | W | fast |
+| 16414 / 0x401E | `ev_energy_session` | Energy of this session | uint32 | 1 | Wh | fast |
+| 16416 / 0x4020 | `comm_timeout` | Communication time-out | uint16 | 1 | s | limits |
+| 16418 / 0x4022 | `ev_current_limit` | Current limit set over Modbus | uint32 | 1000 | A | limits |
+| 16420 / 0x4024 | `fallback_current` | Current when communication is lost | uint16 | 1 | A | limits |
+| 16640 / 0x4100 | `set_current_limit` | Set the current limit (write only) | uint32 | 1000 | A | limits |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `ev_status` | `ev_status` | `(charging_state_word // 256) % 128` | 6 states |
+| `ev_connected` | `ev_connected` | `1 if 1 <= (charging_state_word // 256) % 128 <= 4 else 0` | — |
 
 ## BLE sensor (Theengs / BTHome → MQTT)
 
@@ -207,7 +247,7 @@ _Large built-in map (4126 registers) — not dumped here._ Categories: thd_harmo
 
 ## Deye single-phase hybrid inverter (read-only)
 
-**id** `deye_hybrid_1p` · **vendor** Deye · **model** SUN-xK-SG0xLP1 (e.g. SUN-8K-SG05LP1-EU) · **version** 0.11.0 · **registers** 128
+**id** `deye_hybrid_1p` · **vendor** Deye · **model** SUN-xK-SG0xLP1 (e.g. SUN-8K-SG05LP1-EU) · **version** 0.11.1 · **registers** 128
 
 - **Transport:** FC03 (read holding registers) · byte order **little-endian, low word first (CDAB / word-swapped)**
 - **Source / provenance:** Deye single-phase hybrid Modbus map as published by the ha-solarman project (deye_hybrid.yaml, SUN-xK-SG01LP1/SG03LP1/SG05LP1) and cross-read against kellerza/sunsynk (src/sunsynk/definitions/single_phase.py: the same Deye/Sunsynk single-phase firmware; there a negative factor marks a signed register, not an inversion) and Deye's 'Modbus RTU protocol' for single-phase energy storage inverters. Reference only, no code copied. Checked on a SUN-8K-SG05LP1 (protocol 0x0201) on 2026-10-27; each row says whether it was. The GEN port, BMS block and battery settings (0.3.0) come from the same maps; the BMS temperature (319) from the Deye document only.
@@ -489,7 +529,7 @@ The URL carries no ${unit_id}: an installation is one thing, so this group holds
 
 ## Fronius SunSpec inverter (int+SF, via datalogger)
 
-**id** `fronius_sunspec_inverter` · **vendor** Fronius · **model** Symo / Primo / Eco (SunSpec 103) · **version** 2.3.0 · **registers** 69
+**id** `fronius_sunspec_inverter` · **vendor** Fronius · **model** Symo / Primo / Eco (SunSpec 103) · **version** 2.3.1 · **registers** 69
 
 - **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
 - **Source / provenance:** SunSpec Information Models (int+SF); register map verified live against a production Fronius fleet (raw-frame decode parity, 2026-09-11)
@@ -635,6 +675,41 @@ The URL carries no ${unit_id}: an installation is one thing, so this group holds
 | 40119 / 0x9CB7 | `energy_active_import_l2` | L2 imported active energy | uint32 | 1 | Wh | normal |
 | 40121 / 0x9CB9 | `energy_active_import_l3` | L3 imported active energy | uint32 | 1 | Wh | normal |
 | 40123 / 0x9CBB | `wh_sf` | WH Scale Factor | int16 | 1 | — | normal |
+
+## go-e Charger (Modbus TCP)
+
+**id** `go_e_charger` · **vendor** go-e · **model** go-e Charger Gemini / HOMEfix / HOME+ (Modbus TCP API v2) · **version** 0.1.0 · **registers** 16
+
+- **Transport:** FC03 (read holding registers), FC04 (read input registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** go-eCharger-API-v2, its Modbus document (goecharger on GitHub, read 2026-12-25). Not checked on a charger.
+
+> go-e wallbox on its own Modbus TCP: car state, error, voltages, currents, power, session and total energy; charge at a current or pause in one command (charge_at, the one for rules). Switch Modbus on in the app first (Internet, Advanced settings). No command is enabled until you enable it on the device.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 211 / 0x00D3 | `installation_current_max` | Highest current allowed | uint16 | 1 | A | slow |
+| 299 / 0x012B | `ev_current_limit` | Charging current set | uint16 | 1 | A | fast |
+| 332 / 0x014C | `phase_switch_mode` | Phase switching | uint16 | 1 | — | slow |
+| 337 / 0x0151 | `force_state` | Charging release | uint16 | 1 | — | fast |
+| 100 / 0x0064 | `car_state` | Charger state code | uint16 | 1 | — | fast |
+| 101 / 0x0065 | `cable_current_max` | Cable rating | uint16 | 1 | A | slow |
+| 107 / 0x006B | `error_code` | Error | uint16 | 1 | — | fast |
+| 108 / 0x006C | `voltage_l1_n` | Voltage L1 | uint32 | 1 | V | slow |
+| 110 / 0x006E | `voltage_l2_n` | Voltage L2 | uint32 | 1 | V | slow |
+| 112 / 0x0070 | `voltage_l3_n` | Voltage L3 | uint32 | 1 | V | slow |
+| 114 / 0x0072 | `current_l1` | Current L1 | uint32 | 10 | A | fast |
+| 116 / 0x0074 | `current_l2` | Current L2 | uint32 | 10 | A | fast |
+| 118 / 0x0076 | `current_l3` | Current L3 | uint32 | 10 | A | fast |
+| 120 / 0x0078 | `ev_power` | Charging power | uint32 | 100 | W | fast |
+| 128 / 0x0080 | `ev_energy_total` | Energy in total | uint32 | 0.01 | Wh | slow |
+| 132 / 0x0084 | `ev_energy_session` | Energy of this session | uint32 | 360 | Wh | slow |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `ev_status` | `ev_status` | `car_state` | 5 states |
+| `ev_connected` | `ev_connected` | `1 if car_state >= 2 else 0` | — |
 
 ## Huawei DTSU666-H meter (via SUN2000)
 
@@ -926,12 +1001,12 @@ The URL carries no ${unit_id}: an installation is one thing, so this group holds
 
 ## Schneider iEM3000 (3-phase)
 
-**id** `schneider_iem3000` · **vendor** Schneider Electric · **model** iEM3155 / iEM3255 / iEM3455 / iEM3555 · **version** 1.1.0 · **registers** 76
+**id** `schneider_iem3000` · **vendor** Schneider Electric · **model** iEM3150 / iEM3155 / iEM3255 / iEM3455 / iEM3555 · **version** 1.1.1 · **registers** 76
 
 - **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
 - **Source / provenance:** volkszaehler/mbmd meters/rs485/iem3000.go (field-tested; cites Schneider DOCA0005). Official register list saved at docs/vendor/meters/schneider-iem3000-modbus-register-list.pdf (image-only PDF, not machine-parsed).
 
-> Schneider Electric iEM3000-series DIN-rail energy meter (Modbus models iEM3150/3155/3250/3255/3350/3355/3450/3455/3550/3555). HOLDING registers (FC03), big-endian / high-word-first. Instantaneous values are Float32; energy is INT64. Addresses are 0-based PDU (= Schneider register number − 1, e.g. Active power total register 3060 → address 3059). Schneider reports power float32 in kW and energy int64 in Wh; scales convert to canonical W / Wh (power /0.001; energy is already Wh, scale 1). Voltage/current/frequency float32 are already in V/A/Hz (scale 1). The core rows are verified register-for-register against the field-tested volkszaehler/mbmd iem3000 driver (which cites Schneider DOCA0005). Since 1.1.0 the template carries the rest of DOCA0005EN-07 (line voltages, power factor, partial/tariff/phase energy, digital I/O, overload alarm, identification, communication settings) plus a few community rows marked as such; the core rows are the default selection, the rest are opt-in. Settings are read-only here. Not mapped: DATETIME registers and the float32 energy block at 45099 (it repeats the int64 counters).
+> Schneider Electric iEM3000-series DIN-rail energy meter (Modbus models iEM3150/3155/3250/3255/3350/3355/3450/3455/3550/3555). HOLDING registers (FC03), big-endian / high-word-first. Instantaneous values are Float32; energy is INT64. Addresses are 0-based PDU (= Schneider register number − 1, e.g. Active power total register 3060 → address 3059). Schneider reports power float32 in kW and energy int64 in Wh; scales convert to canonical W / Wh (power /0.001; energy is already Wh, scale 1). Voltage/current/frequency float32 are already in V/A/Hz (scale 1). The core rows are verified register-for-register against the field-tested volkszaehler/mbmd iem3000 driver (which cites Schneider DOCA0005). Since 1.1.0 the template carries the rest of DOCA0005EN-07 (line voltages, power factor, partial/tariff/phase energy, digital I/O, overload alarm, identification, communication settings) plus a few community rows marked as such; the core rows are the default selection, the rest are opt-in. Settings are read-only here. Not mapped: DATETIME registers and the float32 energy block at 45099 (it repeats the int64 counters). Since 1.1.1 (TPL-IEM3155-1, a field iEM3150 behind an RS485-TCP gateway): one read asks for at most 11 registers (12 were refused, 11 answered) and every INT64 counter treats the meter's not-available answer (FFC0 0000 FFC0 0000, a counter the model does not keep — export on the import-only iEM3150) and INT64 min as missing.
 
 | Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
 |---|---|---|---|---|---|---|
@@ -1584,6 +1659,66 @@ Added to a device of this template any number of times, by instance (`{instance}
 | 8 / 0x0008 | `temperature_type` | Kind of place | float | 1 | — | normal |
 | 300 / 0x012C | `product_name` | Product | string:16 | 1 | — | normal |
 | 320 / 0x0140 | `custom_name` | Name on the GX | string:16 | 1 | — | normal |
+
+## Waveshare Modbus relay, 8 channels
+
+**id** `waveshare_relay_8ch` · **vendor** Waveshare · **model** Modbus RTU Relay 8-ch / Modbus POE ETH Relay · **version** 0.1.0 · **registers** 10
+
+- **Transport:** FC01 (read coils), FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Waveshare wiki, Modbus RTU Relay, protocol V2/V3, and Modbus POE ETH Relay (read 2026-12-25). Not checked on a board.
+
+> Eight relays over Modbus: state (FC01), a command per relay with check after write, and all off. No command is enabled until you enable it on the device.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 0 / 0x0000 | `relay_1` | Relay 1 | uint16 | 1 | — | fast |
+| 1 / 0x0001 | `relay_2` | Relay 2 | uint16 | 1 | — | fast |
+| 2 / 0x0002 | `relay_3` | Relay 3 | uint16 | 1 | — | fast |
+| 3 / 0x0003 | `relay_4` | Relay 4 | uint16 | 1 | — | fast |
+| 4 / 0x0004 | `relay_5` | Relay 5 | uint16 | 1 | — | fast |
+| 5 / 0x0005 | `relay_6` | Relay 6 | uint16 | 1 | — | fast |
+| 6 / 0x0006 | `relay_7` | Relay 7 | uint16 | 1 | — | fast |
+| 7 / 0x0007 | `relay_8` | Relay 8 | uint16 | 1 | — | fast |
+| 255 / 0x00FF | `all_relays` | All relays (write only) | uint16 | 1 | — | settings |
+| 32768 / 0x8000 | `firmware_version` | Firmware version | uint16 | 100 | — | settings |
+
+## Waveshare Modbus relay, 8 channels + 8 inputs
+
+**id** `waveshare_relay_8ch_di` · **vendor** Waveshare · **model** Modbus RTU Relay (D), 8-ch · **version** 0.1.0 · **registers** 26
+
+- **Transport:** FC01 (read coils), FC02 (read discrete inputs), FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Waveshare wiki, Modbus RTU Relay (D), protocol V2 (read 2026-12-25). Not checked on a board.
+
+> Eight relays over Modbus: state (FC01), a command per relay with check after write, and all off; eight digital inputs (FC02) and how each relay is tied to its input. No command is enabled until you enable it on the device.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 0 / 0x0000 | `relay_1` | Relay 1 | uint16 | 1 | — | fast |
+| 1 / 0x0001 | `relay_2` | Relay 2 | uint16 | 1 | — | fast |
+| 2 / 0x0002 | `relay_3` | Relay 3 | uint16 | 1 | — | fast |
+| 3 / 0x0003 | `relay_4` | Relay 4 | uint16 | 1 | — | fast |
+| 4 / 0x0004 | `relay_5` | Relay 5 | uint16 | 1 | — | fast |
+| 5 / 0x0005 | `relay_6` | Relay 6 | uint16 | 1 | — | fast |
+| 6 / 0x0006 | `relay_7` | Relay 7 | uint16 | 1 | — | fast |
+| 7 / 0x0007 | `relay_8` | Relay 8 | uint16 | 1 | — | fast |
+| 255 / 0x00FF | `all_relays` | All relays (write only) | uint16 | 1 | — | settings |
+| 0 / 0x0000 | `input_1` | Input 1 | uint16 | 1 | — | fast |
+| 1 / 0x0001 | `input_2` | Input 2 | uint16 | 1 | — | fast |
+| 2 / 0x0002 | `input_3` | Input 3 | uint16 | 1 | — | fast |
+| 3 / 0x0003 | `input_4` | Input 4 | uint16 | 1 | — | fast |
+| 4 / 0x0004 | `input_5` | Input 5 | uint16 | 1 | — | fast |
+| 5 / 0x0005 | `input_6` | Input 6 | uint16 | 1 | — | fast |
+| 6 / 0x0006 | `input_7` | Input 7 | uint16 | 1 | — | fast |
+| 7 / 0x0007 | `input_8` | Input 8 | uint16 | 1 | — | fast |
+| 4096 / 0x1000 | `relay_1_mode` | Relay 1 control mode | uint16 | 1 | — | settings |
+| 4097 / 0x1001 | `relay_2_mode` | Relay 2 control mode | uint16 | 1 | — | settings |
+| 4098 / 0x1002 | `relay_3_mode` | Relay 3 control mode | uint16 | 1 | — | settings |
+| 4099 / 0x1003 | `relay_4_mode` | Relay 4 control mode | uint16 | 1 | — | settings |
+| 4100 / 0x1004 | `relay_5_mode` | Relay 5 control mode | uint16 | 1 | — | settings |
+| 4101 / 0x1005 | `relay_6_mode` | Relay 6 control mode | uint16 | 1 | — | settings |
+| 4102 / 0x1006 | `relay_7_mode` | Relay 7 control mode | uint16 | 1 | — | settings |
+| 4103 / 0x1007 | `relay_8_mode` | Relay 8 control mode | uint16 | 1 | — | settings |
+| 32768 / 0x8000 | `firmware_version` | Firmware version | uint16 | 100 | — | settings |
 
 ## Zigbee sensor (zigbee2mqtt)
 

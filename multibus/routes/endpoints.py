@@ -148,20 +148,18 @@ def build(ctx) -> APIRouter:
         timeout = float(conn.get('timeout', 3) or 3)
         rows = []
         for dev in config.endpoint_devices(endpoint_id):
-            def address_of(src=None, _dev=dev):
-                regs, _g = config.load_device_registers(_dev, source=src)
-                # a real address beats address 0 — some gateways answer 0 blindly
-                return regs[0].address if regs else 0
+            def read_of(src=None, _dev=dev):
+                return ctx.first_read(config.load_device_registers(_dev, source=src)[0])
             srcs = [s for s in (dev.sources or []) if getattr(s, 'enabled', True)]
             if not srcs:
-                res = _modbus_probe(conn, dev.connection.unit_id, timeout, address_of())
+                res = _modbus_probe(conn, dev.connection.unit_id, timeout, *read_of())
                 rows.append({'source': 'default', 'protocol': conn.get('protocol', 'tcp'),
                              'unit_id': dev.connection.unit_id, 'device_id': dev.id,
                              'where': f"{conn.get('host', '')}:{conn.get('port', 502)}",
                              **res})
                 continue
             for src in srcs:
-                res = _source_probe(dev, src, address_of, registry.find(dev.id)[2])
+                res = _source_probe(dev, src, read_of, registry.find(dev.id)[2])
                 rows.append({'source': src.id, 'protocol': src.protocol,
                              'unit_id': dev.connection.unit_id, 'device_id': dev.id,
                              **res})
@@ -326,12 +324,20 @@ def build(ctx) -> APIRouter:
             raise HTTPException(status_code=404, detail="device not found")
         if dev_cfg.primary:
             return {"pending": False, "units_total": 1, "units_affected": 0,
-                    "templates": [], "changes": [], "new": [], "missing_templates": []}
+                    "templates": [], "changes": [], "reading": [], "new": [], "missing_templates": []}
         return plan_devices(config, template_registry, [dev_cfg])
+
+    def _read_asked(payload) -> List[str]:
+        """``{read: [field]}``: the fields to read as the template does from now on."""
+        read = (payload or {}).get("read") or []
+        if not isinstance(read, list) or not all(isinstance(x, str) for x in read):
+            raise HTTPException(status_code=422, detail={"errors": ["'read' must be a list of field names"]})
+        return read
 
     @r.post("/api/endpoints/{endpoint_id}/refresh-from-template")
     @ctx.serialized_mutation
-    def refresh_endpoint_from_template(endpoint_id: str, add_new: bool = False):
+    def refresh_endpoint_from_template(endpoint_id: str, add_new: bool = False,
+                                       payload: Optional[Dict] = Body(default=None)):
         """Bring every unit's register metadata (labels, units, categories,
         bank totals) up to date with its template — the selection, dashboard
         flags, sinks and calculated expressions stay the operator's. The units
@@ -339,10 +345,13 @@ def build(ctx) -> APIRouter:
         from multibus.catalog.template_refresh import refresh_device
         if config.get_raw_endpoint(endpoint_id) is None:
             raise HTTPException(status_code=404, detail="endpoint not found")
+        read = _read_asked(payload)
         made = config.endpoint_devices(endpoint_id)
         _stop_endpoint_devices(endpoint_id)
         try:
-            results = [refresh_device(config, template_registry, d, add_new=add_new) for d in made]
+            results = [refresh_device(config, template_registry, d, add_new=add_new, read=read) for d in made]
+        except ValueError as e:         # two fields would share an address
+            raise HTTPException(status_code=422, detail={"errors": [str(e)]})
         finally:
             _start_endpoint_devices(config.endpoint_devices(endpoint_id))
             # the stop withdrew the units' HA entities — publish them again
@@ -357,7 +366,8 @@ def build(ctx) -> APIRouter:
     @r.post("/api/devices/{device_id}/refresh-from-template")
     @ctx.device_write
     @ctx.serialized_mutation
-    def refresh_device_from_template(device_id: str, add_new: bool = False):
+    def refresh_device_from_template(device_id: str, add_new: bool = False,
+                                     payload: Optional[Dict] = Body(default=None)):
         """The same for one device (an installation's unit refreshes through
         its installation, so every unit stays alike)."""
         from multibus.catalog.template_refresh import refresh_device
@@ -371,7 +381,17 @@ def build(ctx) -> APIRouter:
         if dev_cfg.primary:
             raise HTTPException(status_code=422, detail={"errors": [
                 "the primary device's map is edited in Measurements"]})
-        res = refresh_device(config, template_registry, dev_cfg, add_new=add_new)
+        read = _read_asked(payload)
+        try:
+            res = refresh_device(config, template_registry, dev_cfg, add_new=add_new, read=read)
+        except ValueError as e:         # two fields would share an address
+            raise HTTPException(status_code=422, detail={"errors": [str(e)]})
+        if read:
+            # a field moved to another address leaves no value behind at the old one
+            from multibus.devices.device_registry import purge_deselected
+            store = registry.store_for(device_id)
+            if store is not None:
+                purge_deselected(store, config.unit_registers(dev_cfg))
         client_start.retire(client)
         new_client = _start_device_client(dev_cfg)
         registry.replace(device_id, dev_cfg, client=new_client, add_if_missing=True)
@@ -395,5 +415,13 @@ def build(ctx) -> APIRouter:
         if ans is not None:
             return ans
         return _delete_endpoint_locked(endpoint_id, force)
+
+    @r.post("/api/endpoints/{endpoint_id}/restore")
+    def restore_endpoint(endpoint_id: str, request: Request):
+        """Undo of a delete: the installation as it was, kept in memory until
+        the gateway stops. It comes back write-locked, with every command off
+        (``reset`` says what that changed); checked as a new one is."""
+        out = _es._restore_endpoint_locked(endpoint_id)
+        return dict(out, endpoint=_endpoint_entry(out["endpoint"], request))
 
     return r

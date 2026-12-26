@@ -133,11 +133,13 @@ def build(ctx) -> APIRouter:
     @ctx.device_write
     def set_device_opcua_output(device_id: str, payload: Dict = Body(...)):
         """Serve a device on the OPC UA server or not, and which of its values
-        (`fields`, omitted or [] = every one). No poller restart: the server
-        picks it up on its next pass. An endpoint unit sets its whole group."""
-        if config.get_device(device_id) is None:
+        (`fields`; [] = every one; left out, the choice stays). No poller
+        restart: the server picks it up on its next pass. An endpoint unit
+        sets its whole group."""
+        dev = config.get_device(device_id)
+        if dev is None:
             raise HTTPException(status_code=404, detail="device not found")
-        block = _opcua_block(payload)
+        block = _opcua_block(payload, dev)
         try:
             config.set_opcua_output(device_id, block['enabled'], block.get('fields'))
         except ValueError as e:
@@ -156,14 +158,14 @@ def build(ctx) -> APIRouter:
     @ctx.device_write
     def set_device_rest_push(device_id: str, payload: Dict = Body(...)):
         """Configure the generic REST push sink for a device (POST its values to
-        an external URL on an interval). Header VALUES are masked on read and
-        preserved on save; the pusher thread is (re)started in place."""
+        an external URL on an interval). A key left out keeps what is stored;
+        header VALUES are masked on read and preserved on save; the pusher thread is (re)started in place."""
         dev = config.get_device(device_id)
         if dev is None:
             raise HTTPException(status_code=404, detail="device not found")
         # Preserve masked header secrets: a value equal to the mask keeps the stored one.
         from multibus.devices.device_patch import rest_push_clean
-        cfg, errors = rest_push_clean(payload, dev.rest_push.get('headers') or {}, _REST_HDR_MASK, flag)
+        cfg, errors = rest_push_clean(payload, dev.rest_push.get('headers') or {}, _REST_HDR_MASK, flag, dev.rest_push)
         if errors:
             raise HTTPException(status_code=422, detail={"errors": errors})
         enabled = cfg['enabled']

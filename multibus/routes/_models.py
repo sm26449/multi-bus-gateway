@@ -24,6 +24,9 @@ import math
 
 from pydantic import BaseModel, Field, StrictInt, field_validator, model_validator
 
+from ..codec.register_parser import known_data_type
+from ..core.protocols import known_register_type
+
 
 class RegisterQuery(BaseModel):
     """Request model for register query."""
@@ -38,6 +41,14 @@ class RegisterQuery(BaseModel):
     # raw. Applied to on-demand reads so 'Query now' matches the polled value
     # (e.g. a voltage with scale 10: raw 2429 → 242.9 V, not 2429).
     scale: Optional[float] = None
+
+    @model_validator(mode='after')
+    def _known(self):
+        self.register_type = known_register_type(self.register_type)
+        # a bit has no data type; a word table is read as the type says, never as a guess
+        self.data_type = ('bool' if self.register_type in ('coil', 'discrete')
+                          else known_data_type(self.data_type))
+        return self
 
 
 class RegisterBatchQuery(BaseModel):
@@ -92,6 +103,9 @@ class SelectedRegisterUpdate(BaseModel):
     icon: str = ""
     suggested_display_precision: Optional[int] = None
     register_type: str = "holding"
+    # the section the operator files a custom row under. Not `category`: every row
+    # comes back with the one the gateway worked out, which is not theirs to store
+    section: Optional[str] = None
     mqtt_enabled: bool = True
     mqtt_topic: str = ""
     influxdb_enabled: bool = True
@@ -185,3 +199,13 @@ class InfluxDBConfigUpdate(BaseModel):
             raise ValueError("whole seconds, 0..86400")
         return s
     default_bucket_pattern: Optional[str] = None
+    raw_days: Optional[int] = None          # ADR-0078: 0 = for ever, else 30..3650
+    archive: Optional[bool] = None
+
+    @field_validator("raw_days", mode="before")
+    @classmethod
+    def _days(cls, v):
+        from ..core.config import raw_days_ok
+        if v is not None and not raw_days_ok(v):
+            raise ValueError("0 (for ever) or 30..3650 whole days")
+        return v

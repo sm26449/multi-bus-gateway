@@ -2,7 +2,7 @@
 # Copy to config/config.yaml (or let the first run generate one — a fresh
 # boot with NO config.yaml enables login with a generated admin password,
 # printed once to the log). Every key below can also be set from the UI
-# (Config → Settings); the file is rewritten on each save.
+# (System → Settings); the file is rewritten on each save.
 #
 # A fresh install starts with NO device: add yours from the UI (Devices →
 # Add Device, or Discover devices). Devices live in the `devices:` list.
@@ -135,6 +135,10 @@ influxdb:
   # recent point (ADR-0029). Shorter = more points, longer = emptier panels.
   # Whole seconds 0..86400; 0 = off. write_interval stays the minimum gap.
   heartbeat_interval: 600
+  # How many days a bucket made by the gateway keeps every point (0 = for ever),
+  # and whether older history stays as one row every 5 minutes in <bucket>_5m.
+  raw_days: 365
+  archive: true
   # Store-and-forward buffer: points produced while InfluxDB is unreachable are
   # kept in RAM and replayed with their original timestamps on reconnect
   # (idempotent - InfluxDB dedupes on measurement+tags+timestamp).

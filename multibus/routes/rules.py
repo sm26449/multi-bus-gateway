@@ -7,11 +7,15 @@ run a command (seconds) when a rule is released."""
 from __future__ import annotations
 
 import re
+import threading
 from typing import Dict, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Request, Response
+from multibus.core import prerequisites as prereq
 from multibus.core.config.models import ConfigSaveBlocked
 
+from multibus import write_guard
+from ..devices import text_inputs
 from ..payload import flag
 
 
@@ -38,7 +42,8 @@ def build(ctx) -> APIRouter:
         and an authenticated caller. Shadow rules are configuration."""
         if not ctx.config.security.allow_writes:
             raise HTTPException(status_code=403, detail={"errors": [
-                "Writes are disabled — set security.allow_writes=true before arming a rule"]})
+                "Writes are disabled — set security.allow_writes=true before arming a rule"],
+                **prereq.detail([prereq.allow_writes(ctx.config)])})      # the guided dialog (ADR-0046)
         if not (ctx.auth_state.enabled or ctx.api_key):
             raise HTTPException(status_code=403, detail={"errors": [
                 "arming requires authentication — enable login (ui.auth) or set an API_KEY"]})
@@ -58,6 +63,17 @@ def build(ctx) -> APIRouter:
                 if sep and re.fullmatch(r'[A-Za-z_][\w.\[\]]*', head):
                     fields.setdefault(head, msg)
             raise HTTPException(status_code=422, detail={"errors": errs, **({"fields": fields} if fields else {})})
+
+    def _text_errs(rt, raw: Dict, rid: Optional[str] = None) -> list:
+        """The text-decoded fields this save would START reading (UC-G1): a
+        formula never gets a value from one. What the stored rule reads already
+        is not judged — an old rule can always be edited, disarmed, retired."""
+        from ..core.expressions import value_refs
+        keys = ('signal', 'when', 'release')
+        old = rt.raw.get(rid) if rid else None
+        had = {ref for k in keys for ref in value_refs(str((old or {}).get(k) or ''))}
+        return [f"{k}: {text_inputs.sentence(ref)}" for k in keys
+                for ref in text_inputs.text_reads(ctx.config, str(raw.get(k) or '')) if ref not in had]
 
     def _would(rt, raw: Dict, rid: Optional[str]) -> Dict:
         # what a save would do, nothing stored, nothing released (?dry_run=true)
@@ -132,11 +148,31 @@ def build(ctx) -> APIRouter:
                 "fields": None if names is None else
                 [{"name": n, "unit": units.get(n, "")} for n in sorted(names)]}
 
+    # a rule's own revision (ADR-0030): of what rules.yaml holds. Only an edit
+    # and a delete are checked — a stop, a mode change and a hold never are.
+    edit_lock = threading.Lock()
+
+    def _rule_rev(rule_id):
+        raw = _rt().raw.get(rule_id)
+        return None if raw is None else write_guard.rev(raw)
+
+    def _rule_check(if_match: str, kw: Dict) -> None:
+        rid = kw.get("rule_id")
+        tag = _rule_rev(rid)
+        if tag is not None and not write_guard.matches(if_match, tag):
+            raise HTTPException(status_code=412, detail={
+                "errors": ["If-Match: the rule changed since it was read — reload it and apply the change again"],
+                "current": _rt().raw.get(rid), "etag": tag})
+
+    _rule_write = write_guard.guarded('own-rev', check=_rule_check, tag=lambda kw: _rule_rev(kw.get("rule_id")),
+                                      lock=lambda kw: edit_lock)
+
     @r.get("/api/rules")
     def list_rules():
         """Every rule with its live picture: state in words, signal, per-unit
-        want / commanded / clamp, the last decision and its reason."""
-        return {"rules": _rt().list()}
+        want / commanded / clamp, the last decision and its reason; its
+        ``etag`` is what ``If-Match`` names on the PUT."""
+        return {"rules": [{**d, "etag": write_guard.rev(d.get("raw"))} for d in _rt().list()]}
 
     # ── the editor's YAML view (ADR-0051): state-free helpers ──────────────
     # Nothing is stored here: the YAML view saves through PUT/POST like the
@@ -252,7 +288,7 @@ def build(ctx) -> APIRouter:
                 out.append({**entry, "status": "invalid", "errors": [
                     "the rule here is ARMED — put it in shadow before replacing it"]})
                 continue
-            errs = rt.validate(raw, existing=rid if exists else None)
+            errs = rt.validate(raw, existing=rid if exists else None) or _text_errs(rt, raw, rid if exists else None)
             if errs:
                 out.append({**entry, "status": "invalid", "errors": errs})
                 continue
@@ -273,13 +309,15 @@ def build(ctx) -> APIRouter:
         return {"applied": apply, "rules": out, "ok": ok, "total": len(out)}
 
     @r.get("/api/rules/{rule_id}")
-    def get_rule(rule_id: str):
+    def get_rule(rule_id: str, response: Response):
         d = _rt().get(rule_id)
         if d is None:
             raise HTTPException(status_code=404, detail="rule not found")
+        response.headers["ETag"] = write_guard.rev(d.get("raw"))
         return d
 
     @r.post("/api/rules")
+    @write_guard.guarded('own-rev', tag=lambda kw: _rule_rev(str(kw["payload"].get("id", ""))))
     def create_rule(request: Request, payload: Dict = Body(...), dry_run: bool = False):
         who = _gate(request, payload)
         rt = _rt()
@@ -289,13 +327,15 @@ def build(ctx) -> APIRouter:
         if str(payload.get('id', '')) in rt.rules:
             raise HTTPException(status_code=409, detail={"errors": [f"rule '{payload.get('id')}' already exists"]})
         if dry_run:
-            _errs(rt.validate(dict(payload)))
+            _errs(rt.validate(dict(payload)) or _text_errs(rt, payload))
             return {**_would(rt, dict(payload), None), **_warns(rt, dict(payload))}
+        _errs(_text_errs(rt, payload))
         errs, d = rt.upsert(dict(payload), who=who, via='api')
         _errs(errs)
         return {"status": "created", "rule": d, **_warns(rt, dict(payload))}
 
     @r.put("/api/rules/{rule_id}")
+    @_rule_write
     def update_rule(rule_id: str, request: Request, payload: Dict = Body(...), dry_run: bool = False):
         who = _gate(request, payload)
         rt = _rt()
@@ -312,8 +352,9 @@ def build(ctx) -> APIRouter:
             if key not in payload:
                 body[key] = getattr(stored, key)
         if dry_run:
-            _errs(rt.validate(body, existing=rule_id))
+            _errs(rt.validate(body, existing=rule_id) or _text_errs(rt, body, rule_id))
             return {**_would(rt, body, rule_id), **_warns(rt, body)}
+        _errs(_text_errs(rt, body, rule_id))
         released = _fresh(rt, rule_id)
         try:
             errs, d = rt.upsert(body, who=who, via='api')
@@ -333,6 +374,7 @@ def build(ctx) -> APIRouter:
                 **_release_warning(rt, rule_id), **_warns(rt, body)}
 
     @r.delete("/api/rules/{rule_id}")
+    @_rule_write
     def delete_rule(rule_id: str, request: Request):
         who = _gate(request)
         rt = _rt()

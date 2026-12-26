@@ -26,7 +26,7 @@ is kept so the log stays useful for debugging.
 """
 from __future__ import annotations
 
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 # what a read shows in place of a header value (a device's or an installation's REST push)
 HEADER_MASK = "••••••"
@@ -74,8 +74,10 @@ def redact_url(url: str) -> str:
         host = parts.hostname or ""
         if parts.port:
             host = f"{host}:{parts.port}"
-        query = urlencode([(k, "***" if _is_secret_key(k) else v)
-                           for k, v in parse_qsl(parts.query, keep_blank_values=True)])
+        # only a secret's value is replaced: the rest stays as written (a ``${unit_id}`` that came
+        # back encoded was saved encoded, and no unit was ever filled in)
+        query = "&".join(f"{p.split('=', 1)[0]}=***" if '=' in p and _is_secret_key(unquote_plus(p.split('=', 1)[0])) else p
+                         for p in parts.query.split("&"))
         return urlunsplit((parts.scheme, host, parts.path, query, parts.fragment))
     except Exception:  # noqa: BLE001
         try:
@@ -108,7 +110,9 @@ def is_redaction_of(live_url, incoming_url) -> bool:
     if not live_url or not incoming_url or live_url == incoming_url:
         return False
     try:
-        return redact_url(str(live_url)) == str(incoming_url)
+        # (a copy taken before 3.103 has the rest of its query percent-encoded)
+        got = str(incoming_url)
+        return redact_url(str(live_url)) in (got, unquote_plus(got)) or redact_url(unquote_plus(str(live_url))) == unquote_plus(got)
     except Exception:  # noqa: BLE001
         return False
 

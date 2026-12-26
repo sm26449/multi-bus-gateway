@@ -5,7 +5,8 @@
     python tools/i18n_check.py            # the report
     python tools/i18n_check.py --strict   # exit 1 on a key used but defined nowhere
 
-A key is "used" when the code names it literally: ``t('k', …)``, ``tn('k', …)``
+A key is "used" when the code names it literally: ``t('k', …)`` (``tr('k', …)``
+in a model that takes the page's ``t`` or ``tn``), ``tn('k', …)``
 (plural forms ``k.one`` / ``k.few`` / ``k.other``) or ``data-i18n*="k"`` in the
 shell or in a rendered template string. A key built at run time
 (``t(`x.${y}`)``) cannot be checked here and is listed by its prefix.
@@ -25,7 +26,7 @@ def _q(g):
     return r"""(['"])((?:(?!\%d)[^\\\n]|\\.)*)\%d""" % (g, g)
 
 
-_CALL = re.compile(r"\b(t|tn)\(\s*" + _q(2) + r"(?:\s*,\s*(?:\w+\s*,\s*)?" + _q(4) + r")?")
+_CALL = re.compile(r"\b(t|tr|tn)\(\s*" + _q(2) + r"(?:\s*,\s*(?:\w+\s*,\s*)?" + _q(4) + r")?")
 _DYN = re.compile(r"\b(?:t|tn)\(\s*`([^`]*)`")
 _ATTR = re.compile(r'data-i18n(?:-aria|-placeholder|-title|-html)?="([^"$]+)"')
 _KEY = re.compile(r'^[a-zA-Z][\w-]*(\.[\w-]+)+$')
@@ -49,7 +50,7 @@ def scan():
                     continue
                 if not _KEY.match(key):
                     continue
-                used.setdefault(key, []).append((rel, n, m.group(5), m.group(1) == 'tn'))
+                used.setdefault(key, []).append((rel, n, m.group(5), m.group(1) != 't'))   # a model's tr is either
             for m in _ATTR.finditer(line):
                 if _KEY.match(m.group(1)):
                     used.setdefault(m.group(1), []).append((rel, n, None, False))

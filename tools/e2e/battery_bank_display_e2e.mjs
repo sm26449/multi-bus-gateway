@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* End-to-end checks for template-driven presentation (3.86.0) on a battery
  * bank: the installation page, unit page, dashboard, fleet and history read
  * WHAT to show from the template's `display` block and categories, totals
@@ -191,7 +193,9 @@ try {
     const t = document.querySelector('[data-group] table'); const w = t && t.closest('div');
     return t ? t.scrollWidth - w.clientWidth : -1;
   });
-  check('phone: unit table fits without side-scrolling', overflow <= 4, `overflow ${overflow}px`);
+  const cells = await page.evaluate(() => [...document.querySelectorAll('[data-group] table tr')].slice(0, 2)
+    .map(r => [...r.children].filter(c => c.offsetWidth).map(c => `${c.offsetWidth} ${c.innerText.trim().replace(/\s+/g, ' ')}`).join(' | ')).join(' // '));
+  check('phone: unit table fits without side-scrolling', overflow <= 4, `overflow ${overflow}px: ${cells}`);
   // E2E-398-D1: every row's ⋯ wholly inside the card, and it opens
   const menuFit = await page.evaluate(() => {
     const t = document.querySelector('[data-group] table'); const w = t && t.closest('div');

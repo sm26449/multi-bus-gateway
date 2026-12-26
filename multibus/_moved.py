@@ -16,7 +16,9 @@ the one CLI here — ``vendors/backfill.py`` — uses; prefer ``-m <new path>``)
 keeps class identity under either name.
 
 Package code must import the NEW path (tests/refactor/test_moved_aliases.py).
-A new move adds one line here. Entries are kept until 2027-01-31.
+A new move adds one line here. Entries have no removal date: one goes
+only when nothing imports the old path any more (scripts, the image's entry point and
+the bench included).
 
 Imports nothing heavy: ``import multibus`` must stay light.
 """

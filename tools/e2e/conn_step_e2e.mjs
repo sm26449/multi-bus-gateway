@@ -212,7 +212,7 @@ try {
   await conn(page, 'rtu1');
   const loJ = await offWhy(page, 'ddvRole-listen');
   check('J Listen-only refused: polled by the other device, named', loJ && loJ.off && /CS second poller/.test(loJ.why), loJ);
-  check('J the server\'s lock list says it too', /connection\.role/.test(await page.locator('#devEditPanel-connection .dev-shell-locks').innerText()));
+  check('J the server\'s lock list says it too', /Role on the bus/.test(await page.locator('#devEditPanel-connection .dev-shell-locks').innerText()));
   const baud = await offWhy(page, 'ddvBaud');
   check('J the line inherited from the bus: locked, focusable, its reason with who reads it', baud && baud.off && baud.focusable
         && /CS second poller|cs-rtu2/.test(await page.locator('#ddvLineWhy').innerText())

@@ -28,12 +28,12 @@ def test_field_aliases():
     y = """
 registers:
   - { reg: 10, name: current_l1, units: A, type: float, factor: 1, description: "L1 current" }
-  - { addr: 0x0A, name: freq, uom: Hz, dtype: word, gain: 100 }
+  - { addr: 0x0A, name: freq, uom: Hz, dtype: word, gain: 0.01 }
 """
     p = parse_yaml(y)
     r0, r1 = p['registers']
     assert r0['address'] == 10 and r0['data_type'] == 'float' and r0['label'] == 'L1 current'
-    assert r1['address'] == 10 and r1['data_type'] == 'uint16' and r1['scale'] == 100.0  # 0x0A hex, word→uint16
+    assert r1['address'] == 10 and r1['data_type'] == 'uint16' and r1['scale'] == 100.0  # 0x0A hex, word→uint16, a gain multiplies
 
 
 def test_mbg_native_fields_pass_through():
@@ -57,6 +57,16 @@ registers:
     assert a['enum'] == {1: "Off", 4: "MPPT", 7: "Fault"}
     assert b['writable'] is True and b['write_min'] == 0 and b['write_max'] == 5000
     assert b['offset'] == -273.15
+
+
+def test_what_the_importer_makes_is_accepted_by_the_registry():
+    """A key no template knows (``thresholds`` are a device's, not a map's) is left out here, not
+    refused at the save."""
+    from multibus.catalog.device_template import TemplateRegister
+    from multibus.catalog.yaml_import import _PASSTHROUGH
+    assert set(_PASSTHROUGH) <= set(TemplateRegister.__dataclass_fields__)
+    got = parse_yaml("registers:\n  - {address: 1, name: v, data_type: uint16, thresholds: {warn: 250}}\n")
+    assert 'thresholds' not in got['registers'][0]
 
 
 def test_register_type_alias():

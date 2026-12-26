@@ -1,9 +1,11 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* Nav IA (Assets regroup): the navigation stays on ONE row. Dashboard and Status
  * are one click away; the rest group into THREE task submenus — Assets
  * (Devices/Virtual Meters/Virtual BMS), Configuration (Rules/Templates) and System
  * (Diagnostics/Settings) — built with the shared menu component, each link with
- * aria-current and the group trigger lit when a child is current. Fits RO/EN at
- * 1440/1100. On a phone everything opens flattened behind a "Navigation" disclosure
+ * aria-current and the group trigger lit when a child is current. Fits RO/EN from
+ * 1280 px. Under that (a tablet, a phone) everything opens flattened behind a "Navigation" disclosure
  * (Escape closes). Virtual BMS opens its own page.
  *
  *   tools/e2e/fixture_up.sh plant 18085
@@ -37,10 +39,10 @@ try {
     return direct === 'dashboard,status'
       && !!document.getElementById('navData') && !!document.getElementById('navAssets') && !!document.getElementById('navCfg') && !!document.getElementById('navSys');
   }));
-  check('Analysis = Energy/History', await page.evaluate(() =>
-    [...document.querySelectorAll('#navDataMenu .nav-tab[data-page]')].map(a => a.dataset.page).join(',') === 'energy,history'));
+  check('Analysis = Energy/History/Alarms', await page.evaluate(() =>
+    [...document.querySelectorAll('#navDataMenu .nav-tab[data-page]')].map(a => a.dataset.page).join(',') === 'energy,history,alarms'));
   check('Assets = Devices/Virtual Meters/Virtual BMS', await page.evaluate(() =>
-    [...document.querySelectorAll('#navAssetsMenu .nav-tab[data-page]')].map(a => a.dataset.page).join(',') === 'devices,vmeters,vbms'));
+    [...document.querySelectorAll('#navAssetsMenu .nav-tab[data-page]')].map(a => a.dataset.page).join(',') === 'devices,vmeters,vbms,points'));
   check('Configuration = Rules/Templates', await page.evaluate(() =>
     [...document.querySelectorAll('#navCfgMenu .nav-tab[data-page]')].map(a => a.dataset.page).join(',') === 'rules,templates'));
   check('System = Diagnostics/Settings', await page.evaluate(() =>
@@ -88,15 +90,18 @@ try {
     && !document.getElementById('navCfg').classList.contains('active')
     && !document.getElementById('navSys').classList.contains('active')));
 
-  // RO 1440 + EN 1100 still fit
+  // RO 1440 + EN 1300 still fit; at 1100 the tabs would lie over the pills
   await page.evaluate(() => localStorage.setItem('mbg-lang', 'ro'));
   await page.reload(); await page.waitForLoadState('networkidle'); await page.waitForTimeout(600);
   v = await topVisible(page);
   check('RO 1440: every top-level item visible', v.every(x => x.visible && x.inView), v.filter(x => !(x.visible && x.inView)));
   await page.evaluate(() => localStorage.setItem('mbg-lang', 'en'));
-  await page.setViewportSize({ width: 1100, height: 900 }); await page.reload(); await page.waitForLoadState('networkidle'); await page.waitForTimeout(500);
+  await page.setViewportSize({ width: 1300, height: 900 }); await page.reload(); await page.waitForLoadState('networkidle'); await page.waitForTimeout(500);
   v = await topVisible(page);
-  check('EN 1100: every top-level item visible', v.every(x => x.visible && x.inView), v.filter(x => !(x.visible && x.inView)));
+  check('EN 1300: every top-level item visible', v.every(x => x.visible && x.inView), v.filter(x => !(x.visible && x.inView)));
+  await page.setViewportSize({ width: 1100, height: 900 }); await page.waitForTimeout(300);
+  check('EN 1100: the menu button instead of the tabs', await page.evaluate(() =>
+    !!document.getElementById('navDisclosure').offsetParent && !document.querySelector('#mainNav > .nav-tab').offsetParent));
 
   // mobile: disclosure with everything flattened
   await page.setViewportSize({ width: 390, height: 800 }); await page.waitForTimeout(400);
@@ -104,7 +109,7 @@ try {
   check('phone: Navigation disclosure shown, collapsed', await disc.isVisible() && await disc.getAttribute('aria-expanded') === 'false');
   await disc.click(); await page.waitForTimeout(200);
   check('phone: every destination (all submenus flattened) is reachable', await page.evaluate(() =>
-    ['dashboard', 'energy', 'history', 'devices', 'vmeters', 'vbms', 'rules', 'templates', 'diagnostics', 'config', 'status']
+    ['dashboard', 'energy', 'history', 'alarms', 'devices', 'vmeters', 'vbms', 'points', 'rules', 'templates', 'diagnostics', 'config', 'status']
       .every(p => { const a = document.querySelector(`#mainNav .nav-tab[data-page="${p}"] span`); return a && a.offsetParent; })));
   check('phone: the group triggers are hidden (flattened)', await page.evaluate(() =>
     !document.getElementById('navAssets').offsetParent && !document.getElementById('navCfg').offsetParent && !document.getElementById('navSys').offsetParent));

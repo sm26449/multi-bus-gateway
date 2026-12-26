@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* ADR-0054 (DEV-STATE-1…6): one device state on every page. The evidence of
  * 2026-11-24 replayed on a real page: a heat pump not responding for hours, a
  * rule that cannot write it, a second device reconnecting. The gateway's own
@@ -123,7 +125,7 @@ try {
              action: b.querySelector('.dsb-open').getAttribute('data-action') };
   });
   check('banner: names the device and its state', /Heat pump/.test(bn.text) && /Not responding/.test(bn.text), bn.text);
-  check('banner: for how long and the time of the last read', /for 6h 25m/.test(bn.text) && /last read \d/.test(bn.text), bn.text);
+  check('banner: for how long and the time of the last read', /for 6 h 25 min/.test(bn.text) && /last read \d/.test(bn.text), bn.text);
   check('banner: the live region holds no clock (said once per change)', !/last read/.test(bn.liveText), bn.liveText);
   check('banner: the open button is outside the live region and opens the device', bn.btnOutside && bn.action === 'openDeviceDetail', bn);
   check('banner: not responding is critical', bn.down);

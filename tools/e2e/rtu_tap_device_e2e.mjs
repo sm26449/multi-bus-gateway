@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* End-to-end validation of a listen-only RTU tap as a DEVICE (3.85.0): created
  * through Add Device (L3.9: a model that only listens → its Connection step,
  * Listen-only pre-filled with its reason), hearing a live bus, edited in the

@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """Codex lot L07: a restore point is not lost and holds every selection (ADR-0065)."""
 import io
 import json

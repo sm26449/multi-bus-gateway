@@ -50,7 +50,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from pymodbus.client.mixin import ModbusClientMixin
 
 from multibus.codec.register_parser import RegisterParser
-from multibus.codec.value_decode import apply_corrections, is_sentinel_value, is_textual
+from multibus.codec.value_decode import apply_corrections, is_sentinel_value, is_textual, valid_bound
+from multibus.core import why as _why
 
 logger = logging.getLogger(__name__)
 
@@ -160,7 +161,9 @@ class GuardedModbusClient(ModbusClientMixin):
 # ── decoding and plausibility ───────────────────────────────────────────────
 
 def _bounds(r) -> Tuple[Optional[float], Optional[float]]:
-    lo, hi = getattr(r, 'min', None), getattr(r, 'max', None)
+    # the template's plausibility range; `min`/`max` where a row carries those
+    lo, hi = (next((b for b in (valid_bound(getattr(r, k, None)) for k in keys) if b is not None), None)
+              for keys in (('valid_min', 'min'), ('valid_max', 'max')))
     if lo is None and hi is None:
         return UNIT_BOUNDS.get(str(getattr(r, 'unit', '') or '').strip(), (None, None))
     return lo, hi
@@ -184,8 +187,10 @@ def _swapped_plausible(words: List[int], data_type: str, byte_order: str) -> boo
     return isinstance(alt, (int, float)) and not _absurd(alt) and alt != 0
 
 
-def quality_of(r, value, *, raw=None, words=None, byte_order: str = 'big') -> str:
-    """The plausibility of a decoded value (after scale, offset, enum)."""
+def quality_of(r, value, *, raw=None, words=None, byte_order: str = 'big',
+               absurd: float = ABSURD) -> str:
+    """The plausibility of a decoded value (after scale, offset, enum). ``absurd``: the size past which
+    it is none."""
     if isinstance(value, str) or is_textual(r):
         return 'ok'
     if not isinstance(value, (int, float)) or isinstance(value, bool):
@@ -196,7 +201,7 @@ def quality_of(r, value, *, raw=None, words=None, byte_order: str = 'big') -> st
     if words and len(words) >= 2 and dt in ('float', 'float32', 'int32', 'uint32', 'sm32') \
             and _absurd(raw if raw is not None else value) and _swapped_plausible(words, dt, byte_order):
         return 'byte_swap_suspect'
-    if abs(value) > ABSURD:
+    if abs(value) > absurd:
         return 'out_of_range'
     lo, hi = _bounds(r)
     if (lo is not None and value < lo) or (hi is not None and value > hi):
@@ -213,8 +218,12 @@ def judge(r, raw, *, siblings=None, words=None, byte_order: str = 'big') -> Tupl
     nan = getattr(r, 'nan', None)
     if nan is not None and is_sentinel_value(raw, getattr(r, 'data_type', ''), nan):
         return None, 'sentinel'
+    # judged without the row's plausibility range: past it the poll path has no
+    # value, but the device did answer — the preview shows what, out of range
+    row = copy.copy(r)
+    row.valid_min = row.valid_max = None
     try:
-        val = apply_corrections(raw, r, siblings=siblings)
+        val = apply_corrections(raw, row, siblings=siblings)
     except Exception:  # noqa: BLE001 — a decode failure is no value, never a crash
         val = None
     if val is None:
@@ -504,7 +513,7 @@ def _holder(env: Env, protocol: str, bus: str, *, mode_of=None) -> Tuple[Optiona
     """(device, its connection) of an enabled device of this gateway that
     POLLS ``bus`` with ``protocol`` — the transport a preview rides — and the
     ids of the devices reading that bus in another protocol."""
-    from multibus.transports.serial.bus_claims import bus_of, source_claims
+    from multibus.transports.serial.bus_claims import bus_of, same_bus, source_claims
     holder = holder_conn = None
     other: List[str] = []
     for d in env.config.devices:
@@ -512,13 +521,14 @@ def _holder(env: Env, protocol: str, bus: str, *, mode_of=None) -> Tuple[Optiona
             continue
         claims = {b: lis for _i, b, lis, _w in source_claims(d, env.templates, standby=False)}
         for p, c in _device_sources(d):
-            if bus_of(p, c) != bus:
+            its = bus_of(p, c)
+            if not its or not same_bus(its, bus):
                 continue
             if p != protocol:
                 if p != 'rtu_tap' and d.id not in other:
                     other.append(d.id)
                 continue
-            if claims.get(bus):
+            if claims.get(its):
                 continue                           # it listens: refused before
             if mode_of is not None and mode_of(c) != 'poll':
                 continue
@@ -566,13 +576,13 @@ def _any_listener(env: Env, bus: str) -> List[str]:
 def _running_connection(client, bus: str):
     """The holder's own running ModbusConnection on ``bus`` (inside its
     client: a source's driver, or the client itself), or None."""
-    from multibus.transports.serial.bus_claims import bus_of
+    from multibus.transports.serial.bus_claims import bus_of, same_bus
     from multibus.transports.modbus.modbus_client import ModbusConnection
     cands = [drv for _s, drv in (getattr(client, 'parts', None) or [])] + [client]
     for d in cands:
         mc = getattr(d, 'connection', None)
         if isinstance(mc, ModbusConnection) and not getattr(mc, '_retired', False) \
-                and bus_of(getattr(mc.config, 'protocol', 'tcp'), mc.config) == bus:
+                and same_bus(bus_of(getattr(mc.config, 'protocol', 'tcp'), mc.config), bus):
             return mc
     return None
 
@@ -586,6 +596,23 @@ def _declared_bridge(env: Env, host: str, port: int) -> Optional[Dict[str, Any]]
     return next((x for x in (getattr(env.config, 'bridges', None) or [])
                  if str(x.get('host', '') or '').strip().lower() == h
                  and any(int((q or {}).get('port') or 0) == p for q in (x.get('ports') or []))), None)
+
+
+# the ports raw serial servers listen on out of the box (Moxa, Waveshare,
+# USR, Elfin, Lantronix, ser2net): one client at a time, whatever is chosen;
+# 6607 is an inverter's own datalogger that serves one client (Huawei)
+RAW_SERIAL_PORTS = frozenset({23, 26, 2000, 2001, 2002, *range(4001, 4017), *range(4196, 4200), 6607,
+                              *range(7001, 7100), 8234, 8899, 10001, 20108})
+
+
+def one_client_likely(env: Env, host: str, port: int) -> bool:
+    """A Modbus TCP address with a reason to think it serves one client: a
+    port raw serial servers use, or another port of a bridge we know. Any
+    other new address is a Modbus TCP server like one on 502 and is simply
+    read (M4)."""
+    h, p = str(host or '').strip().lower(), int(port or 0)
+    return p in RAW_SERIAL_PORTS or (p != 502 and any(
+        str(b.get('host', '') or '').strip().lower() == h for b in (getattr(env.config, 'bridges', None) or [])))
 
 
 def foreign_client(env: Env, host: str, port: int) -> Tuple[str, str]:
@@ -660,7 +687,7 @@ def _check_open(env: Env, plan: Plan, host: str, port: int, bus: str, confirm: b
             raise refuse(409, f"{plan.where}: {said} — opening a connection there may disconnect another master "
                               f"(a single-client bridge drops its old client for a new one). Nothing was sent; "
                               f"send confirm_open: true to open it anyway", bus=bus, client='unknown',
-                         unknown=said)
+                         unknown=said, where=plan.where, asks='network')
         plan.confirm_open = True
         plan.warnings.append(f"opened {plan.where} although {said} (confirm_open)")
 
@@ -867,7 +894,8 @@ def _check_tty(env: Env, plan: Plan, serial_port: str, bus: str, confirm: bool) 
             if not confirm:
                 raise refuse(409, f"{said} — opening it beside that program would mix two masters on the line. "
                                   f"Nothing was sent; send confirm_open: true to open it anyway", bus=bus,
-                             client='unknown', unknown=said)
+                             client='unknown', unknown=said, where=serial_port, asks='serial',
+                             processes=list(p.get('processes') or []))
             plan.confirm_open = True
             plan.warnings.append(f"opened {serial_port} although {said} (confirm_open)")
         return
@@ -904,11 +932,10 @@ def _prepare_modbus(env: Env, plan: Plan, proto: str, bus: str, confirm: bool, e
         return
     host = str(conn.get('host', '') or '')
     port = int(conn.get('port') or 0)
-    # a serial bus behind a converter, one of our declared bridge ports, or
-    # plain tcp off 502 (a raw serial server serves one client): a connection
-    # of our own may take another master's place there
+    # a serial bus behind a converter, or a box likely to serve one client:
+    # a connection of our own may take another master's place there
     if host and (proto in BUS_OVER_TCP_PROTOCOLS or _declared_bridge(env, host, port)
-                 or (proto == 'tcp' and port != 502)):
+                 or (proto == 'tcp' and one_client_likely(env, host, port))):
         _check_open(env, plan, host, port, bus, confirm)
     elif proto in SERIAL_PROTOCOLS:
         _check_tty(env, plan, str(conn.get('serial_port') or ''), bus, confirm)
@@ -1048,6 +1075,7 @@ class Job:
         self.abandoned = False              # past its wall time: what its worker writes is ignored
         self._answer: Dict[str, Any] = {}
         self.error = ''
+        self.why: Optional[Dict[str, Any]] = None        # why nothing came, as a code (core/why.py)
         self.final: Optional[str] = None
 
     @property
@@ -1064,11 +1092,26 @@ class Job:
                'started': round(self.started, 3), 'finished': round(self.finished, 3) if self.finished else None}
         out.update({'values': [], 'groups': {'total': 0, 'asked': 0, 'answered': 0, 'heard': 0},
                     'identity': None, 'components': [], 'budget': {}, 'warnings': list(self.plan.warnings),
-                    'load': {'share_now': self.plan.share_now, 'share_added': None}})
+                    'load': {'share_now': self.plan.share_now, 'share_added': None},
+                    'line_kind': line_kind(self.plan), 'why': self.why})
         out.update(self.answer)
         if self.error:
             out['error'] = self.error
         return out
+
+
+def line_kind(plan: Plan) -> str:
+    """What the connection is made of, for what to check when nothing answers: ``serial`` (a port of
+    this machine), ``bridge`` (a serial bus reached through the network), ``tcp``, or the kind itself."""
+    if plan.kind in ('can', 'http', 'mqtt'):
+        return plan.kind
+    from multibus.core.config import SERIAL_PROTOCOLS
+    proto = str(plan.conn.get('protocol') or 'tcp').lower()
+    if proto in SERIAL_PROTOCOLS or plan.conn.get('serial_port'):
+        return 'serial'
+    if plan.line.get('serial') or plan.conn.get('bridge'):
+        return 'bridge'
+    return 'tcp'
 
 
 _JOBS: Dict[str, Job] = {}
@@ -1166,6 +1209,22 @@ def wall_s(plan: Plan) -> float:
     return poll_deadline_s(plan.max_requests, t, gap) + WALL_MARGIN_S
 
 
+SCAN_STOP_S = 15.0         # a scan told to stop gives its bus back by then, whatever its worker waits for
+
+
+def _ended(job: Job, finished: threading.Event, wall: float) -> bool:
+    """Wait for the worker: its wall time, or for a scan that is stopped the
+    little a question under way needs."""
+    end = time.monotonic() + wall
+    stopped = False
+    while (left := end - time.monotonic()) > 0:
+        if finished.wait(min(left, 0.5)):
+            return True
+        if job.cancel.is_set() and not stopped and job.plan.kind in SCAN_KINDS:
+            stopped, end = True, min(end, time.monotonic() + SCAN_STOP_S)
+    return finished.is_set()
+
+
 def _run(job: Job, on_done) -> None:
     box: Dict[str, Any] = {}
     finished = threading.Event()
@@ -1185,7 +1244,7 @@ def _run(job: Job, on_done) -> None:
 
     wall = wall_s(job.plan)
     threading.Thread(target=work, daemon=True, name=f"preview-{job.id}-io").start()
-    if finished.wait(wall):
+    if _ended(job, finished, wall):
         final = box.get('final', 'failed')
         if box.get('error'):
             job.error = box['error']
@@ -1193,12 +1252,13 @@ def _run(job: Job, on_done) -> None:
         # the worker is left where it is stuck (a production lock is never
         # touched); whatever it does later is ignored, and it sends nothing
         # more: its deadline has passed and the cancel is set
+        stopped = job.cancel.is_set()
         job.cancel.set()
         job.abandoned = True
-        final = 'failed'
-        job.error = (f"the preview did not finish within {wall:g} s — stopped (a request is stuck on "
+        final = 'cancelled' if stopped else 'failed'
+        job.error = "" if stopped else (f"the preview did not finish within {wall:g} s — stopped (a request is stuck on "
                      f"{job.plan.where or job.plan.key}); the bus was left to its devices")
-        logger.warning("preview %s: %s", job.id, job.error)
+        logger.warning("preview %s: %s", job.id, job.error or 'stopped while a request of it was waiting')
     job.final = final
     with _LOCK:
         if _BUSY.get(job.plan.key) == job.id:
@@ -1216,6 +1276,11 @@ def _value(r, value, quality, **where) -> Dict[str, Any]:
     return {'name': r.name, 'label': getattr(r, 'label', '') or r.name, 'value': value,
             'unit': getattr(r, 'unit', '') or '', 'quality': quality,
             'group': getattr(r, 'poll_group', '') or 'normal', **where}
+
+
+def _unheard(open_error: Any, plan: Plan) -> _why.Reason:
+    """Why a listener heard nothing: its port did not open, or nobody spoke."""
+    return open_error if getattr(open_error, 'code', '') else _why.reason('silent', age=_why.lasted(plan.seconds))
 
 
 def _common_warnings(values: List[Dict[str, Any]]) -> List[str]:
@@ -1327,7 +1392,7 @@ def _run_modbus(job: Job) -> None:
     errors: Dict[Tuple[str, int], str] = {}
     warnings = list(plan.warnings)
     asked = answered = 0
-    stop = {'why': ''}
+    stop = {'why': '', 'err': ''}
     unit = int(plan.conn.get('unit_id', 1) or 0)
     own = plan.holder_mc is None
     mc = ModbusConnection(_modbus_config(plan), trace_label=f"preview:{plan.where}") if own else plan.holder_mc
@@ -1355,7 +1420,10 @@ def _run_modbus(job: Job) -> None:
             return True
         for a in range(w.start, w.end):
             errors[(w.table, a)] = err
+        stop['err'] = err
         if err == 'no_connection':
+            # now: the connection is closed, and its reason gone, when the check ends
+            stop['said'] = mc.why if getattr(mc.why, 'code', '') == 'no_turn' else mc._why_failed('connection', 'not opened')
             stop['why'] = (f"no connection to {plan.where} (or no turn on the shared bus within "
                            f"{getattr(mc.config, 'endpoint_wait_s', 10):g} s) — nothing more was asked")
         elif err == 'no_answer':
@@ -1419,18 +1487,24 @@ def _run_modbus(job: Job) -> None:
             mc.disconnect()                       # the holder's connection is never ours to close
     if stop['why']:
         warnings.append(stop['why'])
+    if not cache:
+        job.why = _why.wire(stop.get('said') or {
+            'no_answer': _why.reason('no_answer', unit=unit, where=plan.where),
+            'illegal_address': _why.reason('exception', unit=unit, where=plan.where, exc=2)}.get(stop['err']))
     if len(windows) > asked and not job.cancel.is_set() and not stop['why']:
         warnings.append(f"{asked} of {len(windows)} reads were made within the budget of "
                         f"{plan.max_requests} request(s) (Settings → preview.max_requests): the rest is "
-                        f"shown as not answered")
+                        f"shown as not read in this check")
     decoded = decode_cache([r for w in windows for r in w.rows], cache, errors, plan.byte_order)
     values = []
-    for w in windows:
+    for i, w in enumerate(windows):
         for r in w.rows:
             v, q = decoded[r.name]
+            if i >= asked and q == 'no_answer':
+                q = 'not_asked'                    # the budget or a stop came first: no fault of the device
             values.append(_value(r, v, q, address=r.address, register_type=w.table))
     for r, why in skipped:
-        values.append(_value(r, None, 'no_answer', address=r.address, register_type=_table(r), note=why))
+        values.append(_value(r, None, 'not_asked', address=r.address, register_type=_table(r), note=why))
     if skipped:
         warnings.append(f"{len(skipped)} row(s) not read by a preview: "
                         + "; ".join(sorted({why for _r, why in skipped})))
@@ -1575,6 +1649,9 @@ def _run_seplos(job: Job) -> None:
                 if idle:
                     bus.close()
     warnings = list(plan.warnings) + ([why] if why else [])
+    if asked and not answered:
+        job.why = _why.wire(getattr(bus, 'open_error', '') if getattr(getattr(bus, 'open_error', ''), 'code', '')
+                             else _why.reason('no_answer', unit=client.unit_id, where=plan.where))
     if len(cmds) > len(asked) and not job.cancel.is_set():
         warnings.append(f"{len(asked)} of {len(cmds)} commands were asked within the budget of "
                         f"{plan.max_requests} request(s)")
@@ -1621,6 +1698,8 @@ def _run_seplos_listen(job: Job) -> None:
         lst.unobserve(adr, client)
     heard = set(client.last_rx_by_cmd) & wanted
     warnings = list(plan.warnings)
+    if not heard:
+        job.why = _why.wire(_unheard(lst.open_error, plan))
     if lst.open_error:
         warnings.append(f"{lst.name}: {lst.open_error}")
     elif not lst.frames:
@@ -1680,6 +1759,8 @@ def _run_tap(job: Job) -> None:
     values = [_value(r, *decoded[r.name], address=r.address, register_type=w.table) for w in windows for r in w.rows]
     values += [_value(r, None, 'no_answer', address=r.address, note=why) for r, why in skipped]
     warnings = list(plan.warnings)
+    if not n_heard:
+        job.why = _why.wire(_unheard(reader.open_error, plan))
     if reader.open_error:
         warnings.append(f"{reader.port}: {reader.open_error}")
     elif not reader.frames:
@@ -1753,6 +1834,8 @@ def _run_can(job: Job) -> None:
             continue
         values.append(_value(r, *judge(r, raw), **where))
     warnings = list(plan.warnings)
+    if not wanted & set(last):
+        job.why = _why.wire(_unheard('', plan))
     if not frames:
         warnings.append(f"{plan.where}: no frame in {plan.seconds:g} s — the bus idle, the bitrate, the wiring?")
     if errors:
@@ -1799,11 +1882,13 @@ def _run_http(job: Job) -> None:
             values.append(_value(r, None, 'no_answer', path=v.get('path', '')))
         else:
             values.append(_value(r, *judge(r, num), path=v.get('path', '')))
+    got = sum(1 for v in values if v['quality'] != 'no_answer')
     warnings = list(plan.warnings)
+    if not got:
+        job.why = res.get('why') or _why.wire(_why.reason('no_values', where=plan.where))
     if not res.get('ok'):
         warnings.append(f"{plan.where}: {res.get('message', 'no answer')}")
     warnings += _common_warnings(values)
-    got = sum(1 for v in values if v['quality'] != 'no_answer')
     job.answer = {
         'values': values,
         'groups': {'total': 1, 'asked': 1, 'answered': 1 if res.get('ok') else 0, 'heard': 1 if got else 0},
@@ -1834,6 +1919,7 @@ def _run_mqtt(job: Job) -> None:
     if own:
         link = cd.open_link(plan.conn)
         if link is None:
+            job.why = _why.wire(_why.reason('broker_away', where=plan.where))
             raise RuntimeError(f"{plan.where} could not be reached within {cd.CONNECT_S:g} s")
     taps = []
 
@@ -1881,6 +1967,7 @@ def _run_mqtt(job: Job) -> None:
             values.append(_value(r, None, 'no_answer', path=t))
     heard_topics = {inp._reg_topic(r) for r in plan.rows if r.name in heard}
     if not heard:
+        job.why = _why.wire(_unheard('', plan))
         warnings.append(f"no value on the template's topics within {plan.seconds:g} s — the topic, the "
                         f"variables, retained-only messages (accept_retained is off)?")
     warnings += _common_warnings(values)

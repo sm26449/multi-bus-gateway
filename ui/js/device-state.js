@@ -24,6 +24,10 @@
         idle:         { level: 'neutral',  icon: 'bi-circle',                     en: 'Nothing to read' },
         ok:           { level: 'ok',       icon: 'bi-check-circle-fill',          en: 'Reading' },
     };
+    // what a state counts as, in every "n of m online" of the page: read (or
+    // not read on purpose), not responding, listening and hearing nothing,
+    // waiting for a first value, switched off
+    const GROUPS = { down: 'offline', stale: 'listening', idle: 'waiting', disabled: 'disabled' };
     const LEVEL_RANK = { critical: 3, warning: 2, neutral: 1, ok: 0 };
     const CAUSES = ['partial', 'slow', 'reconnecting'];
 
@@ -48,11 +52,42 @@
         return STATES[h] ? h : 'idle';
     }
 
+    // nothing was ever read from it: it waits for its first value, whatever
+    // its connection does (an installation's units say when each was last seen)
+    const neverRead = (d, s) => ('last_seen' in d && !d.last_seen && s !== 'asleep' && s !== 'standby')
+        || (level(s) === 'warning' && 'staleness_age_s' in d && d.staleness_age_s == null);
+
+    const group = (d, opts) => {
+        const s = of(d, opts);
+        return GROUPS[s] || (neverRead(d || {}, s) ? 'waiting' : 'online');
+    };
+
+    /** The one count of a list of devices: `online` of `total` (the enabled
+     *  ones), and what the others are. */
+    function count(devices, opts) {
+        const n = { online: 0, offline: 0, listening: 0, waiting: 0, disabled: 0 };
+        for (const d of devices || []) n[group(d, opts)]++;
+        n.total = n.online + n.offline + n.listening + n.waiting;
+        return n;
+    }
+
+    // why it is not read, in the page's language: the gateway sends the
+    // sentence and what it was made of (core/why.py)
+    function why(d, t) {
+        const w = d && d.health_why, text = (d && d.health_reason) || '';
+        if (!t || !w || !w.code) return text;
+        return (w.source ? `${w.source}: ` : '') + t('why.' + w.code, text, w);
+    }
+
     // Do a device's value alarms count? One rule for the dashboard and Status.
     // Not for one that is not read on purpose: an inverter whose last value of
     // the day crossed a limit is no alarm all night. A device that is down
     // keeps its alarm beside its state (two facts, ADR-0054).
     const alarmsCount = (d, opts) => !['disabled', 'asleep', 'standby'].includes(of(d, opts));
+
+    // the values of a device in this state are the last ones received, not
+    // present ones: every page draws them grey, with their age
+    const held = key => ['down', 'stale', 'reconnecting', 'asleep'].includes(key);
 
     const get = key => STATES[key] || STATES.idle;
     const level = key => get(key).level;
@@ -93,7 +128,7 @@
         return `<i class="state-dot bi ${icon(k)} st-lv-${level(k)}" data-state="${k}"${a11y} title="${esc(tip)}"></i>`;
     }
 
-    const api = { STATES, LEVEL_RANK, of, alarmsCount, level, icon, rank, word, worst, chip, dot };
+    const api = { STATES, LEVEL_RANK, of, group, count, why, alarmsCount, held, level, icon, rank, word, worst, chip, dot };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.DeviceState = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -399,19 +399,45 @@ def test_a_tap_of_its_own_through_a_bridge_needs_confirm(tmp_path):
 
 
 @needs_tc
-def test_plain_modbus_tcp_needs_confirm_off_port_502(tmp_path, slave):
-    """Port 502 is a Modbus TCP server (many clients); any other port reached
-    as tcp may be a raw serial server that serves one client (N-review)."""
+def test_plain_modbus_tcp_asks_only_where_a_converter_is_likely(tmp_path, slave):
+    """A new Modbus TCP address is simply read (M4, live audit 2026-12). It is
+    asked about where a raw serial server — one client — is likely: a port
+    such boxes use, or another port of a bridge we know (N-review)."""
     s = slave(units={1: sdm_words()})
     _cfg, client = _app(tmp_path)
     body = {"connection": _tcp(s.port), "template": "eastron_sdm120"}
-    r = client.post("/api/previews", json=body)
-    assert r.status_code == 409 and r.json()["detail"]["client"] == "unknown", r.text
-    assert s.log == []
-    assert client.post("/api/previews", json={**body, "confirm_open": True}).status_code == 202
+    ans = _wait(client, _start(client, body)["job"])
+    assert ans["state"] == "done" and not any("confirm_open" in w for w in ans["warnings"])
+    raw = {"connection": _tcp(4196), "template": "eastron_sdm120"}
+    r = client.post("/api/previews", json=raw)
+    d = r.json()["detail"]
+    assert r.status_code == 409 and d["client"] == "unknown" and d["asks"] == "network" and d["where"], r.text
+    ans = client.post("/api/previews", json={**raw, "confirm_open": True})
+    assert ans.status_code == 202
+    _wait(client, ans.json()["job"])
     r = client.post("/api/previews", json={"connection": {**_tcp(502), "host": "127.0.0.1"},
                                            "template": "eastron_sdm120"})
     assert r.status_code == 202, r.text
+
+
+@needs_tc
+def test_another_port_of_a_known_bridge_is_asked_about(tmp_path, slave):
+    s = slave(units={1: sdm_words()})
+    _cfg, client = _app(tmp_path, MBG_BRIDGE.format(kind="rtu_transparent", port=9))
+    r = client.post("/api/previews", json={"connection": _tcp(s.port), "template": "eastron_sdm120"})
+    assert r.status_code == 409 and r.json()["detail"]["client"] == "unknown", r.text
+    assert s.log == []
+
+
+@needs_tc
+def test_a_value_never_asked_for_is_not_a_silent_one(tmp_path, slave):
+    """Beyond the request budget nothing was asked: 'no answer' would blame
+    the device (L1)."""
+    s = slave(units={1: sdm_words()})
+    _cfg, client = _app(tmp_path, budget=(1, 5))
+    ans = _wait(client, _start(client, {"connection": _tcp(s.port), "template": "eastron_sdm120"})["job"])
+    qs = {v["quality"] for v in ans["values"]}
+    assert "ok" in qs and "not_asked" in qs and "no_answer" not in qs, qs
 
 
 # ── M4: one reader per bus, whatever name reaches it ───────────────────────

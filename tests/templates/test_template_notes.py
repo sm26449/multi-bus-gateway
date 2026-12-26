@@ -57,6 +57,8 @@ def test_the_device_and_the_template_list_carry_the_notes(tmp_path):
     tpls = {t["id"]: t for t in client.get("/api/device-templates").json()["templates"]}
     mim = tpls["samsung_mim_b19n"]["notes"]
     assert any(n["level"] == "warning" and "quiet" in n.get("fields", []) for n in mim)
+    # a rule with no normal value keeps the last limit refreshed for ever (UC-G8)
+    assert any("compressor_limit" in n.get("fields", []) and "normal: null" in n["text"] for n in mim)
     r = client.post("/api/devices", json={"id": "hp", "enabled": False, "template": "samsung_mim_b19n",
                                           "connection": {"protocol": "tcp", "host": "192.168.1.9"}})
     assert r.status_code in (200, 201), r.text

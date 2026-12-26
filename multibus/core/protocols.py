@@ -82,6 +82,16 @@ def store_key(address: int, register_type: str = 'holding') -> int:
     return int(address) + REGISTER_TYPE_KEY_OFFSET[normalize_register_type(register_type)]
 
 
+def known_register_type(v) -> str:
+    """The table a caller named, or ValueError: a question about a table nobody knows must not be
+    answered out of the holding registers (CX-BUS-01)."""
+    s = str(v or 'holding').strip().lower().replace(' ', '').replace('_', '').replace('-', '')
+    got = normalize_register_type(s)
+    if got == 'holding' and s not in ('holding', 'holdingregister', 'holdingregisters', 'hr', 'fc3', '3'):
+        raise ValueError(f"register_type {v!r}: one of holding, input, coil, discrete")
+    return got
+
+
 def normalize_register_type(v) -> str:
     """Normalize a register-type to one of holding (FC3) / input (FC4) /
     coil (FC1/FC5) / discrete (FC2). Unknown/empty -> 'holding' (the Modbus

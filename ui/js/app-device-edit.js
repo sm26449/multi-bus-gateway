@@ -307,7 +307,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <select id="ddvTemplate" class="input"${this._deIn('model.template', 'text')} aria-describedby="devEditTplHint${lock ? ' devEditTplLock' : ''}"
                     ${lock ? `data-de-lock="${this._esc(lock.text)}"` : ''}>${opts}</select>
                 <p class="field-hint" id="devEditTplHint">${this._esc(t('devedit.tplNow', 'Stored: {tpl}', { tpl: stored ? `${stored.name} (${stored.id})` : (e.template || t('ddv.setup.noTemplate', 'none')) }))}
-                    · ${this._esc(t('devedit.tplHint', 'A change restarts acquisition; the new template\'s registers are selected where the device has none selected.'))}</p>
+                    · ${this._esc(t('devedit.tplHint', 'A change restarts acquisition and reads the new model\'s measurements: those both models have keep your settings, the others go. Show changes lists them before Save.'))}</p>
                 ${lock ? `<p class="field-hint dev-lock" id="devEditTplLock"><i aria-hidden="true" class="bi bi-lock"></i> ${this._esc(this._deLockText(lock))}</p>` : ''}
             </div>`;
     },
@@ -322,7 +322,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const locks = (ed.entry.locks || []).filter(l => String(l.field).startsWith('connection.'));
         return `${this._deIntro(t('devedit.intro.connection', 'How the gateway reaches it. A field the bus or the template decides says why.'))}
             ${locks.length ? `<div class="setup-locks dev-shell-locks"><h5>${this._esc(t('ddv.setup.locks', 'Fixed, and why'))}</h5>
-                <ul>${locks.map((l, i) => `<li id="devEditLock-${i}" data-lock="${this._esc(l.code)}"><code>${this._esc(l.field)}</code> — ${this._esc(this._deLockText(l))}${this._deLineFix(ed, l)}</li>`).join('')}</ul></div>` : ''}
+                <ul>${locks.map((l, i) => `<li id="devEditLock-${i}" data-lock="${this._esc(l.code)}"><b>${this._esc(this._lockField(l.field))}</b> — ${this._esc(this._deLockText(l))}${this._deLineFix(ed, l)}</li>`).join('')}</ul></div>` : ''}
             <div id="ddvConn" class="cf-host"></div>
             ${ed.entry.template ? `<div class="dev-shell-own dev-edit-preview"><button type="button" data-live class="btn btn-secondary btn-sm" id="devEditPreview" ${this._act('devEditPreview')} aria-describedby="devEditPreviewHint">
                 <i aria-hidden="true" class="bi bi-eye"></i> ${this._esc(t('pv.button', 'Preview'))}</button>
@@ -736,11 +736,11 @@ Object.assign(JanitzaMonitor.prototype, {
             d = await r.json().catch(() => ({}));
         } catch (e) {
             r = { ok: false, status: 0 };
-            d = { detail: { errors: [String(e.message || e)] } };
+            d = { detail: { errors: [this.t('devedit.noAnswer', 'The gateway does not answer. What you typed is kept: press Save when it is back.')] } };
         }
         if (seq !== ed.seq || !ed.open || this._devEdit !== ed) return undefined;     // a newer check runs
         if (r.status === 412) { await this._deRebase(); return undefined; }
-        ed.dry = r.ok ? { ...d, changes: [...(d.changes || []), ...mine] } : { error: this._deErr(r, d) };
+        ed.dry = r.ok ? { ...d, changes: [...(d.changes || []), ...mine] } : { error: this._deErr(r, d), offline: !r.status };
         this._deRender();
         return ed.dry;
     },
@@ -780,8 +780,10 @@ Object.assign(JanitzaMonitor.prototype, {
         const tn = (k, n, d, p) => this.tn(k, n, d, p);
         const t = (k, d, p) => this.t(k, d, p);
         const v = SH.verdict(ed.dry);
-        ed.shell.setSummary(SH.summaryText(ed.dry, tn), v);
-        ed.shell.setSave(SH.saveLabel(ed.dry, t), { disabled: v === 'none' || v === 'error' || ed.saving || ed.busy });
+        // no answer is not a mistake in the form: Save stays, to try again
+        const off = !!(ed.dry && ed.dry.offline);
+        ed.shell.setSummary(off ? ed.dry.error.errors[0] : SH.summaryText(ed.dry, tn), v);
+        ed.shell.setSave(SH.saveLabel(ed.dry, t), { disabled: v === 'none' || (v === 'error' && !off) || ed.saving || ed.busy });
         if (v === 'checking') return;              // the list stays as it was until the answer
         const rows = (ed.dry && !ed.dry.error) ? (ed.dry.changes || []) : [];
         const shown = x => (x === undefined || x === null || x === '' ? '—' : typeof x === 'object' ? JSON.stringify(x) : String(x));
@@ -790,9 +792,36 @@ Object.assign(JanitzaMonitor.prototype, {
                 <th scope="col">${this._esc(t('devedit.colStored', 'Stored'))}</th><th scope="col">${this._esc(t('devedit.colNew', 'After Save'))}</th></tr></thead>
             <tbody>${rows.map(c => `<tr><td>${this._esc(this._deLabel(c.section))}</td><th scope="row"><code>${this._esc(c.field)}</code></th>
                 <td>${this._esc(shown(c.from))}</td><td>${this._esc(shown(c.to))}</td></tr>`).join('')}</tbody></table>
-            ${(ed.dry.effects || []).length ? `<ul class="dev-shell-effects">${ed.dry.effects.map(x => `<li>${this._esc(x)}</li>`).join('')}</ul>` : ''}` : '', rows.length > 0);
+            ${(ed.dry.effects || []).length ? `<ul class="dev-shell-effects">${ed.dry.effects.map(x => `<li>${this._esc(x)}</li>`).join('')}</ul>` : ''}${this._deModelSaid(ed.dry.model)}` : '', rows.length > 0);
         this._deShowErrors(v === 'error' ? ed.dry.error : null);
         this._deMarks();
+    },
+
+    // another model: what of it is said in one line each, for the review and
+    // the question before Save. [] when the model stays
+    _deModelLines(m) {
+        if (!m) return [];
+        const t = (k, d, p) => this.t(k, d, p), names = l => (l || []).map(x => x.label || x.name).join(', ');
+        const out = [];
+        if (m.kept !== undefined) {
+            out.push(t('devedit.model.counts', '{kept} values stay with your settings, {fresh} are new, {gone} go away.', { kept: m.kept, fresh: m.new, gone: m.gone }));
+            if (m.gone) out.push(t('devedit.model.gone', 'No longer read: {list}', { list: names(m.gone_values) }));
+            if (m.new) out.push(t('devedit.model.new', 'New: {list}', { list: names(m.new_values) }));
+            if ((m.units_changed || []).length) out.push(t('devedit.model.units', 'Another unit of measure; limits set in the old unit are removed, check the rules: {list}',
+                { list: m.units_changed.map(u => `${u.name} (${u.from || '—'} → ${u.to || '—'})`).join(', ') }));
+        }
+        if ((m.commands_off || []).length) out.push(t('devedit.model.commandsOff', 'Commands switched off, the new model does not have them: {list}', { list: m.commands_off.join(', ') }));
+        for (const x of this._ubThings(m.used_by)) {
+            const [, key, fb] = this._UB_SECTIONS[x.section] || ['', `usedby.sec.${x.section}`, x.section];
+            out.push(t('devedit.model.usedBy', 'Loses what it uses: {what} — {name} ({values})',
+                { what: t(key, fb), name: x.label, values: [...new Set(x.entries.map(e => e.of).filter(Boolean))].join(', ') }));
+        }
+        if (m.used_by_unknown) out.push(t('devedit.model.usedByUnknown', 'What uses the values that go away could not be read: {why}', { why: m.used_by_unknown }));
+        return out;
+    },
+    _deModelSaid(m) {
+        const lines = this._deModelLines(m);
+        return lines.length ? `<h4 class="tplu-h">${this._esc(this.t('devedit.model.title', 'The new model'))}</h4><ul class="dev-shell-effects" id="devEditModel">${lines.map(x => `<li>${this._esc(x)}</li>`).join('')}</ul>` : '';
     },
 
     // a refusal: at its field (in whichever section), and listed at the top
@@ -987,7 +1016,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const ok = await this.confirmAction({
                 title: t('devedit.reviewTitle', 'Review before saving'),
                 message: t('devedit.reviewMsg', 'These changes affect what this gateway does on a bus, or who gets its values:'),
-                details: risks.map(r => this._deRiskText(r)),
+                details: risks.flatMap(r => [this._deRiskText(r), ...(r.kind === 'template' ? this._deModelLines(dry.model) : [])]),
                 confirmLabel: SH.saveLabel(dry, t), danger: true,
             });
             if (!ok || !ed.open) { if (this._devEdit === ed) this._deBusy(false); return; }

@@ -13,12 +13,15 @@ for its run, and a safety rule holding a channel stops it.
 
 Definitions live in ``config/sequences.yaml``. A run is in memory: one per
 sequence at a time, cancellable; a dry run plans every frame and writes
-nothing.
+nothing. What runs is also noted on disk, so a gateway that stops in the middle
+says so when it is back: the run is closed as aborted, never resumed.
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
+import os
 import threading
 import time
 from collections import deque
@@ -202,7 +205,10 @@ class SequenceRunner:
 
     def __init__(self, *, run_command: Callable, resolver_factory: Callable, audit=None, mqtt=None,
                  sleep: Callable[[float], None] = time.sleep, mono: Callable[[], float] = time.monotonic,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, alert_mgr=None,
+                 lift_pauses: Optional[Callable[[str], Any]] = None, state_path: Optional[Path] = None):
+        self.alert_mgr, self._lift_pauses = alert_mgr, lift_pauses
+        self._state_path = Path(state_path) if state_path is not None else None
         self._run_command = run_command
         self._resolver_factory = resolver_factory
         self.audit, self.mqtt = audit, mqtt
@@ -210,6 +216,89 @@ class SequenceRunner:
         self._lock = threading.RLock()
         self.running: Dict[str, Dict[str, Any]] = {}          # id → the live run
         self.runs: Dict[str, deque] = {}                       # id → the last runs, newest first
+
+    # ── what runs, on disk ──
+    def _save_running(self) -> None:
+        """Under the lock. A failed save is said and never stops the run."""
+        if self._state_path is None:
+            return
+        try:
+            if not self.running:
+                self._state_path.unlink(missing_ok=True)
+                return
+            doc = {sid: {k: run.get(k) for k in ('sequence', 'params', 'by', 'via', 'started', 'step', 'devices')}
+                   for sid, run in self.running.items()}
+            tmp = self._state_path.with_suffix('.json.tmp')
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(doc, f, default=str)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, self._state_path)
+        except OSError as e:
+            logger.warning("sequences: what runs could not be noted on disk (%s)", e)
+
+    def recover(self) -> List[str]:
+        """At start: every run the last process left unfinished is closed as aborted, with its rules'
+        pauses lifted, and said (audit, alert, MQTT). Its steps are not resumed and its `on_abort` is
+        not run: nobody knows what the devices did meanwhile (AUD-SEQ-3)."""
+        if self._state_path is None or not self._state_path.exists():
+            return []
+        try:
+            doc = json.loads(self._state_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError) as e:
+            logger.error("sequences: %s could not be read: %s", self._state_path.name, e)
+            doc = {}
+        left = {}
+        for sid, rec in (doc.items() if isinstance(doc, dict) else ()):
+            if not isinstance(rec, dict):
+                continue
+            step = rec.get('step') if isinstance(rec.get('step'), int) else 0
+            reason = (f"the gateway stopped at step {step + 1}; the steps after it and on_abort were not run — "
+                      f"check {', '.join(str(d) for d in rec.get('devices') or []) or 'its devices'}")
+            run = {'steps': [], 'params': {}, 'by': '?', 'via': '?', 'devices': [], **rec, 'sequence': sid, 'step': step,
+                   'dry_run': False, 'status': 'aborted', 'reason': reason, 'ended': round(self._clock(), 3)}
+            self.runs.setdefault(sid, deque(maxlen=20)).appendleft(run)
+            left[sid] = run
+            self._lift(sid)
+            self._ended(sid, run, reason)
+            logger.warning("sequence %s: %s", sid, reason)
+            if self.alert_mgr is not None:
+                try:
+                    self.alert_mgr.fire('warning', f'sequence:{sid}:interrupted', 'rules', f"sequence {sid}: {reason}")
+                except Exception:  # noqa: BLE001
+                    pass
+        with self._lock:
+            self._save_running()
+        if left and self.mqtt is not None:
+            threading.Thread(target=self._publish_late, args=(left,), name='seq-recovered', daemon=True).start()
+        return list(left)
+
+    def _publish_late(self, runs: Dict[str, Dict]) -> None:
+        """The broker is not connected yet when a start finds them."""
+        for _ in range(300):
+            if getattr(self.mqtt, 'connected', False):
+                for sid, run in runs.items():
+                    with self._lock:
+                        if sid not in self.running and self.runs.get(sid) and self.runs[sid][0] is run:
+                            self._publish(sid, run)
+                return
+            time.sleep(2)
+
+    def _lift(self, sid: str) -> None:
+        if self._lift_pauses is not None:
+            try:
+                self._lift_pauses(f"sequence:{sid}")
+            except Exception as e:  # noqa: BLE001
+                logger.warning("sequence %s: its rule pauses were not lifted: %s", sid, e)
+
+    def _ended(self, sid: str, run: Dict, reason: str) -> None:
+        if self.audit is not None:
+            try:
+                self.audit.append(user=run['by'], ip='-', action='sequence', target=sid, status=run['status'],
+                                  detail={'params': run['params'], 'via': run['via'], 'reason': reason,
+                                          'steps': run['steps']})
+            except Exception:  # noqa: BLE001
+                pass
 
     # ── the public side ──
     def busy_with(self, seq: SequenceDef) -> Optional[str]:
@@ -243,6 +332,7 @@ class SequenceRunner:
             return 200, self._public(run)
         with self._lock:
             self.running[seq.id] = run
+            self._save_running()
         self._publish(seq.id, run)
         if wait:
             self._execute(seq, run)
@@ -289,9 +379,20 @@ class SequenceRunner:
             self._sleep(min(0.5, left))
 
     def _truth(self, expr: str) -> Optional[bool]:
+        """None when a value it reads is missing or too old to trust: a device that stopped answering
+        keeps its last value, and that must not open the next step (AUD-SEQ-1)."""
         resolve = self._resolver_factory({})
+        old = getattr(resolve, 'is_stale', None)
+        age = getattr(resolve, 'age_of', None)
+        stale = (lambda n: old(expressions.unprepare_ref(n))) if old is not None else None
+
+        def value(n):
+            if stale is not None and stale(n):
+                raise expressions.MissingValue(n)
+            return resolve(expressions.unprepare_ref(n))
         try:
-            return bool(expressions.evaluate(expr, lambda n: resolve(expressions.unprepare_ref(n))))
+            return bool(expressions.evaluate(
+                expr, value, stale=stale, age=(lambda n: age(expressions.unprepare_ref(n))) if age is not None else None))
         except expressions.MissingValue:
             return None
 
@@ -317,6 +418,9 @@ class SequenceRunner:
         try:
             for i, step in enumerate(seq.steps):
                 run['step'] = i
+                if not run['dry_run'] and i:
+                    with self._lock:
+                        self._save_running()
                 if run['_cancel'].is_set():
                     raise Cancelled()
                 if self._left(run) <= 0:
@@ -364,26 +468,22 @@ class SequenceRunner:
             run['status'] = final
         run['reason'] = reason
         run['ended'] = round(self._clock(), 3)
+        if not run['dry_run']:
+            self._lift(seq.id)           # while it still counts as running: the next run's pauses are its own
         with self._lock:
             self.running.pop(seq.id, None) if not run['dry_run'] else None
             if not run['dry_run']:
                 self.runs.setdefault(seq.id, deque(maxlen=20)).appendleft(run)
+                self._save_running()
         if not run['dry_run']:
             self._publish(seq.id, run)
-            if self.audit is not None:
-                try:
-                    self.audit.append(user=run['by'], ip='-', action='sequence', target=seq.id, status=run['status'],
-                                      detail={'params': run['params'], 'via': run['via'], 'reason': reason,
-                                              'steps': run['steps']})
-                except Exception:  # noqa: BLE001
-                    pass
+            self._ended(seq.id, run, reason)
 
     def _publish(self, sid: str, run: Dict) -> None:
         m = self.mqtt
         if not m or not getattr(m, 'connected', False):
             return
         try:
-            import json
             body = {k: run.get(k) for k in ('status', 'step', 'started', 'ended', 'reason', 'by', 'via')}
             m.client.publish(f"mbg/sequences/{sid}/state", json.dumps(body, default=str), qos=1, retain=True)
         except Exception:  # noqa: BLE001

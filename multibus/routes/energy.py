@@ -29,7 +29,8 @@ from fastapi.responses import Response
 
 from .. import write_guard
 
-from ._shared import device_influx
+from ..devices.energy_overview import is_daily
+from ._shared import device_influx, influx_failed
 
 # Energy fields are cumulative counters (Wh/varh/VAh). Different meters expose
 # different ones, so the Energy tab reads the DEVICE's own selection instead of
@@ -57,7 +58,7 @@ def build(ctx) -> APIRouter:
         _i, dev_cfg, _c = registry.find(device_id)
         if dev_cfg is None:
             return []
-        regs, _g = config.load_device_registers(dev_cfg)
+        regs = config.unit_registers(dev_cfg)             # over every source it is read through
         # a meter on the device's supply counts as the device's own counter
         from types import SimpleNamespace
         from ..devices.linked_meter import linked_calcs
@@ -140,12 +141,15 @@ def build(ctx) -> APIRouter:
         except ValueError as e:
             raise HTTPException(status_code=404, detail=str(e))
         tz = (config.ui.timezone or "Europe/Bucharest")
+        dev = registry.find(_energy_device(device))[1]
+        regs = [{**f, "daily": dev is not None and is_daily(config, dev, f["name"])} for f in regs]
+        raw = config.get_raw_device(dev.id) if dev is not None else None
+        marks = [m['ts'] for m in ((raw or {}).get('energy_counter_resets') or [])
+                 if isinstance(m, dict) and isinstance(m.get('ts'), (int, float))]
         res = await asyncio.to_thread(influxdb_publisher.energy_report, year, month, regs,
-                                      tz, bucket, device_tag)
+                                      tz, bucket, device_tag, marks)
         if "error" in res:
-            err = res["error"]
-            code = 503 if ("disabled" in err or "unavailable" in err) else 400
-            raise HTTPException(status_code=code, detail=err)
+            raise influx_failed(res)
         return res
 
     return r

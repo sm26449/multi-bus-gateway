@@ -29,7 +29,7 @@ import time
 from collections import deque
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from multibus.core import role as gateway_role
+from multibus.core import role as gateway_role, why
 from multibus.transports.health import health
 from .source_arbiter import FieldArbiter, field_of
 
@@ -114,6 +114,17 @@ class MultiSourceClient:
     @property
     def sources(self) -> List:
         return [src for src, _drv in self.parts]
+
+    @property
+    def registers(self) -> List:
+        """What all its sources read, in their order. Every device is built from sources, so without
+        this the limits of its measurements were never judged (LIMIT-DEAD-1)."""
+        return [r for _s, drv in self.parts for r in list(getattr(drv, 'registers', None) or [])]
+
+    @property
+    def reader(self):
+        """The driver ``read_register`` asks: the first that can write."""
+        return next((drv for _s, drv in self.parts if callable(getattr(drv, 'write_value', None))), None)
 
     @property
     def primary(self):
@@ -271,6 +282,13 @@ class MultiSourceClient:
                 return fn(*a, **kw) if callable(fn) else None
         return None
 
+    def read_registers_batch(self, *a, **kw):
+        """Manual reads, from the source a single one uses, else the first that can (QUERY-BATCH-MS-1)."""
+        able = [d for _s, d in self.parts if callable(getattr(d, 'read_registers_batch', None))]
+        if not able:
+            return {}
+        return next((d for d in able if callable(getattr(d, 'write_value', None))), able[0]).read_registers_batch(*a, **kw)
+
     # ── health and telemetry ────────────────────────────────────────────────
 
     def _source_health(self, *a, **kw) -> List[Tuple[Any, Dict]]:
@@ -337,6 +355,15 @@ class MultiSourceClient:
                           for src, h in parts}
         out['sources_down'] = [src.id for src, h in parts
                                if h.get('status') == 'down']
+        # the reason belongs to the source that fails, not to the best one
+        out.pop('reason', None)
+        if status != 'ok':
+            bad = [(s, h) for s, h in voting if h.get('status') != 'ok' and h.get('reason')]
+            if bad:
+                src, h = max(bad, key=lambda p: order.get(p[1].get('status'), 3))
+                out['reason'] = (h['reason'] if len(voting) == 1
+                                 else why.Reason(f"{src.id}: {h['reason']}", getattr(h['reason'], 'code', ''),
+                                                 **{**getattr(h['reason'], 'params', {}), 'source': src.id}))
         return out
 
     def note_source_transitions(self) -> None:

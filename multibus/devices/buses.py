@@ -25,6 +25,7 @@ from multibus.transports.modbus import modbus_client
 logger = logging.getLogger(__name__)
 
 BUSY_HIGH, BUSY_FULL = 0.70, 0.95
+WAITING_MIN = 0.10       # a tenth of the wire spent on a silent unit is worth naming
 _FRAMING_OF = {'rtu': 'rtu', 'rtu-tcp': 'rtu', 'rtu_tap': 'rtu', 'ascii': 'ascii', 'ascii-tcp': 'ascii',
                'tcp': 'mbap', 'udp': 'mbap'}
 _TYPE_FRAMING = {'rtu': 'rtu', 'ascii': 'ascii', 'modbus_tcp': 'mbap'}
@@ -36,7 +37,12 @@ def load_view(occ: Optional[Dict[str, Any]], shares: Optional[List[Optional[floa
     lane(s) over the last minute (``modbus_client.bus_occupancy``), else the
     sum of its devices' own wire shares. Over capacity is a state (turns
     given up, or ≥95 %), never a percentage above 100. None before anything
-    was measured."""
+    was measured.
+
+    A unit that does not answer holds the wire for its whole timeout: that is
+    not traffic. ``waiting_pct`` is that part and ``waiting_on`` the unit that
+    costs most of it; over capacity is judged on the rest, and the turns given
+    up behind such a unit are not the bus's."""
     if occ is None:
         got = [s for s in (shares or []) if s is not None]
         if not got:
@@ -44,12 +50,15 @@ def load_view(occ: Optional[Dict[str, Any]], shares: Optional[List[Optional[floa
         occ = {'share': min(1.0, sum(got)), 'busy_s': None, 'window_s': None, 'missed': 0}
     share = occ['share']
     pct = int(round(100 * share))
-    over = occ.get('missed', 0) > 0 or share >= BUSY_FULL
+    lost = min(share, occ.get('lost_share') or 0.0)
+    by = (occ.get('lost_by') or [None])[0] if lost >= WAITING_MIN else None
+    over = share - lost >= BUSY_FULL or (occ.get('missed', 0) > 0 and by is None)
     return {'pct': pct,
             'level': 'full' if over else 'high' if share >= BUSY_HIGH else 'ok',
             'over_capacity': over,
             'busy_s': occ.get('busy_s'), 'window_s': occ.get('window_s'),
             'missed_turns': occ.get('missed', 0),
+            'waiting_pct': int(round(100 * lost)), 'waiting_on': by and {'device': by['device'], 'unit': by['unit']},
             'devices': devices,
             'capacity_left_pct': max(0, 100 - pct)}
 
@@ -218,6 +227,9 @@ def _load(polled: List[Tuple[str, Any]], share_of, devices: int) -> Optional[Dic
         host = getattr(conn, 'host', None)
         if host:
             occ = modbus_client.bus_occupancy(host, int(conn.port))
+            break
+        occ = modbus_client.line_occupancy(getattr(conn, 'serial_port', ''))
+        if occ:
             break
     shares = [share_of(did) for did, _c in polled] if (occ is None and share_of) else []
     return load_view(occ, shares, devices=devices)

@@ -16,6 +16,7 @@
 #
 """MQTT Publisher for Janitza UMG 512-PRO with change detection and custom topics."""
 
+import copy
 import os
 import weakref
 import math
@@ -28,6 +29,7 @@ from typing import Any, Callable, Dict, List, Optional
 import paho.mqtt.client as mqtt
 
 from multibus import __version__
+from multibus.catalog.canonical_fields import is_cumulative_field
 from multibus.core import role as gateway_role
 from multibus.core.config import LEGACY_HA_DEVICE_NAME, MQTTConfig, SelectedRegister, store_key
 
@@ -129,6 +131,9 @@ def apply_ha_typing(config: Dict, register) -> None:
         config["suggested_display_precision"] = int(sdp)
 
 
+# the Home Assistant entities of a virtual meter: (key, component)
+VMETER_ENTITIES = (("serving", "binary_sensor"), *((k, "sensor") for k in (
+    "state", "req_rate", "requests", "errors", "connections", "freshness", "uptime", "last_error")))
 OWED_CLEARS_FILE = "mqtt_clears_owed.json"      # beside config.yaml; per broker
 
 
@@ -153,7 +158,9 @@ class MQTTPublisher:
                  publish_mode: str = 'changed', heartbeat_interval: int = 0,
                  has_primary: bool = True):
         MQTTPublisher._instances.add(self)
-        self.config = config
+        # its own copy: what is saved reaches the publisher with Apply (update_config), not
+        # halfway — new prefix, old broker (MQTT-INPLACE-1)
+        self.config = copy.copy(config)
         # Is there a device #1 (the legacy Janitza primary)? Its HA device is
         # what the other devices and the virtual meters hang under; a gateway
         # without one (a fresh install, ADR-0024) names no Janitza anywhere.
@@ -313,6 +320,7 @@ class MQTTPublisher:
             self.connected = True
             self.connection_count += 1
             self.last_disconnect_ts = None
+            self.last_error = ''
             logger.info(f"MQTT connected to {self.config.broker}:{self.config.port}")
 
             # Clear cache to force re-publish of all current values
@@ -356,6 +364,7 @@ class MQTTPublisher:
             self.settle_clears()
         else:
             self.connected = False
+            self.last_error = str(reason_code)
             logger.error(f"MQTT connection failed: {reason_code}")
 
     def _on_disconnect(self, client, userdata, flags, reason_code, properties=None):
@@ -367,6 +376,8 @@ class MQTTPublisher:
         self.connected = False
         if reason_code != 0:
             self.last_disconnect_ts = time.time()
+            # the refusal said at connect is the reason, not the close after it
+            self.last_error = getattr(self, 'last_error', '') or str(reason_code)
             logger.warning(f"MQTT disconnected unexpectedly: {reason_code} — paho auto-reconnect active")
 
     def _try_connect(self) -> bool:
@@ -374,6 +385,7 @@ class MQTTPublisher:
         if getattr(self, "_tls_broken", False):
             logger.error("MQTT: TLS requested but setup failed — not connecting "
                          "(fail-closed); no cleartext fallback")
+            self.last_error = 'TLS setup failed'
             return False
         try:
             self._client_broker = self._configured_broker()     # what is owed is per broker
@@ -387,6 +399,7 @@ class MQTTPublisher:
 
             return self.connected
         except Exception as e:
+            self.last_error = str(e) or type(e).__name__
             logger.warning(f"MQTT connection failed: {e}")
             return False
 
@@ -838,7 +851,11 @@ class MQTTPublisher:
             if throttle is None:
                 self.publish_if_changed(topic, value, mode=mode, heartbeat=heartbeat)
             else:
-                self._publish_throttled(topic, value, mode, heartbeat, *throttle)
+                # a percentage of a lifetime total is a day's energy: a counter only waits its
+                # interval, never a deadband (AUD-MQTT-1)
+                every, band = throttle
+                counts = is_cumulative_field(register.name) or getattr(register, 'state_class', '') == 'total_increasing'
+                self._publish_throttled(topic, value, mode, heartbeat, every, 0.0 if counts else band)
         if self._throttle_pending:
             self.flush_throttled()
         # a clear refused on a live connection: no reconnect will bring it back
@@ -1345,6 +1362,15 @@ class MQTTPublisher:
             logger.warning("MQTT command on %s failed: %s",
                            getattr(message, "topic", "?"), e)
 
+    def forget_vmeter(self, mid: str, entities: bool = True) -> None:
+        """A virtual meter that no longer serves leaves the broker: its state, and (``entities``) its
+        Home Assistant configs. What cannot go out now stays owed (AUD-VM-1)."""
+        topics = {f"{self.config.topic_prefix}/vmeter/{mid}/state"}
+        if entities:
+            node = "janitza_vmeter" if self.has_primary else "mbg_vmeter"
+            topics |= {f"{self.config.ha_discovery_prefix}/{c}/{node}/{mid}_{k}/config" for k, c in VMETER_ENTITIES}
+        self.clear_topics(topics)
+
     def publish_vmeter_discovery(self, meters: List[Dict]) -> int:
         """Publish HA autodiscovery for the virtual meters. Each meter becomes an
         HA device (linked to the Janitza via `via_device`) exposing serving
@@ -1437,8 +1463,8 @@ class MQTTPublisher:
         apply_ha_typing(config, register)
         return config
 
-    def update_config(self, new_config: MQTTConfig):
-        """Update MQTT configuration. A change to the connection identity
+    def update_config(self, new_config: MQTTConfig) -> bool:
+        """Update MQTT configuration; True: it reconnected. A change to the connection identity
         (broker/credentials/TLS/topic prefix) forces a reconnect: the LWT is
         armed at client setup with the OLD prefix (audit DP-23), so without
         it a prefix change left the death notice on a topic nobody watches
@@ -1457,14 +1483,15 @@ class MQTTPublisher:
                 self.client.publish(f"{old.topic_prefix}/status", "", qos=1, retain=True)
             except Exception:  # noqa: BLE001
                 pass
-        self.config = new_config
+        self.config = copy.copy(new_config)
         self.publish_mode = new_config.publish_mode
         self.heartbeat_interval = int(getattr(new_config, 'heartbeat_interval', 0) or 0)
         self._compat_aliases = self._build_compat_aliases(new_config)   # DP-22
         logger.info(f"MQTT config updated: {new_config.broker}:{new_config.port}")
         if changed and self.config.enabled:
             logger.info("MQTT connection identity changed — reconnecting to re-arm LWT")
-            self.reconnect()
+            return self.reconnect()
+        return False
 
     def update_registers(self, registers: List[SelectedRegister]):
         """Update register list."""
@@ -1504,6 +1531,7 @@ class MQTTPublisher:
         return {
             'enabled': self.config.enabled,
             'connected': self.connected,
+            'last_error': '' if self.connected else getattr(self, 'last_error', ''),
             'broker': self.config.broker,
             'port': self.config.port,
             'prefix': self.config.topic_prefix,

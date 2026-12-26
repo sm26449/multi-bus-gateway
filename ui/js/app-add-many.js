@@ -71,7 +71,9 @@ Object.assign(JanitzaMonitor.prototype, {
             try { s.csState = ad.cs.state(); } catch (e) { /* not drawn yet */ }
             const b = this._amBatch();
             const from = document.getElementById('adManyFrom'), to = document.getElementById('adManyTo');
-            if (from && to) b.range = { from: +from.value || 1, to: +to.value || 32 };
+            // empty: the default. A text that is no whole number stays, and _amStart refuses it (FE-07)
+            const read = (el, dflt) => { const v = el.value.trim(); return v === '' ? dflt : /^\d+$/.test(v) ? +v : v; };
+            if (from && to) b.range = { from: read(from, 1), to: read(to, 32) };
         }
         if (s.step === 'units' && document.getElementById('adUnitsTable')) {
             const b = this._amBatch();
@@ -130,12 +132,12 @@ Object.assign(JanitzaMonitor.prototype, {
                 <i aria-hidden="true" class="bi ${icon}"></i> ${this._esc(label)}</button>
                 <span class="sr-only">${this._esc(desc)}</span>`;
         };
-        const range = `<details class="am-range"${b.range.to > 32 || b.range.from > 1 ? ' open' : ''}><summary>${this._esc(t('am.range', 'Addresses {from}–{to}', b.range))}</summary>
+        const range = `<details class="am-range"${b.range.to > 32 || b.range.from > 1 || !this._amRangeOk(b.range) ? ' open' : ''}><summary>${this._esc(t('am.range', 'Addresses {from}–{to}', b.range))}</summary>
             <div class="form-row">
               <div class="form-group"><label class="form-label" for="adManyFrom">${this._esc(t('am.from', 'From'))}</label>
-                <input type="number" id="adManyFrom" class="input" min="1" max="247" value="${b.range.from}"></div>
+                <input type="text" inputmode="numeric" autocomplete="off" id="adManyFrom" class="input" value="${this._esc(b.range.from)}"></div>
               <div class="form-group"><label class="form-label" for="adManyTo">${this._esc(t('am.to', 'To'))}</label>
-                <input type="number" id="adManyTo" class="input" min="1" max="247" value="${b.range.to}"></div>
+                <input type="text" inputmode="numeric" autocomplete="off" id="adManyTo" class="input" value="${this._esc(b.range.to)}"></div>
             </div><p class="field-hint">${this._esc(t('am.rangeHint', '1–32 by default; up to 1–247. A silent address costs half a second.'))}</p></details>`;
         return `<div class="am-panel" id="adManyPanel" role="group" aria-labelledby="adManyTitle">
             <p class="am-title" id="adManyTitle"><i aria-hidden="true" class="bi bi-search"></i> ${this._esc(t('am.title', 'Find the units on this bus'))}</p>
@@ -203,11 +205,19 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     // ── run a scan / listen ──────────────────────────────────────────────
-    async _amStart(mode, confirm = {}) {
+    _amRangeOk: r => [r.from, r.to].every(n => Number.isInteger(n) && n >= 1 && n <= 247) && r.from <= r.to,
+
+    async _amStart(mode) {
         const t = (k, d, p) => this.t(k, d, p);
         const ad = this._ad, b = this._amBatch();
         if (!ad.cs || b.state === 'running') return;
         this._amCollect(ad.s);
+        if (mode === 'poll' && !this._amRangeOk(b.range)) {
+            b.note = t('am.rangeBad', 'Nothing was sent: the addresses are whole numbers from 1 to 247, the first not above the last.');
+            this._amRedraw();
+            document.getElementById(this._amRangeOk({ from: b.range.from, to: 247 }) ? 'adManyTo' : 'adManyFrom')?.focus();
+            return;
+        }
         let conn;
         try { conn = Object.assign({}, ad.cs.wire() || {}); } catch (e) { conn = {}; }
         delete conn.unit_id;
@@ -215,46 +225,20 @@ Object.assign(JanitzaMonitor.prototype, {
         const body = { connection: conn, mode };
         if (mode === 'poll') Object.assign(body, { from: b.range.from, to: b.range.to });
         else body.seconds = 15;
-        if (confirm.open) body.confirm_open = true;
-        if (confirm.slow) body.confirm_slow = true;
         b.note = mode === 'poll' ? t('am.starting', 'Starting the scan…') : t('am.listening', 'Listening…');
         this._amRedraw();
-        let r, d;
-        try {
-            r = await fetch('/api/bus-scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-            d = await r.json().catch(() => ({}));
-        } catch (e) { r = { ok: false, status: 0 }; d = { detail: String(e.message || e) }; }
-        if (!r.ok) {
-            const det = (d && d.detail) || {};
-            if (r.status === 409 && !det.config_blocked && det.client === 'unknown' && !confirm.open) {
-                const ok = await this.confirmAction({
-                    title: t('am.confirmTitle', 'Open a connection to this bus?'),
-                    message: (det.errors || [])[0] || '', confirmLabel: t('am.confirmOpen', 'Open it and scan'), danger: true });
-                if (ok) return this._amStart(mode, Object.assign({}, confirm, { open: true }));
-                b.note = t('am.notSent', 'Nothing was sent.');
-                return this._amRedraw();
-            }
-            // an armed rule reads or drives a device on this bus: the scan
-            // would slow its polling — said with the delay, and asked
-            if (r.status === 409 && !det.config_blocked && det.slow && (det.rules || []).length && !confirm.slow) {
-                const sl = det.slow;
-                const ok = await this.confirmAction({
-                    title: t('am.slowTitle', 'Slow down a bus that armed rules depend on?'),
-                    message: t('am.slowMsg', 'Armed rule(s) {rules} read or drive {devices} on this bus. While the scan runs each of their reads may wait up to {s} s — a poll cycle of {k} read(s) up to {w} s slower.',
-                        { rules: det.rules.join(', '), devices: (sl.devices || []).join(', '), s: sl.per_read_s, k: sl.reads_per_cycle, w: sl.worst_per_cycle_s }),
-                    confirmLabel: t('am.slowOk', 'Scan anyway'), danger: true });
-                if (ok) return this._amStart(mode, Object.assign({}, confirm, { slow: true }));
-                b.note = t('am.notSent', 'Nothing was sent.');
-                return this._amRedraw();
-            }
-            b.note = this._respError(r, d);
-            ad.shell.say(b.note);
+        const { job, d, declined, error } = await this._scanStart('/api/bus-scan', body);
+        // the dialog was closed while the start was asked
+        if (this._ad !== ad || !ad.open) { if (job) this._scanStop(job); return; }
+        if (!job) {
+            b.note = declined ? t('am.notSent', 'Nothing was sent.') : error;
+            if (error) ad.shell.say(b.note);
             return this._amRedraw();
         }
-        Object.assign(b, { state: 'running', mode, job: d.job, found: [], units: [], key: this._amConnKey(), heard: null,
+        Object.assign(b, { state: 'running', mode, job, found: [], units: [], key: this._amConnKey(), heard: null,
                            warn: (d.warnings || []).join(' ') });
         this._amRefreshPanel();
-        this._amTick(d.job);
+        this._amTick(job);
     },
 
     // the panel drawn again from the state (its buttons depend on running)
@@ -274,13 +258,12 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = (k, d, p) => this.t(k, d, p);
         const ad = this._ad, b = this._amBatch();
         if (!ad || !ad.open || b.job !== job) {
-            fetch(`/api/bus-scan/${job}`, { method: 'DELETE' }).catch(() => {});
+            this._scanStop(job);
             return;
         }
-        let st = null;
-        try { const r = await fetch(`/api/bus-scan/${job}`); st = r.ok ? await r.json() : null; } catch (e) { st = null; }
+        const { st, error } = await this._scanPoll(job);
         if (this._ad !== ad || b.job !== job) return;
-        if (!st) { b.state = 'failed'; b.note = t('am.lost', 'The scan could not be read.'); this._amRefreshPanel(); return; }
+        if (error) { b.state = 'failed'; b.note = error; this._amRefreshPanel(); ad.shell.say(error); return; }
         b.found = st.found || [];
         b.units = b.units.filter(u => b.found.some(f => f.unit_id === u && !f.device));
         // a scan counts the units that answered (an address a device has is listed, never asked)
@@ -306,7 +289,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _amStop() {
         const b = this._amBatch();
-        if (b.job && b.state === 'running') fetch(`/api/bus-scan/${b.job}`, { method: 'DELETE' }).catch(() => {});
+        if (b.job && b.state === 'running') this._scanStop(b.job);
     },
 
     // closing the dialog stops a scan still asking the bus
@@ -517,6 +500,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const tl = M.batchTally(b.rows);
         ad.shell.say(this._amTallyText());
         this._fetchDevices?.(true)?.catch?.(() => {});
+        if (this.renderDevicesList) this.renderDevicesList().catch?.(() => {});      // the list behind shows them now
         if (tl.left === 0) {
             this.showToast('success', t('devices.created', 'Device created'), this.tn('am.createdN', tl.created, '{n} device(s) created, write-locked.'));
         }

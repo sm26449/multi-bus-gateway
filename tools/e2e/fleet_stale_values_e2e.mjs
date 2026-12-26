@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* UX-03: a device whose acquisition has stopped shows its hero numbers as
  * LAST-KNOWN readings, not as a current measurement. app._fleetRow marks a
  * down/stale device's metrics with a de-emphasised style, a clock-history icon
@@ -31,7 +33,7 @@ try {
   check('down+stale: clock-history icon present', /bi-clock-history/.test(down));
   check('down+stale: a visually-hidden "last known" labels the value', /class="sr-only">\s*last known/i.test(down));
   check('down+stale: the last-known value is still shown (not hidden)', /233\.5/.test(down));
-  check('down+stale: the age flag reads Not responding · 21m (ADR-0054)', /Not responding/.test(down) && /21m/.test(down));
+  check('down+stale: the age flag reads Not responding · 21 min (ADR-0054)', /Not responding/.test(down) && /21 min/.test(down));
 
   // ok (fresh) → no last-known decoration at all
   const ok = await row({ id: 'inv2', name: 'Inverter 2', health: 'ok', staleness_age_s: 3,

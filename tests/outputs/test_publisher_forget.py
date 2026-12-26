@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """DUP-13 (§6 L3): a deleted device must not leak change-detection cache entries.
 The publishers' caches are never pruned on delete; forget_device drops them.
 Pure method tests (no broker/threads) — the caches are plain dicts under a lock.

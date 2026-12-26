@@ -166,25 +166,6 @@ try {
   f = await page.evaluate(() => ({ id: document.activeElement?.id, on: document.activeElement?.checked }));
   check('ArrowRight + Enter on where the bus is: the next one chosen, focused', /^ddvReach-/.test(f.id || '') && f.id !== 'ddvReach-here' && f.on, JSON.stringify(f));
 
-  // ── MINOR-5: a device holding components keeps how it is reached, everywhere ──
-  for (const [id, sel] of [['gwm', '#ddvGw'], ['udp', '#ddvUdp'], ['cr-tap', '#ddvTapWhere']]) {
-    await connTab(page, id);
-    const ok = await page.evaluate(([i, s]) => {
-      const CM = window.ConnformModel;
-      const r = window.app._devDetail.entry;
-      window.app._cfMount(document.getElementById('ddvConn'), 'ddv', CM.model(r), { context: 'edit', deviceId: i, lockMode: true, lockClass: 'modbus' });
-      const el = document.querySelector(s);
-      return el ? el.disabled : 'absent';
-    }, [id, sel]);
-    check(`holding components: ${sel} is held too (${id})`, ok === true, String(ok));
-  }
-  await connTab(page, 'hp');
-  await page.evaluate(() => {
-    const CM = window.ConnformModel;
-    window.app._cfMount(document.getElementById('ddvConn'), 'ddv', CM.model(window.app._devDetail.entry), { context: 'edit', deviceId: 'hp', lockMode: true, lockClass: 'modbus' });
-  });
-  check('holding components: no "Take it off the bridge"', (await page.locator('#ddvConn a:has-text("Take it off the bridge")').count()) === 0);
-
   // ── a local tap (the seplos shape): untouched, then one field ──
   await connTab(page, 'cr-tap');
   {

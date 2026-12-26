@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* A UI tab whose WebSocket handshake is refused must not re-dial every 3 s
  * forever (WS-LOG-1: 1,295 refused handshakes an hour in the gateway log).
  *
@@ -59,9 +61,10 @@ async function sessionEndsUnder(browser, { statusSaysAlive }) {
   check('the session is ended from elsewhere', (await other.post(BASE + '/api/auth/logout')).ok());
   await other.dispose();
   // the gateway restarts: the live socket drops, every re-dial is refused
+  const before = asks.length;                 // it may ask while the gateway is still coming back
   execFileSync('docker', ['restart', CONTAINER], { stdio: 'ignore' });
   check('the gateway is back', await up());
-  return { ctx, page, dials, asks, from: { dials: dials.length, asks: asks.length } };
+  return { ctx, page, dials, asks, from: { dials: dials.length, asks: before } };
 }
 
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});

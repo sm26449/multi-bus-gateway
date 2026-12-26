@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """Explicit-run adversarial contract probes; unresolved contracts fail on purpose.
 
 Run this file explicitly with pytest. Its probe_ prefix keeps it outside normal

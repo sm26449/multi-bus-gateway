@@ -238,6 +238,17 @@ try {
     await page.context().close();
   }
 
+  // ── H: a scan that can no longer be read says so, and is stopped ──
+  {
+    const page = await open();
+    await toMany(page, 14197);
+    await page.route('**/api/bus-scan/*', r => (r.request().method() === 'GET' ? r.abort() : r.continue()));
+    await page.click('#adMany-poll');
+    await page.waitForFunction(() => /could not be read/i.test(document.getElementById('adManyPanel')?.innerText || ''));
+    check('H a lost scan is said and stopped', page.sent.some(x => x.method === 'DELETE' && /bus-scan/.test(x.url)));
+    await page.context().close();
+  }
+
   // ── F: Romanian ────────────────────────────────────────────────────
   {
     const page = await open({ lang: 'ro' });

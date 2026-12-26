@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* UX-05: a device's overview describes the DEVICE first — plain state, then the
  * live values — and moves the transport/template/topic engineering facts into a
  * collapsed "Technical details" summary below (ui/js/app-devices.js

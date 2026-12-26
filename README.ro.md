@@ -27,7 +27,7 @@ ca monitor Janitza din care a crescut, din martie 2026: un Janitza UMG
 512-PRO citit la 250 ms, patru invertoare Fronius citite prin Solar API și
 SunSpec, cu comenzi de limitare a puterii și reguli, un Fronius Smart Meter
 pe RTU și un EM24 virtual pe care un Victron Ekrano GX îl folosește drept
-contor de rețea. Circa 130 MB RAM. Mai puțin exersate până acum: puntea
+contor de rețea. Circa 280 MB RAM cu 26 de dispozitive. Mai puțin exersate până acum: puntea
 serială pentru RS-485 la distanță și înregistratorul PQ, care are un singur contor în spate. Vezi [Istoric](#istoric).
 
 - 🔌 **Retrofit în loc de înlocuire** — digitalizezi echipamente deja
@@ -116,7 +116,7 @@ montabil pe șină DIN la fel de bine. Fără lock-in, fără cost per cutie.
 - **MQTT-in** — abonare la un broker; valoare din payload JSON (`json_path`)
   sau payload brut; topic per registru cu wildcard-uri `+`/`#`.
 - **Șabloane de dispozitiv** — harta de registre ca fișier JSON portabil;
-  31 de hărți incluse, cu proveniență documentată
+  35 de hărți incluse, cu proveniență documentată
   ([catalog](docs/device-catalog.md)): Janitza UMG 512-PRO (4.126 registre),
   ABB B21/B23, Carlo Gavazzi EM24, Eastron SDM120/SDM630, Schneider iEM3000,
   Fronius Smart Meter 65A-3, invertor și contor Fronius SunSpec, trei hărți
@@ -125,7 +125,8 @@ montabil pe șină DIN la fel de bine. Fără lock-in, fără cost per cutie.
   monofazat Deye, Seplos BMS V2 (un pachet și tap-ul inter-pachet al unei
   bănci în paralel) și V3 (tap RTU per pachet, MQTT pachet și bancă), o
   legătură CAN BMS → invertor pe protocolul Pylontech, un Victron GX prin
-  MQTT, o pompă de căldură Samsung, un variator Delta VFD-EL și hărți MQTT
+  MQTT, o pompă de căldură Samsung, un variator Delta VFD-EL, stațiile de
+  încărcare ABB Terra AC și go-e, plăcile Waveshare cu 8 relee și hărți MQTT
   (Zigbee2MQTT, Theengs BLE, Tasmota, JSON generic). Proveniența și gradul de
   încredere sunt scrise în catalog, la fiecare hartă. Editor + upload + export + **import CSV**
   ([ghid](docs/csv-import.md)).
@@ -363,19 +364,26 @@ pe conexiunea Modbus ([spec](docs/virtual-meter-spec.md)).
 ```bash
 git clone https://github.com/sm26449/multi-bus-gateway.git
 cd multi-bus-gateway
-cp .env.example .env          # OBLIGATORIU — decomentează și setează cele patru secrete (MQTT, InfluxDB ×2, Grafana); placeholder-ele sunt refuzate
-docker compose up -d          # stack COMPLET: gateway + MQTT (mosquitto)
-                              # + MQTT Explorer + InfluxDB + Grafana
+cp .env.example .env
+# cele patru secrete OBLIGATORII (MQTT, InfluxDB ×2, Grafana), la întâmplare; păstrează o copie a lui .env
+for v in MQTT_PASSWORD DOCKER_INFLUXDB_INIT_PASSWORD DOCKER_INFLUXDB_INIT_ADMIN_TOKEN GF_SECURITY_ADMIN_PASSWORD; do
+  sed -i "s|^# *$v=.*|$v=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')|" .env
+done
+docker compose pull           # imaginile publicate
+docker compose up -d          # stack COMPLET: gateway + MQTT (mosquitto) + InfluxDB + Grafana
 # Parola de admin generată la primul boot (afișată o singură dată):
 docker compose logs multi-bus-gateway | grep -A3 'FIRST RUN'
 # UI: http://localhost:8080 · Grafana: :3000 · (MQTT Explorer: --profile debug, 127.0.0.1:4000)
 ```
 
 Nimic extern de instalat: broker-ul e inclus și gateway-ul publică în el
-din prima (host implicit `mosquitto`), Explorer-ul arată topicele curgând,
+din prima (host implicit `mosquitto`), Explorer-ul (la cerere, `--profile debug`) arată topicele curgând,
 iar InfluxDB se auto-configurează la primul boot. Vrei minimal?
 `docker compose up -d multi-bus-gateway mosquitto`. Broker/Influx propriu?
 Le schimbi din UI când vrei — cele incluse sunt containere obișnuite.
+Câte o pagină pentru: [ce înseamnă o alarmă](docs/alarms.ro.md) ·
+[discul e plin](docs/disk-full.ro.md) · [înlocuirea unui dispozitiv defect](docs/replace-device.ro.md) ·
+[predarea unei instalații](docs/handover.ro.md).
 
 Rulezi deja un stack pe rețeaua partajată (broker + Influx existente)?
 Folosește overlay-ul și pornește doar gateway-ul — rețeaua e cea existentă
@@ -407,8 +415,8 @@ Cu compose aceeași imagine e implicită: `docker-compose.yml` numește
 `ghcr.io/sm26449/multi-bus-gateway:${MBG_VERSION:-latest}`, deci
 
 ```bash
-MBG_VERSION=3.102.1 docker compose pull
-MBG_VERSION=3.102.1 docker compose up -d     # sau MBG_VERSION=<versiune> în .env
+sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.102.1' >> .env
+docker compose pull && docker compose up -d
 ```
 
 rulează un release fără niciun build (`docker compose build` construiește
@@ -517,30 +525,29 @@ Detalii și pași concreți: [manual §16](docs/MANUAL.ro.md#16-securitate).
 
 ```
 multi-bus-gateway/
-├── config/                    # Volumul de configurație (exemple incluse)
-├── docs/                      # Manual EN/RO, arhitectură, API, spec-uri
+├── main.py                    # Punctul de pornire
+├── config/                    # Volumul de configurație (exemple, șabloane de contoare virtuale)
+├── docs/                      # Manual EN/RO, API, ghiduri
 ├── multibus/                  # Pachetul Python (motorul gateway-ului)
-│   ├── api.py                 # REST API + WebSocket (FastAPI)
-│   ├── routes/                # Rutele pe domenii
-│   ├── modbus_client.py       # Driver Modbus TCP/RTU
-│   ├── http_client.py         # Driver HTTP/JSON
-│   ├── mqtt_input.py          # Driver MQTT-in
-│   ├── mqtt_publisher.py      # Sink MQTT + HA discovery
-│   ├── influxdb_publisher.py  # Sink InfluxDB + buffer
-│   ├── rest_push.py           # Sink REST push
-│   ├── virtual_meter*.py      # Motorul de metere virtuale
-│   ├── calc_engine.py         # Registre calculate
-│   ├── device_templates/      # Hărțile de registre incluse
-│   ├── snapshots.py           # Snapshot-uri + LKG seatbelt
-│   ├── auth.py / passkeys.py  # Login, roluri, WebAuthn
-│   ├── audit.py / event_log.py
-│   └── bus_trace.py / discovery.py / alerts.py …
-├── ui/                        # SPA vanilla JS (i18n în ui/languages/)
+│   ├── api/                   # Aplicația FastAPI, WebSocket, pornire și oprire
+│   ├── routes/                # Rutele REST, pe domenii
+│   ├── lifecycle/             # Snapshot-uri, restaurare, conținutul unui backup
+│   ├── commissioning/         # Descoperire, scanare, verificare la adăugare
+│   ├── control/               # Reguli, secvențe, comenzi, lease-uri de scriere
+│   ├── devices/               # Dispozitive, instalații, registre calculate
+│   ├── outputs/               # MQTT, InfluxDB, REST push, OPC UA, contoare virtuale, alerte
+│   ├── vbms/                  # Virtual BMS (experimental)
+│   ├── vendors/               # Ce ține de un singur producător
+│   ├── transports/            # Modbus TCP/RTU, HTTP, MQTT, CAN
+│   ├── catalog/ · codec/      # Șabloane, nume standard · decodarea registrelor
+│   ├── core/                  # Configurație, audit, jurnal de evenimente
+│   └── device_templates/      # Hărțile de registre incluse
+├── ui/                        # Interfața, JavaScript simplu (textele în ui/languages/)
 ├── tests/                     # Suita de teste (pytest)
-├── main.py                    # Entry point
-├── Dockerfile / docker-compose.yml (+ docker-compose.external-network.yml — overlay rețea partajată)
-├── mosquitto/config/       # configul broker-ului inclus
-├── serial-bridge/          # companion ser2net (profilul rtu-bridge)
+├── mosquitto/config/          # Configurația brokerului inclus
+├── serial-bridge/             # Bridge-ul serial (profilul rtu-bridge)
+├── scripts/                   # Accesul la porturile seriale
+├── Dockerfile · docker-compose.yml · docker-compose.external-network.yml
 └── CHANGELOG.md
 ```
 

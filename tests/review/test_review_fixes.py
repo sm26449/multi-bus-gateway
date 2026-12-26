@@ -308,7 +308,10 @@ def test_read_registers_batch_respects_125_limit():
     mc = ModbusClient.__new__(ModbusClient)             # skip network __init__
     mc.parser = RegisterParser("big")
 
+    mc.max_read, mc.setup = 0, None
+
     class _Rec:
+        config = None
         def __init__(self): self.spans = []
         def read_registers(self, start, count, rtype):
             self.spans.append(count); return [0] * count

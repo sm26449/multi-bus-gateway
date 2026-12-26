@@ -25,9 +25,13 @@ import time
 import threading
 from collections import deque
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import urlsplit
 
+from multibus.core import why
 from multibus.core.redact import redact_url
 from multibus.core.config import InfluxDBConfig, SelectedRegister
+from multibus.outputs import history_archive
+from multibus.core.history_windows import HOLD_MIN_S
 
 import logging
 logger = logging.getLogger(__name__)
@@ -86,6 +90,34 @@ def _scale_line_time(line: str, factor: int) -> str:
         return f"{head} {int(last) * factor}" if head else line
     except ValueError:                     # no timestamp: the server stamps it
         return line
+
+
+MAX_REPLAY_SPLITS = 200         # writes one replay round may spend on isolating bad records
+
+
+def split_records(text: str) -> List[str]:
+    """The records of a line-protocol batch. A text field may hold a line break inside its quotes:
+    cut there, both halves were refused as malformed (AUD-INFLUX-1)."""
+    if '"' not in text:
+        return text.split('\n')
+    out, start, i, fields, quoted = [], 0, 0, False, False
+    while i < len(text):
+        c = text[i]
+        if c == '\\':
+            i += 2
+            continue
+        if quoted:
+            quoted = c != '"'
+        elif c == '\n':
+            out.append(text[start:i])
+            start, fields = i + 1, False
+        elif c == ' ':
+            fields = True                       # measurement and tags end at the first plain space
+        elif c == '"' and fields:
+            quoted = True
+        i += 1
+    out.append(text[start:])
+    return out
 
 
 def line_in_ns(line: str, precision: Optional[str]) -> str:
@@ -215,6 +247,8 @@ class InfluxDBPublisher:
             # before the first connect land in the replay buffer.
             self._start_reconnect_thread()
 
+    last_error: str = ''             # why it is not connected, in words (never a credential)
+
     @property
     def connected(self) -> bool:
         return self._connected.is_set()
@@ -222,6 +256,7 @@ class InfluxDBPublisher:
     @connected.setter
     def connected(self, value: bool):
         if value:
+            self.last_error = ''
             self._connected.set()
         else:
             if self._connected.is_set():
@@ -256,7 +291,7 @@ class InfluxDBPublisher:
             if isinstance(data, bytes):
                 data = data.decode('utf-8', 'replace')
             if isinstance(data, str):
-                lines = data.splitlines()
+                lines = split_records(data)
             elif isinstance(data, (list, tuple)):
                 lines = [str(l) for l in data]
             else:
@@ -292,6 +327,19 @@ class InfluxDBPublisher:
             logger.info("InfluxDB writes confirmed again — auth incident over")
             self.auth_failed = False
 
+    def _said(self, e: Any) -> str:
+        return why.said_db(e, redact_url(self.config.url))
+
+    def _ping_said(self, client: Any) -> str:
+        """Why a ping failed: the client's own answers False and keeps the reason
+        to itself, so it is asked once more, briefly."""
+        try:
+            from influxdb_client.service.ping_service import PingService
+            PingService(client.api_client).get_ping(_request_timeout=2)
+        except Exception as e:  # noqa: BLE001 — the reason is what is wanted
+            return self._said(e)
+        return why.reason('connect_failed', where=redact_url(self.config.url))
+
     def _setup_client(self):
         """Setup InfluxDB client with proper batching and error callbacks.
 
@@ -312,6 +360,7 @@ class InfluxDBPublisher:
 
             # Test connection with ping() (replaces deprecated health())
             if not new_client.ping():
+                self.last_error = self._ping_said(new_client)
                 logger.warning("InfluxDB ping failed")
                 try:
                     new_client.close()
@@ -360,13 +409,50 @@ class InfluxDBPublisher:
         except Exception as e:
             logger.warning(f"InfluxDB connection failed: {e}")
             self.connected = False
+            self.last_error = self._said(e)
 
     def _ensure_bucket(self):
         """Auto-create the default bucket if it doesn't exist."""
         self.ensure_bucket(self.config.bucket)
 
-    def ensure_bucket(self, name: str) -> bool:
-        """Ensure an InfluxDB bucket exists (create with 90d retention if not).
+    def write_check(self) -> Optional[str]:
+        """Would a write be taken with this configuration? None, or why not:
+        ``token_missing``, ``refused`` (401/403), ``not_found`` (404: bucket or
+        organisation), ``unreachable``. /ping asks for no token, so a connect
+        says nothing about it. The write sent holds a comment and no point:
+        InfluxDB judges the token and the bucket, then stores nothing."""
+        cfg, client = self.config, None
+        try:
+            from influxdb_client import InfluxDBClient, WriteService
+            client = InfluxDBClient(url=cfg.url, token=cfg.token or None, org=cfg.org, timeout=10_000)
+            try:
+                WriteService(client.api_client).post_write(org=cfg.org, bucket=cfg.bucket, body=b"# write check\n")
+                why = None
+            except Exception as e:  # noqa: BLE001 — each answer is told apart below
+                status = getattr(e, "status", None)
+                if status in (401, 403):
+                    why = "refused" if cfg.token else "token_missing"
+                elif status == 404:
+                    why = "not_found"
+                elif isinstance(status, int) and 400 <= status < 500:
+                    why = None                 # "no points in it": past the token and the bucket
+                else:
+                    why = "unreachable"
+                if why in ("refused", "token_missing", "not_found"):
+                    self._handle_write_error(e)        # what the first real write would have said
+        except Exception as e:  # noqa: BLE001 — a client that cannot be made (a URL that is none)
+            logger.warning("InfluxDB write check failed: %s", type(e).__name__)
+            why = "unreachable"
+        finally:
+            if client is not None:
+                client.close()
+        if why is None:
+            self.auth_failed = False
+        return why
+
+    def ensure_bucket(self, name: str, keep_days: Optional[int] = None) -> bool:
+        """Ensure an InfluxDB bucket exists. One made here keeps its points for ``keep_days``
+        (None = ``influxdb.raw_days``, 0 = for ever); one that exists is never altered (ADR-0078).
         Used for per-device buckets (Tier 2) so a new device's history/energy
         works without manual setup. Non-fatal; returns True if present/created."""
         name = str(name or "").strip()
@@ -376,13 +462,18 @@ class InfluxDBPublisher:
             return False
         try:
             buckets_api = self.client.buckets_api()
-            if buckets_api.find_bucket_by_name(name):
+            found = buckets_api.find_bucket_by_name(name)
+            if found:
+                if str(getattr(found, 'description', '') or '').startswith(history_archive.MARK):
+                    logger.error(f"InfluxDB bucket '{name}' is the archive of another one: give the device another bucket")
                 return True
             from influxdb_client import BucketRetentionRules
-            retention = BucketRetentionRules(type="expire", every_seconds=90 * 86400)
+            days = getattr(self.config, 'raw_days', 365) if keep_days is None else keep_days
+            retention = [BucketRetentionRules(type="expire", every_seconds=days * 86400,
+                                              shard_group_duration_seconds=7 * 86400)] if days else []
             org = self.client.organizations_api().find_organizations(org=self.config.org)[0]
             buckets_api.create_bucket(bucket_name=name, retention_rules=retention, org_id=org.id)
-            logger.info(f"InfluxDB bucket '{name}' created (90d retention)")
+            logger.info(f"InfluxDB bucket '{name}' created (points kept {f'{days} days' if days else 'for ever'})")
             return True
         except Exception as e:  # noqa: BLE001
             logger.warning(f"Bucket auto-create failed for '{name}' (non-fatal): {e}")
@@ -496,6 +587,38 @@ class InfluxDBPublisher:
             self.points_dropped_buffer += dropped   # age/capacity, not schema (A-MED-3)
             self._invalidate_change_cache()        # audit DP-13
 
+    def oldest_unsent(self) -> Dict[str, float]:
+        """{bucket: the oldest point still in the replay buffer}: the archive does not pass it."""
+        out: Dict[str, float] = {}
+        with self._buf_lock:
+            for ts, bucket, _line in self._buffer:
+                name = bucket or self.config.bucket
+                out[name] = min(ts, out.get(name, ts))
+        return out
+
+    def _tell_archive(self, bucket: str, oldest: float) -> None:
+        """Points of an hour the archive may have done went in: it has to go back to them (ADR-0078).
+        One that could not be told is told at the next look."""
+        owed = self.__dict__.setdefault('_archive_owed', {})
+        if oldest < time.time() - history_archive.LAG_S:
+            owed[bucket] = min(oldest, owed.get(bucket, oldest))
+        for name in list(owed):
+            if self._told(name, owed[name]):
+                del owed[name]
+
+    def _told(self, bucket: str, oldest: float) -> bool:
+        try:
+            history_archive.Influx(self.config.url, self.config.token, self.config.org, timeout=10).write(
+                bucket + history_archive.SUFFIX, [history_archive.late_line(oldest, time.time())])
+        except history_archive.InfluxError as e:
+            if e.status != 404:                 # no archive yet: its first pass reads everything
+                logger.warning(f"InfluxDB: the archive of '{bucket}' was not told of late points: {e}")
+                return False
+        except (OSError, ValueError) as e:
+            logger.warning(f"InfluxDB: the archive of '{bucket}' was not told of late points: {e}")
+            return False
+        return True
+
     def _drain_buffer(self) -> None:
         """Replay buffered points to InfluxDB in original order, in chunks,
         via a synchronous write (so success is known before points are let go
@@ -533,7 +656,9 @@ class InfluxDBPublisher:
                 if not grouped:
                     break
                 failed_stop = False
-                for chunk_bucket, chunk in grouped.items():
+                work, splits = deque(grouped.items()), 0
+                while work:
+                    chunk_bucket, chunk = work.popleft()
                     if failed_stop:
                         # a transient failure already stopped this drain —
                         # return the untried buckets to the buffer untouched
@@ -547,6 +672,7 @@ class InfluxDBPublisher:
                         wapi.write(bucket=chunk_bucket,
                                    record="\n".join(line for _, _, line in chunk))
                         self.points_replayed += len(chunk)
+                        self._tell_archive(target, min(ts for ts, _b, _l in chunk))
                     except Exception as e:  # noqa: BLE001
                         # Only 400/422 are PERMANENT rejections of this data
                         # (malformed line protocol, field-type conflict) —
@@ -566,11 +692,20 @@ class InfluxDBPublisher:
                             # dropped_total is not grossly overstated (A-MED-3). No N
                             # (a 400 that refused the batch) → the whole chunk is lost.
                             _m = re.search(r"dropped=(\d+)", str(e))
+                            if _m is None and len(chunk) > 1 and splits < MAX_REPLAY_SPLITS:
+                                # refused whole for one bad record: halved until it stands alone,
+                                # the good ones are delivered (AUD-INFLUX-1)
+                                splits += 1
+                                half = len(chunk) // 2
+                                work.extendleft([(chunk_bucket, chunk[half:]), (chunk_bucket, chunk[:half])])
+                                continue
                             _n = min(int(_m.group(1)), len(chunk)) if _m else len(chunk)
                             with self._buf_lock:
                                 self.points_dropped += _n
                                 self.points_dropped_schema += _n   # a field-type/schema refusal
                             self._invalidate_change_cache()      # audit DP-13
+                            if _n < len(chunk):
+                                self._tell_archive(target, min(ts for ts, _b, _l in chunk))
                             logger.error(f"InfluxDB replay: {_n} point(s) rejected by the server "
                                          f"(permanent {_status}, schema/field-type: {e}) — chunk skipped")
                             continue
@@ -625,9 +760,11 @@ class InfluxDBPublisher:
                         client = self.client
                     if not client or not client.ping():
                         logger.warning("InfluxDB ping failed")
+                        self.last_error = self._ping_said(client) if client else ''
                         self.connected = False
                 except Exception as e:
                     logger.warning(f"InfluxDB health check failed: {e}")
+                    self.last_error = self._said(e)
                     self.connected = False
             else:
                 logger.debug("Attempting InfluxDB reconnection...")
@@ -642,6 +779,9 @@ class InfluxDBPublisher:
                     self._drain_buffer()
                 except Exception as e:  # noqa: BLE001
                     logger.warning(f"InfluxDB buffer drain error: {e}")
+
+            if self.connected and self.__dict__.get('_archive_owed'):
+                self._tell_archive('', math.inf)
 
             # Snapshot the buffer to disk while it's growing (outage in
             # progress) so a restart mid-outage doesn't lose it.
@@ -666,6 +806,7 @@ class InfluxDBPublisher:
                              "revoked/rotated or bucket missing. Points are "
                              "buffered until this is fixed.", _status)
             self.auth_failed = True
+            self.last_error = self._said(error)
             self.connected = False
             return
 
@@ -680,6 +821,7 @@ class InfluxDBPublisher:
 
         if is_connection_error and self.connected:
             logger.warning("InfluxDB connection lost, monitor thread will reconnect")
+            self.last_error = self._said(error)
             self.connected = False
 
     def is_enabled(self) -> bool:
@@ -877,6 +1019,13 @@ class InfluxDBPublisher:
             "v": rec.get_value(),
         }, key="series")
 
+    def _not_answered(self, ex: Exception) -> Dict:
+        """A read that failed: ``error`` in words and ``why`` for the page's language (core/why.py);
+        the library's own text goes to the log only."""
+        logger.warning("InfluxDB: a history read failed: %s", str(ex)[:300])
+        r = why.said_db(ex, urlsplit(self.config.url or '').netloc or 'InfluxDB')
+        return {"error": str(r), "why": why.wire(r)}
+
     def _run_pq_query(self, flux: str, row_fn, key: str) -> Dict:
         """Execute one read-only Flux query on a short-lived client (same
         isolation rationale as query_history)."""
@@ -885,7 +1034,7 @@ class InfluxDBPublisher:
             client = InfluxDBClient(url=self.config.url, token=self.config.token,
                                     org=self.config.org, timeout=10_000)
         except Exception as ex:  # noqa: BLE001
-            return {"error": f"influxdb client unavailable: {ex}"}
+            return self._not_answered(ex)
         try:
             out = []
             for table in client.query_api().query(flux, org=self.config.org):
@@ -893,7 +1042,7 @@ class InfluxDBPublisher:
                     out.append(row_fn(rec))
             return {key: out}
         except Exception as ex:  # noqa: BLE001
-            return {"error": f"query failed: {ex}"}
+            return self._not_answered(ex)
         finally:
             try:
                 client.close()
@@ -1038,6 +1187,7 @@ class InfluxDBPublisher:
         return {
             'enabled': self.config.enabled,
             'connected': self.connected,
+            'last_error': '' if self.connected else self.last_error,
             'url': self.config.url,
             'bucket': self.config.bucket,
             'writes_total': self.writes_total,
@@ -1077,12 +1227,15 @@ class InfluxDBPublisher:
                       measurement: Optional[str] = None,
                       bucket: Optional[str] = None,
                       device_tag: Optional[str] = None,
-                      aggregate: bool = False, group: str = "") -> Dict:
+                      aggregate: bool = False, group: str = "", hold: float = HOLD_MIN_S) -> Dict:
         """Read aggregated history for a register (matched by its ``name`` tag)
         back from InfluxDB. Returns ``{name, every, fn, series:[{t,v}]}`` (UTC
-        ISO timestamps), or ``{series_mean/min/max}`` when ``fn=='all'`` (for a
+        ISO timestamps, each the end of its window), or ``{series_mean/min/max}`` when ``fn=='all'`` (for a
         min/max band), or ``{"error": ...}``. Inputs are validated/escaped because
-        the register name is a user-supplied tag value flowing into Flux."""
+        the register name is a user-supplied tag value flowing into Flux.
+        The mean is over time: a value stands until the next one, ``hold`` seconds at most. History older
+        than the raw points comes from the 5-minute archive, and ``archived_before`` says until when;
+        ``mean: "points"`` = too many points to weigh, the mean of the points (ADR-0078)."""
         if not self.config.enabled:
             return {"error": "influxdb disabled"}
         safe_name = str(name).replace("\\", "").replace('"', "")
@@ -1120,6 +1273,28 @@ class InfluxDBPublisher:
             if sd:
                 dev_filter = f'  |> filter(fn: (r) => r["device"] == "{sd}")\n'
 
+        archived: List[tuple] = []
+        if fn != "first":
+            from multibus.outputs.history_store import TooFine
+            try:
+                got = self._over_time(q_bucket, safe_name, s, e, every, device_tag, meas_filter, aggregate, safe_group, hold)
+            except TooFine as ex:
+                return {"error": str(ex)}
+            except Exception as ex:  # noqa: BLE001
+                return self._not_answered(ex)
+            archived = got["rows"]
+            if got["rest"] is not None:
+                s = history_archive.iso(got["rest"])          # the rest: the mean of the points, by InfluxDB
+            else:
+                def shown(i):
+                    return [{"t": history_archive.iso_ms(r[0]), "v": round(r[i], 4)} for r in got["rows"]]
+                more = {"archived_before": history_archive.iso(got["archived_before"])} if got["archived_before"] else {}
+                if fn == "all":
+                    return {"name": safe_name, "every": every, "fn": "all", "series_mean": shown(1), "series_min": shown(2),
+                            "series_max": shown(3), **more}
+                return {"name": safe_name, "every": every, "fn": fn,
+                        "series": shown({"mean": 1, "min": 2, "max": 3, "last": 4}[fn]), **more}
+
         # Always use a short-lived client WITH a timeout: avoids racing the write
         # client (closed/replaced under lock by the reconnect thread) and bounds
         # the query so a hung InfluxDB can't stall the API event loop.
@@ -1128,7 +1303,8 @@ class InfluxDBPublisher:
             client = InfluxDBClient(url=self.config.url, token=self.config.token,
                                     org=self.config.org, timeout=10_000)
         except Exception as ex:  # noqa: BLE001
-            return {"error": f"influxdb client unavailable: {ex}"}
+            return self._not_answered(ex)
+        more = {"archived_before": s} if archived else {}
 
         def _run(f):
             # an endpoint's totals are written as FIELDS named after the total
@@ -1154,7 +1330,8 @@ class InfluxDBPublisher:
                     f'  |> sort(columns: ["_time"])\n'
                     f'  |> aggregateWindow(every: {every}, fn: {f}, createEmpty: false)\n'
                     f'  |> keep(columns: ["_time", "_value"])')
-            out = []
+            col = {"mean": 1, "min": 2, "max": 3, "last": 4}.get(f, 1)
+            out = [{"t": history_archive.iso_ms(r[0]), "v": round(r[col], 4)} for r in archived]
             for table in client.query_api().query(flux, org=self.config.org):
                 for rec in table.records:
                     v = rec.get_value()
@@ -1171,17 +1348,43 @@ class InfluxDBPublisher:
                     mean_f = ex.submit(_run, "mean")
                     min_f = ex.submit(_run, "min")
                     max_f = ex.submit(_run, "max")
-                    return {"name": safe_name, "every": every, "fn": "all",
+                    return {"name": safe_name, "every": every, "fn": "all", "mean": "points", **more,
                             "series_mean": mean_f.result(), "series_min": min_f.result(),
                             "series_max": max_f.result()}
-            return {"name": safe_name, "every": every, "fn": fn, "series": _run(fn)}
+            return {"name": safe_name, "every": every, "fn": fn, "series": _run(fn), **more, **({"mean": "points"} if fn == "mean" else {})}
         except Exception as ex:  # noqa: BLE001
-            return {"error": f"query failed: {ex}"}
+            return self._not_answered(ex)
         finally:
             try:
                 client.close()
             except Exception:  # noqa: BLE001
                 pass
+
+    def _reader(self):
+        """What History reads with; a new one when the connection changed."""
+        from multibus.outputs.history_store import Reader
+        key = (self.config.url, self.config.token, self.config.org)
+        got = getattr(self, '_history_reader', None)
+        if got is None or got[0] != key:
+            got = self._history_reader = (key, Reader(self.config))
+        return got[1]
+
+    def _over_time(self, bucket, name, start, stop, every, device_tag, meas_filter, aggregate, group, hold):
+        from multibus.outputs import history_store
+        txt, now = history_archive.flux_text, time.time()
+        if aggregate:
+            where = ' and r["aggregate"] == "endpoint"' + (f' and r["group"] == "{txt(group)}"' if group else ' and not exists r["group"]')
+        else:
+            where = f' and r["name"] == "{txt(name)}"'
+        if device_tag:
+            where += f' and r["device"] == "{txt(device_tag)}"'
+        m = re.search(r'== "(\w+)"', meas_filter)
+        if m:
+            where += f' and r["_measurement"] == "{m.group(1)}"'
+        a, b = history_store.moment(start, now), min(now, history_store.moment(stop, now))
+        if b <= a:
+            return {"rows": [], "archived_before": None, "rest": None}
+        return self._reader().series(bucket, where, name if aggregate else 'value', a, b, history_store.seconds(every), hold)
 
     def counters_around(self, items: List[Dict[str, Any]], midnight: float) -> List[Optional[Dict[str, Any]]]:
         """For each counter ``{bucket, device, name}``: its last value before ``midnight`` (up to 7
@@ -1238,20 +1441,26 @@ class InfluxDBPublisher:
         finally:
             client.close()
 
-    _NAME_RE = re.compile(r"[^A-Za-z0-9_\[\]]")   # register names may contain [ ]
+    @staticmethod
+    def _flux_text(value: Any) -> str:
+        """``value`` inside a Flux string: a name is asked as it was written, only escaped."""
+        text = re.sub(r'[\x00-\x1f]', '', str(value))
+        return text.replace('\\', '\\\\').replace('"', '\\"').replace('${', '\\${')
 
     def energy_report(self, year: int, month: int, regs: list,
                       tz: str = "Europe/Bucharest",
                       bucket: Optional[str] = None,
-                      device_tag: Optional[str] = None) -> Dict:
-        """Energy used in a local calendar month: for each cumulative-counter
-        register, the delta over the month (end-start) plus a per-day breakdown.
-        ``regs`` = list of ``{name,label,unit,div}`` (div scales the raw unit, e.g.
-        Wh→kWh with div=1000). Returns ``{year,month,totals:[...],daily:[...]}`` or
-        ``{"error": ...}``."""
+                      device_tag: Optional[str] = None,
+                      marks: Any = ()) -> Dict:
+        """What each cumulative counter counted in a local calendar month, whole and per day.
+        ``regs`` = list of ``{name,label,unit,div}`` (div scales the raw unit, e.g. Wh→kWh with
+        div=1000), with ``daily`` when the counter is a day's total; ``marks``: when the hardware was
+        replaced (epoch). Returns ``{year,month,totals:[...],daily:[...]}`` or ``{"error": ...}``.
+        A figure known only in part carries ``partial`` and why (ADR-0070)."""
         if not self.config.enabled:
             return {"error": "influxdb disabled"}
         from datetime import datetime, timedelta
+        from .energy_month import count
         try:
             from zoneinfo import ZoneInfo
             loc, utc = ZoneInfo(tz), ZoneInfo("UTC")
@@ -1272,7 +1481,7 @@ class InfluxDBPublisher:
             client = InfluxDBClient(url=self.config.url, token=self.config.token,
                                     org=self.config.org, timeout=15_000)
         except Exception as ex:  # noqa: BLE001
-            return {"error": f"influxdb client unavailable: {ex}"}
+            return self._not_answered(ex)
 
         def _q(flux):
             return [r for t in client.query_api().query(flux, org=self.config.org) for r in t.records]
@@ -1280,40 +1489,63 @@ class InfluxDBPublisher:
         q_bucket = re.sub(r'[^A-Za-z0-9_\-. ]', "", str(bucket)) if bucket else self.config.bucket
         dev_pred = ""
         if device_tag:
-            sd = str(device_tag).replace("\\", "").replace('"', "")
-            if sd:
-                dev_pred = f' and r["device"]=="{sd}"'
+            dev_pred = f' and r["device"]=="{self._flux_text(device_tag)}"'
         totals, daily = [], []
+        raw_from = ""              # RFC3339, on a quarter: older than this only the archive knows
         try:
+            if time.time() - start_l.timestamp() > 20 * 86400:
+                try:
+                    reach = self._reader().reach(q_bucket)
+                except Exception as ex:  # noqa: BLE001 — the month itself says whether the database answers
+                    logger.debug("InfluxDB: archive of %s not looked at: %s", q_bucket, ex)
+                    reach = {}
+                if reach:
+                    raw_from = history_archive.iso(-(-reach['first_raw'] // 900) * 900)
             for spec in regs:
-                nm = self._NAME_RE.sub("", str(spec.get("name", "")))
+                nm = str(spec.get("name") or "")
                 if not nm:
                     continue
                 div = float(spec.get("div", 1)) or 1.0
                 label, unit = spec.get("label", nm), spec.get("unit", "")
-                base = (f'b = from(bucket:"{q_bucket}") |> range(start:{s}, stop:{e}) '
-                        f'|> filter(fn:(r)=> r["name"]=="{nm}" and r["_field"]=="value"{dev_pred})\n')
-                # total = last - first over the month
-                rows = _q(base + 'union(tables:[b|>first()|>set(key:"k",value:"f"), '
-                                 'b|>last()|>set(key:"k",value:"l")]) |> keep(columns:["k","_value"])')
-                vals = {r.values.get("k"): r.get_value() for r in rows}
-                delta = None
-                if vals.get("f") is not None and vals.get("l") is not None:
-                    delta = round((vals["l"] - vals["f"]) / div, 3)
-                totals.append({"name": spec.get("name"), "label": label, "unit": unit, "delta": delta})
-                # per-day: cumulative value at each local day end, diffed in Python
-                drows = _q('import "timezone"\noption location = timezone.location(name:"' + tz + '")\n'
-                           + base + 'b |> aggregateWindow(every:1d, fn:last, createEmpty:false) '
-                           '|> keep(columns:["_time","_value"])')
-                pts = [(r.get_time().astimezone(loc), r.get_value()) for r in drows if r.get_value() is not None]
-                days = []
-                for i in range(1, len(pts)):
-                    # value stamped at window stop (next local midnight) => belongs to the day before
-                    day = (pts[i][0] - timedelta(seconds=1)).date().isoformat()
-                    days.append({"date": day, "delta": round((pts[i][1] - pts[i - 1][1]) / div, 3)})
-                daily.append({"name": spec.get("name"), "label": label, "unit": unit, "days": days})
+                src = f'from(bucket:"{q_bucket}") |> range('
+                sel = (f') |> filter(fn:(r)=> r["name"]=="{self._flux_text(nm)}" and r["_field"]=="value"{dev_pred}) ')
+                end = '|> toFloat() |> group() |> keep(columns:["_time","_value"]) |> sort(columns:["_time"])'
+                earlier = (start_l.astimezone(utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+                def _both(a, b, then):
+                    """The stretch from the raw points, and from the archive what is older than them."""
+                    if not raw_from or raw_from <= a:
+                        return _q(f'{src}start:{a}, stop:{b}{sel}{then} {end}')
+                    cut = min(raw_from, b)
+                    old = (f'from(bucket:"{q_bucket}{history_archive.SUFFIX}") |> range(start:{a}, stop:{cut}'
+                           + sel.replace('r["_field"]=="value"', 'r["_field"]=="value__last"') + f'{then} {end}')
+                    return _q(old) + (_q(f'{src}start:{cut}, stop:{b}{sel}{then} {end}') if cut < b else [])
+                was = _both(earlier, s, '|> last()')
+                # the last reading of every quarter of an hour, at that quarter's end (the store
+                # answers this form from its index: 0.1 s a month, window() |> last() takes 0.8)
+                rows = _both(s, e, '|> aggregateWindow(every:15m, fn:last, createEmpty:false)')
+                read = [(min(r.get_time().timestamp() - 1, time.time()), float(r.get_value()))
+                        for r in rows if r.get_value() is not None]
+                opening = [(r.get_time().timestamp(), float(r.get_value())) for r in was if r.get_value() is not None]
+                got = count(read, max(opening) if opening else None, start_l.timestamp(), end_l.timestamp(), loc,
+                            daily=bool(spec.get("daily")), marks=marks, now=time.time())
+                total = {"name": spec.get("name"), "label": label, "unit": unit,
+                         "delta": None if got['total'] is None else round(got['total'] / div, 3)}
+                if got['resets']:
+                    total["resets"] = [datetime.fromtimestamp(t, loc).isoformat(timespec="minutes") for t in got['resets']]
+                for k in ('since', 'until'):
+                    if got[k] is not None:
+                        total[k] = datetime.fromtimestamp(got[k], loc).isoformat(timespec="minutes")
+                if got['resets'] or got['since']:
+                    total["partial"] = True
+                if round(got['unassigned'] / div, 3):
+                    total["unassigned"] = round(got['unassigned'] / div, 3)
+                totals.append(total)
+                daily.append({"name": spec.get("name"), "label": label, "unit": unit, "days": [
+                    {"date": d, "delta": None if v is None else round(v / div, 3),
+                     **({"partial": True} if d in got['short'] else {})} for d, v in got['days'].items()]})
         except Exception as ex:  # noqa: BLE001
-            return {"error": f"query failed: {ex}"}
+            return self._not_answered(ex)
         finally:
             try:
                 client.close()
@@ -1386,8 +1618,9 @@ def get_tags(register: SelectedRegister,
         'name': register.name,
     }
 
-    if register.influxdb_tags:
-        tags.update(register.influxdb_tags)
+    # its own tags never displace what says whose value it is (CX-INFLUX-04)
+    for key, value in (register.influxdb_tags or {}).items():
+        tags.setdefault(key, value)
 
     return tags
 

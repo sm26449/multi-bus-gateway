@@ -18,23 +18,24 @@ Object.assign(JanitzaMonitor.prototype, {
             refreshBtn._wired = true;
             refreshBtn.addEventListener('click', () => this.renderTemplateManager());
         }
-        let devTpls = [], vmTpls = [], loadErrors = {}, loadWarnings = {};
+        let devTpls = [], vmTpls = [], loadErrors = {}, loadWarnings = {}, devErr = null, vmErr = null;
         await this._fetchDevices();             // who uses a map: units counted as their installation
         try {
-            const d = await (await fetch('/api/device-templates')).json();
+            const d = await this._getJson('/api/device-templates');
             devTpls = d.templates || []; loadErrors = d.load_errors || {}; loadWarnings = d.load_warnings || {};
-        } catch (e) {}
-        try { vmTpls = (await (await fetch('/api/virtual-meters/templates')).json()).templates || []; } catch (e) {}
+        } catch (e) { devErr = e; }
+        try { vmTpls = (await this._getJson('/api/virtual-meters/templates')).templates || []; } catch (e) { vmErr = e; }
+        const retry = `<button type="button" class="btn btn-ghost btn-sm" ${this._act('renderTemplateManager', [])}>${t('common.retry', 'Try again')}</button>`;
 
         const activeTab = this._tmTab || 'devmaps';
-        const badgeBuiltin = `<span style="font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:8px;background:var(--accent-tint);color:var(--accent-text);">${t('templates.builtin', 'built-in')}</span>`;
-        const badgeUser = `<span style="font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:8px;background:rgba(26,143,76,.15);color:#1a8f4c;">${t('templates.userTag', 'user')}</span>`;
+        const badgeBuiltin = `<span style="font-size:12px;font-weight:700;padding:1px 6px;border-radius:8px;background:var(--accent-tint);color:var(--accent-text);">${t('templates.builtin', 'built-in')}</span>`;
+        const badgeUser = `<span style="font-size:12px;font-weight:700;padding:1px 6px;border-radius:8px;background:rgba(26,143,76,.15);color:#1a8f4c;">${t('templates.userTag', 'user')}</span>`;
 
         // ── Device maps ──
         // every map is drawn once; the search and filters only hide cards
         // (app-find.js) — a keystroke never re-renders the page
         if (this._tplFindIndex) this._tplFindIndex(devTpls);
-        const devCards = devTpls.length ? devTpls.map(x => {
+        const devCards = devErr ? this._loadFailed(t('templates.loadFailed', 'The device maps could not be loaded'), devErr, retry) : devTpls.length ? devTpls.map(x => {
             const users = this._tplUsers(x.used_by);
             const inUse = users.length;
             const meta = [x.vendor, x.model].filter(Boolean).map(s => this._esc(s)).join(' · ');
@@ -58,14 +59,14 @@ Object.assign(JanitzaMonitor.prototype, {
                    <button data-admin class="btn btn-ghost btn-sm" data-tm-del="${this._esc(x.id)}" ${inUse ? 'aria-disabled="true"' : ''} title="${this._esc(inUse ? this.tn('usedby.deleteHeld', inUse, 'Cannot be deleted while {n} thing(s) use it — see "Used by".') : t('common.delete', 'Delete'))}" aria-label="${this._esc(inUse ? `${t('common.delete', 'Delete')}: ${this.tn('usedby.deleteHeld', inUse, 'Cannot be deleted while {n} thing(s) use it — see "Used by".')}` : `${t('common.delete', 'Delete')} ${x.id}`)}"><i aria-hidden="true" class="bi bi-trash"></i></button>`;
             const proto = x.transport ? ` · ${this._esc(this._findValueLabel ? this._findValueLabel('proto', String(x.transport).toLowerCase()) : x.transport)}` : '';
             return `<div class="settings-card" style="margin-bottom:10px;" data-f="${this._esc(x.id)}">
-                <div class="settings-card-body" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+                <div class="settings-card-body tm-card">
                   <div style="min-width:0;">
-                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">${this._kindIconHtml ? this._kindIconHtml(x.device_kind) : ''}<b>${this._esc(x.name)}</b> ${x.builtin ? badgeBuiltin : badgeUser}</div>
+                    <div>${this._kindIconHtml ? this._kindIconHtml(x.device_kind) : ''}<b>${this._esc(x.name)}</b> ${x.builtin ? badgeBuiltin : badgeUser}</div>
                     <div style="color:var(--text-secondary);font-size:12px;margin-top:3px;">id <code>${this._esc(x.id)}</code>${meta ? ' · ' + meta : ''}${proto} · ${x.registers} ${t('templates.regs', 'registers')}${x.version ? ' · v' + this._esc(x.version) : ''}</div>
                     ${usedRow}
                     ${pendRow}
                   </div>
-                  <div style="display:flex;gap:8px;flex-wrap:wrap;">${actions}</div>
+                  <div class="tm-acts">${actions}</div>
                 </div></div>`;
         }).join('') : (`<div class="settings-card" style="padding:14px;"><p style="margin:0 0 8px;">${t('templates.noneLead', 'No device maps yet. A map (template) says which registers a device has and how to read them — every device uses one.')}</p>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -76,7 +77,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
         const errKeys = Object.keys(loadErrors);
         const errBanner = errKeys.length
-            ? `<div class="settings-card" style="border-left:3px solid #c0392b;padding:8px 12px;margin-bottom:10px;color:var(--danger-text,#c0392b);font-size:12.5px;"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${errKeys.length} ${t('templates.loadErrors', 'template file(s) failed to load')}: ${errKeys.map(k => this._esc(k)).join(', ')}</div>`
+            ? `<div class="settings-card" style="border-left:3px solid #c0392b;padding:8px 12px;margin-bottom:10px;color:var(--danger-text,#c0392b);font-size:12.5px;"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${errKeys.length} ${t('templates.loadErrors', 'template file(s) failed to load')}: <ul style="margin:4px 0 0;padding-left:18px;">${errKeys.map(k => `<li><b>${this._esc(k)}</b> — ${this._esc(String(loadErrors[k] || ''))}</li>`).join('')}</ul></div>`
             : '';
         const warnKeys = Object.keys(loadWarnings);
         const warnBanner = warnKeys.length
@@ -91,12 +92,12 @@ Object.assign(JanitzaMonitor.prototype, {
             </div></div>`;
 
         // ── Meter emulations (vmeter output templates) ──
-        const vmCards = vmTpls.length ? vmTpls.map(tp => `
+        const vmCards = vmErr ? this._loadFailed(t('templates.emuLoadFailed', 'The meter emulations could not be loaded'), vmErr, retry) : vmTpls.length ? vmTpls.map(tp => `
             <div class="settings-card" style="margin-bottom:10px;">
-              <div class="settings-card-body" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+              <div class="settings-card-body tm-card">
                 <div><b>${this._esc(tp.name)}</b><br>
                   <span style="color:var(--text-secondary);font-size:12px;">id <code>${this._esc(tp.id)}</code> · ${this._esc(tp.kind || '')} · ${tp.registers} ${t('templates.measurements', 'measurements')}</span></div>
-                <div style="display:flex;gap:8px;">
+                <div class="tm-acts">
                   <button data-admin class="btn btn-ghost btn-sm" data-tmvm-edit="${this._esc(tp.id)}"><i aria-hidden="true" class="bi bi-pencil"></i> ${t('common.edit', 'Edit')}</button>
                   <button class="btn btn-ghost btn-sm" data-tmvm-exp="${this._esc(tp.id)}" ${this._ib(t('templates.exportOne', 'Export template'), tp.name || tp.id)}><i aria-hidden="true" class="bi bi-download"></i></button>
                   <button data-admin class="btn btn-ghost btn-sm" data-tmvm-del="${this._esc(tp.id)}" ${this._ib(t('common.delete', 'Delete'), tp.name || tp.id)}><i aria-hidden="true" class="bi bi-trash"></i></button>
@@ -110,10 +111,11 @@ Object.assign(JanitzaMonitor.prototype, {
               <button data-admin class="btn btn-primary btn-sm" id="tmVmNewBtn"><i aria-hidden="true" class="bi bi-plus-lg"></i> ${t('templates.newEmu', 'New template')}</button>
             </div></div>`;
 
+        this._tfDraft = this._tfFormDraft() || this._tfDraft;       // a field being added survives the redraw
         el.innerHTML = `
             <div class="config-main-tabs" id="tmTabs">
-              <button class="config-main-tab ${activeTab === 'devmaps' ? 'active' : ''}" data-tmtab="devmaps"><i aria-hidden="true" class="bi bi-table"></i> ${t('templates.tab.devmaps', 'Device maps')} <span style="opacity:.6;">(${devTpls.length})</span></button>
-              <button class="config-main-tab ${activeTab === 'emulations' ? 'active' : ''}" data-tmtab="emulations"><i aria-hidden="true" class="bi bi-hdd-network"></i> ${t('templates.tab.emu', 'Meter emulations')} <span style="opacity:.6;">(${vmTpls.length})</span></button>
+              <button class="config-main-tab ${activeTab === 'devmaps' ? 'active' : ''}" data-tmtab="devmaps"><i aria-hidden="true" class="bi bi-table"></i> ${t('templates.tab.devmaps', 'Device maps')} <span style="opacity:.6;">(${devErr ? '?' : devTpls.length})</span></button>
+              <button class="config-main-tab ${activeTab === 'emulations' ? 'active' : ''}" data-tmtab="emulations"><i aria-hidden="true" class="bi bi-hdd-network"></i> ${t('templates.tab.emu', 'Meter emulations')} <span style="opacity:.6;">(${vmErr ? '?' : vmTpls.length})</span></button>
               <button class="config-main-tab ${activeTab === 'fields' ? 'active' : ''}" data-tmtab="fields"><i aria-hidden="true" class="bi bi-tags"></i> ${t('templates.tab.fields', 'Canonical fields')}</button>
               <button class="config-main-tab ${activeTab === 'types' ? 'active' : ''}" data-tmtab="types"><i aria-hidden="true" class="bi bi-bookmarks"></i> ${t('types.tab', 'Device types')}</button>
             </div>
@@ -142,7 +144,7 @@ Object.assign(JanitzaMonitor.prototype, {
         // search and filters hide cards in place (app-find.js)
         if (devTpls.length && this._findWireBar) {
             this._findWireBar('templates', viewChanged => this._tplFindApply(viewChanged));
-            this._findWireSlash();
+            this._findWireKey();
             el.querySelector('[data-find-clear-empty]')?.addEventListener('click', () =>
                 el.querySelector('.find-bar[data-find="templates"] .find-clear')?.click());
             this._tplFindApply(true);
@@ -323,18 +325,36 @@ Object.assign(JanitzaMonitor.prototype, {
         impBtn.disabled = true;
         impBtn.textContent = managerMode ? this.t('csv.importLib', 'Import to library')
                                          : this.t('csv.import', 'Import & assign');
+        this._csvSeq = (this._csvSeq || 0) + 1;                     // a preview still on its way is of another import
+        const box = document.getElementById('csvImportModal');
+        if (box && !box._wired) {
+            box._wired = true;
+            for (const ev of ['input', 'change'])
+                box.addEventListener(ev, e => { if (e.target.id !== 'csvFile') this._csvStale(); });
+        }
         const file = document.getElementById('csvFile');
         if (file && !file._wired) {
             file._wired = true;
             file.addEventListener('change', async () => {
                 const f = file.files[0]; file.value = '';
-                if (f) document.getElementById('csvText').value = await f.text();
+                if (f) { document.getElementById('csvText').value = await f.text(); this._csvStale(); }
             });
         }
         this.openModal('csvImportModal');
     },
 
+    // what Import would send is what Preview showed: an edit after it asks for a new preview
+    _csvStale() {
+        this._csvSeq = (this._csvSeq || 0) + 1;
+        document.getElementById('csvImportBtn').disabled = true;
+        if (!this._csvTemplate) return;
+        this._csvTemplate = null;
+        document.getElementById('csvPreviewResult').innerHTML =
+            `<span class="field-hint" role="status">${this._esc(this.t('csv.previewAgain', 'The text or a field changed after Preview: press Preview again.'))}</span>`;
+    },
+
     async csvPreview(btn) {
+        const seq = this._csvSeq;
         await this._loadCanonicalFields();   // ensure the dict is ready for the canonical count
         const yaml = this._importFmt === 'yaml';
         const text = document.getElementById('csvText').value;
@@ -366,6 +386,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 }),
             });
             const res = await r.json();
+            if (seq !== this._csvSeq) return;                   // edited while it was read
             if (!r.ok) {
                 this._csvTemplate = null;
                 document.getElementById('csvImportBtn').disabled = true;
@@ -374,7 +395,8 @@ Object.assign(JanitzaMonitor.prototype, {
             }
             this._csvTemplate = res.device_template;
             const verr = res.validation_errors || [];
-            const warn = res.warnings || [];
+            const refused = res.refused || [];
+            const warn = (res.warnings || []).filter(w => !refused.includes(w));
             document.getElementById('csvImportBtn').disabled = verr.length > 0 || res.register_count === 0;
             // canonical check on the parsed names — nudge toward uniform naming
             const _inner = this._csvTemplate && (this._csvTemplate.device_template || this._csvTemplate);
@@ -388,8 +410,18 @@ Object.assign(JanitzaMonitor.prototype, {
                   + (_nonCanon ? ` — ${this.t('csv.canonFix', 'edit the map after import to canonicalize names')}` : '')
                   + `</div>`
                 : '';
-            box.innerHTML = `<div class="settings-card" style="padding:10px 12px;">
+            // how each factor column was read, on a row of this map (FE-01)
+            const num = x => Number(x).toLocaleString(this._loc(), { maximumSignificantDigits: 10 });
+            const scaling = (res.scaling || []).map(x => {
+                const said = { col: x.column, name: x.name, raw: num(x.raw), factor: num(x.factor), value: num(x.value) + (x.unit ? ` ${x.unit}` : '') };
+                return `<li>${this._esc(x.op === 'multiply'
+                    ? this.t('csv.multiply', 'Column “{col}”: the raw value is multiplied. Example, {name}: raw {raw} × {factor} = {value}', said)
+                    : this.t('csv.divide', 'Column “{col}”: the raw value is divided. Example, {name}: raw {raw} ÷ {factor} = {value}', said))}</li>`;
+            }).join('');
+            box.innerHTML = `<div class="settings-card" style="padding:10px 12px;overflow-wrap:anywhere;">
                 <div><b style="color:${verr.length ? 'var(--danger-text,#c0392b)' : 'var(--success-text,#1a8f4c)'};">${res.register_count}</b> ${this.t('csv.parsed', 'measurements parsed')}${(res.columns && res.columns.length) ? ` · ${this.t('csv.cols', 'columns')}: ${res.columns.map(c => this._esc(c)).join(', ')}` : ''}</div>
+                ${scaling ? `<ul id="csvScaling" style="margin:6px 0 0;padding-left:18px;font-size:13px;">${scaling}</ul>` : ''}
+                ${refused.length ? `<div id="csvRefused" style="color:var(--danger-text,#c0392b);font-size:12.5px;margin-top:6px;">${this._esc(this.tn('csv.refusedN', refused.length, '{n} rows are not imported: their factor cannot be used.'))}<br>${refused.slice(0, 20).map(w => this._esc(w)).join('<br>')}</div>` : ''}
                 ${canonLine}
                 ${verr.length ? `<div style="color:var(--danger-text,#c0392b);font-size:12.5px;margin-top:6px;">${this.t('csv.fixFirst', 'Fix before importing')}: ${verr.slice(0, 5).map(e => this._esc(e)).join('<br>')}</div>` : ''}
                 ${warn.length ? `<details style="margin-top:6px;"><summary style="cursor:pointer;color:var(--warning-text,#c77700);font-size:12.5px;">${warn.length} ${this.t('csv.warnings', 'skipped rows / coercions')}</summary><div style="font-size:12px;color:var(--text-secondary);margin-top:4px;">${warn.slice(0, 20).map(w => this._esc(w)).join('<br>')}</div></details>` : ''}</div>`;
@@ -402,15 +434,12 @@ Object.assign(JanitzaMonitor.prototype, {
         const orig = btn ? btn.innerHTML : '';
         if (btn) { btn.disabled = true; btn.innerHTML = '<span class="btn-spinner"></span>'; }
         try {
-            if (this._csvManagerMode) {
-                // Template Manager: save to the library only (no device assign).
-                await this._tplUploadPost(this._csvTemplate, false);
-            } else {
-                const id = this._regDevice || this._defaultDeviceId();
-                await this._uploadMapAndAssign(this._csvTemplate, id, false);
-            }
-            this.closeModal('csvImportModal');
-        } finally { if (btn) { btn.disabled = false; btn.innerHTML = orig; } }
+            // Template Manager: save to the library only (no device assign).
+            const done = this._csvManagerMode
+                ? await this._tplUploadPost(this._csvTemplate, false)
+                : await this._uploadMapAndAssign(this._csvTemplate, this._regDevice || this._defaultDeviceId(), false);
+            if (done) this.closeModal('csvImportModal');       // refused or declined: what was pasted stays
+        } finally { if (btn) { btn.disabled = !this._csvTemplate; btn.innerHTML = orig; } }
     },
 
     downloadCsvExample() {
@@ -443,8 +472,11 @@ Object.assign(JanitzaMonitor.prototype, {
             const file = input.files[0];
             input.value = '';
             if (!file) return;
+            const text = await file.text();
+            // a YAML map has its own import, with a preview
+            if (/\.ya?ml$/i.test(file.name)) { await this.openCsvImport(true, 'yaml'); document.getElementById('csvText').value = text; return; }
             let data;
-            try { data = JSON.parse(await file.text()); }
+            try { data = JSON.parse(text); }
             catch (e) {
                 this.showToast('error', this.t('devtpl.uploadFail', 'Upload failed'),
                                this.t('devtpl.badJson', 'Not valid JSON: ') + e.message);
@@ -476,6 +508,7 @@ Object.assign(JanitzaMonitor.prototype, {
             this.showToast('success', this.t('devtpl.uploaded', 'Template uploaded'),
                            `${res.template.id} · ${res.template.registers} reg`);
             await this._refreshWizTemplates(res.template.id);
+            return true;
         } catch (e) {
             this.showToast('error', this.t('devtpl.uploadFail', 'Upload failed'), e.message);
         }
@@ -522,11 +555,13 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     async openTplEditor(id, duplicate = false) {
-        let data;
+        let data, etag = null;
         if (id) {
             try {
-                const full = await (await fetch(`/api/device-templates/${encodeURIComponent(id)}`)).json();
+                const res = await fetch(`/api/device-templates/${encodeURIComponent(id)}`);
+                const full = await res.json();
                 data = full.device_template;
+                etag = duplicate ? null : res.headers.get('ETag');
             } catch (e) {
                 this.showToast('error', this.t('toast.template', 'Template'), e.message);
                 return;
@@ -552,7 +587,7 @@ Object.assign(JanitzaMonitor.prototype, {
                      registers: [{ address: 0, name: '', label: '', unit: '', data_type: 'float',
                                    access: 'RD', category: 'basic', description: '' }] };
         }
-        this._tplEdit = { data, isNew: !id || duplicate, openedId: (!id || duplicate) ? '' : id, search: '' };
+        this._tplEdit = { data, isNew: !id || duplicate, openedId: (!id || duplicate) ? '' : id, search: '', etag, held: JSON.parse(JSON.stringify(data)) };
         await this._loadCanonicalFields();   // canonical dictionary for name guidance (before first render)
         document.getElementById('devTplTitle').textContent =
             (!id ? this.t('devtpl.newTitle', 'New Device Template')
@@ -698,7 +733,9 @@ Object.assign(JanitzaMonitor.prototype, {
         const matching = d.registers.map((r, i) => ({ r, i })).filter(({ r }) =>
             !q || `${r.address} ${r.name} ${r.label} ${r.description} ${r.category}`.toLowerCase().includes(q));
         const MAX = 150;
-        const shown = matching.slice(0, MAX);
+        // a row added now is drawn even past the cut, or it could not be filled in
+        const shown = matching.filter(({ r }, k) => k < MAX || e.added?.has(r));
+        const late = shown.length > MAX;
         const rows = shown.map(({ r, i }) => `
             <tr data-idx="${i}">
                 <td><input class="input tpl-cell" data-f="address" type="number" min="0" max="65535" value="${r.address}" aria-label="${this._esc(this.t('devtpl.aria.address', 'Address'))}"></td>
@@ -762,7 +799,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     title="${this._esc(this.t('devtpl.autoCanonHint', 'Infer canonical names from each row\'s label/unit (conservative — leaves anything uncertain untouched). Review, then Save.'))}">
                 <i aria-hidden="true" class="bi bi-magic"></i> ${this.t('devtpl.autoCanon', 'Auto-canonicalize')}</button>
             <span class="field-hint">${matching.length > MAX
-                ? this.t('devtpl.showing', 'showing') + ` ${MAX} / ${matching.length}`
+                ? this.t('devtpl.showing', 'showing') + ` ${shown.length} / ${matching.length}${late ? ' · ' + this._esc(this.t('devtpl.shownNew', 'the rows added now are at the end')) : ''}`
                 : `${matching.length} ${this.t('devices.regsSelected', 'measurements')}`}
                 · ${d.registers.length} ${this.t('devtpl.total', 'total')}</span>
             <label class="checkbox-label" style="margin-left:auto;" title="${this._esc(this.t('devtpl.canonHint', 'Validate register names against the canonical dictionary (flags non-canonical names).'))}">
@@ -1141,10 +1178,12 @@ Object.assign(JanitzaMonitor.prototype, {
         // replaces it, and gives it back when the name stops being canonical
         this._tplAuto().category.set(row, cat);
         d.registers.push(row);
+        (this._tplEdit.added || (this._tplEdit.added = new WeakSet())).add(row);
         this._tplEdit.search = '';
         this._tplEditorRender();
         const body = document.querySelector('#devTplBody .table-container');
         if (body) body.scrollTop = body.scrollHeight;
+        body?.querySelector(`tr[data-idx="${d.registers.length - 1}"] .tpl-cell`)?.focus();
     },
 
     tplDelRow(idx) {
@@ -1205,8 +1244,8 @@ Object.assign(JanitzaMonitor.prototype, {
         const body = document.getElementById('enumBuilderRows');
         body.innerHTML = this._enumBuilder.rows.map((row, i) => `
             <tr>
-              <td><input class="input enum-cell" data-f="v" data-i="${i}" value="${this._esc(row.v)}" style="width:120px;" placeholder="${this._enumBuilder.mode === 'bits' ? '0' : 'e.g. 4'}"></td>
-              <td><input class="input enum-cell" data-f="label" data-i="${i}" value="${this._esc(row.label)}" placeholder="e.g. ${this._enumBuilder.mode === 'bits' ? 'overtemp' : 'MPPT'}"></td>
+              <td><input class="input enum-cell" data-f="v" data-i="${i}" value="${this._esc(row.v)}" style="width:120px;" placeholder="${this._enumBuilder.mode === 'bits' ? '0' : this._esc(this.t('enum.phValue', 'e.g. 4'))}"></td>
+              <td><input class="input enum-cell" data-f="label" data-i="${i}" value="${this._esc(row.label)}" placeholder="${this._esc(this._enumBuilder.mode === 'bits' ? this.t('enum.phBit', 'e.g. overtemp') : this.t('enum.phState', 'e.g. MPPT'))}"></td>
               <td><button class="btn btn-ghost btn-sm" ${this._act('enumBuilderDelRow', [i])} aria-label="${this._esc(this.t('common.remove', 'Remove'))}"><i aria-hidden="true" class="bi bi-x-lg"></i></button></td>
             </tr>`).join('');
         body.querySelectorAll('.enum-cell').forEach(inp => inp.addEventListener('change', () => {
@@ -1252,38 +1291,60 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!nonEmpty.length) return this.enumBuilderClear();   // emptied → remove the map
         for (const r of nonEmpty) {
             const n = this._enumParseInt(r.v);
-            if (!Number.isInteger(n) || n < 0) return fail(`Value "${r.v}" must be a non-negative integer (decimal or 0x…).`);
-            if (b.mode === 'bits' && n > 63) return fail(`Bit ${n} is out of range (0-63).`);
-            if (seen.has(n)) return fail(`Duplicate ${b.mode === 'bits' ? 'bit' : 'value'} ${n}.`);
+            if (!Number.isInteger(n) || n < 0) return fail(this.t('enum.errInt', 'Value "{v}" must be a non-negative integer (decimal or 0x…).', { v: r.v }));
+            if (b.mode === 'bits' && n > 63) return fail(this.t('enum.errBitRange', 'Bit {n} is out of range (0-63).', { n }));
+            if (seen.has(n)) return fail(this.t('enum.errDup', '{n} appears twice.', { n }));
             const label = String(r.label).trim();
-            if (!label) return fail(`${b.mode === 'bits' ? 'Bit' : 'Value'} ${n} needs a label.`);
+            if (!label) return fail(this.t('enum.errLabel', '{n} needs a label.', { n }));
             seen.add(n);
             map[n] = label;
         }
-        const reg = this._tplEdit.data.registers[b.idx];
-        delete reg.enum; delete reg.bits; delete reg.mask; delete reg.shift;
-        if (b.mode === 'bits') {
-            reg.bits = map;
-        } else {
-            reg.enum = map;
+        // everything checked first: a refusal leaves the row as it was
+        const extra = {};
+        if (b.mode !== 'bits') {
             const mask = document.getElementById('enumMask').value.trim();
             const shift = document.getElementById('enumShift').value.trim();
             if (mask) {
-                const m = this._enumParseInt(mask);
-                if (!Number.isInteger(m) || m < 0) return fail(`mask "${mask}" is not a valid integer.`);
-                reg.mask = m;
+                extra.mask = this._enumParseInt(mask);
+                if (!Number.isInteger(extra.mask) || extra.mask < 0) return fail(this.t('enum.errMask', 'The mask "{v}" is not a non-negative integer (decimal or 0x…).', { v: mask }));
             }
             if (shift) {
-                const s = parseInt(shift, 10);
-                if (!Number.isInteger(s) || s < 0) return fail('shift must be a non-negative integer.');
-                reg.shift = s;
+                extra.shift = Number(shift);
+                if (!Number.isInteger(extra.shift) || extra.shift < 0) return fail(this.t('enum.errShift', 'The shift "{v}" is not a non-negative integer.', { v: shift }));
             }
         }
+        const reg = this._tplEdit.data.registers[b.idx];
+        delete reg.enum; delete reg.bits; delete reg.mask; delete reg.shift;
+        Object.assign(reg, { [b.mode === 'bits' ? 'bits' : 'enum']: map }, extra);
         this.closeModal('enumBuilderModal');
         this._tplEditorRender();
     },
 
     async tplSave() {
+        if (this._tplSaving) return;                    // one Save at a time: a second click asked to overwrite the first
+        this._tplSaving = true;
+        const btn = document.getElementById('devTplSaveBtn');
+        if (btn) btn.disabled = true;
+        try { await this._tplSaveNow(); }
+        finally { this._tplSaving = false; if (btn) btn.disabled = false; }
+    },
+
+    // someone else saved it meanwhile (412): rows are compared by name
+    _tplConflict(c) {
+        const id = this._tplEdit.openedId;
+        const byName = tp => tp && ({ ...tp, builtin: undefined, registers: Object.fromEntries((tp.registers || []).map(r => [r.name || r.address, r])) });
+        const fb = document.getElementById('devTplFeedback');
+        fb.textContent = ''; fb.className = 'save-feedback';
+        this._editConflict(document.getElementById('devTplBody'), {
+            title: this.t('conflict.template', 'This template was changed elsewhere since you opened it.'),
+            held: byName(this._tplEdit.held), current: byName(c.current?.device_template) || {},
+            reload: () => this.openTplEditor(id),
+            overwrite: () => { this._tplEdit.etag = c.etag; return this.tplSave(); },
+        });
+    },
+
+    async _tplSaveNow() {
+        if (!await this._advTextCommit()) return;       // JSON typed and not applied yet
         this._tplCollectMeta();
         const d = this._tplEdit.data;
         const fb = document.getElementById('devTplFeedback');
@@ -1292,11 +1353,13 @@ Object.assign(JanitzaMonitor.prototype, {
         // replace an existing template silently
         const create = !!this._tplEdit.isNew || (this._tplEdit.openedId && d.id !== this._tplEdit.openedId);
         try {
+            const tag = !create && this._tplEdit.etag ? { 'If-Match': this._tplEdit.etag } : {};
             let r = await fetch('/api/device-templates', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                method: 'POST', headers: { 'Content-Type': 'application/json', ...tag },
                 body: JSON.stringify({ device_template: d, ...(create ? { create: true } : {}) }),
             });
             let res = await r.json();
+            if (r.status === 412) { this._tplConflict(res.detail || {}); return; }
             if (r.status === 409 && !res.detail?.config_blocked) {
                 if (res.detail?.builtin) {
                     errBox.textContent = this.t('devtpl.builtinTaken', 'A built-in template already has the id "{id}" — choose another id.')
@@ -1330,7 +1393,8 @@ Object.assign(JanitzaMonitor.prototype, {
             this.showToast('success', this.t('devtpl.saved', 'Template saved'),
                            `${res.template.id} · ${res.template.registers} reg` + (rs.length
                                ? ' · ' + this.t('devtpl.restarted', 'how it is read changed — restarted {list}', { list: rs.join(', ') })
-                               : ''));
+                               : '') + (res.needs_gateway_restart || []).map(name =>
+                               ' · ' + this.t('probe.primaryWaits', '{name}: the primary device reads the old way until the gateway is restarted.', { name })).join(''));
             await this._refreshWizTemplates(res.template.id);
         } catch (e) {
             fb.textContent = e.message;
@@ -1343,8 +1407,21 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = (k, d, p) => this.t(k, d, p);
         const box = document.getElementById('tmFieldsPanel');
         if (!box) return;
-        let fields = {};
-        try { fields = (await (await fetch('/api/canonical-fields')).json()).fields || {}; } catch (e) {}
+        const seq = this._tfSeq = (this._tfSeq || 0) + 1;
+        let fields = {}, failed = null;
+        try { fields = (await this._getJson('/api/canonical-fields')).fields || {}; } catch (e) { failed = e; }
+        if (seq !== this._tfSeq || !box.isConnected) return;       // a newer draw is on its way
+        const kept = this._tfFormDraft() || this._tfDraft;
+        this._tfDraft = kept;
+        if (failed) {
+            box.innerHTML = this._loadFailed(t('fields.loadFailed', 'The canonical fields could not be loaded'), failed,
+                `<button type="button" class="btn btn-ghost btn-sm" ${this._act('renderFieldsPanel', [])}>${this._esc(t('common.retry', 'Try again'))}</button>`);
+            return;
+        }
+        this._tfDraft = null;
+        const draft = kept && kept.edit === (this._tfEdit?.name || '') ? kept : null;
+        const searching = document.activeElement?.id === 'tfSearch';
+        const val = (id, key) => this._esc(draft ? draft[id] : (this._tfEdit?.[key] || ''));
         this._canonFieldsAll = fields;
         const q = (this._tfSearch || '').toLowerCase();
         const cat = this._tfCat || '';                 // '' all · '__mine' yours · else a category
@@ -1359,25 +1436,25 @@ Object.assign(JanitzaMonitor.prototype, {
         box.innerHTML = `
             <p class="field-hint" style="max-width:820px;">${t('fields.intro', 'A register\'s name becomes its MQTT topic and its InfluxDB field. Canonical names make the same quantity look the same on every device, so dashboards, Node-RED and virtual meters can rely on them; each also promises a unit. The gateway ships a dictionary; add your own for quantities it does not cover — they become canonical everywhere, and travel with a template you export.')}
                <a href="https://github.com/sm26449/multi-bus-gateway/blob/main/docs/canonical-fields.md" target="_blank" rel="noopener">${t('fields.guide', 'How names are built')}</a></p>
-            <details class="tpl-proto" id="tfForm" ${this._tfEdit ? 'open' : ''} data-admin>
+            <details class="tpl-proto" id="tfForm" data-edit="${this._esc(this._tfEdit?.name || '')}" ${this._tfEdit || draft?.open ? 'open' : ''} data-admin>
               <summary><i aria-hidden="true" class="bi bi-plus-lg"></i> ${this._tfEdit ? t('fields.editTitle', 'Edit your field') : t('fields.addTitle', 'Add your own field')}</summary>
               <div class="tpl-proto-body">
                 <div class="form-row">
                   <div class="form-group"><label class="form-label" for="tfName">${t('fields.name', 'Name')}</label>
-                    <input class="input" id="tfName" placeholder="heat_pump_cop" ${this._tfEdit ? 'disabled' : ''} value="${this._esc(this._tfEdit?.name || '')}">
+                    <input class="input" id="tfName" placeholder="heat_pump_cop" ${this._tfEdit ? 'disabled' : ''} value="${val('tfName', 'name')}">
                     <div class="field-hint">${t('fields.nameHint', '<quantity>_<where>, lowercase: pool_chlorine, heat_pump_cop')}</div></div>
                   <div class="form-group"><label class="form-label" for="tfCat">${t('fields.category', 'Category (InfluxDB measurement)')}</label>
-                    <input class="input" id="tfCat" list="tfCatList" placeholder="heat_pump" value="${this._esc(this._tfEdit?.measurement || '')}">
+                    <input class="input" id="tfCat" list="tfCatList" placeholder="heat_pump" value="${val('tfCat', 'measurement')}">
                     <datalist id="tfCatList">${cats.map(c => `<option value="${this._esc(c)}"></option>`).join('')}</datalist></div>
                   <div class="form-group"><label class="form-label" for="tfUnit">${t('fields.unit', 'Unit')}</label>
-                    <input class="input" id="tfUnit" placeholder="°C, W, m³/h…" value="${this._esc(this._tfEdit?.unit || '')}"></div>
+                    <input class="input" id="tfUnit" placeholder="°C, W, m³/h…" value="${val('tfUnit', 'unit')}"></div>
                 </div>
                 <div class="form-row">
                   <div class="form-group"><label class="form-label" for="tfTopic">${t('fields.topic', 'MQTT topic leaf')}</label>
-                    <input class="input" id="tfTopic" placeholder="${t('fields.topicAuto', 'category/name (automatic)')}" value="${this._esc(this._tfEdit?.mqtt_topic || '')}"></div>
+                    <input class="input" id="tfTopic" placeholder="${t('fields.topicAuto', 'category/name (automatic)')}" value="${val('tfTopic', 'mqtt_topic')}"></div>
                   <div class="form-group flex-2"><label class="form-label" for="tfDesc">${t('fields.description', 'Description')}</label>
-                    <input class="input" id="tfDesc" maxlength="160" value="${this._esc(this._tfEdit?.description || '')}"></div>
-                  <div class="form-group"><label class="checkbox-label" style="margin-top:24px;"><input type="checkbox" id="tfCounter" ${this._tfEdit?.counter ? 'checked' : ''}> <span>${t('fields.counter', 'Counter (only grows)')}</span></label></div>
+                    <input class="input" id="tfDesc" maxlength="160" value="${val('tfDesc', 'description')}"></div>
+                  <div class="form-group"><label class="checkbox-label" style="margin-top:24px;"><input type="checkbox" id="tfCounter" ${(draft ? draft.tfCounter : this._tfEdit?.counter) ? 'checked' : ''}> <span>${t('fields.counter', 'Counter (only grows)')}</span></label></div>
                 </div>
                 <div class="field-hint">${t('fields.lockHint', 'Once a device reads a field, its category and topic stay as they are — they hold history. Unit and description can still change.')}</div>
                 <div style="display:flex;gap:8px;margin-top:8px;align-items:center;">
@@ -1411,9 +1488,20 @@ Object.assign(JanitzaMonitor.prototype, {
         s?.addEventListener('input', () => {
             this._tfSearch = s.value;
             clearTimeout(this._tfT);
-            this._tfT = setTimeout(async () => { await this.renderFieldsPanel(); const x = document.getElementById('tfSearch'); x?.focus(); x?.setSelectionRange(x.value.length, x.value.length); }, 200);
+            this._tfT = setTimeout(() => this.renderFieldsPanel(), 200);
         });
+        if (searching && s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
     },
+
+    // what is typed in the add / edit form, so a redraw (search, category, language) keeps it
+    _tfFormDraft() {
+        const f = document.getElementById('tfForm');
+        if (!f || f.dataset.edit === undefined) return null;
+        const d = { edit: f.dataset.edit, open: f.open, tfCounter: !!document.getElementById('tfCounter')?.checked };
+        for (const id of ['tfName', 'tfCat', 'tfUnit', 'tfTopic', 'tfDesc']) d[id] = document.getElementById(id)?.value || '';
+        return d;
+    },
+    _tfFormDrop() { document.getElementById('tfForm')?.removeAttribute('data-edit'); this._tfDraft = null; },
 
     _tfSetCat(value) {
         this._tfCat = value;
@@ -1421,6 +1509,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     editUserField(name) {
+        this._tfFormDrop();
         this._tfEdit = name ? { name, ...(this._canonFieldsAll || {})[name] } : null;
         this.renderFieldsPanel();
     },
@@ -1439,6 +1528,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const d = await r.json().catch(() => ({}));
             if (!r.ok) throw new Error((d.detail?.errors || [r.statusText]).join(' · '));
             this._tfEdit = null;
+            this._tfFormDrop();
             this.showToast('success', t('fields.saved', 'Field saved'), `${d.field.name} → ${d.field.topic}`);
             await this._loadCanonicalFields?.(true);
             this.renderFieldsPanel();
@@ -1451,7 +1541,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = (k, d, p) => this.t(k, d, p);
         if (!await this.confirmAction({
             title: t('fields.deleteTitle', 'Delete field {name}', { name }),
-            message: t('fields.deleteHint', 'Refused while a template uses it.'),
+            message: t('fields.deleteRule', 'Refused while a device reads it. A template that uses the name keeps it, but the name is no longer canonical.'),
             confirmLabel: t('common.delete', 'Delete'), danger: true,
         })) return;
         const r = await fetch(`/api/canonical-fields/user/${encodeURIComponent(name)}`, { method: 'DELETE' });

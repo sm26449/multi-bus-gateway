@@ -278,7 +278,8 @@ def sunspec_walk(host: str, port: int = 502, unit_id: int = 1, timeout: float = 
 
 def mqtt_browse(broker: str, port: int = 1883, username: str = "",
                 password: str = "", tls: bool = False, topic_filter: str = "#",
-                duration_s: float = 3.0, max_topics: int = 500):
+                duration_s: float = 3.0, max_topics: int = 500,
+                tls_insecure: bool = False, tls_ca: str = ""):
     """Connect to a broker and collect the topics that speak, with payload
     previews. Retained messages arrive immediately on subscribe, so a broker
     carrying retained telemetry yields its topic tree in the first instant;
@@ -304,10 +305,17 @@ def mqtt_browse(broker: str, port: int = 1883, username: str = "",
         cli.username_pw_set(username, password or "")
     if tls:
         try:
-            cli.tls_set()
+            if tls_ca:
+                cli.tls_set(ca_certs=tls_ca)
+            else:
+                cli.tls_set()
+            if tls_insecure:
+                cli.tls_insecure_set(True)      # a device's own certificate (a Victron GX)
         except Exception as e:  # noqa: BLE001
-            # fail closed: never fall through to a cleartext probe
-            return {"ok": False, "error": f"TLS setup failed: {e}"}
+            # fail closed: never fall through to a cleartext probe; the text of
+            # an OS error would say which files exist here (AUD-SEC-8)
+            why = "the CA file cannot be used" if tls_ca and isinstance(e, (OSError, ValueError)) else e
+            return {"ok": False, "error": f"TLS setup failed: {why}"}
 
     def _oc(c, u, f, rc, props=None):
         if getattr(rc, "is_failure", False):

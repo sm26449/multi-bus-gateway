@@ -35,7 +35,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 from multibus.control.command_dispatch import DEFAULT_MAX_AGE_S
 from multibus.core.config import READ_ONLY_PROTOCOLS
-from multibus.payload import flag
+from multibus.payload import flag, number
 
 logger = logging.getLogger("multibus.api")
 
@@ -184,7 +184,7 @@ def build(ctx) -> APIRouter:
         try:
             address = int(payload.get('address'))
             assert 0 <= address <= 65535
-        except (TypeError, ValueError, AssertionError):
+        except (TypeError, ValueError, OverflowError, AssertionError):
             raise HTTPException(status_code=422, detail={"errors": ["address must be an integer 0..65535"]})
         if 'value' not in payload:
             raise HTTPException(status_code=422, detail={"errors": ["value is required"]})
@@ -242,7 +242,7 @@ def build(ctx) -> APIRouter:
                                        if not k.startswith('string')))]})
             try:
                 scale = float(payload.get('scale', 1) or 1)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 raise HTTPException(status_code=422, detail={"errors": ["scale must be numeric"]})
             _w_offset = 0.0
         else:
@@ -265,7 +265,7 @@ def build(ctx) -> APIRouter:
         if rtype == 'holding':
             try:
                 _fval = float(payload.get('value'))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 raise HTTPException(status_code=422, detail={"errors": ["value must be numeric"]})
             # NaN/Inf survive the min/max guards below (every comparison against
             # a non-finite float is False) and struct.pack would ship the raw
@@ -289,7 +289,7 @@ def build(ctx) -> APIRouter:
                     f"value {_fval} is not in the register's allowed set "
                     f"{rule.write_allowed}"]})
         _safe = rule.write_safe if rule is not None else None
-        lease_ms = int(payload.get('lease_ms', 0) or 0)
+        lease_ms = number(payload, 'lease_ms', 0, low=0, whole=True)
         if lease_ms > 0 and _safe is None:
             raise HTTPException(status_code=422, detail={"errors": [
                 "lease requested but the register has no write_safe value in "
@@ -303,7 +303,7 @@ def build(ctx) -> APIRouter:
         if _rng is not None and rtype != 'coil':
             try:
                 _raw = int(round((float(payload.get('value')) - _w_offset) * float(scale)))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 _raw = None
             if _raw is not None and not (_rng[0] <= _raw <= _rng[1]):
                 raise HTTPException(status_code=422, detail={"errors": [

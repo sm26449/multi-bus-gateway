@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* FUXA, as a person sees it, after tools/fuxa/provision.py: the gateway's
  * connection is on the Connections page and green (connected), its tag list
  * holds every provisioned tag, and the values have arrived (a timestamp on

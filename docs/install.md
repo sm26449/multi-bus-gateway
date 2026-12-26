@@ -42,9 +42,12 @@ git clone https://github.com/sm26449/multi-bus-gateway.git && cd multi-bus-gatew
 #    (minimal: docker-compose.yml + .env.example in an empty directory;
 #     add mosquitto/config/mosquitto.conf, which the bundled broker mounts)
 
-# 2) Environment — uncomment and set the four REQUIRED secrets (the broker refuses a placeholder), optionally pin a release
+# 2) Environment — the four REQUIRED secrets, random; keep a copy of .env off this machine
 cp .env.example .env
-echo 'MBG_VERSION=3.92' >> .env        # a version (3.92.1), a minor line (3.92) or latest
+for v in MQTT_PASSWORD DOCKER_INFLUXDB_INIT_PASSWORD DOCKER_INFLUXDB_INIT_ADMIN_TOKEN GF_SECURITY_ADMIN_PASSWORD; do
+  sed -i "s|^# *$v=.*|$v=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')|" .env
+done
+
 
 # 3) Pull and start the COMPLETE stack
 docker compose pull
@@ -54,11 +57,19 @@ docker compose up -d
 docker compose logs multi-bus-gateway | grep -A3 'FIRST RUN'
 ```
 
+The loop fills only the secrets that are still commented out, so running it twice changes nothing; you
+can also write your own with `nano .env` (the broker refuses the placeholder). The Grafana password is
+`GF_SECURITY_ADMIN_PASSWORD`, the broker's `MQTT_PASSWORD`, both readable in `.env`.
+
+This is the newest release. To stay on one, put `MBG_VERSION=<version>` in `.env` — a version
+(`3.102.1`) or a minor line (`3.102`); this page describes the newest, an older one may start
+differently.
+
 The banner in the log reads `FIRST RUN — generated admin credentials (shown
 ONLY once):` followed by `username: admin` and the password. It appears only
 when no `config.yaml` exists yet — the gateway writes one with login enabled
 and the password stored hashed. Open `http://<host>:8080`, log in, and change
-the password under **Config → Security**.
+the password under **System → Settings → Security**.
 
 **Where things live.** `./config` on the host is bind-mounted to
 `/app/config` in the container: `config.yaml` (globals + devices),
@@ -89,6 +100,9 @@ phase needs, with `no-new-privileges` (3.80.0).
 docker compose up -d multi-bus-gateway mosquitto     # the core
 docker compose up -d multi-bus-gateway               # gateway only — you have a broker
 ```
+
+Compose reads the whole file whatever you start, so `.env` must hold all four
+secrets even then; the unused ones may be any text.
 
 `up -d multi-bus-gateway` starts exactly the gateway (there is no
 `depends_on`; the boot network-probe waits for the broker). To make the
@@ -127,6 +141,9 @@ Same files, same layout — only the image comes from your checkout:
 ```bash
 git clone https://github.com/sm26449/multi-bus-gateway.git && cd multi-bus-gateway
 cp .env.example .env
+for v in MQTT_PASSWORD DOCKER_INFLUXDB_INIT_PASSWORD DOCKER_INFLUXDB_INIT_ADMIN_TOKEN GF_SECURITY_ADMIN_PASSWORD; do
+  sed -i "s|^# *$v=.*|$v=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')|" .env
+done
 docker compose build            # honours the build: key; MBG_VERSION is ignored
 docker compose up -d
 docker compose logs multi-bus-gateway | grep -A3 'FIRST RUN'
@@ -143,17 +160,17 @@ Python changes still need a rebuild).
 ## C. Plain `docker run` (gateway only)
 
 ```bash
-mkdir -p config
+mkdir -p config && touch .env      # .env: optional variables, see .env.example
 docker run -d --name multi-bus-gateway --restart unless-stopped \
   -p 8080:8080 -p 1502-1512:1502-1512 -p 502:502 \
   --sysctl net.ipv4.ip_unprivileged_port_start=0 \
   --env-file .env -v "$PWD/config:/app/config" \
-  ghcr.io/sm26449/multi-bus-gateway:3.92
+  ghcr.io/sm26449/multi-bus-gateway:latest
 docker logs multi-bus-gateway | grep -A3 'FIRST RUN'
 ```
 
 This starts **only the gateway** — no broker, no InfluxDB. Point the MQTT
-sink at an existing broker from **Config → MQTT** (or pre-seed `MQTT_BROKER`
+sink at an existing broker from **System → Settings → MQTT** (or pre-seed `MQTT_BROKER`
 in the `.env` you pass; with `--env-file` every variable reaches the
 container directly). Don't need `:502`? Drop `-p 502:502` and the `--sysctl`
 together. Starting with `--user` skips the entrypoint's `chown`, so the
@@ -315,8 +332,8 @@ sudo useradd --system --home /opt/multi-bus-gateway --shell /usr/sbin/nologin mb
 sudo usermod -aG dialout mbg                # only for direct-serial RTU adapters
 sudo git clone https://github.com/sm26449/multi-bus-gateway.git /opt/multi-bus-gateway
 cd /opt/multi-bus-gateway
-sudo -u mbg python3.11 -m venv venv
-sudo -u mbg venv/bin/pip install --require-hashes -r requirements.lock
+sudo python3.11 -m venv venv                # root's, like the code: the service only reads them
+sudo venv/bin/pip install --require-hashes -r requirements.lock
 sudo chown -R mbg:mbg /opt/multi-bus-gateway/config
 ```
 
@@ -397,8 +414,9 @@ gateway's `:8080`. Four things make it work properly:
    stay on the IP when DNS or the proxy is down. Passkeys (WebAuthn) need
    exactly this: a hostname over HTTPS, never a raw IP.
 
-Leave `/health` and `/metrics` reachable by your monitoring — they need no
-login, but they are behind the IP allowlist if you set one.
+Leave `/health` reachable by your monitoring: it needs no login, but it is
+behind the IP allowlist if you set one. `/metrics` needs none either, but answers
+only machines named in `security.metrics_allowlist` (see the checklist below).
 
 ---
 
@@ -409,16 +427,20 @@ don't create a second broker — join theirs. The overlay repoints the compose
 file's `monitoring` alias at an **external** network:
 
 ```bash
-docker network create pv-stack-network        # only if it does not exist yet
+docker network inspect pv-stack-network >/dev/null 2>&1 || docker network create pv-stack-network
 docker compose -f docker-compose.yml -f docker-compose.external-network.yml \
   up -d multi-bus-gateway
 ```
+
+`.env` must hold the four secrets here too (as in A), though only the
+gateway starts: put the existing broker's login in `MQTT_USERNAME` and
+`MQTT_PASSWORD`, any text in the other three.
 
 The network name defaults to `pv-stack-network`; override it with
 `PV_STACK_NETWORK=my-net` in `.env`. Every service in the base file keeps its
 alias, so `up -d` without a service name would also start the bundled extras
 on that network — name the services you want. The gateway then reaches the
-other containers by name (**Config → MQTT**, broker `mosquitto` or whatever
+other containers by name (**System → Settings → MQTT**, broker `mosquitto` or whatever
 yours is called).
 
 ---
@@ -427,16 +449,21 @@ yours is called).
 
 ```bash
 docker compose ps                                   # gateway "healthy" after ~30 s
-curl -s http://gateway.example.lan:8080/health      # {"status":"ok",...} — HTTP 200
-curl -s http://gateway.example.lan:8080/metrics | grep gateway_device_up
+curl -s http://gateway.example.lan:8080/health      # {"status":"ok",...} — HTTP 200, from any machine
+docker compose exec multi-bus-gateway python -c \
+  "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8080/metrics').read(300).decode())"   # asked from the gateway itself
 docker compose logs multi-bus-gateway | tail -50    # "Multi-Bus Gateway starting..." … "Starting web server on 0.0.0.0:8080"
 ```
 
 - **`docker compose ps`** shows the container's own health probe (every 30 s,
   30 s start period, 3 retries; it follows `UI_PORT`). `/health` answers
-  **503 only when an enabled virtual meter is down**; a stale upstream source
-  degrades the JSON `status` but stays 200.
-- **First login** works with the generated password; **Config → Security**
+  **503 only when an enabled virtual meter is down**; a device that is down
+  degrades the JSON `status` (all of them: `down`) but stays 200, so a monitor
+  should read `status`.
+- **`/metrics` from another machine** answers 403 until that machine is in `security.metrics_allowlist` in `config/config.yaml`
+  (there is no field for it in the UI; see [MANUAL.md §17](MANUAL.md#17-observability-status-metrics-events)): right after an install only the
+  gateway itself may read it. `gateway_device_up` appears with the first device.
+- **First login** works with the generated password; **System → Settings → Security**
   to change it.
 - **First device**: a fresh install starts with **no device** — none is
   assumed (until 3.95 a Janitza UMG 512-PRO was created by default; an
@@ -460,4 +487,4 @@ See also: [operations.md](operations.md) · [troubleshooting.md](troubleshooting
 [upgrade-guide.md](upgrade-guide.md) · [rtu-serial.md](rtu-serial.md) · [seplos-v2.md](seplos-v2.md) · [can.md](can.md) ·
 [rtu-over-network.md](rtu-over-network.md) · [MANUAL.md](MANUAL.md)
 
-Verified against 3.83.0
+The commands on this page are checked by `tests/meta/test_doc_commands.py`.

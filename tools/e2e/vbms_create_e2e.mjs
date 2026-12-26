@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* vbms_create_e2e (ADR-0045 L3): the full create-from-scratch flow against REAL CAN ports. The
  * fixture gives the container two vcan interfaces (MBG_FX_VCAN=1) and two battery devices, no
  * pre-configured Virtual BMS. Covers: the Add modal's port picker shows the vcan ports; create on
@@ -9,6 +11,7 @@
  */
 import { chromium } from 'playwright';
 import { watchDialogs } from './lib/dialogs.mjs';
+import { openPage } from './lib/nav.mjs';
 
 const BASE = process.env.MBG_URL || 'http://127.0.0.1:18092';
 const results = [];
@@ -30,7 +33,7 @@ try {
   const dlg = await watchDialogs(page);
   await page.goto(BASE + '/'); await page.waitForLoadState('networkidle');
   const later = page.locator('button:has-text("Later")'); if (await later.count()) await later.first().click().catch(() => {});
-  await page.goto(BASE + '/#/vbms'); await page.waitForTimeout(500);
+  await openPage(page, 'vbms');
 
   // the API sees the two vcan ports and the two battery sources
   const ports0 = await page.evaluate(() => fetch('/api/vbms/ports').then(r => r.json()).then(d => d.ports));

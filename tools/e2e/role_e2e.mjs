@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* The gateway's role, as an operator sees it: an `ha` service token can be
  * made from Settings → Security; a standby gateway says so on every page
  * (since when, the epoch, who set it, why) and refuses a command; becoming

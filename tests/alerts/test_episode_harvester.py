@@ -54,18 +54,21 @@ class Influx:
         return {"connected": self.connected, "buffer_points": 0}
 
 
-class Log:
+class Log(list):
     def add(self, *a, **k):
-        pass
+        self.append(a)
 
 
-def _harvester(am, config, influx, stop):
-    return EventHarvester(
+def _harvester(am, config, influx, stop, pairs=(), store_for=lambda d: {}, engine=None, mqtt=None):
+    log = Log()
+    h = EventHarvester(
         config=config, app=NS(state=NS(vmeter_manager=None, bridge_diag=None, rules_runtime=None)),
-        alert_mgr=am, event_log=Log(), registry=NS(pairs=lambda: [], store_for=lambda d: {}),
-        gw_role=NS(active=True), threshold_engine=NS(deadband_pct=2, alert_on_start=True),
-        modbus_client=None, _pub=NS(mqtt=None, influx=influx), harvester_stop=stop,
+        alert_mgr=am, event_log=log, registry=NS(pairs=lambda: list(pairs), store_for=store_for),
+        gw_role=NS(active=True), threshold_engine=engine or NS(deadband_pct=2, alert_on_start=True, retain=lambda keep: None),
+        modbus_client=None, _pub=NS(mqtt=mqtt, influx=influx), harvester_stop=stop,
         client_is_live=lambda c: True, _display_of=lambda d: {}, _unit_alarms=lambda d: {"active": []})
+    h.log = log
+    return h
 
 
 def test_influx_switched_off_while_down_closes_its_episode_once(monkeypatch):
@@ -99,4 +102,61 @@ def test_influx_switched_off_while_down_closes_its_episode_once(monkeypatch):
     keyed = [s for s in sent if s[1]]
     assert keyed == [("firing", "mbg:gw:sink:influx"), ("resolved", "mbg:gw:sink:influx")]
     assert fires == ["influx:down"]                  # announced once, never re-armed
+    am.stop()
+
+
+def test_two_devices_with_one_name_keep_their_own_events(monkeypatch):
+    """Each remembers what it already told: under one name they made each other's old events new."""
+    clock = [1_000_000.0]
+    monkeypatch.setattr(H, "_wall", lambda: clock[0])
+    am = AlertManager({"enabled": False}, None, None, scope=lambda: "gw")
+    config = NS(devices=[], mqtt=NS(enabled=False), influxdb=NS(enabled=False))
+    ev = lambda ts, m: [{"ts": ts, "level": "warn", "kind": "read", "message": m}]   # noqa: E731
+    pairs = [(NS(id=i, name="Inverter", enabled=True), NS(get_stats=lambda e=e: {"events": e}))
+             for i, e in (("a", ev(1.0, "one")), ("b", ev(2.0, "two")))]
+    h = _harvester(am, config, Influx(), Rounds(20, clock, lambda i: None), pairs=pairs)
+    h.log.clear()
+    h.run()
+    assert sorted(m for _l, _s, m, *_ in h.log if m in ("one", "two")) == ["one", "two"]
+    am.stop()
+
+
+def test_the_alarm_list_raises_a_sink_that_is_switched_on_again_and_still_down(monkeypatch):
+    """Over when it is switched off; still down when it is switched on: raised again (REV-ALM-3)."""
+    clock = [1_000_000.0]
+    monkeypatch.setattr(H, "_wall", lambda: clock[0])
+    am = AlertManager({"enabled": False}, None, None, scope=lambda: "gw")
+    config = NS(devices=[], mqtt=NS(enabled=False), influxdb=NS(enabled=True))
+    influx, seen = Influx(), {}
+
+    def on_round(i):
+        if i == 1:
+            influx.connected = False
+        if i in (20, 30):
+            seen[i] = am.alarms.counts()['active']
+            config.influxdb.enabled = i == 30
+    _harvester(am, config, influx, Rounds(60, clock, on_round)).run()
+    one, = am.alarms.view()['alarms']
+    assert seen == {20: 1, 30: 0} and one['cleared'] is None and one['count'] == 2
+
+
+def test_a_sink_alarm_says_why(monkeypatch):
+    """The publisher knew the reason; the alarm said only "not responding"."""
+    clock = [1_000_000.0]
+    monkeypatch.setattr(H, "_wall", lambda: clock[0])
+    am = AlertManager({"enabled": True, "mqtt": False, "min_interval_s": 300}, None, None, scope=lambda: "gw")
+    fires = []
+    am.fire = lambda *a, **k: fires.append((a[1], a[3]))
+    config = NS(devices=[], mqtt=NS(enabled=True), influxdb=NS(enabled=True))
+    mst = {"connected": True, "broker": "user:pw@broker.lan", "port": 1883, "last_error": ""}
+    ist = {"connected": True, "buffer_points": 0}
+
+    def on_round(i):
+        if i == 1:
+            mst.update(connected=False, last_error="[Errno 111] Connection refused")
+            ist.update(connected=False, last_error="the database http://influx:8086 refused the login")
+    _harvester(am, config, NS(get_stats=lambda: ist), Rounds(60, clock, on_round), mqtt=NS(get_stats=lambda: mst)).run()
+    said = dict(fires)
+    assert "refused by broker.lan:1883" in said["mqtt:down"] and "pw" not in said["mqtt:down"]
+    assert said["influx:down"] == "down — the database http://influx:8086 refused the login"
     am.stop()

@@ -70,7 +70,7 @@ def build(ctx) -> APIRouter:
                 quality_block=flag(payload, "quality_block", False),
                 update_interval_s=payload.get("update_interval_s"),   # checked by the manager
                 ha_mode=(str(payload["ha_mode"]) if payload.get("ha_mode") is not None else None))
-        except (KeyError, ValueError, TypeError) as e:
+        except (KeyError, ValueError, TypeError, OverflowError) as e:
             raise HTTPException(status_code=400, detail=f"bad payload: {e}")
         if "error" in res:
             raise HTTPException(status_code=400, detail=res["error"])
@@ -116,7 +116,7 @@ def build(ctx) -> APIRouter:
             raise HTTPException(status_code=503, detail="virtual meters not initialized")
         res = mgr.save_template(template_id, payload)
         if "error" in res:
-            raise HTTPException(status_code=400, detail=res["error"])
+            raise HTTPException(status_code=409 if res.get("exists") else 400, detail=res["error"])
         return res
 
     @r.delete("/api/virtual-meters/template/{template_id}")

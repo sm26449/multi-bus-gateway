@@ -17,6 +17,8 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from multibus.catalog.device_kind import device_kind
+from multibus.catalog.device_types import role_is
+from multibus.core.expressions import newest_of
 from multibus.devices import endpoint_aggregator as _agg
 
 # role → the two words its power sign may be given; the first is the positive one here
@@ -126,7 +128,7 @@ def sources_of(role: str, cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
 # ── reading ──────────────────────────────────────────────────────────────────
 
 def entry_of(store: Any, name: str) -> Optional[Dict[str, Any]]:
-    return next((e for e in list((store or {}).values()) if e.get('name') == name), None)
+    return newest_of(store, name)
 
 
 def _num(v: Any) -> bool:
@@ -163,6 +165,15 @@ class Reader:
                 if not src.get('group') or (getattr(d, 'group_id', '') or 'units') == src['group']]
         return [d for d in rows if getattr(d, 'enabled', True)] if rows else None
 
+    def switched_off(self, src: Dict[str, Any]) -> list:
+        """The units of an installation that are switched off: they count nothing now, but may
+        have counted earlier today (EO-OFF-1)."""
+        if not src.get('endpoint') or self.config.get_raw_endpoint(src['endpoint']) is None:
+            return []
+        return [d for d in self.config.endpoint_devices(src['endpoint'])
+                if (not src.get('group') or (getattr(d, 'group_id', '') or 'units') == src['group'])
+                and not getattr(d, 'enabled', True)]
+
     def name(self, src: Dict[str, Any]) -> str:
         if src.get('device'):
             dev = self.config.get_device(src['device'])
@@ -185,6 +196,19 @@ class Reader:
                     return True
             return False
         return bool(self.night is not None and self.night(dev, self.quiet_for(dev)))
+
+    def makes_nothing(self, dev) -> bool:
+        """A solar source with no recent power that is known to make 0 W: it is asleep, or it is
+        the installation's own totals while every inverter under them is asleep (the datalogger
+        wakes for a minute at night and gives no power then)."""
+        if self.asleep(dev):
+            return True
+        ep = getattr(dev, 'endpoint_id', '') or ''
+        if not ep or not role_is(dev, 'site'):
+            return False
+        inverters = [d for d in self.config.endpoint_devices(ep)
+                     if getattr(d, 'enabled', True) and role_is(d, 'inverter')]
+        return bool(inverters) and all(self.asleep(d) for d in inverters)
 
     def quiet_for(self, dev) -> float:
         ages = [a for a in (age_of(e) for e in list(self.store(dev).values())) if a is not None]
@@ -210,7 +234,7 @@ class Reader:
                 total += float(e['value']) * factor
                 got += 1
                 ages.append(age_of(e))
-            elif role == 'solar' and self.asleep(dev):
+            elif role == 'solar' and self.makes_nothing(dev):
                 asleep += 1
             elif e is not None and age_of(e) is not None:
                 ages.append(age_of(e))
@@ -227,8 +251,10 @@ class Reader:
             return {**out, 'w': None, 'state': said}
         if got:
             return {**out, 'state': 'partial'}
-        # a device that was read and has no such value: it was renamed or removed there
-        gone = not there and any(self.store(d) for d in units)
+        # a device that was read and has no such value: it was renamed or removed there, unless its map still
+        # has it (after a restart at night an inverter answers and gives no power yet)
+        gone = not there and any(self.store(d) for d in units) \
+            and not any(src['power'] in _fields(self.config, self.registry, d) for d in units)
         return {**out, 'w': None, 'state': 'missing' if gone else 'stale'}
 
 
@@ -308,6 +334,14 @@ def tolerance(*powers: float) -> float:
 
 
 # ── energy today ─────────────────────────────────────────────────────────────
+
+def _unit_of(config, dev, field: str) -> str:
+    try:
+        regs, _g = config.load_device_registers(dev, shared=True)
+        return next((str(r.unit or '') for r in regs if r.name == field), '')
+    except Exception:  # noqa: BLE001 — not known
+        return ''
+
 
 def is_daily(config, dev, field: str) -> bool:
     """The field already is today's total (its register says so, or its name does)."""
@@ -390,6 +424,14 @@ def items(config, registry, night, cfg: Dict[str, Any], midnight: float,
                                 'asleep': asleep,
                                 'dark_from': dark_from(getattr(dev, 'endpoint_id', '') or dev.id)
                                 if asleep and dark_from is not None else None})
+                for dev in reader.switched_off(src) if units else []:
+                    e = entry_of(reader.store(dev), field) or {}
+                    seen = e.get('ts') if _num(e.get('ts')) and e['ts'] >= midnight else None
+                    unit = str(e.get('unit') or _unit_of(config, dev, field)).strip().lower()
+                    out.append({'role': role, 'energy': energy, 'dev': dev, 'field': field, 'off': True,
+                                'factor': ENERGY.get(unit), 'daily': is_daily(config, dev, field),
+                                'live': float(e['value']) if seen and _num(e.get('value')) else None,
+                                'until': seen, 'asleep': False, 'dark_from': None})
     return out
 
 
@@ -402,15 +444,19 @@ def today(rows: List[Dict[str, Any]], history: Callable[[Dict[str, Any]], Option
         # asleep says only that it is dark now: whether it was at work until then is another matter
         dark = row.get('dark_from') if row['asleep'] else None
         unwoken = dark is not None and dark <= midnight
+        h = history(row) if not row.get('why') and (row.get('off') or not row['daily']) else None
+        if row.get('off') and row['live'] is None and not (h and h.get('last')):
+            continue                            # off since before today: no part of today
         if row.get('why'):
             got: Dict[str, Any] = {'why': row['why']}
         elif row['factor'] is None:
             got = {'why': 'no unit' if row['live'] is None else 'not an energy'}
+        elif row['daily'] and row.get('off') and row['live'] is None:
+            got = {'v': h['last'][0], 'until': h['last'][1]}
         elif row['daily']:
             got = ({'v': row['live'], 'until': row.get('until')} if row['live'] is not None else
                    {'v': 0.0} if unwoken else {'why': 'no value today'})
         else:
-            h = history(row)
             got = {'why': 'no history'} if h is None else counted(
                 row['live'], h.get('before'), h.get('first'), h.get('last'), midnight, row.get('until'))
             if 'v' not in got and got['why'] == 'no value today' and unwoken and h and h.get('before'):

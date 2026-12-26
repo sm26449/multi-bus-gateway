@@ -107,7 +107,6 @@ Object.assign(JanitzaMonitor.prototype, {
                 .catch(e => { guardErr = e; return this._guardProblems || []; }),
         ]);
         this._guardProblems = guard;
-        this._renderRegDeviceSelectors();
         this._renderRestorableDevices();          // deleted-but-restorable list
         this._renderFoundOnMqtt();                // announced over MQTT, to adopt
         this._endpoints = endpoints;
@@ -186,7 +185,6 @@ Object.assign(JanitzaMonitor.prototype, {
     // endpoint actions) + its unit devices nested underneath.
     _endpointGroupHtml(p, units) {
         const open = this._endpointOpenState(p.id);
-        const online = units.filter(u => u.connected).length;
         // the template's first headline total (a bank's power) when declared,
         // else the installation's power now — one scaling rule everywhere
         const h0 = (p.headline_items || [])[0];
@@ -195,11 +193,11 @@ Object.assign(JanitzaMonitor.prototype, {
         let pwTxt = '';
         if (typeof pw === 'number') {
             const f = this.formatValueWithUnit(pw, unit);
-            pwTxt = `${h0 ? this._esc(h0.label) + ' ' : ''}${this._fmtNum(f.value, f.decimals)} ${this._esc(f.unit)}${h0 ? '' : ' ' + this.t('devices.now', 'now')} · `;
+            pwTxt = `${h0 ? this._esc(h0.label) + ' ' : ''}${this._fmtNum(f.value, f.decimals, f.keep)} ${this._esc(f.unit)}${h0 ? '' : ' ' + this.t('devices.now', 'now')} · `;
         }
         const stats = p.enabled === false
             ? this.t('devices.disabled', 'disabled')
-            : `${pwTxt}${online}/${units.length} ${this.t('endpoints.answeringShort', 'answering')}`;
+            : `${pwTxt}${this._onlineHtml(units)}`;
         // what it holds and how it is read — not the fallback connection
         const ways = [...new Set((p.read_via || []).map(r => r.id))];
         const holds = (p.groups || []).map(g => this._groupLabel ? this._groupLabel(g) : g.id);
@@ -330,8 +328,8 @@ Object.assign(JanitzaMonitor.prototype, {
             }
         }));
         box.querySelectorAll('button[data-ignore]').forEach(b => b.addEventListener('click', async () => {
-            await fetch(`/api/mqtt-discovery/${encodeURIComponent(b.dataset.ignore)}/ignore`, {
-                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ignore: b.dataset.on === '1' }) });
+            await this._send(this.t('found.title', 'Found on MQTT'), () => fetch(`/api/mqtt-discovery/${encodeURIComponent(b.dataset.ignore)}/ignore`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ignore: b.dataset.on === '1' }) }));
             this._renderFoundOnMqtt();
         }));
         const tg = box.querySelector('#foundToggleIgnored');
@@ -343,7 +341,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!box) return;
         let items = [];
         try {
-            items = (await (await fetch('/api/devices/restorable')).json()).devices || [];
+            items = (await this._getJson('/api/devices/restorable')).devices || [];
         } catch (e) {
             // an error must not look identical to "nothing to restore"
             box.innerHTML = `<div class="hint-text text-danger">${this._esc(this.t('devices.restorableLoadFail', 'Could not load restorable devices.'))}</div>`;
@@ -402,14 +400,11 @@ Object.assign(JanitzaMonitor.prototype, {
             message: this.t('devices.forgetConfirm', 'Its kept settings are deleted for good: it can no longer be restored.'),
             confirmLabel: this.t('devices.forget', 'Forget'), danger: true,
         })) return;
-        const rsp = await fetch(`/api/devices/restorable/${encodeURIComponent(id)}`, { method: 'DELETE' });
-        if (rsp.ok) {
-            this.showToast('success', this.t('devices.forgotten', 'Settings forgotten'), id);
-            this._renderRestorableDevices();
-        } else {
-            const d = await rsp.json().catch(() => ({}));
-            this.showToast('error', 'Forget', this._errMsg(d.detail ?? rsp.status));
-        }
+        const got = await this._send(this.t('devices.forget', 'Forget'),
+            () => fetch(`/api/devices/restorable/${encodeURIComponent(id)}`, { method: 'DELETE' }));
+        if (!got.ok) return;
+        this.showToast('success', this.t('devices.forgotten', 'Settings forgotten'), id);
+        this._renderRestorableDevices();
     },
 
     // ── Device discovery (generic; Fronius Solar API is the first method) ──
@@ -464,10 +459,10 @@ Object.assign(JanitzaMonitor.prototype, {
                     body: JSON.stringify({
                         cidr,
                         port: parseInt(document.getElementById('discoverPort')?.value) || 502,
-                        unit_id: parseInt(document.getElementById('discoverUnit')?.value) || 1,
+                        unit_id: this._unitOr1(document.getElementById('discoverUnit')?.value),
                     }) });
-                const d = await r.json();
-                if (!r.ok) { err(d.detail?.errors?.join(' · ') || 'scan failed'); return; }
+                const d = await r.json().catch(() => ({}));
+                if (!r.ok) { err(this._respError(r, d)); return; }
                 this._renderModbusScan(d);
             } else if (method === 'esphome') {
                 const cidr = (document.getElementById('discoverEspCidr')?.value || '').trim();
@@ -479,19 +474,19 @@ Object.assign(JanitzaMonitor.prototype, {
                         cidr,
                         port: parseInt(document.getElementById('discoverEspPort')?.value) || 6053,
                     }) });
-                const d = await r.json();
-                if (!r.ok) { err(d.detail?.errors?.join(' · ') || 'scan failed'); return; }
+                const d = await r.json().catch(() => ({}));
+                if (!r.ok) { err(this._respError(r, d)); return; }
                 this._renderEsphomeScan(d);
             } else {
                 const host = (document.getElementById('discoverHost')?.value || '').trim();
                 if (!host) { err(this.t('devices.discoverNoHost', 'Enter a host / IP to scan.')); return; }
                 busy();
                 const r = await fetch('/api/fronius/discover?host=' + encodeURIComponent(host));
-                const d = await r.json();
-                if (!r.ok) { err(d.detail || 'discovery failed'); return; }
+                const d = await r.json().catch(() => ({}));
+                if (!r.ok) { err(this._respError(r, d)); return; }
                 this._renderDiscoverResult(d, host);
             }
-        } catch (e) { err(e.message); }
+        } catch (e) { err(this._errMsg(e)); }
         finally { if (btn) { btn.disabled = false; btn.innerHTML = orig; } }
     },
 
@@ -499,11 +494,22 @@ Object.assign(JanitzaMonitor.prototype, {
         const box = document.getElementById('discoverResult');
         if (!box) return;
         const results = d.results || [];
-        // a host:port a device only listens to is not asked (ADR-0025): say so
-        const skipped = (d.skipped || []).map(s => `<div class="field-hint">${this._esc(this.t('devices.scanSkipped',
-            '{host}: not asked — listened to by {devices}', { host: s.host, devices: (s.listeners || []).join(', ') }))}</div>`).join('');
+        // a host:port that is not asked, and why: a device only listens to it
+        // (ADR-0025), a device reads it already, another client may hold it
+        const skipped = (d.skipped || []).map(s => {
+            const ids = s.listeners || s.pollers || [];
+            const why = (s.listeners || []).length
+                ? this.t('devices.scanSkipped', '{host}: not asked — listened to by {devices}', { host: s.host, devices: ids.join(', ') })
+                : ids.length
+                ? this.t('devices.scanSkippedPolled', '{host}: not asked — already read by {devices}', { host: s.host, devices: ids.join(', ') })
+                : this.t('devices.scanSkippedWhy', '{host}: not asked — {why}', { host: s.host, why: s.reason || '' });
+            return `<div class="field-hint">${this._esc(why)}${ids.map(id => ` <button type="button" class="btn btn-ghost btn-sm" ${this._act('openDiscoveredKnown', [id])}>${this._esc(this.t('devices.scanOpen', 'Open {id}', { id }))}</button>`).join('')}</div>`;
+        }).join('');
         if (!results.length) {
-            box.innerHTML = `<div class="settings-card" style="padding:12px;color:var(--text-secondary);">${this.tn('devices.scanNone', d.scanned, 'No devices answered on {n} hosts.')}${skipped}</div>`;
+            const none = d.scanned ? this.tn('devices.scanNone', d.scanned, 'No devices answered on {n} hosts.')
+                : skipped ? this.t('devices.scanAllSkipped', 'Nothing was asked: every address given is in use by this gateway.')
+                : this.t('devices.scanNoHosts', 'There was no address to ask. Enter a network (192.168.1.0/24) or a host.');
+            box.innerHTML = `<div class="settings-card" style="padding:12px;color:var(--text-secondary);">${none}${skipped}</div>`;
             return;
         }
         const rows = results.map(r => {
@@ -531,7 +537,8 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!box) return;
         const results = d.results || [];
         if (!results.length) {
-            box.innerHTML = `<div class="settings-card" style="padding:12px;color:var(--text-secondary);">${this.tn('devices.scanNone', d.scanned, 'No devices answered on {n} hosts.')}</div>`;
+            box.innerHTML = `<div class="settings-card" style="padding:12px;color:var(--text-secondary);">${d.scanned ? this.tn('devices.scanNone', d.scanned, 'No devices answered on {n} hosts.')
+                : this.t('devices.scanNoHosts', 'There was no address to ask. Enter a network (192.168.1.0/24) or a host.')}</div>`;
             return;
         }
         box.innerHTML = `<div class="settings-card" style="padding:6px 12px;">` + results.map(r => {
@@ -550,25 +557,44 @@ Object.assign(JanitzaMonitor.prototype, {
         <div class="field-hint" style="margin-top:6px;">${this.tn('devices.scanHosts', d.scanned, '{n} hosts.')} · ${d.elapsed_s}s</div>`;
     },
 
+    openDiscoveredKnown(id) {
+        this.closeModal('discoverModal');
+        this.openDeviceDetail(id);
+    },
+
+    // the unit ids that answer at one host found: the bus scan's own job
+    // (the same questions, its progress), followed while the dialog is open
     async sweepModbusUnits(host, port, btn) {
         const cell = document.getElementById('discUnits-' + host.replace(/\./g, '_'));
-        if (cell) cell.innerHTML = `<span class="field-hint"><i aria-hidden="true" class="bi bi-arrow-repeat spin"></i> ${this.t('devices.scanning', 'Scanning…')}</span>`;
+        if (!cell || cell.dataset.busy) return;
+        const t = (k, d, p) => this.t(k, d, p);
+        const say = (text, spin = false) => { cell.innerHTML = `<span class="field-hint">${spin ? '<i aria-hidden="true" class="bi bi-arrow-repeat spin"></i> ' : ''}${this._esc(text)}</span>`; };
+        cell.dataset.busy = '1';
+        cell.setAttribute('role', 'status');
+        btn?.setAttribute('aria-disabled', 'true');
+        say(t('devices.scanning', 'Scanning…'), true);
         try {
-            const r = await fetch('/api/discover/modbus/units', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ protocol: 'tcp', host, port, unit_start: 1, unit_end: 32 }) });
-            const d = await r.json();
-            if (!cell) return;
-            if (!r.ok) {     // a bus a device only listens to is not swept: say why
-                cell.innerHTML = `<span class="field-hint">${this._esc((d.detail?.errors || [r.statusText]).join(' '))}</span>`;
-                return;
-            }
-            const units = d.units || [];
-            cell.innerHTML = units.length
-                ? `<span class="field-hint">${this.t('devices.unitsFound', 'Unit ids:')}</span> ` + units.map(u =>
-                    `<button data-admin class="calc-chip" ${this._act('useDiscoveredModbus', [host, port, u])}>${u}</button>`).join(' ')
-                : `<span class="field-hint">${this.t('devices.noUnits', 'No unit ids answered (1–32).')}</span>`;
-        } catch (e) { if (cell) cell.innerHTML = `<span class="field-hint">${this._esc(e.message)}</span>`; }
+            const go = await this._scanStart('/api/bus-scan', { connection: { protocol: 'tcp', host, port }, mode: 'poll', from: 1, to: 32, fc43: false });
+            if (!go.job) { say(go.declined ? t('am.notSent', 'Nothing was sent.') : go.error); return; }
+            const end = await this._scanFollow(go.job, () => cell.isConnected && !!cell.closest('.modal.active'), st => {
+                if (st.state !== 'running') return;
+                say(t('bridges.scanProgress', '{done}/{total} asked · {n} answered', { done: st.done, total: st.total, n: (st.found || []).filter(f => !f.device).length }), true);
+            });
+            if (!end) return;                                  // the dialog was closed: the scan was stopped
+            if (end.error) { say(end.error); return; }
+            const st = end.st, found = st.found || [];
+            if (st.state === 'failed') { say(`${t('bridges.scanFailed', 'Scan failed')}: ${st.error || ''}`); return; }
+            const free = found.filter(f => !f.device), known = found.filter(f => f.device);
+            // an address a device has is not asked: listed as what it is, never as "no answer"
+            const taken = known.length ? ` <span class="field-hint">${this._esc(known.map(f => `${f.unit_id} — ${t('bridges.scanKnown', 'already: {id}', { id: f.device })}`).join(' · '))}</span>` : '';
+            cell.innerHTML = (free.length
+                ? `<span class="field-hint">${t('devices.unitsFound', 'Unit ids:')}</span> ` + free.map(f =>
+                    `<button data-admin class="calc-chip" ${this._act('useDiscoveredModbus', [host, port, f.unit_id])}>${this._esc(f.unit_id)}</button>`).join(' ')
+                : `<span class="field-hint">${known.length ? t('devices.noMoreUnits', 'No other unit id answered (1–32).') : t('devices.noUnits', 'No unit ids answered (1–32).')}</span>`) + taken;
+        } finally {
+            delete cell.dataset.busy;
+            btn?.removeAttribute('aria-disabled');
+        }
     },
 
     useDiscoveredModbus(host, port, unit) {
@@ -577,8 +603,8 @@ Object.assign(JanitzaMonitor.prototype, {
         let id = ('meter-' + host.split('.').pop() + (unit ? '-u' + unit : '')).replace(/[^a-z0-9_-]/g, '-');
         if (existing.has(id)) { let n = 2; while (existing.has(`${id}-${n}`)) n++; id = `${id}-${n}`; }
         this.openDeviceWizard(null, {
-            id, name: `Modbus device ${host}`,
-            protocol: 'tcp', host, port: parseInt(port) || 502, unit_id: parseInt(unit) || 1,
+            id, name: this.t('devices.modbusAt', 'Modbus device {host}', { host }),
+            protocol: 'tcp', host, port: parseInt(port) || 502, unit_id: this._unitOr1(unit),
         });
     },
 
@@ -758,14 +784,16 @@ Object.assign(JanitzaMonitor.prototype, {
         view.querySelectorAll('input[id], select[id], textarea[id]').forEach(el => {
             if (this._ddvIsField(el)) seen.set(el.id, this._ddvFieldVal(el));
         });
-        view.addEventListener('focusin', e => {
-            const el = e.target;
-            if (this._ddvSeen === seen && this._ddvIsField(el) && !seen.has(el.id)) seen.set(el.id, this._ddvFieldVal(el));
-        });
         // what the user changed (never what the page filled in): Done and
         // Reconnect ask about it while it differs from what was drawn
-        const edited = this._ddvEdited = new Set();
-        const mark = e => { if (e.isTrusted && this._ddvEdited === edited && this._ddvIsField(e.target)) edited.add(e.target.id); };
+        this._ddvEdited = new Set();
+        if (view._typedWired) return;           // the view stays, its content changes: listened to once
+        view._typedWired = true;
+        view.addEventListener('focusin', e => {
+            const el = e.target, now = this._ddvSeen;
+            if (now && this._ddvIsField(el) && !now.has(el.id)) now.set(el.id, this._ddvFieldVal(el));
+        });
+        const mark = e => { if (e.isTrusted && this._ddvEdited && this._ddvIsField(e.target)) this._ddvEdited.add(e.target.id); };
         view.addEventListener('input', mark);
         view.addEventListener('change', mark);
     },
@@ -818,7 +846,17 @@ Object.assign(JanitzaMonitor.prototype, {
         btn.textContent = open ? t('ddv.conflict.hide', 'Hide what changed') : t('ddv.conflict.show', 'Show what changed');
         if (!open) return;
         const rows = c ? window.DeviceStoreModel.diff(c.held, c.current) : [];
-        box.innerHTML = rows.length
+        box.innerHTML = this._conflictTable(rows);
+        if (rows.length && c && c.ownSaves) {
+            box.insertAdjacentHTML('beforeend', `<p class="field-hint">${this._esc(t('ddv.conflict.ownSaves',
+                'This page also saved settings since it opened; those are listed too.'))}</p>`);
+        }
+    },
+
+    // what changed between the copy held and the one stored now
+    _conflictTable(rows) {
+        const t = (k, d, p) => this.t(k, d, p);
+        return rows.length
             ? `<table class="ddv-conflict-table"><caption class="sr-only">${this._esc(t('ddv.conflict.caption', 'Stored settings that changed since this page opened'))}</caption>
                 <thead><tr><th scope="col">${this._esc(t('ddv.conflict.colField', 'Setting'))}</th>
                     <th scope="col">${this._esc(t('ddv.conflict.colHere', 'When this page opened'))}</th>
@@ -826,10 +864,52 @@ Object.assign(JanitzaMonitor.prototype, {
                 <tbody>${rows.map(r => `<tr><th scope="row"><code>${this._esc(r.path)}</code></th>
                     <td>${this._esc(this._ddvValText(r.before))}</td><td>${this._esc(this._ddvValText(r.after))}</td></tr>`).join('')}</tbody></table>`
             : `<p class="field-hint">${this._esc(t('ddv.conflict.none', 'No stored setting shown here differs; the change was elsewhere in the device\'s file (reload to take it).'))}</p>`;
-        if (rows.length && c && c.ownSaves) {
-            box.insertAdjacentHTML('beforeend', `<p class="field-hint">${this._esc(t('ddv.conflict.ownSaves',
-                'This page also saved settings since it opened; those are listed too.'))}</p>`);
+    },
+
+    // The same box for an editor in a modal (a rule, a template: a stale
+    // If-Match, 412). o: {title, held, current, reload, overwrite}
+    _editConflict(body, o) {
+        const t = (k, d, p) => this.t(k, d, p);
+        if (!body) return;
+        body.querySelector('[data-edit-conflict]')?.remove();
+        this._editConf = o;
+        body.insertAdjacentHTML('afterbegin', `<div class="ddv-conflict-box" data-edit-conflict role="alert" tabindex="-1">
+            <i aria-hidden="true" class="bi bi-exclamation-triangle"></i>
+            <p class="ddv-conflict-text"><b>${this._esc(o.title)}</b>
+                ${this._esc(t('ddv.conflict.kept', 'Nothing was saved; your unsaved edits are still on screen.'))}</p>
+            <div class="ddv-conflict-actions">
+                <button type="button" class="btn btn-primary btn-sm" ${this._act('_editConflictDo', ['reload'])}>
+                    <i aria-hidden="true" class="bi bi-arrow-clockwise"></i> ${this._esc(t('conflict.take', 'Open the stored version'))}</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-ec-show aria-expanded="false" ${this._act('_editConflictDo', ['show'])}>${this._esc(t('ddv.conflict.show', 'Show what changed'))}</button>
+                <button type="button" class="btn btn-ghost btn-sm" ${this._act('_editConflictDo', ['overwrite'])}>${this._esc(t('conflict.mine', 'Save mine over it'))}</button>
+            </div>
+            <div class="ddv-conflict-diff" data-ec-diff hidden></div>
+        </div>`);
+        const box = body.querySelector('[data-edit-conflict]');
+        box.scrollIntoView({ block: 'nearest' });
+        box.focus({ preventScroll: true });
+    },
+
+    async _editConflictDo(what) {
+        const o = this._editConf, el = document.querySelector('[data-edit-conflict]');
+        if (!o || !el) return;
+        if (what === 'show') {
+            const box = el.querySelector('[data-ec-diff]'), btn = el.querySelector('[data-ec-show]');
+            box.hidden = !box.hidden;
+            btn.setAttribute('aria-expanded', String(!box.hidden));
+            btn.textContent = box.hidden ? this.t('ddv.conflict.show', 'Show what changed') : this.t('ddv.conflict.hide', 'Hide what changed');
+            const short = v => { const s = this._ddvValText(v); return s.length > 160 ? s.slice(0, 160) + '…' : s; };
+            if (!box.hidden) box.innerHTML = this._conflictTable(window.DeviceStoreModel.diff(o.held, o.current)
+                .map(r => ({ path: r.path, before: r.before === undefined ? undefined : short(r.before), after: r.after === undefined ? undefined : short(r.after) })));
+            return;
         }
+        if (what === 'reload' && !await this.confirmAction({
+            title: this.t('conflict.take', 'Open the stored version'),
+            message: this.t('conflict.takeText', 'The editor shows what is stored now. Your unsaved edits are dropped.'),
+            confirmLabel: this.t('conflict.take', 'Open the stored version'),
+        })) return;
+        el.remove();
+        await o[what]();
     },
 
     // read the device again; keep what was typed, mark where it differs
@@ -1066,6 +1146,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (this._ddvFullTrap) this._ddvFullTrap(false);
         this._setupSection = '';
         this._ddvWireKeys();
+        document.getElementById('dtab-overview')?.classList.add('active');    // the panel shown: a redraw may switch to none
         this._tabAria('#deviceWsGroups');
         this._tabAria('#deviceWsTabs');
         this._renderPairLine();
@@ -1123,9 +1204,10 @@ Object.assign(JanitzaMonitor.prototype, {
             if (!r.ok) { said(false); return; }
             const plan = await r.json();
             if (this._devDetail?.id !== s.id) return;    // the operator moved on
-            said(!!plan.pending);
+            const reading = new Set((plan.reading || []).map(c => c.field)).size;
+            said(!!plan.pending || reading > 0);
             box.innerHTML = this._tplUpdateNotice('device', s.id, {
-                pending: plan.pending, changes: (plan.changes || []).length,
+                pending: plan.pending, changes: (plan.changes || []).length, reading,
                 new: (plan.new || []).length, units_affected: 0,
                 missing_templates: plan.missing_templates || [] });
         } catch (e) { said(false); /* the notice is a convenience */ }
@@ -1171,24 +1253,32 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = (k, d) => this.t(k, d);
         const host = document.querySelector('#deviceDetailView [data-dpanel="commands"] .dev-cmd-host');
         if (!host) return;
-        // a redraw of this device's tab (the Enabled tick, a save) keeps what
-        // was typed in the other forms and not saved yet
-        const restoreTyped = host.dataset.cbDev === id ? this._cbKeep(host) : () => this._cbSync(host);
+        // the commands of this device stay on screen while they are asked again
+        const shown = host.dataset.cbDev === id && !!host.querySelector('.cmd-card');
         host.dataset.cbDev = id;
-        host.innerHTML = `<div class="field-hint">${t('common.loading', 'Loading…')}</div>`;
-        let cmds = [], hist = [], chans = [];
-        try {
-            const r = await fetch(`/api/devices/${encodeURIComponent(id)}/commands`);
-            cmds = (await r.json()).commands || [];
-            hist = ((await (await fetch(`/api/commands/history?device=${encodeURIComponent(id)}&limit=10`)).json()).history) || [];
-        } catch (e) { host.innerHTML = `<div class="field-hint">${this._esc(e.message)}</div>`; return; }
-        // who is in charge of what these commands drive: a tab that cannot ask
-        // still draws as before
-        try {
-            const cr = await fetch(`/api/channels/${encodeURIComponent(id)}`);
-            if (cr.ok) chans = (await cr.json()).channels || [];
-        } catch (e) { /* no channel view: the commands alone */ }
+        if (!shown) host.innerHTML = `<div class="field-hint">${t('common.loading', 'Loading…')}</div>`;
+        // three reads, each with its own answer: one that failed, or is not for
+        // this account, says so and never empties the others
+        const read = (url, key) => this._getJson(url).then(d => ({ list: d[key] || [] }), err => ({ list: [], err }));
+        const mayAudit = this._isAdminView();            // the history is the audit log
+        const [rc, rh, rch, rr, now] = await Promise.all([
+            read(`/api/devices/${encodeURIComponent(id)}/commands`, 'commands'),
+            mayAudit ? read(`/api/commands/history?device=${encodeURIComponent(id)}&limit=10`, 'history') : { list: [], err: { status: 403 } },
+            read(`/api/channels/${encodeURIComponent(id)}`, 'channels'),
+            read(`/api/registers/selected?device=${encodeURIComponent(id)}`, 'registers'),    // what its numbers mean
+            this._cmdNowOf(id),
+        ]);
         if (this._devDetail?.id !== id) return;          // another device opened meanwhile
+        if (rc.err && shown) { this._markOld(host, rc.err); return; }
+        const cmds = this._cmdExplain(rc.list, rr.list), hist = rh.list, chans = rch.list;
+        const again = `<button type="button" class="btn btn-secondary btn-sm" ${this._act('_initDeviceCommands', [id])}>${this._esc(t('common.retry', 'Try again'))}</button>`;
+        // a redraw of this device's tab (the Enabled tick, a save) keeps what
+        // was typed in the other forms and not saved yet, and the focus on Run
+        const restoreTyped = shown ? this._cbKeep(host) : () => this._cbSync(host);
+        // …what was typed to be sent, and what the last run answered
+        const said = shown ? this._cmdKeep(host) : () => {};
+        const ranFrom = host.contains(document.activeElement) && document.activeElement.classList.contains('cmd-run')
+            ? document.activeElement.closest('.cmd-card')?.dataset.cmd : null;
         this._devCmds = cmds;
         this._devChans = chans;
         const chanOf = name => chans.find(ch => (ch.commands || []).includes(name)) || null;
@@ -1200,6 +1290,7 @@ Object.assign(JanitzaMonitor.prototype, {
         // ⋯ → Commands & bindings… (read-only in the view); read-only on an
         // installation's unit, which points to its group (it sets them)
         const editing = this._ddvEditing === 'commands';
+        const noCred = this._cmdNoCredential();
         const cbCtx = { scope: 'dev', prefix: 'dcb', devId: id, readOnly: !standalone || !editing, staged: editing,
                         pointer: !standalone, endpointId: devRow.endpoint_id || '', groupId: devRow.group_id || '' };
         host.innerHTML = `
@@ -1207,18 +1298,19 @@ Object.assign(JanitzaMonitor.prototype, {
             <div class="settings-card-header"><h3><i aria-hidden="true" class="bi bi-send"></i> ${t('commands.tab', 'Commands')}</h3></div>
             <div class="settings-card-body">
                 ${this._cmdOwnershipLead(chans)}
+                ${noCred ? `<p class="field-hint" id="cmdNoCredential" style="margin:0 0 12px;"><i aria-hidden="true" class="bi bi-lock"></i> ${this._esc(noCred)}</p>` : ''}
                 <p class="field-hint" style="margin:0 0 12px;">${t('commands.unitIntro',
                     'What this unit can be told. Each command writes what its template declares — Modbus registers, or a value published over MQTT — then reads back and says whether it took. The same commands are accepted over MQTT and from Home Assistant; every run is audited.')}</p>
-                ${cmds.length ? '' : `<div class="field-hint">${t('commands.none', 'This unit\'s template declares no commands.')}</div>`}
-                <div class="cmd-channels-host">${this._channelsCardHtml(chans)}</div>
+                ${rc.err ? this._loadFailed(t('commands.loadFailed', 'The commands of this unit could not be read'), rc.err, again)
+                    : cmds.length ? '' : `<div class="field-hint">${t('commands.none', 'This unit\'s template declares no commands.')}</div>`}
+                <div class="cmd-channels-host">${rch.err && !rc.err ? this._loadFailed(t('commands.channelsFailed', 'Which rules drive this unit could not be read'), rch.err, again) : this._channelsCardHtml(chans)}</div>
                 ${window.CmdBindingModel.channels(cmds).map(ch => `
                 <section class="cb-group" data-channel-group="${this._esc(ch.cid)}">
-                ${this._cbChannelHtml(ch, cbCtx)}
-                ${ch.cmds.map(c => `
+                ${ch.cmds.map((c, _, all) => `
                 <div class="cmd-card" data-cmd="${this._esc(c.name)}" style="border:1px solid var(--border,#e5e7eb);border-radius:8px;padding:12px;margin-bottom:12px;${c.enabled ? '' : 'opacity:.75;'}">
                     <div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin-bottom:8px;">
-                        <b>${this._esc(c.label || c.name)}</b> <span class="dev-chip">${this._esc(c.name)}</span>
-                        ${c.alias ? `<span class="field-hint">= ${this._esc(c.alias.command)} ${this._esc(Object.entries(c.alias.params || {}).map(([k, v]) => `${k} ${v}`).join(', '))}</span>` : ''}
+                        <b>${this._esc(this._labelWord(c.label || c.name, c.name))}</b> <span class="dev-chip">${this._esc(c.name)}</span>
+                        ${c.alias ? `<span class="field-hint">= ${this._esc(c.alias.command)} ${this._esc(this._cmdSaid(cmds.find(x => x.name === c.alias.command) || {}, c.alias.params))}</span>` : ''}
                         ${this._tplNoteFor(devRow.template_notes, c.name) ? `<span class="sink-pill warn" title="${this._esc(this._tplNoteFor(devRow.template_notes, c.name))}"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${t('tplNotes.seeNote', 'see the template note')}</span>` : ''}
                         ${c.enabled ? '' : `<span class="sink-pill warn">${t('commands.notEnabled', 'not enabled on this unit')}</span>`}
                         ${c.refreshing ? `<span class="sink-pill ok" title="${this._esc(t('commands.refreshingHint', 'The device forgets this setting by itself: it is written again until the safe value is sent.'))}"><i aria-hidden="true" class="bi bi-arrow-repeat"></i> ${t('commands.refreshing', 'kept alive')}${c.refresh_s ? ` · ${Math.round(c.refresh_s / 60)} min` : ''}</span>` : ''}
@@ -1229,16 +1321,18 @@ Object.assign(JanitzaMonitor.prototype, {
                         ? t('commands.enableHint', 'Tick it under Commands in the group editor of the installation.')
                         : editing ? t('commands.enableHintDevice', 'Test shows what it would write without writing. Tick “Enabled on this device” to allow Run, the API and MQTT.')
                         : this._roleHint('commands.enableHintView', 'Test shows what it would write without writing. It is enabled from ⋯ → Commands & bindings….', 'commands.enableHintOther', 'Test shows what it would write without writing. An admin enables it.')}</div>`}
-                    ${c.from_template ? this._cbBindingHtml(c, cbCtx) : ''}
+                    ${this._cbSettingsHtml(c, c === (all.find(x => !x.alias) || all[0]) ? ch : null, cbCtx)}
                     ${c.writes && c.writes.length ? `<div class="field-hint" style="margin-bottom:8px;">${t('commands.writes', 'Writes')}: ${c.writes.map(w => `<code>${this._esc(w.register)}</code>`).join(', ')}${c.guard && c.guard.length ? ` · ${t('commands.guarded', 'only if')} ${c.guard.map(g => `<code>${this._cmdGuardText(g)}</code>`).join(', ')}` : ''}${c.verify && c.verify.length ? ` · ${t('commands.verifies', 'verifies')} ${c.verify.map(g => `<code>${this._esc(g.read)}</code>`).join(', ')}` : ''}</div>` : ''}
                     ${this._cmdFormHtml(c, `dcmd_${c.name}`)}
                     <div class="cmd-chan">${this._cmdChannelHtml(c, chanOf(c.name))}</div>
                     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                        <button type="button" data-live class="btn btn-primary btn-sm cmd-run" data-enabled="${c.enabled ? 1 : 0}" ${c.enabled && !chanOf(c.name)?.safety_holder ? '' : 'disabled'} ${this._act('runDeviceCommand', [id, c.name, false])}><i aria-hidden="true" class="bi bi-send"></i> ${t('commands.run', 'Run')}</button>
-                        <button type="button" data-live class="btn btn-ghost btn-sm" ${this._act('runDeviceCommand', [id, c.name, true])}
+                        <button type="button" data-live class="btn btn-primary btn-sm cmd-run cmd-go" data-enabled="${c.enabled ? 1 : 0}" disabled ${noCred ? `title="${this._esc(noCred)}"` : ''} ${this._act('runDeviceCommand', [id, c.name, false])}><i aria-hidden="true" class="bi bi-send"></i> ${t('commands.run', 'Run')}</button>
+                        <button type="button" data-live class="btn btn-ghost btn-sm cmd-go" ${this._act('runDeviceCommand', [id, c.name, true])}
                                 title="${t('commands.testHint', 'Reads the device and shows what would be written — nothing is written.')}"><i aria-hidden="true" class="bi bi-eye"></i> ${t('commands.test', 'Test')}</button>
+                        <span class="field-hint cmd-choose" hidden>${t('commands.chooseFirst', 'Choose a value first.')}</span>
                         <span class="field-hint">${c.last ? `${t('commands.last', 'Last')}: ${this._cmdVerdict(c.last.status)} · ${fmtTs(c.last.ts)} · ${this._esc(c.last.via || '')} ${this._esc(c.last.by || '')}` : t('commands.neverRun', 'Never run since start')}</span>
                     </div>
+                    ${c.last && c.last.reason && c.last.status !== 'success' ? `<div class="cmd-why"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(c.last.reason)}</div>` : ''}
                     <div class="cmd-out" role="status" aria-live="polite" style="margin-top:8px;font-size:12.5px;"></div>
                 </div>`).join('')}
                 </section>`).join('')}
@@ -1247,13 +1341,16 @@ Object.assign(JanitzaMonitor.prototype, {
         <div class="settings-card">
             <div class="settings-card-header"><h3><i aria-hidden="true" class="bi bi-clock-history"></i> ${t('commands.history', 'Recent commands')}</h3></div>
             <div class="settings-card-body">
-                ${hist.length ? `<div class="table-wrap"><table class="table"><thead><tr>
+                ${rh.err ? (rh.err.status === 403
+                    ? this._stateBlock({ kind: 'nopermission', title: t('commands.historyAdmin', 'The recent commands are part of the audit log: only an admin can read them.') })
+                    : this._loadFailed(t('commands.historyFailed', 'The recent commands could not be read'), rh.err, again))
+                : hist.length ? `<div class="table-wrap"><table class="table"><thead><tr>
                     <th>${t('commands.h.when', 'When')}</th><th>${t('commands.h.command', 'Command')}</th><th>${t('commands.h.params', 'Parameters')}</th>
                     <th>${t('commands.h.result', 'Result')}</th><th>${t('commands.h.by', 'By')}</th></tr></thead><tbody>
                     ${hist.map(h => { const d = h.detail || {}; return `<tr>
                         <td>${this._esc(fmtTs(h.ts || h.time || h.timestamp))}</td>
                         <td><code>${this._esc(String(h.target || '').split(' ').pop())}</code></td>
-                        <td>${this._esc(Object.entries(d.params || {}).map(([k, v]) => `${k} = ${v}`).join(', '))}</td>
+                        <td>${this._esc(this._cmdSaid(cmds.find(c => c.name === String(h.target || '').split(' ').pop()) || {}, d.params))}</td>
                         <td><span class="status-dot" style="--dot:${this._cmdDot(h.status)}" aria-hidden="true"></span> ${this._cmdVerdict(h.status)}${d.reason ? ` · ${this._esc(d.reason)}` : ''}</td>
                         <td>${this._esc(h.user || '')} <span class="field-hint">${this._esc(d.via || '')}</span></td></tr>`; }).join('')}
                 </tbody></table></div>`
@@ -1261,12 +1358,25 @@ Object.assign(JanitzaMonitor.prototype, {
             </div>
         </div>`;
         restoreTyped();
+        said();
+        this._cmdNowPaint(host, [now]);
+        this._cmdRunSync(host);
+        if (!host._runWired) {
+            host._runWired = true;
+            for (const ev of ['input', 'change']) host.addEventListener(ev, () => this._cmdRunSync(host));
+        }
+        for (const k of this._cmdBusy || []) this._cmdBusyMark(k, true);
+        const ranCard = ranFrom && host.querySelector(`.cmd-card[data-cmd="${CSS.escape(ranFrom)}"]`);
+        if (ranCard) this._cmdRefocus(ranCard.querySelector('.cmd-run'), cmds.find(c => c.name === ranFrom), `dcmd_${ranFrom}`, ranCard.querySelector('.cmd-go:not(.cmd-run)'));
         // who holds a channel changes on its own (a safety rule starts or stops
         // acting, a pause runs out): kept current while the tab is shown
+        // …and so does what the device holds
         this._stopDeviceChannels();
-        if (chans.length) this._devChanTimer = setInterval(() => {
+        if (cmds.length) this._devChanTimer = setInterval(async () => {
             if (this._devDetail?.id !== id || !host.isConnected || host.closest('[hidden]')) { this._stopDeviceChannels(); return; }
-            this._refreshDeviceChannels(id);
+            if (chans.length) this._refreshDeviceChannels(id);
+            const at = await this._cmdNowOf(id);
+            if (this._devDetail?.id === id && host.isConnected) this._cmdNowPaint(host, [at]);
         }, 10000);
     },
 
@@ -1302,13 +1412,69 @@ Object.assign(JanitzaMonitor.prototype, {
                 const inp = card.querySelector('.cmd-override');
                 if (inp && typed != null) inp.value = typed;
             }
-            const run = card.querySelector('.cmd-run');
-            if (run) run.disabled = !(run.dataset.enabled === '1' && !ch?.safety_holder);
         }
+        this._cmdRunSync(host);
         return chans;
     },
 
+    // Run is there for a command that is enabled, allowed, not held by a safety
+    // rule — and whose values were chosen; one missing value is said beside it
+    _cmdRunSync(host) {
+        const noCred = this._cmdNoCredential();
+        for (const c of this._devCmds || []) {
+            const card = host.querySelector(`.cmd-card[data-cmd="${CSS.escape(c.name)}"]`);
+            const run = card?.querySelector('.cmd-run');
+            if (!run) continue;
+            const ch = (this._devChans || []).find(x => (x.commands || []).includes(c.name));
+            const may = run.dataset.enabled === '1' && !noCred && !ch?.safety_holder, ready = this._cmdReady(c, `dcmd_${c.name}`);
+            run.disabled = !(may && ready);
+            const say = card.querySelector('.cmd-choose');
+            if (say) say.hidden = !may || ready;
+        }
+    },
+
+    _cmdKeep(host) {
+        const typed = [...host.querySelectorAll('.cmd-card [id^="dcmd_"]')].filter(x => 'value' in x).map(x => [x.id, x.value]);
+        const outs = [...host.querySelectorAll('.cmd-card')].map(c => [c.dataset.cmd, c.querySelector('.cmd-out')?.innerHTML]).filter(x => x[1]);
+        return () => {
+            for (const [id, v] of typed) { const x = document.getElementById(id); if (x) x.value = v; }
+            for (const [cmd, html] of outs) {
+                const out = host.querySelector(`.cmd-card[data-cmd="${CSS.escape(cmd)}"] .cmd-out`);
+                if (out) out.innerHTML = html;
+            }
+        };
+    },
+
+    // one run (or test) of a command at a time: a second press while the first
+    // is on its way sends nothing. aria-disabled, so the button keeps the focus.
+    // no login and no API key: every write is refused, as the header's button says
+    _cmdNoCredential() {
+        return this._gwWrites && this._gwWrites.credential === false
+            ? this.t('ddv.why.noCredential', 'Writes need a login or an API key (Settings › Security)') : '';
+    },
+
     async runDeviceCommand(id, name, dryRun) {
+        const key = `${id}/${name}`;
+        this._cmdBusy = this._cmdBusy || new Set();
+        if (this._cmdBusy.has(key)) return;
+        this._cmdBusy.add(key);
+        this._cmdBusyMark(key, true);
+        try { await this._runDeviceCommandNow(id, name, dryRun); }
+        finally {
+            this._cmdBusy.delete(key);
+            this._cmdBusyMark(key, false);
+        }
+    },
+
+    _cmdBusyMark(key, on) {
+        const at = key.indexOf('/');
+        if (this._devDetail?.id !== key.slice(0, at)) return;
+        document.querySelectorAll(`#deviceDetailView .cmd-card[data-cmd="${CSS.escape(key.slice(at + 1))}"] .cmd-go`).forEach(b => {
+            if (on) b.setAttribute('aria-disabled', 'true'); else b.removeAttribute('aria-disabled');
+        });
+    },
+
+    async _runDeviceCommandNow(id, name, dryRun) {
         const t = (k, d) => this.t(k, d);
         const cmd = (this._devCmds || []).find(c => c.name === name);
         const card = document.querySelector(`#deviceDetailView .cmd-card[data-cmd="${name}"]`);
@@ -1316,7 +1482,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!cmd || !out) return;
         const read = this._cmdReadParams(cmd, `dcmd_${name}`);
         if (read.error) { out.innerHTML = `<span class="text-danger">${this._esc(read.error)}</span>`; return; }
-        const said = Object.entries(read.params).map(([k, v]) => `${k} = ${v}`).join(', ') || '—';
+        const said = this._cmdSaid(cmd, read.params);
         // who holds the channel now (asked again: it changes on its own)
         const chans = dryRun ? (this._devChans || []) : await this._refreshDeviceChannels(id);
         const ch = (chans || []).find(x => (x.commands || []).includes(name));
@@ -1349,7 +1515,10 @@ Object.assign(JanitzaMonitor.prototype, {
         out.innerHTML = t('common.loading', 'Loading…');
         const r = await this._postCommand(`/api/devices/${encodeURIComponent(id)}/commands/${encodeURIComponent(name)}${dryRun ? '/dry-run' : ''}`, read.params, id);
         out.innerHTML = r._gate ? `<span class="text-danger">${this._esc(r._gate)}</span>` : this._cmdResultHtml(r, false);
-        if (!dryRun && !r._gate) this._initDeviceCommands(id);
+        if (!dryRun && !r._gate) {
+            if (r.status === 'success') this._cmdUnchoose(cmd, `dcmd_${name}`);
+            await this._initDeviceCommands(id);
+        }
     },
 
     _initDeviceLogs(id) {
@@ -1444,7 +1613,7 @@ Object.assign(JanitzaMonitor.prototype, {
                   <td style="padding-right:14px;${over ? 'color:var(--danger,#ef4444);font-weight:600;' : ''}">${g.cycle_s != null ? g.cycle_s + 's' : '—'}</td>
                   <td style="padding-right:14px;">${g.reads ?? '—'}</td>
                   <td style="padding-right:14px;${g.overruns ? 'color:var(--warning-text,#8a5a00);font-weight:600;' : ''}">${g.overruns ?? 0}</td>
-                  <td>${g.age_s != null ? g.age_s + 's' : '—'}</td></tr>`;
+                  <td>${g.age_s != null ? this._span(g.age_s) : '—'}</td></tr>`;
             }).join('')}</table>` : '';
 
         const evs = d.events || [];
@@ -1474,15 +1643,26 @@ Object.assign(JanitzaMonitor.prototype, {
     // the header's second line: health in words, how fresh, what measures it
     _ddvMetaHtml(id, e) {
         const t = (k, d, p) => this.t(k, d, p);
-        const ago = e.staleness_age_s != null ? t('ddv.readAgo', 'read {s} s ago', { s: e.staleness_age_s }) : '';
+        const ago = e.staleness_age_s != null ? t('ddv.readAgo', 'read {ago}', { ago: this._ago(e.staleness_age_s) }) : '';
         const names = (e.measured_by || []).map(m => ((this._devices || []).find(x => x.id === m) || {}).name || m);
         const measured = e.protocol === 'none' && names.length
             ? (e.data_health === 'down' && e.enabled !== false
                 ? t('ddv.metersSilent', '{list}', { list: names.join(', ') })     // the verdict already says it
                 : t('ddv.measuredBy', 'measured by {list}', { list: names.join(', ') })) : '';
+        const why = ['critical', 'warning'].includes(DeviceState.level(DeviceState.of(e))) ? DeviceState.why(e, t) : '';
         return `<span class="dev-chip ddv-meta-id" aria-hidden="true">${this._esc(id)}</span>
                 <a class="ddv-verdict ddv-verdict-link" href="#/devices/${encodeURIComponent(id)}/logs" ${this._act('_switchDeviceTab', ['logs'])}
-                   title="${this._esc(this.t('ddv.verdictLogs', 'What its acquisition has been doing: Logs'))}">${this._verdictChip(e)}</a>${ago ? ` <span aria-hidden="true">·</span> <span>${this._esc(ago)}</span>` : ''}${measured ? ` <span aria-hidden="true">·</span> <span>${this._esc(measured)}</span>` : ''}`;
+                   title="${this._esc(this.t('ddv.verdictLogs', 'What its acquisition has been doing: Logs'))}">${this._verdictChip(e)}</a>${why ? ` <span id="ddvWhy">${this._esc(why)}</span>` : ''}${ago ? ` <span aria-hidden="true">·</span> <span>${this._esc(ago)}</span>` : ''}${measured ? ` <span aria-hidden="true">·</span> <span>${this._esc(measured)}</span>` : ''}`;
+    },
+
+    // its commands changed: the tab's count and the header's Run command… follow
+    _ddvCommandsChanged(id) {
+        const row = (this._devices || []).find(x => x.id === id);
+        if (!row || this._devDetail?.id !== id) return;
+        this._devDetail.entry = { ...(this._devDetail.entry || {}), commands: row.commands, commands_offered: row.commands_offered };
+        const tab = document.getElementById('dtab-commands');
+        if (tab?.lastChild) tab.lastChild.textContent = ` ${this.t('commands.tab', 'Commands')} (${(row.commands || []).length})`;
+        this._ddvRefreshMenu();
     },
 
     async _refreshDdvMeta(id) {
@@ -1514,8 +1694,9 @@ Object.assign(JanitzaMonitor.prototype, {
             });
             if (!ok) return;
         }
-        const r = await window.DeviceStore.devWrite(id, 'PUT', `/api/devices/${encodeURIComponent(id)}`, { enabled: !!on });
-        if (!r.ok) { this.showToast('error', t('toast.saveFailed', 'Save Failed'), this._respError(r, await r.json().catch(() => ({})))); return; }
+        const got = await this._send(t('toast.saveFailed', 'Save Failed'),
+            () => window.DeviceStore.devWrite(id, 'PUT', `/api/devices/${encodeURIComponent(id)}`, { enabled: !!on }));
+        if (!got.ok) return;
         this.showToast('success', on ? t('ddv.enabled', 'Enabled') : t('usedby.disabledTitle', 'Disabled'), id);
         await this._ddvRedraw(id);
     },
@@ -1777,24 +1958,39 @@ Object.assign(JanitzaMonitor.prototype, {
     },
     _verdictChip(e, st) {
         st = st || DeviceState.of(e);
-        return DeviceState.chip(st, this.t.bind(this), { label: this._verdictWord(e, st), extra: e.health_reason || '' });
+        return DeviceState.chip(st, this.t.bind(this), { label: this._verdictWord(e, st), extra: DeviceState.why(e, this.t.bind(this)) });
     },
     // decorative: the state's word is shown beside it (said once)
     _verdictDot(e, st, decorative = false) {
         st = st || DeviceState.of(e);
-        return DeviceState.dot(st, this.t.bind(this), { label: this._verdictWord(e, st), extra: e.health_reason || '', decorative });
+        return DeviceState.dot(st, this.t.bind(this), { label: this._verdictWord(e, st), extra: DeviceState.why(e, this.t.bind(this)), decorative });
+    },
+
+    // "3/5 online" for a group of devices, and beside it what the others are
+    _onlineHtml(devices) {
+        const n = DeviceState.count(devices, { standby: document.body.classList.contains('role-standby') });
+        const rest = this._countRest(n);
+        return this._esc(`${n.online}/${n.total} ${this.t('fleet.online', 'online')}${rest ? ` · ${rest}` : ''}`);
+    },
+    _countRest(n) {
+        return [
+            n.offline ? this.t('count.offline', '{n} not responding', { n: n.offline }) : '',
+            n.listening ? this.t('count.listening', '{n} listening, nothing heard', { n: n.listening }) : '',
+            n.waiting ? this.t('count.waiting', '{n} waiting for a first value', { n: n.waiting }) : '',
+            n.disabled ? this.t('count.disabled', '{n} disabled', { n: n.disabled }) : '',
+        ].filter(Boolean).join(' · ');
     },
 
     // the list row's right column: how fresh, and how often where polled
     _deviceStatsWords(e, reach) {
         const t = (k, d, p) => this.t(k, d, p);
         if (e.enabled === false) return t('devices.verdict.disabled', 'Disabled');
-        const age = e.staleness_age_s != null ? `${e.staleness_age_s}s ${t('devices.age', 'age')}` : null;
+        const age = e.staleness_age_s != null ? this._ago(e.staleness_age_s) : null;
         if (!reach.pushed && e.poll_rate != null && (e.connected || !reach.link)) {
             return `${Number(e.poll_rate).toFixed(1)} poll/s · ${age || '— ' + t('devices.age', 'age')}`;
         }
         const can = e.can ? ' · ' + this._canCountersHtml(e.can) : '';
-        if (reach.pushed && age) return t('devices.reach.lastValue', 'last value {age} ago', { age: e.staleness_age_s + 's' }) + can;
+        if (reach.pushed && age) return t('devices.reach.lastValue', 'last value {age} ago', { age: this._span(e.staleness_age_s) }) + can;
         if (reach.link && !e.connected) return t('devices.verdict.notConnected', 'Not connected');
         return this._verdictWord(e) + can;
     },
@@ -1812,7 +2008,12 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // Every way this unit is read, one line each: protocol, address, rhythm,
     // cost and verdict — the same shape the installation page uses.
-    _unitReadViaLines(rv) {
+    // a source of a unit asleep is asleep with it, not down
+    _srcState(status, asleep) {
+        return DeviceState.of({ health: status || 'idle', asleep: status === 'asleep' || (!!asleep && status !== 'ok') });
+    },
+
+    _unitReadViaLines(rv, asleep) {
         const t = this.t.bind(this);
         return (rv || []).map(r => {
             const bits = [
@@ -1821,11 +2022,11 @@ Object.assign(JanitzaMonitor.prototype, {
                 r.protocol === 'rtu_tap' ? t('endpoints.listening', 'listening')
                     : r.interval_s != null ? `${t('endpoints.every', 'every')} ${r.interval_s} s` : null,
                 r.latency_ms != null ? `~${Math.round(r.latency_ms)} ms` : null,
-                r.fail_pct_5m != null ? `${r.fail_pct_5m} % ${t('endpoints.failed5m', 'failed (5 min)')}` : null,
+                r.fail_pct_5m != null && !asleep ? `${r.fail_pct_5m} % ${t('endpoints.failed5m', 'failed (5 min)')}` : null,
                 `${t('devices.provides', 'provides')} ${r.provides} ${t('endpoints.srcFields', 'fields')}`,
             ].filter(Boolean);
-            return `<div style="display:flex;gap:8px;align-items:baseline;font-size:12.5px;padding:2px 0;flex-wrap:wrap;" data-read-via="${this._esc(r.id)}">
-                ${DeviceState.chip(DeviceState.of({ health: r.status || 'idle' }), t)}
+            return `<div class="read-via" data-read-via="${this._esc(r.id)}">
+                ${DeviceState.chip(this._srcState(r.status, asleep), t)}
                 <b>${this._esc(r.id)}</b>
                 <span>${bits.join(' · ')}</span></div>`;
         }).join('');
@@ -1847,14 +2048,14 @@ Object.assign(JanitzaMonitor.prototype, {
             <td style="padding:8px 10px 8px 0;white-space:nowrap;">${r.interval_s != null ? `${r.interval_s} s` : '—'}</td>
             <td style="padding:8px 10px 8px 0;white-space:nowrap;">${r.stale_after_s ? `${r.stale_after_s} s` : t('endpoints.never', 'never')}</td>
             <td style="padding:8px 10px 8px 0;white-space:nowrap;font-variant-numeric:tabular-nums;">${r.provides} / ${r.registers}</td>
-            <td style="padding:8px 0;white-space:nowrap;font-variant-numeric:tabular-nums;">${this._esc(this.t('status.word.' + (r.status || 'idle'), r.status || 'idle'))}${r.latency_ms != null ? ` · ${Math.round(r.latency_ms)} ms` : ''}${r.fail_pct_5m ? ` · <span style="color:var(--danger-text,#c0392b);">${r.fail_pct_5m} % ${t('endpoints.failed5m', 'failed (5 min)')}</span>` : ''}</td>
+            <td style="padding:8px 0;white-space:nowrap;font-variant-numeric:tabular-nums;">${this._esc(DeviceState.word(this._srcState(r.status, (s.entry || {}).asleep), t))}${r.latency_ms != null ? ` · ${Math.round(r.latency_ms)} ms` : ''}${r.fail_pct_5m && !(s.entry || {}).asleep ? ` · <span style="color:var(--danger-text,#c0392b);">${r.fail_pct_5m} % ${t('endpoints.failed5m', 'failed (5 min)')}</span>` : ''}</td>
         </tr>`).join('');
         return `
         <div class="settings-card">
             <div class="settings-card-header"><h3><i aria-hidden="true" class="bi bi-diagram-3"></i> ${t('devices.tab.readVia', 'Read via')}</h3></div>
             <div class="settings-card-body">
                 <div style="overflow-x:auto;"><table style="width:100%;font-size:13px;">
-                    <tr style="color:var(--text-secondary);font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;">
+                    <tr style="color:var(--text-secondary);font-size:12px;text-transform:uppercase;letter-spacing:.4px;">
                         <td style="padding-right:10px;">${t('endpoints.srcName', 'source')}</td>
                         <td style="padding-right:10px;">${t('devices.wizard.protocol', 'Protocol')}</td>
                         <td style="padding-right:10px;">${t('endpoints.srcAddress', 'address')}</td>
@@ -1880,8 +2081,8 @@ Object.assign(JanitzaMonitor.prototype, {
             // where it publishes — no fallback connection, no template dash
             const live = entry.live || {}, meta = entry.fields || {};
             const glance = (entry.glance || Object.keys(live)).filter(n => live[n] != null).map(n => `<div style="min-width:110px;">
-                <div style="color:var(--text-secondary);font-size:11.5px;">${this._esc((meta[n] || {}).label || (this._liveLabel ? this._liveLabel(n) : n))}</div>
-                <div style="font-weight:700;font-size:20px;letter-spacing:-.3px;font-variant-numeric:tabular-nums;">${this._endpointValue ? this._endpointValue(live[n], (meta[n] || {}).unit || '') : live[n]}</div></div>`).join('');
+                <div style="color:var(--text-secondary);font-size:12px;">${this._esc(this._labelWord((meta[n] || {}).label || (this._liveLabel ? this._liveLabel(n) : n), n))}</div>
+                <div style="font-weight:700;font-size:20px;letter-spacing:-.3px;font-variant-numeric:tabular-nums;" class="${this._heldCls(entry)}">${this._endpointValue ? this._endpointValue(live[n], (meta[n] || {}).unit || '') : live[n]}</div></div>`).join('');
             return `
         <div class="settings-card">
             <div class="settings-card-body">
@@ -1890,19 +2091,19 @@ Object.assign(JanitzaMonitor.prototype, {
                         <div style="display:flex;align-items:center;gap:10px;">
                             <span class="state-chip-lg">${this._verdictChip(entry, state)}</span>
                         </div>
-                        <div style="color:var(--text-secondary);font-size:12px;margin-top:8px;">${t('devices.overview.lastRead', 'Last read')} ${entry.staleness_age_s != null ? entry.staleness_age_s + ' s ago' : '—'}</div>
+                        <div style="color:var(--text-secondary);font-size:12px;margin-top:8px;">${t('devices.overview.lastRead', 'Last read')} ${entry.staleness_age_s != null ? this._esc(this._ago(entry.staleness_age_s)) : '—'}</div>
                     </div>
                     <div style="display:flex;gap:18px 32px;flex-wrap:wrap;">${glance || `<span class="field-hint">${t('devices.overview.noValues', 'No values yet — the device may not be polling.')}</span>`}</div>
                     ${((entry.alarms || {}).active || []).length ? `<div style="flex-basis:100%;display:flex;gap:6px;flex-wrap:wrap;">${entry.alarms.active.map(a =>
-                        `<span class="sink-pill ${a.severity === 'danger' ? 'bad' : 'warn'}"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(a.label)}: ${this._esc(String(a.value))}</span>`).join('')}</div>` : ''}
+                        `<span class="sink-pill ${a.severity === 'danger' ? 'bad' : 'warn'}"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(this._labelWord(a.label, a.field))}: ${this._esc(this._valueWord(a.value))}</span>`).join('')}</div>` : ''}
                 </div>
                 <div style="margin-top:16px;">
-                    <div style="color:var(--text-secondary);font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;">${t('endpoints.readVia', 'Read via')}</div>
-                    ${this._unitReadViaLines(entry.read_via)}
+                    <div style="color:var(--text-secondary);font-size:12px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;">${t('endpoints.readVia', 'Read via')}</div>
+                    ${this._unitReadViaLines(entry.read_via, entry.asleep)}
                 </div>
                 <div style="margin-top:12px;font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;">
-                    <span style="color:var(--text-secondary);font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;">${t('endpoints.publishesTo', 'Publishes to')}</span>
-                    <code style="font-size:11px;">${this._esc(d.topic_prefix || '')}/…</code> → InfluxDB <code style="font-size:11px;">${this._esc(d.bucket || '')}</code> · ${this._esc(d.device_tag || '')}
+                    <span style="color:var(--text-secondary);font-size:12px;text-transform:uppercase;letter-spacing:.4px;">${t('endpoints.publishesTo', 'Publishes to')}</span>
+                    <code style="font-size:12px;">${this._esc(d.topic_prefix || '')}/…</code> → InfluxDB <code style="font-size:12px;">${this._esc(d.bucket || '')}</code> · ${this._esc(d.device_tag || '')}
                 </div>
             </div>
         </div>
@@ -1913,9 +2114,9 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         const reach = this._reachWords(entry);
         const src = d.protocol === 'http' ? this._esc(d.url || '—')
-                  : `${this._esc(reach.address)}${reach.unit != null ? ` · unit ${reach.unit}` : ''}`;
+                  : `${this._esc(reach.address)}${reach.unit != null ? ` · ${this._esc(t('cs.bus.unit', 'unit {n}', { n: reach.unit }))}` : ''}`;
         const proto = this._esc(reach.proto);
-        const fact = (label, val) => `<div><div style="color:var(--text-secondary);font-size:11.5px;">${label}</div><div style="font-weight:600;font-size:13.5px;">${val}</div></div>`;
+        const fact = (label, val) => `<div><div style="color:var(--text-secondary);font-size:12px;">${label}</div><div style="font-weight:600;font-size:13.5px;">${val}</div></div>`;
         const mp = this._sinkStatusPill(this._devDetail.sinks?.mqtt, d.mqtt_enabled, entry.connected);
         const ip = this._sinkStatusPill(this._devDetail.sinks?.influxdb, d.influxdb_enabled, entry.connected);
         // UX-05: describe the DEVICE first — its plain state, then the live values —
@@ -1928,7 +2129,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;">
                     <span class="state-chip-lg" data-verdict="${this._esc(state)}">${this._verdictChip(entry, state)}</span>
                 </div>
-                <div style="color:var(--text-secondary);font-size:12px;margin-bottom:14px;">${t('devices.overview.lastRead', 'Last read')} ${entry.staleness_age_s != null ? entry.staleness_age_s + 's ago' : '—'}</div>
+                <div style="color:var(--text-secondary);font-size:12px;margin-bottom:14px;">${t('devices.overview.lastRead', 'Last read')} ${entry.staleness_age_s != null ? this._esc(this._ago(entry.staleness_age_s)) : '—'}</div>
                 <div id="ddvSnapshot"><span class="field-hint">${t('common.loading', 'Loading…')}</span></div>
             </div>
         </div>
@@ -1944,8 +2145,8 @@ Object.assign(JanitzaMonitor.prototype, {
                         ${reach.link ? fact(t('devices.overview.link', 'Link'), entry.connected ? t('devices.connected', 'Connected') : t('devices.verdict.notConnected', 'Not connected')) : ''}
                         ${reach.pushed ? '' : fact(t('devices.overview.pollRate', 'Poll rate'), entry.poll_rate != null ? entry.poll_rate + '/s' : '—')}
                         ${entry.can ? fact('CAN', `<span style="font-weight:400;font-size:12.5px;">${this._canCountersHtml(entry.can)}</span>`) : ''}
-                        ${fact('MQTT', `${mp} <code style="font-size:11px;">${this._esc(d.topic_prefix || '')}</code>`)}
-                        ${fact('InfluxDB', `${ip} <code style="font-size:11px;">${this._esc(d.bucket || '')}</code>`)}
+                        ${fact('MQTT', `${mp} <code style="font-size:12px;">${this._esc(d.topic_prefix || '')}</code>`)}
+                        ${fact('InfluxDB', `${ip} <code style="font-size:12px;">${this._esc(d.bucket || '')}</code>`)}
                     </div>
                 </div>
             </div>
@@ -1957,8 +2158,8 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!box || !id) return;
         try {
             const [d, sel] = await Promise.all([
-                fetch('/api/values?device=' + encodeURIComponent(id)).then(r => r.json()),
-                fetch('/api/registers/selected?device=' + encodeURIComponent(id)).then(r => r.json()).catch(() => ({})),
+                this._getJson('/api/values?device=' + encodeURIComponent(id)),
+                this._getJson('/api/registers/selected?device=' + encodeURIComponent(id)).catch(() => ({})),
             ]);
             // group the way the dashboard does: the template's category (with
             // its label), else the canonical one — never the name's first word
@@ -1983,16 +2184,20 @@ Object.assign(JanitzaMonitor.prototype, {
             const manySources = ((this._devDetail?.entry || {}).read_via || []).length > 1;
             const catOf = v => this._catName(v.category, v.category_label);
             const groups = new Map();
-            vals.slice(0, 120).forEach(v => { const k = catOf(v); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(v); });
-            const row = v => { const primary = v.label || this._humanizeKey(v.name) || v.name || '';
+            const MAX = 120;
+            vals.slice(0, MAX).forEach(v => { const k = catOf(v); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(v); });
+            const row = v => { const primary = this._labelWord(v.label || this._humanizeKey(v.name) || v.name || '', v.name);
                 const rawDiffers = v.name && primary !== v.name;
+                const shown = fmt(v);
                 return `<tr>
-                <td style="padding:2px 12px 2px 0;color:var(--text-secondary);">${this._esc(primary)}${rawDiffers ? ` <span style="color:var(--text-tertiary,#9aa4af);font-size:11px;" title="${this.t('devices.rawKey', 'Raw register key')}">${this._esc(v.name)}</span>` : ''}</td>
-                <td style="padding:2px 0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;">${(f => `${f.text} <span style="color:var(--text-secondary);">${this._esc(f.unit)}</span>`)(fmt(v))}${manySources && v.source ? ` <span class="dev-chip" style="margin-left:6px;" title="${this.t('devices.valueSource', 'Source of this value')}">${this._esc(v.source)}</span>` : ''}</td></tr>`; };
-            box.innerHTML = [...groups.entries()].map(([cat, items]) => `
-                <div style="color:var(--text-secondary);font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;margin:10px 0 2px;">${this._esc(cat)}</div>
-                <table style="width:100%;font-size:13px;">${items.map(row).join('')}</table>`).join('');
-        } catch (e) { box.innerHTML = `<span class="field-hint">${this.t('common.error', 'Error')}</span>`; }
+                <td class="snap-name">${this._esc(primary)}${rawDiffers ? ` <span class="snap-key" title="${this.t('devices.rawKey', 'Raw register key')}">${this._esc(v.name)}</span>` : ''}</td>
+                <td class="snap-val${shown.text.length < 14 ? ' snap-short' : ''}">${shown.text} <span style="color:var(--text-secondary);">${this._esc(shown.unit)}</span>${manySources && v.source ? ` <span class="dev-chip" style="margin-left:6px;" title="${this.t('devices.valueSource', 'Source of this value')}">${this._esc(v.source)}</span>` : ''}</td></tr>`; };
+            box.innerHTML = `<div class="snap ${this._heldOf(this._devDetail?.id === id ? this._devDetail.entry : null) ? 'dev-held' : ''}">` + [...groups.entries()].map(([cat, items]) => `
+                <div class="snap-cat">${this._esc(cat)}</div>
+                <table>${items.map(row).join('')}</table>`).join('') + '</div>'
+                + (vals.length > MAX ? `<p class="field-hint" id="ddvSnapshotCut">${this._esc(this.t('devices.overview.cut', '{n} of {total} values shown.', { n: MAX, total: vals.length }))}
+                    <button type="button" class="btn btn-ghost btn-sm" ${this._act('_switchDeviceTab', ['measurements'])}>${this._esc(this.t('devices.overview.cutAll', 'See them all in Measurements'))}</button></p>` : '');
+        } catch (e) { box.innerHTML = this._loadFailed(this.t('devices.overview.live', 'Live values'), e); }
     },
 
     // Errors put at their inputs: {path: message} → the field it names is
@@ -2074,7 +2279,8 @@ Object.assign(JanitzaMonitor.prototype, {
             return { cls: 'err', mark: '✗', text: det?.errors?.join(' · ') || (typeof det === 'string' ? det : r.statusText) };
         }
         if (res.ok === null || res.ok === undefined) return { cls: 'info', mark: 'ℹ', text: res.message || '' };
-        return res.ok ? { cls: 'ok', mark: '✓', text: res.message || '' } : { cls: 'err', mark: '✗', text: res.message || '' };
+        return res.ok ? { cls: 'ok', mark: '✓', text: res.message || '' }
+            : { cls: 'err', mark: '✗', text: DeviceState.why({ health_why: res.why, health_reason: res.message }, this.t.bind(this)) };
     },
 
     _showTestResult(out, r, res) {
@@ -2128,14 +2334,68 @@ Object.assign(JanitzaMonitor.prototype, {
 
 
 
-    async copyText(text, btn) {
-        try { await navigator.clipboard.writeText(text); }
-        catch (e) { /* clipboard blocked (non-HTTPS/older browser) — the field is selectable as fallback */ }
-        if (btn) {
-            const o = btn.innerHTML;
-            btn.innerHTML = '<i aria-hidden="true" class="bi bi-check-lg"></i>';
-            setTimeout(() => { btn.innerHTML = o; }, 1200);
+    // Copies a text and says what came of it. Browsers give the clipboard to
+    // HTTPS and localhost only: elsewhere the text is selected and copied the
+    // old way, and when that is refused too it is left selected for Ctrl+C.
+    // shown: the element that shows the text (else the one beside the button).
+    async copyText(text, btn, shown = null) {
+        let ok = false;
+        try { await navigator.clipboard.writeText(text); ok = true; }
+        catch (e) { ok = this._copySelected(text, btn); }
+        if (!ok) {
+            const src = shown || btn?.parentElement?.querySelector('code, pre, input');
+            if (src?.select) { src.focus(); src.select(); }
+            else if (src) window.getSelection()?.selectAllChildren(src);
+            this.showToast('warning', this.t('common.notCopied', 'Not copied'), src
+                ? this.t('common.pressCtrlC', 'The browser does not let this page copy (it needs HTTPS). The text is selected: press Ctrl+C.')
+                : this.t('common.copyByHand', 'The browser does not let this page copy (it needs HTTPS): select the text and press Ctrl+C.'), 8000);
+            return false;
         }
+        if (btn && !btn.dataset.copied) {
+            const o = btn.innerHTML;
+            btn.dataset.copied = '1';
+            btn.innerHTML = `<i aria-hidden="true" class="bi bi-check-lg"></i><span class="sr-only">${this._esc(this.t('common.copied', 'Copied'))}</span>`;
+            setTimeout(() => { btn.innerHTML = o; delete btn.dataset.copied; }, 1200);
+        }
+        return true;
+    },
+
+    // copy an element's text (a command shown in a panel)
+    copyElText(elId, btn) {
+        const el = document.getElementById(elId);
+        return el ? this.copyText(el.textContent, btn, el) : false;
+    },
+
+    _copySelected(text, btn) {
+        const had = document.activeElement;
+        const box = document.createElement('textarea');
+        box.value = text;
+        box.readOnly = true;
+        box.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
+        (btn?.closest('.modal-content') || document.body).appendChild(box);    // an open dialog keeps the focus inside
+        box.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+        box.remove();
+        had?.focus?.();
+        return ok;
+    },
+
+    // One request of a page and what came of it: {ok, r, d, why}. A refusal
+    // and a lost connection are both said, under `title`; quiet: the caller
+    // shows `why` itself.
+    async _send(title, send, { quiet = false } = {}) {
+        let r = null, d = {}, why = '';
+        try {
+            r = await send();
+            d = await r.json().catch(() => ({}));
+            if (!r.ok) why = this._respError(r, d);
+        } catch (e) { why = this._loadWhy(e); }
+        const ok = !!(r && r.ok);
+        // said elsewhere already: a stale tag by the device's banner, a refusal for the role by _roleRefused
+        const told = !!r && ((r.status === 412 && !!window.DeviceStore?.conflict) || (r.status === 403 && this._roleSpeaks(d.detail)));
+        if (!ok && !quiet && !told) this.showToast('error', title, why);
+        return { ok, r, d, why };
     },
 
     // a command the template offers, enabled (or not) on this device of its own
@@ -2153,6 +2413,7 @@ Object.assign(JanitzaMonitor.prototype, {
             this.showToast('error', this.t('commands.tab', 'Commands'), String(e.message || e));
         }
         await this._fetchDevices?.(true);
+        this._ddvCommandsChanged(id);
         this._initDeviceCommands(id);
     },
 
@@ -2169,6 +2430,8 @@ Object.assign(JanitzaMonitor.prototype, {
     async testDevice(id, btn) {
         const orig = btn ? btn.innerHTML : '';
         if (btn) { btn.disabled = true; btn.innerHTML = '<span class="btn-spinner"></span>'; }
+        // from a menu there is no button to mark, and a silent device takes its whole timeout
+        else this.showToast('info', this.t('devices.testInfo', 'Test'), this.t('devices.testing', 'Testing {name}…', { name: (this._devices || []).find(x => x.id === id)?.name || id }));
         try {
             const r = await window.DeviceStore.devWrite(id, 'POST', `/api/devices/${encodeURIComponent(id)}/test`);
             const v = this._testVerdict(r, await r.json().catch(() => ({})));
@@ -2177,29 +2440,36 @@ Object.assign(JanitzaMonitor.prototype, {
                                : v.cls === 'info' ? this.t('devices.testInfo', 'Test') : this.t('devices.testFail', 'Test failed'),
                            v.text);
         } catch (e) {
-            this.showToast('error', this.t('devices.testFail', 'Test failed'), e.message);
+            this.showToast('error', this.t('devices.testFail', 'Test failed'), this._errMsg(e));
         } finally {
             if (btn) { btn.disabled = false; btn.innerHTML = orig; }
         }
     },
 
     // a command writes to equipment: say what, with which values, on what
+    // a command's values as its card names them, with their units
+    _cmdSaid(cmd, params) {
+        return Object.entries(params || {}).map(([k, v]) => {
+            const p = (cmd.params || {})[k] || {};
+            return `${this._paramWord(p, k)} = ${this._cmdValueText(p, v)}`;
+        }).join(', ');
+    },
+
     _confirmCommand(cmd, said, target, extra = '') {
         const t = (k, d, p) => this.t(k, d, p);
+        const dev = (this._devices || []).find(x => x.id === target);
+        const on = dev && dev.name ? dev.name : target;
         return this.confirmAction({
-            title: t('commands.runTitle', 'Run {name}', { name: cmd.label || cmd.name }),
-            message: t('commands.runOn', 'On {target}, with {params}.', { target, params: said }) + (extra ? `\n${extra}` : ''),
+            title: t('commands.sendTitle', 'Send the command “{name}”?', { name: this._labelWord(cmd.label || cmd.name, cmd.name) }),
+            message: (said ? t('commands.runOn', 'On {target}, with {params}.', { target: on, params: said })
+                : t('commands.runOnPlain', 'On {target}.', { target: on })) + (extra ? `\n${extra}` : ''),
             confirmLabel: t('commands.confirm', 'Run'),
         });
     },
 
     // seconds said as a person would: "45 s", "10 min", "1 h 5 min"
     _fmtDuration(sec) {
-        const n = Math.max(0, Math.round(Number(sec) || 0));
-        if (n < 60) return `${n} s`;
-        if (n < 3600) return `${Math.round(n / 60)} min`;
-        const h = Math.floor(n / 3600), m = Math.round((n % 3600) / 60);
-        return m ? `${h} h ${m} min` : `${h} h`;
+        return this._span(Number(sec) || 0);
     },
 
     // "Who drives it": one row per channel these commands control — the rule
@@ -2234,6 +2504,13 @@ Object.assign(JanitzaMonitor.prototype, {
     _channelsCardHtml(chans) {
         if (!(chans || []).length) return '';
         const t = (k, d, p) => this.t(k, d, p);
+        const cmdOf = name => (this._devCmds || []).find(c => c.name === name);
+        // a channel without a name of its own is called as its one command
+        const chName = ch => {
+            if (ch.label) return this._labelWord(ch.label, ch.channel);
+            const cmd = (ch.commands || []).length === 1 && cmdOf(ch.commands[0]);
+            return cmd && cmd.label ? this._labelWord(cmd.label, cmd.name) : ch.channel;
+        };
         const rows = chans.map(ch => {
             // in charge: the rule winning the channel now, else the one that
             // owns it (armed, asking nothing yet)
@@ -2245,10 +2522,10 @@ Object.assign(JanitzaMonitor.prototype, {
                 + ((st.on ? st.on_for_s : st.off_for_s) != null ? ` · ${t('commands.ch.since', 'for')} ${this._fmtDuration(st.on ? st.on_for_s : st.off_for_s)}` : '')
                 + (st.starts_last_h ? ` · ${this.tn('commands.ch.starts', st.starts_last_h, '{n} start(s) in the last hour')}` : '');
             return `<tr data-channel="${this._esc(ch.channel)}">
-                <td><b>${this._esc(ch.label || ch.channel)}</b><div class="field-hint">${(ch.commands || []).map(c => `<code>${this._esc(c)}</code>`).join(' ')}</div></td>
+                <td><b>${this._esc(chName(ch))}</b><div class="field-hint">${(ch.commands || []).map(c => `<code>${this._esc(c)}</code>`).join(' ')}</div></td>
                 <td>${win ? `<a href="#" ${this._act('openRule', [win.rule])}>${this._esc(win.rule)}</a>
                         <span class="dev-chip">${this._esc(win.layer)}</span> <span class="dev-chip">${this._esc(win.mode)}</span>
-                        ${win.want != null ? `<div class="field-hint">${t('commands.ch.asks', 'asks for')} ${this._esc(typeof win.want === 'object' ? Object.entries(win.want).map(([k, v]) => `${k} = ${v}`).join(', ') : String(win.want))}</div>` : ''}`
+                        ${win.want != null ? `<div class="field-hint">${t('commands.ch.asks', 'asks for')} ${this._esc(typeof win.want === 'object' ? this._cmdSaid(cmdOf((ch.commands || [])[0]) || {}, win.want) : String(win.want))}</div>` : ''}`
                     : `<span class="field-hint">${t('commands.ch.noRule', 'No rule — commands from here, the API or MQTT')}</span>`}
                     ${ch.paused_until_s ? `<div class="field-hint">${t('commands.ch.paused', 'Paused by an override — {time} left.', { time: this._fmtDuration(ch.paused_until_s) })}</div>` : ''}</td>
                 <td>${others.length ? `<details><summary class="field-hint">${this.tn('commands.ch.others', others.length, '{n} other rule(s)')}</summary>${others.map(r =>
@@ -2315,7 +2592,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const ask = {
             kind: 'device', id, details,
             host: onPage ? document.getElementById('devUsedBy') : null,
-            title: t('devices.deleteTitle', 'Delete device {id}', { id }),
+            title: t('devices.deleteTitle', 'Delete device {id}', { id: dev.name && dev.name !== id ? `${dev.name} (${id})` : id }),
             message: t('devices.deleteConfirm', // admin: only an admin deletes
                 'Its polling stops and it leaves the configuration. Undo (for 10 s) or ⋯ → Deleted devices: restore… brings it back; its measurement selection stays on disk.'),
         };

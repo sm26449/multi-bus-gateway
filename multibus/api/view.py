@@ -19,10 +19,11 @@ import logging
 from typing import Dict
 
 from multibus.catalog.device_kind import device_kind as _device_kind
-from multibus.devices import endpoint_aggregator as _aggregator
+from multibus.core import why
 from multibus.devices.device_registry import health_verdict
 from multibus.core.config import (
     CAN_PROTOCOLS, SERIAL_PROTOCOLS, VIRTUAL_MAP_PROTOCOLS, VIRTUAL_MAP_SERIAL)
+from multibus.routes._shared import device_asleep
 
 logger = logging.getLogger("multibus.api")  # preserve caplog logger name
 
@@ -289,11 +290,11 @@ class DeviceView:
                     'data_health': health,
                     'health_cause': cause,
                     'health_reason': hv.get('reason'),
+                    'health_why': why.wire(hv.get('reason')),
                 })
-                # the aggregator's night rule, as /api/status reads it: an
-                # inverter asleep is not "not responding" on any page (ADR-0054)
-                _ep = getattr(dev_cfg, 'endpoint_id', '') or ''
-                if _ep and dev_cfg.id in _aggregator.asleep_units(_ep):
+                # the night rule, as /api/status reads it: a device asleep
+                # with the sun is not "not responding" on any page (ADR-0054)
+                if device_asleep(dev_cfg, client, template_registry.get):
                     entry['asleep'] = True
                 from multibus.transports.can.can_client import stats_summary as _can_summary
                 _cs = _can_summary(stats)

@@ -180,6 +180,12 @@ def test_a_sequence_pauses_a_lower_rule_and_a_safety_rule_stops_it(tmp_path):
     assert client.post("/api/sequences", json={**seq, 'steps': [{'command': {'device': 'vfd1', 'name': 'nope'}}]}).status_code == 422
     assert client.post("/api/rules", json=_rule('day', 'schedule', ALWAYS, 25)).status_code == 200
     rt.tick()
+    lifted, real = [], app.state.sequences._lift_pauses
+
+    def lift(via):
+        lifted.extend(k for k, st in rt.states.items() if st.paused_until is not None)
+        return real(via)
+    app.state.sequences._lift_pauses = lift
     r = client.post("/api/sequences/boost/run", json={})
     assert r.status_code == 200 and r.json()['status'] in ('running', 'done')
     for _ in range(100):
@@ -188,7 +194,9 @@ def test_a_sequence_pauses_a_lower_rule_and_a_safety_rule_stops_it(tmp_path):
         time.sleep(0.05)
     last = client.get("/api/sequences/boost").json()['last'][0]
     assert last['status'] == 'done' and _freqs(drive)[-1] == 30
-    assert rt.states[('day', 'vfd1')].paused_until is not None   # the schedule waits while the sequence acts
+    # the schedule waited while the sequence acted, and has its drive back with the run's end (AUD-SEQ-2)
+    assert ('day', 'vfd1') in lifted
+    assert rt.states[('day', 'vfd1')].paused_until is None
     plan = client.post("/api/sequences/boost/run", json={'dry_run': True}).json()
     assert plan['status'] == 'dry_run' and len(_freqs(drive)) == 2
     # a safety rule holding the drive: the sequence is refused at its first command

@@ -11,7 +11,7 @@ from multibus.core.config.connection import (
     ModbusConfig, settle_seconds, _modules, primary_opcua_kept, primary_rest_push_kept, _number_or,
 )
 from multibus.core.config.models import (
-    MQTTConfig, INFLUX_HEARTBEAT_START_S, _heartbeat_setting, InfluxDBConfig, SecurityConfig,
+    MQTTConfig, INFLUX_HEARTBEAT_START_S, _heartbeat_setting, INFLUX_RAW_DAYS, _raw_days_setting, InfluxDBConfig, SecurityConfig,
     OPCUA_ENCRYPTION, _REMOVED_397, OpcUaConfig, UIConfig, PollGroup, parse_address_list,
 )
 
@@ -98,6 +98,8 @@ class ConfigSectionsMixin:
                 buffer_minutes=i.get('buffer_minutes', self.influxdb.buffer_minutes),
                 buffer_max_points=i.get('buffer_max_points', self.influxdb.buffer_max_points),
                 buffer_persist=i.get('buffer_persist', self.influxdb.buffer_persist),
+                raw_days=_raw_days_setting(i.get('raw_days', INFLUX_RAW_DAYS)),
+                archive=bool(i.get('archive', True)),
                 default_bucket_pattern=i.get('default_bucket_pattern', self.influxdb.default_bucket_pattern),
             )
 

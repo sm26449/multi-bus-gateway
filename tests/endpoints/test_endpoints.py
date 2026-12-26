@@ -970,6 +970,44 @@ def test_template_changes_are_previewed_then_applied_and_a_new_bank_is_up_to_dat
     assert r.status_code == 200
     assert [(u["registers"], u["added"]) for u in r.json()["units"]] == [(1, 1), (1, 1)]
     assert client.get("/api/endpoints/bank/template-changes").json()["pending"] is False
+    # read unlike the template: told apart, and changed only when named
+    for uid in ("bank-u1", "bank-u2"):
+        f = cfg.device_registers_path(uid)
+        d = _json.loads(f.read_text())
+        next(row for row in d["registers"] if row["name"] == "maxdiscurt")["scale"] = 777
+        f.write_text(_json.dumps(d))
+    plan = client.get("/api/endpoints/bank/template-changes").json()
+    assert plan["pending"] is False
+    assert [(c["field"], c["key"], c["before"], c["units"]) for c in plan["reading"]] == [("maxdiscurt", "scale", 777, 2)]
+    assert client.get("/api/endpoints/bank").json()["template_update"]["reading"] == 1
+    assert client.post("/api/endpoints/bank/refresh-from-template", json={"read": "maxdiscurt"}).status_code == 422
+    assert client.post("/api/endpoints/bank/refresh-from-template").status_code == 200
+    assert '"scale": 777' in cfg.device_registers_path("bank-u1").read_text()
+    assert client.post("/api/endpoints/bank/refresh-from-template", json={"read": ["maxdiscurt"]}).status_code == 200
+    assert client.get("/api/endpoints/bank/template-changes").json()["reading"] == []
+
+
+@needs_tc
+def test_a_new_word_order_says_the_primary_waits_for_the_gateway(tmp_path, monkeypatch):
+    import multibus.device_template as dt
+    from multibus.api import create_api
+    monkeypatch.setattr(dt, 'USER_DIR', tmp_path / 'user_templates')
+    cfg = write_config(tmp_path)
+    app, _ = create_api(cfg, None, None, None, devices=[(d, None) for d in cfg.devices])
+    client = TestClient(app, raise_server_exceptions=False)
+    tpl = {"id": "mine", "name": "Mine", "protocol": {"byte_order": "big"},
+           "registers": [{"address": 1, "name": "v", "label": "V", "unit": "V", "data_type": "float"}]}
+
+    def save(**more):
+        return client.post("/api/device-templates", json={"device_template": {**tpl, **more}})
+    assert save().status_code == 200
+    primary = next(d for d in cfg.devices if d.primary)
+    primary.template = "mine"
+    r = save(name="Mine too")
+    assert r.status_code == 200 and "needs_gateway_restart" not in r.json()
+    r = save(protocol={"byte_order": "little"})
+    assert r.json()["needs_gateway_restart"] == [primary.id]
+    assert primary.id not in r.json()["restarted"]
 
 
 @needs_tc

@@ -72,6 +72,10 @@ cd multi-bus-gateway
 
 # 2) Create your environment file — REQUIRED: the four stack secrets have no defaults
 cp .env.example .env
+for v in MQTT_PASSWORD DOCKER_INFLUXDB_INIT_PASSWORD DOCKER_INFLUXDB_INIT_ADMIN_TOKEN GF_SECURITY_ADMIN_PASSWORD; do
+  sed -i "s|^# *$v=.*|$v=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')|" .env
+done
+#    random secrets, written into .env: keep a copy of the file off this machine
 
 # 3) Start the COMPLETE stack — gateway + MQTT broker (mosquitto) +
 #    InfluxDB + Grafana (MQTT Explorer only with --profile debug). Everything the product
@@ -84,11 +88,11 @@ docker compose logs multi-bus-gateway | grep -A3 'FIRST RUN'
 ```
 
 Out of the box the pipeline is live end-to-end: the gateway publishes to
-the bundled broker (its default broker host is `mosquitto`), **MQTT
-Explorer** on `:4000` shows every topic flowing, and InfluxDB self-
-configures on first boot (org/bucket `multibus`; change the password/token
-in `.env`, then enable the sink in Settings → InfluxDB and paste the token —
-Grafana is on `:3000`). Want less? Start only what you need:
+the bundled broker (its default broker host is `mosquitto`), InfluxDB self-configures on first boot (org/bucket `multibus`), and
+**MQTT Explorer** shows every topic flowing when you start it
+(`docker compose --profile debug up -d`, then `127.0.0.1:4000` on the host).
+For history, enable the sink in Settings → InfluxDB and paste the token, `DOCKER_INFLUXDB_INIT_ADMIN_TOKEN` from `.env`;
+Grafana is on `:3000` (`GF_SECURITY_ADMIN_PASSWORD`). Want less? Start only what you need:
 `docker compose up -d multi-bus-gateway mosquitto`. Prefer your own broker
 or InfluxDB later? Point the gateway at them from the UI — the bundled ones
 are ordinary containers you can simply stop.
@@ -152,8 +156,8 @@ each pipeline connects — click one for details.
 
 Open `http://<host>:8080`. The top navigation is one row:
 
-**Dashboard** · **Analysis ▾** (Energy, History) · **Assets ▾** (Devices, Virtual Meters, Virtual BMS
-*Experimental*) · **Configuration ▾** (Rules, Templates) · **System ▾**
+**Dashboard** · **Analysis ▾** (Energy, History, Alarms) · **Assets ▾** (Devices, Virtual Meters, Virtual BMS
+*Experimental*, Point list) · **Configuration ▾** (Rules, Templates) · **System ▾**
 (Diagnostics, Settings) · **Status**.
 
 A group opens a small menu; its button is lit while one of its pages is
@@ -352,6 +356,11 @@ dashboard view is `#/dashboard/<device>`. The pages:
 - **Assets → Virtual BMS** *(Experimental)* — aggregate battery packs into one
   logical BMS served to an inverter over CAN (see §11e). Not yet validated
   on hardware: do not arm one on an inverter in service.
+- **Assets → Point list** — every measurement of the installation: where it is read, under which name it goes
+  out (MQTT, InfluxDB, OPC UA), its value and quality; as CSV for a SCADA, and as an **acceptance report** to
+  print and sign. *OK* in the report means that the point is being read, not that its value is right: that is
+  what the *Compared* column is for. *TO CHECK* marks a value that is unlikely (wrong type, scale or byte order);
+  a value whose device does not answer now is *NOK*, with the device's state and the value's age.
 - **Configuration → Rules** — the declarative controller: one card per rule
   with its state, want → actual, decisions, Arm / To shadow (see §14c).
 - **Configuration → Templates** — the catalog behind your devices, in four
@@ -1392,7 +1401,10 @@ reason.
 ## 9. InfluxDB & Grafana
 
 Settings → **InfluxDB**: URL, token, org, bucket. Per-device buckets are
-auto-created with 90-day retention; per-register measurement/tags are set in
+auto-created and keep every point for **365 days** (*Keep every point for*);
+older history stays as one row every 5 minutes. The list below the settings
+says it for each bucket and changes those made earlier; details in
+[operations.md](operations.md#the-history-and-the-other-volumes). Per-register measurement/tags are set in
 the Measurements tab. Point Grafana at the same bucket. Both ship in the
 default compose stack — InfluxDB self-configures on first boot and Grafana
 listens on `:3000` (see §2); this page is only about wiring the gateway to
@@ -1442,7 +1454,10 @@ current state is republished instead.
 Per-device **History** (aggregated lines with a min/max band) and **Energy**
 (monthly totals from cumulative counters + daily breakdown, in the timezone
 from §18; the Energy tab's counter selection is per device) read this data
-back.
+back. A month known only in part says why under its figure: recorded from a later
+day, a counter that started again (a replaced meter; both sides are counted), or
+energy counted while nothing was recorded. **Day by day, as numbers** opens the
+same days as a table; `*` marks a day known only in part.
 
 ---
 
@@ -1713,7 +1728,8 @@ schema, API) live in [pq-recorder.md](pq-recorder.md).
 ## 11d. OPC UA server — for SCADA and HMI panels
 
 Settings → **OPC UA**: switch it on, check the port (4840), Save & Apply.
-Every device and value appears as `Objects/MBG/Devices/<device>/<value>`,
+A new device is **not** served until you switch it on: its ⋯ → **Outputs…** →
+**OPC UA**. Its values then appear as `Objects/MBG/Devices/<device>/<value>`,
 read-only. Each value carries:
 - its **quality**: Good; Uncertain when old; Uncertain-no-communication,
   still with the last value, when the device does not answer;
@@ -1765,9 +1781,13 @@ configured `bounds`) or, with no command younger than `command_max_age_s`
 enable floors to 0, so with no EMS the inverter is told it may neither
 charge nor discharge. An EMS commands over MQTT on
 `mbg/devices/<id>/cmd/<field>` (the base follows `mqtt.default_topic_pattern`;
-a retained message is ignored), and the instance publishes what it sends on
+a retained message is ignored; the same gates as every other write topic:
+`security.allow_writes`, `mqtt.allow_write_entities` and a broker with a
+login), and the instance publishes what it sends on
 `mbg/devices/<id>/<field>`, armed or not. A field without finite `bounds`
-cannot be commanded.
+cannot be commanded. Without a measured temperature from the batteries
+nothing is sent as live: a missing one would read 0 °C on the inverter
+(`temps_missing` in the status).
 
 **Arming.** **Arm…** (it asks first) needs, in this order of checks:
 
@@ -1815,6 +1835,15 @@ The configuration keys and their ranges: [config-reference.md](config-reference.
 the endpoints: [API.md](API.md#virtual-bms-experimental).
 
 ## 12. Alerts & notifications
+
+**The alarm list** (Analysis → Alarms) shows what is wrong now and what happened that nobody has acknowledged
+yet, also when no channel below is set up. *Acknowledge* says you have seen it, with your name and an optional
+note; it switches nothing off and repairs nothing. An alarm leaves the list for *What was* when it is over **and**
+acknowledged. The header counts what waits. The list survives a restart.
+
+**On a fresh install nobody is told**: sending alerts is off until you switch it
+on in Settings → Alerts. The alarm list works either way. What each alarm means
+and what to do is in [alarms.md](alarms.md).
 
 The gateway **produces** alert events; it does not send SMS, chat or e-mail
 itself. For notifications on any channel — SMS, Telegram, e-mail and
@@ -2449,7 +2478,7 @@ input's), reads the target's read-back from the store, and asks for one
    **Time and timers:** expressions also read the clock (`hour()`,
    `weekday()`, `between("10:00", "16:00")`, in `ui.timezone`) and the
    rules' counters (`run_today_h("id")`, `starts_today("id")`). The timers
-   are `for_s`, `min_on_s`, `min_off_s`, `max_on_s` (with a rest) and
+   are `for_s`, `off_for_s` (the same wait, before switching off), `min_on_s`, `min_off_s`, `max_on_s` (with a rest) and
    `max_starts_per_h`. They hold a start or a stop, never the stale-safe
    path ([rules.md §1](rules.md#1-before-you-write-one)).
    `schedule`: the last entry `{days, at, value}` already reached (up to a
@@ -2579,8 +2608,11 @@ Settings → **Backup & Restore**.
 - **Semantic diff** — any snapshot diffs against the live config or another
   snapshot **key by key** (not line noise): *what would a rollback undo*.
   Secret values are masked.
-- **Rollback** — restore replaces the bundle verbatim, after taking a
-  `pre-restore` snapshot, so a rollback is itself reversible.
+- **Rollback** — restore replaces every file the restore point holds, after
+  taking a `pre-restore` snapshot, so a rollback is itself reversible. Rules,
+  sequences and virtual meters the restore point does not have at all are kept
+  as they are, and the result names them. A restore cut short by a power loss
+  is completed at the next start.
 - **A restore or an import locks writes by default.** Before it applies,
   the dialog says what the bundle would re-enable — devices, components and
   installation units with writes unlocked, enabled command bindings on them
@@ -2602,7 +2634,8 @@ Settings → **Backup & Restore**.
   restarted**. A change of the primary device (`primary_device`) needs a
   restart too. The answer's `restart_required` is `true` whenever the
   configuration holds any device other than the primary — a conservative
-  flag; a restart is needed only for the two cases above.
+  flag; a restart is needed only for the two cases above and for a device
+  that stays but reads other registers now (it keeps the old list until then).
 - **Last-known-good (LKG) boot seatbelt** — after ~5 minutes of healthy
   uptime the bundle is marked LKG. If `config.yaml` fails to parse at boot
   (bad manual edit, torn write), the gateway restores LKG automatically and
@@ -2636,7 +2669,9 @@ Settings → **Backup & Restore**.
 **What goes into a backup/snapshot:** `config.yaml`, each device's selected
 registers, the user's device templates, `virtual_meters.yaml` + the
 virtual-meter templates under `config/templates/`, calculated-register
-presets and the rules (`rules.yaml`). The passkey registry
+presets, the MQTT finder's own rules, the rules (`rules.yaml`) and the
+sequences (`sequences.yaml`). In a backup every rule is stored **in shadow**; a
+snapshot keeps it as it is. The passkey registry
 (`passkeys.json`) goes **only** into the with-secrets backup
 (`include_secrets=true`) and into snapshots — otherwise a restore would
 unlock authentication.
@@ -2645,6 +2680,16 @@ unlock authentication.
 - `audit.jsonl` / `events.jsonl` — operational history, self-rotating; copy
   them manually if you need them for analysis.
 - `write_leases.json` — ephemeral by design (leases rebuild themselves).
+- `service_tokens.json` — the tokens of other programs open this gateway: make
+  new ones after a move.
+- `.env` (the stack's four passwords) and the history in InfluxDB. The whole
+  table, with the commands: [operations.md](operations.md#what-to-back-up).
+
+**What an import does with rules and sequences.** They are added to the ones
+that are here. A rule arrives **in shadow**, whatever it was: look at its
+preview and arm it. A rule that is armed here is not replaced, one that a save
+would refuse is left out, and the page names both. A backup of an older version
+holds no rules: the page says so, and yours stay.
 
 **Pitfall:** snapshots live under `config/snapshots/` inside the config
 volume — they protect against bad edits, not against losing the volume.
@@ -2652,20 +2697,25 @@ Keep an exported ZIP somewhere else too.
 
 **Disaster recovery (lost host / lost volume), start to finish:**
 
-1. On the new host: `git clone … && cp .env.example .env && docker compose
-   up -d` — a fresh gateway boots with first-run credentials (printed once
-   in the log).
+1. On the new host, install as in [§2](#2-install-docker). Have the old `.env`?
+   Copy it instead of making a new one: the passwords of the broker and the
+   database stay the same. The fresh gateway boots with first-run credentials
+   (printed once in the log).
 2. Log in, go to Settings → **Backup & Restore** → **Restore backup**, upload your
    exported ZIP (a with-secrets export restores passkeys and device
-   credentials too; a sanitized one asks you to re-enter secrets).
+   credentials too; a sanitized one asks you to re-enter secrets). With a new
+   `.env`, paste the new InfluxDB token in Settings → InfluxDB.
 3. The import applies config, devices, register selections, virtual meters
-   and calculated presets in one shot, with every write path **locked**
+   calculated presets, rules and sequences in one shot, with every write path **locked**
    (the default): unlock each device deliberately once it reads right. A
    device the backup moved to another connection keeps refusing writes
    until a restart — when in doubt, restart the container
    (`docker compose restart multi-bus-gateway`) so every poller starts from
    the restored definitions.
-4. Re-check: `/health` shows the meters, Status shows every device polling,
+4. Read each rule's preview and arm it again; make new service tokens. Put the
+   history back if you have its archive
+   ([operations.md](operations.md#the-history-and-the-other-volumes)).
+5. Re-check: `/health` says `ok`, Status shows every device polling,
    and your ESS/consumers reconnect to the virtual-meter ports on their own.
 
 ---
@@ -2831,8 +2881,11 @@ written. View/filter it on the Status page (admin), or export CSV via
   `gateway_mqtt_connected/published_total`,
   `gateway_influx_connected/written_total/buffer_points/dropped_total`,
   `gateway_vmeter_up/requests_total/request_rate/errors_total/connections/
-  quality`, and a listen-only bus's counters once per bus as
-  `gateway_bus_*_total`. Scrape example:
+  quality`, the gateway's own `process_resident_memory_bytes` and
+  `process_cpu_seconds_total`, and a listen-only bus's counters once per bus as
+  `gateway_bus_*_total`. `gateway_device_up` is 1 while the device gives
+  data (or sleeps with the sun), 0 once it is silent, even with the
+  connection still open. Scrape example:
 
   ```yaml
   scrape_configs:
@@ -2840,12 +2893,13 @@ written. View/filter it on the Status page (admin), or export CSV via
       static_configs: [{ targets: ["gateway:8080"] }]
   ```
 - **`/health`** — container probe. Returns HTTP 503 **only** when an
-  enabled virtual meter is genuinely down (something a restart may fix); an
-  unreachable upstream meter degrades the body status but stays HTTP 200 —
+  enabled virtual meter is genuinely down (something a restart may fix); a
+  device that is down makes the body say `degraded` (`down` when all of them
+  are), with counts in `devices`, but stays HTTP 200 —
   restarting the container can't fix your wiring, and the vmeter watchdog
   already fail-safes consumers.
-- **Event log** — persisted ring (`config/events.jsonl`, last 300): read
-  failures, sink connect/disconnect, vmeter lifecycle, rollbacks, alerts.
+- **Event log** — persisted ring (`config/events.jsonl`, up to 30 000
+  entries or 8 MB: a month and more at a normal rate): read failures, sink connect/disconnect, vmeter lifecycle, rollbacks, alerts.
 
 ---
 

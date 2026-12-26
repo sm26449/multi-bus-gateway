@@ -52,7 +52,7 @@ from multibus.core.config.connection import (  # noqa: F401
 from multibus.core.config.models import (  # noqa: F401
     PRIMARY_DEVICE_ID, LEGACY_TOPIC_PREFIX, LEGACY_HA_DEVICE_NAME, SourceConfig, DeviceConfig,
     MQTTConfig, INFLUX_HEARTBEAT_START_S, HEARTBEAT_MAX_S, PREVIEW_BUDGET, preview_budget_error,
-    heartbeat_seconds, _device_heartbeat, _heartbeat_setting, InfluxDBConfig, SecurityConfig,
+    heartbeat_seconds, _device_heartbeat, _heartbeat_setting, INFLUX_RAW_DAYS, raw_days_ok, InfluxDBConfig, SecurityConfig,
     OPCUA_ENCRYPTION, _on_off, _DATA_SECTIONS, _ACCESS_SECTIONS, _MAPPING_SECTIONS, _shape_sections,
     ConfigSaveBlocked, _REMOVED_397, _REMOVED_397_ENV, OpcUaConfig, UIConfig, PollGroup,
     parse_address_list, SelectedRegister,
@@ -216,6 +216,8 @@ class Config(BuildMixin, ComponentsMixin, EndpointsMixin, RawDevicesMixin,
         # Original (pre-env) values of secrets overridden by env vars, so a save
         # writes the config value — never the env secret — to config.yaml.
         self._env_secret_shadow: Dict[str, str] = {}
+        self._env_shadow: Dict[str, tuple] = {}       # 'mqtt.broker' → (the environment's, the file's)
+        self._file_keys: Dict[str, set] = {}          # section → the keys the file holds
         self.alerts: Dict = {}                # optional `alerts:` block (off by default)
         self.virtual_bms: list = []           # optional `virtual_bms:` instances (ADR-0037; off)
         # Whether the legacy primary (device #1, umg512) exists (ADR-0024).

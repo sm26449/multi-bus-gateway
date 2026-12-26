@@ -81,7 +81,8 @@ Object.assign(JanitzaMonitor.prototype, {
         if (view) { view.style.display = 'none'; view.innerHTML = ''; }
         const list = document.getElementById('devicesListView');
         if (list) list.style.display = '';
-        this.renderDevicesList();
+        this._view = { type: 'list' };                 // the address follows (app-router.js)
+        return this.renderDevicesList();
     },
 
     async _refreshEndpointDetail(id) {
@@ -132,7 +133,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _endpointCensusText(p) {
         const al = p.units_alarming ? ` · ${p.units_alarming} ${this.t('endpoints.alarming', 'alarming')}` : '';
-        return `${p.online_units}/${p.total_units} ${this.t('endpoints.answering', 'units answering')}${al}`;
+        return `${this._onlineHtml(p.units)}${al}`;
     },
 
     // what the unit itself declares wrong (its template's alarm fields)
@@ -153,15 +154,15 @@ Object.assign(JanitzaMonitor.prototype, {
         const h = p.headline || {};
         const t = (k, d) => this.t(k, d);
         const big = (label, v, unit, hint) => `<div style="min-width:120px;">
-            <div style="color:var(--text-secondary);font-size:11.5px;">${label}</div>
+            <div style="color:var(--text-secondary);font-size:12px;">${label}</div>
             <div style="font-weight:700;font-size:22px;letter-spacing:-.3px;font-variant-numeric:tabular-nums;">${
                 v == null ? '<span style="color:var(--text-tertiary,#8a94a0);font-weight:400;">—</span>' : this._endpointValue(v, unit)}</div>
-            ${hint ? `<div style="color:var(--text-tertiary,#8a94a0);font-size:11px;">${this._esc(hint)}</div>` : ''}
+            ${hint ? `<div style="color:var(--text-tertiary,#8a94a0);font-size:12px;">${this._esc(hint)}</div>` : ''}
         </div>`;
         // the template says what this installation's top line is (a battery
         // bank: power with its sign, SOC, energy, status, alarms)
         if ((p.headline_items || []).length) {
-            return p.headline_items.map(i => big(this._esc(i.label), i.value, i.unit || '', i.hint)).join('');
+            return p.headline_items.map(i => big(this._esc(this._labelWord(i.label, i.field)), i.value, i.unit || '', i.hint)).join('');
         }
         const site = h.energy_today != null || h.autonomy != null || h.self_consumption != null;
         return big(t('endpoints.head.now', 'Producing now'), h.power_now, 'W')
@@ -179,18 +180,18 @@ Object.assign(JanitzaMonitor.prototype, {
         const proto = { http: 'HTTP', tcp: 'Modbus TCP', 'rtu-tcp': 'Modbus RTU/TCP',
                         rtu: 'Modbus RTU', mqtt: 'MQTT',
                         rtu_tap: 'Modbus RTU tap (listen-only)' };
-        return `<div style="color:var(--text-secondary);font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;">${t('endpoints.readVia', 'Read via')}</div>`
+        return `<div style="color:var(--text-secondary);font-size:12px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;">${t('endpoints.readVia', 'Read via')}</div>`
             + rows.map(r => {
                 const where = r.protocol === 'http' ? '' : ` ${this._esc(r.address || '')}`;
                 const bits = [
                     `${proto[r.protocol] || this._esc(r.protocol)}${where}`,
                     r.interval_s != null ? `${t('endpoints.every', 'every')} ${r.interval_s} s` : null,
                     r.latency_ms != null ? `~${Math.round(r.latency_ms)} ms` : null,
-                    r.fail_pct_5m != null ? `${r.fail_pct_5m} % ${t('endpoints.failed5m', 'failed (5 min)')}` : null,
+                    r.fail_pct_5m != null && r.status !== 'asleep' ? `${r.fail_pct_5m} % ${t('endpoints.failed5m', 'failed (5 min)')}` : null,
                     `${r.units_ok}/${r.units_total} ${t('endpoints.units', 'units')}`,
                 ].filter(Boolean);
-                return `<div style="display:flex;gap:8px;align-items:baseline;font-size:12.5px;padding:2px 0;flex-wrap:wrap;" data-read-via="${this._esc(r.id)}">
-                    ${DeviceState.chip(DeviceState.of({ health: r.status || 'idle' }), this.t.bind(this))}
+                return `<div class="read-via" data-read-via="${this._esc(r.id)}">
+                    ${DeviceState.chip(this._srcState(r.status), this.t.bind(this))}
                     <b>${this._esc(r.id)}</b>
                     <span>${bits.join(' · ')}</span>
                 </div>`;
@@ -200,22 +201,30 @@ Object.assign(JanitzaMonitor.prototype, {
     // Where the units publish — the REAL per-group paths, not the endpoint
     // default no group may be using.
     // a per-unit topic pattern, shown as the path an operator will see
-    _topicShown(pattern, p) {
-        return String(pattern || '').replace(/\$\{unit_id\}/g, 'N')
+    _topicShown(pattern, p, group = null) {
+        if (!pattern) return this._topicDefault(p, group);
+        return String(pattern).replace(/\$\{unit_id\}/g, 'N')
             .replace(/\$\{device_id\}/g, '<unit>').replace(/\$\{endpoint_id\}/g, p.id);
+    },
+
+    // no pattern stored: where the units really publish, by the gateway's default
+    _topicDefault(p, group) {
+        const of = (p.units || []).filter(u => u.topic_prefix && (!group || u.group_id === group.id));
+        const shown = [...new Set(of.map(u => (of.length > 1 ? u.topic_prefix.split(u.device_id).join('<unit>') : u.topic_prefix)))];
+        return shown.join(' · ') || '—';
     },
 
     _endpointPublishHtml(p) {
         const t = (k, d) => this.t(k, d);
         const groups = p.groups || [];
         const rows = groups.length ? groups.map(g => ({
-            label: this._groupLabel(g), topic: (g.outputs || {}).topic_prefix || (p.mqtt || {}).topic_prefix || '',
+            label: this._groupLabel(g), group: g, topic: (g.outputs || {}).topic_prefix || (p.mqtt || {}).topic_prefix || '',
             bucket: (g.outputs || {}).bucket || (p.influxdb || {}).bucket || '',
         })) : [{ label: '', topic: (p.mqtt || {}).topic_prefix || '', bucket: (p.influxdb || {}).bucket || '' }];
-        const mq = rows.map(r => `${r.label ? this._esc(r.label) + ' ' : ''}<code style="font-size:11px;">${this._esc(this._topicShown(r.topic, p))}/…</code>`).join(' · ');
+        const mq = rows.map(r => `${r.label ? this._esc(r.label) + ' ' : ''}<code style="font-size:12px;">${this._esc(this._topicShown(r.topic, p, r.group))}/…</code>`).join(' · ');
         const buckets = [...new Set(rows.map(r => r.bucket).filter(Boolean))];
-        return `<span style="color:var(--text-secondary);font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;margin-right:8px;">${t('endpoints.publishesTo', 'Publishes to')}</span>
-            <span style="font-size:12.5px;">${mq}${buckets.length ? ` → InfluxDB <code style="font-size:11px;">${this._esc(buckets.join(', '))}</code>` : ''}</span>`;
+        return `<span style="color:var(--text-secondary);font-size:12px;text-transform:uppercase;letter-spacing:.4px;margin-right:8px;">${t('endpoints.publishesTo', 'Publishes to')}</span>
+            <span style="font-size:12.5px;">${mq}${buckets.length ? ` → InfluxDB <code style="font-size:12px;">${this._esc(buckets.join(', '))}</code>` : ''}</span>`;
     },
 
     // What this access point costs, measured on its own wire.
@@ -306,7 +315,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const nSrc = (g.sources || []).length;
             // the template's glance fields, else the role defaults
             const cols = (g.glance || []).length ? g.glance : (this._ROLE_LIVE[g.role] || ['power_active_total']);
-            const colLabel = c => ((p.fields || {})[c] || {}).label || this._liveLabel(c);
+            const colLabel = c => this._labelWord(((p.fields || {})[c] || {}).label || this._liveLabel(c), c);
             const hasTotal = g.aggregates && Object.keys(g.aggregates).some(k => !['units_online', 'units_total', 'units_asleep', 'status'].includes(k));
             const modbusHere = (g.sources || []).some(sx => sx.protocol !== 'http' && sx.protocol !== 'mqtt');
             return `
@@ -314,7 +323,7 @@ Object.assign(JanitzaMonitor.prototype, {
               <div class="settings-card-header">
                 <h3><i aria-hidden="true" class="bi ${this._esc(this._groupIcon(g))}"></i> ${this._esc(label)}
                   ${label !== g.id ? `<span class="dev-chip">${this._esc(g.id)}</span>` : ''}
-                  <span class="dev-chip">${g.online_units}/${g.total_units} ${t('endpoints.answeringShort', 'answering')}</span>
+                  <span class="dev-chip">${this._onlineHtml(g.units)}</span>
                   ${off ? `<span class="sink-pill warn">${t('devices.disabled', 'disabled')}</span>` : ''}
                 </h3>
                 <div class="header-actions">
@@ -348,13 +357,13 @@ Object.assign(JanitzaMonitor.prototype, {
                   <tbody data-group-units="${this._esc(g.id)}">${this._endpointUnitRowsHtml({ ...p, units: g.units }, cols)}</tbody>
                 </table></div>
                 ${hasTotal ? `<div data-group-totals="${this._esc(g.id)}" style="margin-top:14px;">
-                    <div style="color:var(--text-secondary);font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px;">
-                      ${t('endpoints.groupTotal', 'Group total')} <span style="text-transform:none;letter-spacing:0;">→ <code style="font-size:11px;">${this._esc(g.topic || '')}/…</code></span></div>
+                    <div style="color:var(--text-secondary);font-size:12px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px;">
+                      ${t('endpoints.groupTotal', 'Group total')} <span style="text-transform:none;letter-spacing:0;">→ <code style="font-size:12px;">${this._esc(g.topic || '')}/…</code></span></div>
                     ${this._endpointAggGridHtml({ aggregates: g.aggregates, aggregate_fields: g.aggregate_fields,
                                                   aggregate_order: g.aggregate_order })}
                   </div>` : (g.total_units > 1 ? `<div data-group-totals="${this._esc(g.id)}" style="margin-top:14px;">
-                    <div style="color:var(--text-secondary);font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px;">
-                      ${t('endpoints.groupTotal', 'Group total')} <span style="text-transform:none;letter-spacing:0;">→ <code style="font-size:11px;">${this._esc(g.topic || '')}/…</code></span></div>
+                    <div style="color:var(--text-secondary);font-size:12px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px;">
+                      ${t('endpoints.groupTotal', 'Group total')} <span style="text-transform:none;letter-spacing:0;">→ <code style="font-size:12px;">${this._esc(g.topic || '')}/…</code></span></div>
                     ${this._endpointAggGridHtml({ aggregates: {}, aggregate_fields: {} })}
                   </div>` : '')}
                 <details data-group-details="${this._esc(g.id)}" style="margin-top:14px;">
@@ -370,6 +379,12 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async toggleGroup(endpointId, groupId, el) {
         const p = this._endpointDetail;
+        // rules, meters and outputs may read it, as with a whole device
+        if (!el.checked && (!await this.confirmAction({
+            title: this.t('endpoints.groupOffTitle', 'Stop reading group {id}?', { id: groupId }),
+            message: this.t('endpoints.groupOffMsg', 'Its units are no longer read: rules, virtual meters and outputs that use their values stay without them until the group is switched on again.'),
+            confirmLabel: this.t('endpoints.groupOffGo', 'Stop reading'), danger: true,
+        }) || this._endpointDetail !== p)) { el.checked = true; return; }
         const groups = (p.groups || []).map(g => this._rawGroup(p, g.id,
             g.id === groupId ? { enabled: el.checked } : {}));
         if (!await this._saveGroups(endpointId, groups)) el.checked = !el.checked;
@@ -468,6 +483,9 @@ Object.assign(JanitzaMonitor.prototype, {
             }
             this.showToast('success', this.t('endpoints.groupSaved', 'Groups updated'), '');
             return true;
+        } catch (e) {
+            this.showToast('error', this.t('endpoints.saveFail', 'Save failed'), this._loadWhy(e));
+            return false;
         } finally {
             if (host) delete host.dataset.srcBusy;
             await this._refreshEndpointDetail(endpointId);
@@ -490,14 +508,15 @@ Object.assign(JanitzaMonitor.prototype, {
                 <button data-admin class="btn btn-ghost btn-sm" ${this._act('openSourceModal', [p.id, '', groupId || ''])}><i aria-hidden="true" class="bi bi-plus-lg"></i> ${t('endpoints.srcAdd', 'Add source')}</button>`;
         }
         const rows = srcs.map((s, i) => {
-            const ok = s.units_total ? s.units_ok === s.units_total : null;
+            const off = s.units_asleep && !s.units_ok;                       // asleep with its units
+            const ok = s.units_total && !off ? s.units_ok + (s.units_asleep || 0) === s.units_total : null;
             const dot = s.enabled === false ? 'var(--text-secondary,#8a94a0)'
                 : ok === null ? 'var(--text-secondary,#8a94a0)'
                 : ok ? 'var(--success,#22c55e)'
                 : s.units_ok ? 'var(--warning,#f59e0b)' : 'var(--danger,#ef4444)';
             const groups = Object.entries(s.poll_groups || {})
                 .map(([k, v]) => `${this._esc(k)} ${v}s`).join(' · ') || '—';
-            const fails = s.fail_pct_5m
+            const fails = s.fail_pct_5m && !off
                 ? ` <span style="color:var(--danger-text,#c0392b);">${s.fail_pct_5m} % ${t('endpoints.failed5m', 'failed (5 min)')}</span>` : '';
             return `
             <tr data-src-row="${this._esc(s.id)}" style="border-top:1px solid var(--border,#2a3038);">
@@ -516,10 +535,10 @@ Object.assign(JanitzaMonitor.prototype, {
               <td style="padding:8px 10px 8px 0;font-variant-numeric:tabular-nums;white-space:nowrap;">
                 ${s.units_ok}/${s.units_total} ${t('endpoints.answeringShort', 'answering')}${fails}
                 ${s.latency_ms != null ? ` · ${s.latency_ms} ms` : ''}
-                ${s.wire ? `<div style="font-size:11.5px;color:${(s.wire.crc_errors || s.wire.orphan_frames || s.wire.open_error) ? 'var(--warning-text)' : 'var(--text-secondary)'};"
+                ${s.wire ? `<div style="font-size:12px;color:${(s.wire.crc_errors || s.wire.orphan_frames || s.wire.open_error) ? 'var(--warning-text)' : 'var(--text-secondary)'};"
                     title="${t('endpoints.wireHint', 'The bus as the tap hears it: valid frames, CRC errors, frames with no partner, bytes skipped to realign. On a healthy bus CRC errors and orphans stay at 0.')}">
                     ${s.wire.open_error ? this._esc(s.wire.open_error) : `${t('endpoints.wireFrames', 'frames')} ${s.wire.frames ?? '—'} · CRC ${s.wire.crc_errors ?? 0} · ${t('endpoints.wireOrphans', 'orphans')} ${s.wire.orphan_frames ?? 0} · resync ${s.wire.resync_dropped_bytes ?? 0} B${s.wire.unpaired_responses != null ? ` · ${t('endpoints.wireUnpaired', 'unpaired')} ${s.wire.unpaired_responses} · ${t('endpoints.wireAcrossJunk', 'paired across junk')} ${s.wire.paired_across_junk ?? 0}` : ''}`}</div>
-                ${(s.wire.junk_samples || []).length && this._junkSamplesHtml ? `<details class="ep-wire-junk" style="white-space:normal;font-size:11.5px;">
+                ${(s.wire.junk_samples || []).length && this._junkSamplesHtml ? `<details class="ep-wire-junk" style="white-space:normal;font-size:12px;">
                     <summary>${this._esc(this.tn('endpoints.wireJunk', s.wire.junk_samples.length, '{n} skipped byte runs'))}</summary>
                     ${this._junkSamplesHtml(s.wire.junk_samples)}</details>` : ''}` : ''}
               </td>
@@ -541,7 +560,7 @@ Object.assign(JanitzaMonitor.prototype, {
             </tr>`;
         }).join('');
         return `<div style="overflow-x:auto;"><table style="width:100%;font-size:13px;">
-            <tr style="color:var(--text-secondary);font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;">
+            <tr style="color:var(--text-secondary);font-size:12px;text-transform:uppercase;letter-spacing:.4px;">
               <td style="padding-right:10px;">${t('endpoints.srcName', 'source')}</td>
               <td style="padding-right:10px;">${t('devices.wizard.protocol', 'Protocol')}</td>
               <td style="padding-right:10px;">${t('endpoints.srcAddress', 'address')}</td>
@@ -731,7 +750,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (save) { save.innerHTML = `<i aria-hidden="true" class="bi bi-check-lg"></i> ${this.t('common.save', 'Save')}`; this._setAction(save, 'saveSource', [endpointId]); }
         this._pickTemplate('srcTpl', { kind: () => this._srcRole || '',
             transport: () => this._tplTransportOf(document.getElementById('srcProto')?.value) });
-        this.openModal('endpointModal');
+        this._openEndpointModal();
     },
 
     _srcProtoChanged() {
@@ -822,25 +841,116 @@ Object.assign(JanitzaMonitor.prototype, {
     // controller's policy. This dialog is the operator's hand on the same
     // command the controller uses over MQTT or the API.
 
+    // What the numbers of a command mean and where its present state is read,
+    // put on each parameter: `words` {0: 'Off', 1: 'On'} (the states of the
+    // measurement it writes, else the legend in its label, else its aliases,
+    // else off/on), `reads` the measurement that holds it now ('' : none).
+    _cmdExplain(cmds, regs) {
+        const by = new Map((regs || []).map(r => [r.name, r]));
+        for (const cmd of cmds || []) {
+            for (const [name, p] of Object.entries(cmd.params || {})) {
+                const ref = '${' + name + '}';
+                const hit = [...(cmd.verify || []).map(v => [v.read, v.expect]), ...(cmd.writes || []).map(w => [w.register, w.value])]
+                    .find(([, v]) => v === ref);
+                p.reads = hit ? hit[0] : '';
+                p.said = p.label || name;
+                p.saidOf = name;
+                if (!p.allowed) continue;
+                const all = w => (p.allowed.every(v => w[v] != null) ? w : null);
+                const legend = {}, alias = {};
+                for (const m of p.said.matchAll(/(\d+)\s+([^\d,()][^,()]*)/g)) legend[m[1]] = m[2].trim();
+                for (const c of cmds) if (c.alias && c.alias.command === cmd.name && name in (c.alias.params || {})) alias[c.alias.params[name]] = c.label || c.name;
+                p.words = all((by.get(p.reads) || {}).enum || {}) || all(legend) || all(alias)
+                    || (p.allowed.every(v => v === 0 || v === 1) ? { 0: 'Off', 1: 'On' } : null);
+                // the choices say it now: "Mode (0 Auto, 1 Cool)" is "Mode"
+                if (!all(legend)) continue;
+                p.said = p.said.replace(/\(\s*\d+\s+[^()]*\)|(?:,?\s*\d+\s+[^\d,()][^,()]*)+/, '').trim();
+                if (!p.said) { p.said = cmd.label || name; p.saidOf = cmd.name; }
+            }
+        }
+        return cmds;
+    },
+
+    // a parameter's name, in the page's language when it is its template's
+    _paramWord(p, name) { return this._labelWord(p.said || p.label || name, p.saidOf || name); },
+
+    // a parameter's value in words: "Off (0)" — the number stays, it is what MQTT and the API take
+    _cmdValueText(p, v) {
+        const w = p && p.words && p.words[v];
+        return w ? `${this._valueWord(w)} (${v})` : `${v}${p && p.unit ? ` ${p.unit}` : ''}`;
+    },
+
+    // every required value chosen: only then can it be run
+    _cmdReady(cmd, prefix) {
+        return !!cmd && Object.entries(cmd.params || {}).every(([n, p]) => {
+            const el = p.required && document.getElementById(`${prefix}_${n}`);
+            return !el || String(el.value).trim() !== '';
+        });
+    },
+
+    // what a command was run with is not left chosen beside the button
+    _cmdUnchoose(cmd, prefix) {
+        for (const [n, p] of Object.entries(cmd.params || {})) {
+            const el = p.required && document.getElementById(`${prefix}_${n}`);
+            if (el) el.value = '';
+        }
+    },
+
+    // where the keyboard goes after a run: back to its button; when that waits
+    // for a value again, to the value; when it may not run at all, to Test
+    _cmdRefocus(run, cmd, prefix, test) {
+        const empty = Object.entries((cmd || {}).params || {}).filter(([, p]) => p.required)
+            .map(([n]) => document.getElementById(`${prefix}_${n}`)).find(el => el && String(el.value).trim() === '');
+        (run && !run.disabled ? run : empty || test)?.focus({ preventScroll: true });
+    },
+
+    // the present state beside each command: `units` = [{vals: {name: value row}, held}]
+    _cmdNowPaint(box, units) {
+        box?.querySelectorAll('[data-cmd-now]').forEach(el => {
+            const names = el.dataset.cmdNow.split(',').filter(Boolean);
+            const said = units.map(u => names.map(n => {
+                const v = u.vals[n];
+                if (!v || v.value == null) return '';
+                const f = this._displayValue(v.value, { unit: v.unit });
+                return (names.length > 1 || el.dataset.named ? `${this._labelWord(v.label || this._humanizeKey(n), n)}: ` : '') + f.text + (f.unit ? ' ' + f.unit : '');
+            }).filter(Boolean).join(', '));
+            const seen = [...new Set(said.filter(Boolean))], held = units.map(u => u.held).find(Boolean);
+            const html = !seen.length ? (el.dataset.optional ? '' : this._esc(this.t('commands.nowUnknown', 'Present state: not read')))
+                : `${this._esc(this.t('commands.nowIs', 'Present state'))}: <b class="${held ? 'held-value' : ''}">${this._esc(seen.join(' / '))}</b>${held ? ` <span class="held-age">${this._esc(held.text)}</span>` : ''}`;
+            if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+        });
+    },
+
+    async _cmdNowOf(id) {
+        let vals = {};
+        try { vals = Object.fromEntries(Object.values((await this._getJson('/api/values?device=' + encodeURIComponent(id))).values || {}).map(v => [v.name, v])); }
+        catch (e) { /* said as not read */ }
+        return { vals, held: this._heldDev(id) };
+    },
+
     // the form for a command's parameters, from their declaration: bounds,
-    // default, unit, allowed values. ids are `${prefix}_${param}`.
+    // unit, allowed values. Nothing required is filled in: a value nobody
+    // chose must never be one click away. ids are `${prefix}_${param}`.
     _cmdFormHtml(cmd, prefix) {
         const t = (k, d) => this.t(k, d);
         const params = Object.entries(cmd.params || {});
         if (!params.length) return `<p class="field-hint" style="margin:0 0 8px;">${t('commands.noParams', 'This command takes no parameters.')}</p>`;
         return `<div class="form-row">${params.map(([name, p]) => {
             const id = `${prefix}_${name}`;
-            const label = `${this._esc(p.label || name)}${p.unit ? ` (${this._esc(p.unit)})` : ''}`;
+            const label = `${this._esc(this._paramWord(p, name))}${p.unit ? ` (${this._esc(p.unit)})` : ''}`;
             const e = (v) => this._esc(v);
             const bounds = p.min != null && p.max != null ? `${e(p.min)}..${e(p.max)}` : p.min != null ? `≥ ${e(p.min)}` : p.max != null ? `≤ ${e(p.max)}` : '';
-            // no default → the field starts empty: a limit of "0" nobody typed must never be one click away
-            const dflt = p.default != null ? p.default : '';
+            const dflt = p.default != null && !p.required ? p.default : '';
             const field = p.allowed
-                ? `<select id="${e(id)}" class="input">${p.allowed.map(v => `<option value="${e(v)}" ${v == dflt ? 'selected' : ''}>${e(v)}</option>`).join('')}</select>`
+                ? `<select id="${e(id)}" class="input" ${p.required ? 'required aria-required="true"' : ''}><option value="" ${dflt === '' ? 'selected' : ''}>${t('commands.choose', '— choose —')}</option>${
+                    p.allowed.map(v => `<option value="${e(v)}" ${dflt !== '' && v == dflt ? 'selected' : ''}>${e(this._cmdValueText({ words: p.words }, v))}</option>`).join('')}</select>`
                 : `<input id="${e(id)}" class="input" type="number" ${p.min != null ? `min="${e(p.min)}"` : ''} ${p.max != null ? `max="${e(p.max)}"` : ''} step="any" value="${e(dflt)}" placeholder="${bounds}" ${p.required ? 'required aria-required="true"' : ''}>`;
             return `<div class="form-group"><label class="form-label" for="${e(id)}">${label}${p.required ? ' *' : ''}</label>${field}
-                ${bounds ? `<div class="field-hint">${bounds}${p.default != null ? ` · ${t('commands.default', 'default')} ${e(p.default)}` : ''}</div>` : ''}</div>`;
-        }).join('')}</div>`;
+                ${bounds ? `<div class="field-hint">${bounds}${p.default != null ? ` · ${t('commands.default', 'default')} ${e(p.default)}` : ''}</div>` : ''}
+                ${p.reads ? `<div class="field-hint cmd-now" ${p.required ? '' : 'data-optional="1"'} data-cmd-now="${e(p.reads)}"></div>` : ''}</div>`;
+        }).join('')}</div>${params.some(([, p]) => p.reads) || !(cmd.verify || []).length ? ''
+            // it writes a value worked out from its parameters: what it checks afterwards is its state
+            : `<div class="field-hint cmd-now" data-named="1" data-cmd-now="${this._esc(cmd.verify.map(v => v.read).join(','))}"></div>`}`;
     },
 
     // the parameters as typed; null + a message when one is out of its bounds
@@ -851,11 +961,11 @@ Object.assign(JanitzaMonitor.prototype, {
             const el = document.getElementById(`${prefix}_${name}`);
             if (!el) continue;
             const raw = String(el.value).trim();
-            if (raw === '') { if (p.required) return { error: `${p.label || name}: ${t('commands.required', 'required')}` }; continue; }
+            if (raw === '') { if (p.required) return { error: `${this._paramWord(p, name)}: ${t('commands.required', 'required')}` }; continue; }
             const v = Number(raw);
-            if (!Number.isFinite(v)) return { error: `${p.label || name}: ${t('commands.notNumber', 'must be a number')}` };
-            if (p.min != null && v < p.min) return { error: `${p.label || name}: ${t('commands.below', 'below the minimum')} ${p.min}` };
-            if (p.max != null && v > p.max) return { error: `${p.label || name}: ${t('commands.above', 'above the maximum')} ${p.max}` };
+            if (!Number.isFinite(v)) return { error: `${this._paramWord(p, name)}: ${t('commands.notNumber', 'must be a number')}` };
+            if (p.min != null && v < p.min) return { error: `${this._paramWord(p, name)}: ${t('commands.below', 'below the minimum')} ${p.min}` };
+            if (p.max != null && v > p.max) return { error: `${this._paramWord(p, name)}: ${t('commands.above', 'above the maximum')} ${p.max}` };
             out[name] = v;
         }
         return { params: out };
@@ -909,7 +1019,10 @@ Object.assign(JanitzaMonitor.prototype, {
         const units = (g.units || []);
         const cmds = (g.commands || []).filter(c => c.enabled);
         if (!cmds.length) return;
-        const cmd = cmds.find(c => c.name === name) || cmds[0];
+        // the only command, or the one asked for; else none until it is chosen
+        const cmd = cmds.find(c => c.name === name) || (cmds.length === 1 ? cmds[0] : null);
+        await this._cmdLearn(cmds, units);
+        if (this._endpointDetail?.id !== endpointId) return;
         this._cmdCtx = { endpointId, groupId, cmds };
         document.getElementById('endpointModalTitle').textContent = t('commands.title', 'Command');
         document.getElementById('endpointModalBody').innerHTML = `
@@ -917,49 +1030,129 @@ Object.assign(JanitzaMonitor.prototype, {
                 'The gateway writes the registers the template declares for this command, reads back and says whether it took. Test shows the exact registers without writing.')}</p>
             <div class="form-row">
                 <div class="form-group"><label class="form-label" for="cmdName">${t('commands.which', 'Command')}</label>
-                    <select id="cmdName" class="input" data-action="_cmdPick" data-on="change">${cmds.map(c =>
-                        `<option value="${this._esc(c.name)}" ${c.name === cmd.name ? 'selected' : ''}>${this._esc(c.label || c.name)}</option>`).join('')}</select></div>
+                    <select id="cmdName" class="input" data-action="_cmdPick" data-on="change">${cmd ? '' : `<option value="" selected>${t('commands.choose', '— choose —')}</option>`}${cmds.map(c =>
+                        `<option value="${this._esc(c.name)}" ${c === cmd ? 'selected' : ''}>${this._esc(this._labelWord(c.label || c.name, c.name))}</option>`).join('')}</select></div>
                 <div class="form-group flex-2"><label class="form-label" for="cmdScope">${t('commands.scope', 'Apply to')}</label>
-                    <select id="cmdScope" class="input">
-                        ${this._authEnabled && this._role !== 'admin' ? '' : `<option value="">${t('commands.everyUnit', 'every unit of the group')} (${units.length})</option>`}
+                    <select id="cmdScope" class="input" data-action="_cmdScopePick" data-on="change">
+                        ${units.some(u => u.device_id === deviceId) ? '' : `<option value="" selected>${t('commands.choose', '— choose —')}</option>`}
+                        ${this._authEnabled && this._role !== 'admin' ? '' : `<option value="*">${t('commands.everyUnit', 'every unit of the group')} (${units.length})</option>`}
                         ${units.map(u => `<option value="${this._esc(u.device_id)}" ${u.device_id === deviceId ? 'selected' : ''}>${this._esc(u.name || u.device_id)}</option>`).join('')}
                     </select></div>
             </div>
-            <div id="cmdParams">${this._cmdFormHtml(cmd, 'cmdP')}</div>
+            <div id="cmdParams">${cmd ? this._cmdFormHtml(cmd, 'cmdP') : ''}</div>
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <button type="button" class="btn btn-ghost btn-sm" ${this._act('runCommand', [true])}
+                <button type="button" class="btn btn-ghost btn-sm" data-cmd-test ${this._act('runCommand', [true])}
                         title="${t('commands.testHint', 'Reads the device and shows what would be written — nothing is written.')}"><i aria-hidden="true" class="bi bi-eye"></i> ${t('commands.test', 'Test')}</button>
-                <span class="field-hint">${t('commands.mqttAt', 'Over MQTT')}: <code id="cmdTopic">${this._esc(g.cmd_topic_prefix || '')}/cmd/${this._esc(cmd.name)}</code></span>
+                <span class="field-hint">${t('commands.mqttAt', 'Over MQTT')}: <code id="cmdTopic">${this._esc(g.cmd_topic_prefix || '')}/cmd/${cmd ? this._esc(cmd.name) : '…'}</code></span>
             </div>
             <div id="cmdOut" role="status" aria-live="polite" style="margin-top:8px;font-size:12.5px;"></div>`;
         document.getElementById('endpointFeedback').textContent = '';
         const save = document.querySelector('#endpointModal [data-endpoint-save]');
         if (save) { this._setAction(save, 'runCommand', [false]); save.innerHTML = `<i aria-hidden="true" class="bi bi-send"></i> ${t('commands.run', 'Run')}`; }
+        const form = document.getElementById('endpointModalBody');
+        if (!form._cmdWired) {
+            form._cmdWired = true;
+            for (const ev of ['input', 'change']) form.addEventListener(ev, () => { if (document.getElementById('cmdName')) this._cmdDialogSync(); });
+        }
+        this._openEndpointModal();
+        this._cmdDialogSync();
+        this._cmdScopePick();
+    },
+
+    // the group's own list says only names and parameters: what the numbers
+    // mean and where the state is read come from its first unit, as on its page
+    async _cmdLearn(cmds, units) {
+        const id = (units[0] || {}).device_id;
+        if (!id) { this._cmdExplain(cmds, []); return; }
+        const read = (url, key) => this._getJson(url).then(d => d[key] || [], () => []);
+        const [full, regs] = await Promise.all([read(`/api/devices/${encodeURIComponent(id)}/commands`, 'commands'),
+            read(`/api/registers/selected?device=${encodeURIComponent(id)}`, 'registers')]);
+        for (const c of cmds) { const f = full.find(x => x.name === c.name); if (f) { c.writes = f.writes; c.verify = f.verify; } }
+        this._cmdExplain(cmds, regs);
+    },
+
+    // every dialog of an installation shares this window and its button: what
+    // the one before it left switched off is not this one's
+    _openEndpointModal() {
+        const save = document.querySelector('#endpointModal [data-endpoint-save]');
+        if (save && !this._epSending) save.disabled = false;
         this.openModal('endpointModal');
+    },
+
+    // Run waits for the command, the units and every required value
+    _cmdDialogSync() {
+        const save = document.querySelector('#endpointModal [data-endpoint-save]');
+        const cmd = ((this._cmdCtx || {}).cmds || []).find(c => c.name === document.getElementById('cmdName')?.value);
+        const ready = !!cmd && !!document.getElementById('cmdScope')?.value && this._cmdReady(cmd, 'cmdP');
+        if (save && !this._epSending) save.disabled = !ready;
+        return ready;
+    },
+
+    // the units it goes to: their present state beside the values
+    async _cmdScopePick() {
+        const ctx = this._cmdCtx || {}, one = document.getElementById('cmdScope')?.value || '*';
+        const g = (this._endpointDetail?.groups || []).find(x => x.id === ctx.groupId) || {};
+        const ids = one === '*' ? (g.units || []).map(u => u.device_id) : [one];
+        const seq = ctx.seq = (ctx.seq || 0) + 1;
+        const units = await Promise.all(ids.map(id => this._cmdNowOf(id)));
+        if (this._cmdCtx !== ctx || ctx.seq !== seq) return;
+        ctx.now = units;
+        this._cmdNowPaint(document.getElementById('cmdParams'), units);
     },
 
     _cmdPick() {
         const ctx = this._cmdCtx || {};
         const cmd = (ctx.cmds || []).find(c => c.name === document.getElementById('cmdName')?.value);
-        if (!cmd) return;
-        document.getElementById('cmdParams').innerHTML = this._cmdFormHtml(cmd, 'cmdP');
+        // "— choose —" again: no command, so no fields of one either
+        document.getElementById('cmdParams').innerHTML = cmd ? this._cmdFormHtml(cmd, 'cmdP') : '';
         const tp = document.getElementById('cmdTopic');
-        if (tp) tp.textContent = tp.textContent.replace(/\/cmd\/.*$/, `/cmd/${cmd.name}`);
+        if (tp) tp.textContent = tp.textContent.replace(/\/cmd\/.*$/, `/cmd/${cmd ? cmd.name : '…'}`);
         document.getElementById('cmdOut').innerHTML = '';
+        this._cmdNowPaint(document.getElementById('cmdParams'), this._cmdCtx.now || []);
+        this._cmdDialogSync();
     },
 
-    async runCommand(dryRun) {
+    // one send at a time from the installation dialog: a second click is not a second
+    // request, and a connection that drops is said where the button is
+    async _endpointOnce(send) {
+        if (this._epSending) return undefined;
+        this._epSending = true;
+        const modal = document.getElementById('endpointModal');
+        const btns = modal ? [...modal.querySelectorAll('[data-endpoint-save], [data-cmd-test]')] : [];
+        const focused = btns.find(b => b === document.activeElement);
+        btns.forEach(b => { b.disabled = true; });
+        try { return await send(); }
+        catch (e) {
+            const fb = document.getElementById('endpointFeedback');
+            if (fb && modal?.classList.contains('active')) { fb.textContent = this._loadWhy(e); fb.className = 'save-feedback err'; }
+            else this.showToast('error', this.t('endpoints.saveFail', 'Save failed'), this._loadWhy(e));
+            return false;
+        } finally {
+            this._epSending = false;
+            btns.forEach(b => { b.disabled = false; });
+            if (document.getElementById('cmdName')) this._cmdDialogSync();
+            if (focused && focused.isConnected && document.activeElement === document.body) {
+                const cmd = document.getElementById('cmdName') && ((this._cmdCtx || {}).cmds || []).find(c => c.name === document.getElementById('cmdName').value);
+                this._cmdRefocus(focused, cmd, 'cmdP', modal.querySelector('[data-cmd-test]'));
+            }
+        }
+    },
+
+    runCommand(dryRun) { return this._endpointOnce(() => this._runCommandNow(dryRun)); },
+
+    async _runCommandNow(dryRun) {
         const t = (k, d) => this.t(k, d);
         const ctx = this._cmdCtx || {};
         const cmd = (ctx.cmds || []).find(c => c.name === document.getElementById('cmdName')?.value);
         const fb = document.getElementById('endpointFeedback'), out = document.getElementById('cmdOut');
-        if (!cmd) return;
+        const scope = document.getElementById('cmdScope').value;
+        if (!cmd || !scope) { fb.textContent = t('commands.chooseBoth', 'Choose the command and the units it goes to.'); return; }
         const read = this._cmdReadParams(cmd, 'cmdP');
         if (read.error) { fb.textContent = read.error; return; }
-        const one = document.getElementById('cmdScope').value;
+        const one = scope === '*' ? '' : scope;
         const g = (this._endpointDetail?.groups || []).find(x => x.id === ctx.groupId) || {};
         const targets = one ? [one] : (g.units || []).map(u => u.device_id);
-        const said = Object.entries(read.params).map(([k, v]) => `${k} = ${v}`).join(', ') || '—';
+        const said = this._cmdSaid(cmd, read.params);
         if (!dryRun && cmd.confirm !== false
             && !await this._confirmCommand(cmd, said, one || t('commands.everyUnit', 'every unit of the group'))) return;
         fb.textContent = ''; out.innerHTML = t('common.loading', 'Loading…');
@@ -977,15 +1170,26 @@ Object.assign(JanitzaMonitor.prototype, {
         const gate = rows.find(r => r._gate);
         if (gate) { fb.textContent = gate._gate; out.innerHTML = ''; return; }
         out.innerHTML = rows.map(r => this._cmdResultHtml(r)).join('');
-        if (!dryRun) this._refreshEndpointDetail(ctx.endpointId);
+        if (!dryRun) {
+            if (rows.every(r => r.status === 'success')) this._cmdUnchoose(cmd, 'cmdP');
+            this._cmdScopePick();
+            this._refreshEndpointDetail(ctx.endpointId);
+        }
     },
 
     // POST a command; a gate (403/404) comes back as `_gate` text for the feedback line.
     // A unit's command is a device write (its tag said, never checked: ADR-0030)
     async _postCommand(url, params, device) {
         try {
-            const r = await window.DeviceStore.devWrite(device || '', 'POST', url, params);
-            const d = await r.json().catch(() => ({}));
+            const send = () => window.DeviceStore.devWrite(device || '', 'POST', url, params);
+            let r = await send(), d = await r.json().catch(() => ({}));
+            const need = !r.ok && d.detail?.prerequisites;
+            if (need) {                                   // writes are off: the guided dialog (ADR-0046), then once more
+                if (!await this._resolvePrerequisites(need)) {
+                    return { device, _gate: this.t('prereq.notSent', 'Not sent: {name} is off.', { name: this.t(`prereq.${need[0].id}.title`, need[0].title) }) };
+                }
+                r = await send(); d = await r.json().catch(() => ({}));
+            }
             if (r.status === 403 || r.status === 404 || r.status === 401)
                 return { device, _gate: (d.detail?.errors || [d.detail || d.reason || r.statusText]).join(' · ') };
             return { device, ...d };
@@ -1084,7 +1288,7 @@ Object.assign(JanitzaMonitor.prototype, {
         this._pickTemplate('grpTpl', { kind: () => document.getElementById('grpRole')?.value || '',
             transport: () => this._tplTransportOf(document.getElementById('grpProto')?.value
                 || (((this._endpointDetail?.groups || []).find(x => x.id === this._grpEditId) || {}).sources || [])[0]?.protocol || 'tcp') });
-        this.openModal('endpointModal');
+        this._openEndpointModal();
     },
 
     // the address field says what the way of reading needs: a URL for HTTP
@@ -1247,7 +1451,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // A measurement with its unit, scaled where the magnitude asks for it.
     _endpointValue(v, unit) {
-        if (typeof v !== 'number') return this._esc(String(v));
+        if (typeof v !== 'number') return this._esc(this._valueWord(v));
         if (unit === 'W' || unit === 'VA' || unit === 'var') {
             if (Math.abs(v) >= 1000) return `${(v / 1000).toFixed(2)} k${unit}`;
         }
@@ -1278,7 +1482,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const tile = n => {
             const m = meta[n] || {};
             return `<div>
-                <div style="color:var(--text-secondary);font-size:11.5px;" title="${this._esc(n)}">${this._esc(m.label || n)}</div>
+                <div style="color:var(--text-secondary);font-size:12px;" title="${this._esc(n)}">${this._esc(this._labelWord(m.label || n, n))}</div>
                 <div style="font-weight:600;font-size:14px;font-variant-numeric:tabular-nums;">${this._endpointValue(p.aggregates[n], m.unit || '')}</div>
             </div>`;
         };
@@ -1294,17 +1498,18 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = this.t.bind(this);
         const meta = p.fields || {};
         return (p.units || []).map(u => {
-            const age = u.staleness_age_s != null ? `${u.staleness_age_s} s` : '—';
+            const held = this._heldOf(u);
+            const age = u.staleness_age_s != null ? this._ago(u.staleness_age_s) : '—';
             const live = u.live || {};
             const via = Object.entries(u.sources || {}).map(([sid, st]) =>
-                `<span class="dev-chip">${DeviceState.dot(DeviceState.of({ health: st }), t, { decorative: true })} ${this._esc(sid)}&nbsp;<span style="color:var(--text-secondary);">${this._esc(DeviceState.word(DeviceState.of({ health: st }), t))}</span></span>`).join(' ');
+                `<span class="dev-chip">${DeviceState.dot(this._srcState(st, u.asleep), t, { decorative: true })} ${this._esc(sid)}&nbsp;<span style="color:var(--text-secondary);">${this._esc(DeviceState.word(this._srcState(st, u.asleep), t))}</span></span>`).join(' ');
             return `<tr data-unit="${this._esc(u.device_id)}">
                 <td style="white-space:nowrap;">${u.unit_id} <span class="dev-chip col-wide">${this._esc(u.device_id)}</span></td>
                 <td data-unit-name class="col-wide">${this._esc(u.name || '')}</td>
-                ${cols.map((c, i) => `<td ${i > 1 ? 'class="col-wide"' : ''} style="text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;">${
+                ${cols.map((c, i) => `<td class="${i > 1 ? 'col-wide' : ''} ${held ? 'held-value' : ''}" style="text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;">${
                     live[c] == null ? '<span style="color:var(--text-tertiary,#8a94a0);">—</span>'
                                     : this._endpointValue(live[c], (meta[c] || {}).unit || '')}</td>`).join('')}
-                <td style="white-space:nowrap;">${this._verdictChip(u)}${this._unitAlarmPill(u.alarms)}</td>
+                <td style="white-space:nowrap;">${this._verdictChip(u)}${this._unitAlarmPill(u.alarms)}${held && Object.keys(live).length ? `<div class="held-age">${this._esc(held.last)}</div>` : ''}</td>
                 <td class="col-wide" title="${this._esc(u.last_seen || '')}">${age}</td>
                 <td class="col-wide">${via || '—'}</td>
                 <td class="unit-acts"><span class="unit-acts-in">
@@ -1323,19 +1528,19 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = this.t.bind(this);
         const mq = p.mqtt || {}, ix = p.influxdb || {};
         const groups = p.groups || [];
-        const fact = (label, val) => `<div><div style="color:var(--text-secondary);font-size:11.5px;">${label}</div>
+        const fact = (label, val) => `<div><div style="color:var(--text-secondary);font-size:12px;">${label}</div>
             <div style="font-weight:600;font-size:13.5px;word-break:break-all;">${val}</div></div>`;
         const outRows = groups.length ? groups.map(g => `<tr>
                 <td style="padding:4px 14px 4px 0;white-space:nowrap;">${this._esc(this._groupLabel(g))}</td>
-                <td style="padding:4px 14px 4px 0;"><code style="font-size:11px;">${this._esc(this._topicShown((g.outputs || {}).topic_prefix || mq.topic_prefix || '—', p))}/…</code></td>
-                <td style="padding:4px 14px 4px 0;"><code style="font-size:11px;">${this._esc((g.outputs || {}).bucket || ix.bucket || '—')}</code>
-                    <span style="color:var(--text-secondary);font-size:11.5px;">· ${this._esc((g.outputs || {}).device_tag || ix.device_tag || '—')}</span></td>
-                <td style="padding:4px 0;"><code style="font-size:11px;">${g.topic ? this._esc(g.topic) + '/…' : '<span style="color:var(--text-tertiary);">—</span>'}</code></td>
+                <td style="padding:4px 14px 4px 0;"><code style="font-size:12px;">${this._esc(this._topicShown((g.outputs || {}).topic_prefix || mq.topic_prefix, p, g))}/…</code></td>
+                <td style="padding:4px 14px 4px 0;"><code style="font-size:12px;">${this._esc((g.outputs || {}).bucket || ix.bucket || '—')}</code>
+                    <span style="color:var(--text-secondary);font-size:12px;">· ${this._esc((g.outputs || {}).device_tag || ix.device_tag || '—')}</span></td>
+                <td style="padding:4px 0;"><code style="font-size:12px;">${g.topic ? this._esc(g.topic) + '/…' : '<span style="color:var(--text-tertiary);">—</span>'}</code></td>
             </tr>`).join('')
             : `<tr><td style="padding:4px 14px 4px 0;"></td>
-                <td style="padding:4px 14px 4px 0;"><code style="font-size:11px;">${this._esc(this._topicShown(mq.topic_prefix || '—', p))}/…</code></td>
-                <td style="padding:4px 14px 4px 0;"><code style="font-size:11px;">${this._esc(ix.bucket || '—')}</code> <span style="color:var(--text-secondary);font-size:11.5px;">· ${this._esc(ix.device_tag || '—')}</span></td>
-                <td style="padding:4px 0;"><code style="font-size:11px;">mbg/endpoints/${this._esc(p.id)}/…</code></td></tr>`;
+                <td style="padding:4px 14px 4px 0;"><code style="font-size:12px;">${this._esc(this._topicShown(mq.topic_prefix, p))}/…</code></td>
+                <td style="padding:4px 14px 4px 0;"><code style="font-size:12px;">${this._esc(ix.bucket || '—')}</code> <span style="color:var(--text-secondary);font-size:12px;">· ${this._esc(ix.device_tag || '—')}</span></td>
+                <td style="padding:4px 0;"><code style="font-size:12px;">mbg/endpoints/${this._esc(p.id)}/…</code></td></tr>`;
         return `
         <div data-endpoint-page="${this._esc(p.id)}">
         <div class="section-header">
@@ -1348,6 +1553,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <button data-admin class="btn btn-secondary btn-sm" ${this._act('openEndpointModal', [p.id])}><i aria-hidden="true" class="bi bi-pencil-square"></i> ${t('common.edit', 'Edit')}</button>
                 <button type="button" class="btn btn-ghost btn-sm" id="plUsedByBadge" hidden ${this._act('usedByOpen', ['installation', p.id, 'usedby'])}><i aria-hidden="true" class="bi bi-diagram-2"></i> <span></span></button>
                 <button data-admin type="button" class="btn btn-secondary btn-sm" id="plDisableInstead" hidden ${this._act('ubDisableInstead', ['installation', p.id])}><i aria-hidden="true" class="bi bi-pause-circle"></i> ${t('usedby.disableInstead', 'Disable instead')}</button>
+                ${p.enabled === false ? `<button data-admin type="button" class="btn btn-primary btn-sm" id="plEnable" ${this._act('enableEndpointUi', [p.id])}><i aria-hidden="true" class="bi bi-play-circle"></i> ${t('usedby.enable', 'Enable')}</button>` : ''}
                 <button data-admin type="button" class="btn btn-ghost btn-sm" id="plDeleteBtn" aria-describedby="plDeleteWhy" ${this._act('deleteEndpointUi', [p.id])}><i aria-hidden="true" class="bi bi-trash"></i> ${t('common.delete', 'Delete')}</button>
                 <span id="plDeleteWhy" class="sr-only"></span>
             </div>
@@ -1363,7 +1569,7 @@ Object.assign(JanitzaMonitor.prototype, {
                             <span style="font-weight:600;font-size:15px;" id="plStatusWord">${this._esc(this._endpointStatusWord(p))}</span>
                             ${p.write_locked ? `<span class="sink-pill warn">${t('devices.writeLock.locked', 'locked')}</span>` : ''}
                         </div>
-                        <div class="dev-chip" id="plCensus" style="margin-top:8px;">${this._endpointCensusText(p)}</div>
+                        <div class="dev-chip" id="plCensus" style="margin:8px 0 0;">${this._endpointCensusText(p)}</div>
                     </div>
                     <div id="plHeadline" style="display:flex;gap:18px 36px;flex-wrap:wrap;">${this._endpointHeadlineHtml(p)}</div>
                 </div>
@@ -1394,7 +1600,7 @@ Object.assign(JanitzaMonitor.prototype, {
             </div>
             <div class="settings-card-body">
                 <div style="overflow-x:auto;"><table style="font-size:13px;">
-                    <tr style="color:var(--text-secondary);font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;">
+                    <tr style="color:var(--text-secondary);font-size:12px;text-transform:uppercase;letter-spacing:.4px;">
                         <td style="padding-right:14px;">${t('endpoints.group', 'Group')}</td>
                         <td style="padding-right:14px;">${t('endpoints.unitTopics', 'Unit topics')}</td>
                         <td style="padding-right:14px;">InfluxDB · ${t('devices.wizard.deviceTag', 'Influx device tag')}</td>
@@ -1429,9 +1635,9 @@ Object.assign(JanitzaMonitor.prototype, {
             const d = own[n] || decl[n];
             const mine = !!own[n];
             return `<tr>
-                <td style="padding:4px 14px 4px 0;"><code style="font-size:11.5px;">${this._esc(n)}</code></td>
+                <td style="padding:4px 14px 4px 0;"><code style="font-size:12px;">${this._esc(n)}</code></td>
                 <td style="padding:4px 14px 4px 0;">${this._esc(d.op)}</td>
-                <td style="padding:4px 14px 4px 0;font-size:12px;">${(d.from || []).map(f => `<code style="font-size:11px;">${this._esc(f)}</code>`).join(' ')}</td>
+                <td style="padding:4px 14px 4px 0;font-size:12px;">${(d.from || []).map(f => `<code style="font-size:12px;">${this._esc(f)}</code>`).join(' ')}</td>
                 <td style="padding:4px 14px 4px 0;"><span class="sink-pill ${mine ? 'ok' : ''}">${mine ? t('endpoints.totals.own', 'yours') : t('endpoints.totals.template', 'template')}</span></td>
                 <td style="padding:4px 0;white-space:nowrap;">
                     <button data-admin class="btn btn-ghost btn-sm" ${this._act('openTotalModal', [p.id, n])} aria-label="${t('common.edit', 'Edit')}"><i aria-hidden="true" class="bi bi-pencil"></i></button>
@@ -1447,7 +1653,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 ${rows ? `<details><summary style="cursor:pointer;font-size:12.5px;color:var(--text-secondary);">
                   ${names.length} ${t('endpoints.totals.count', 'totals')} · ${Object.keys(own).length} ${t('endpoints.totals.ownCount', 'yours')}</summary>
                   <div style="overflow-x:auto;margin-top:8px;"><table style="font-size:13px;">
-                    <tr style="color:var(--text-secondary);font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;">
+                    <tr style="color:var(--text-secondary);font-size:12px;text-transform:uppercase;letter-spacing:.4px;">
                         <td style="padding-right:14px;">${t('endpoints.totals.name', 'Total')}</td>
                         <td style="padding-right:14px;">${t('endpoints.totals.op', 'How')}</td>
                         <td style="padding-right:14px;">${t('endpoints.totals.from', 'From the units’ fields')}</td>
@@ -1464,9 +1670,9 @@ Object.assign(JanitzaMonitor.prototype, {
         const tags = Object.entries(ix.tags || {});
         const outs = ix.outputs || [];
         const outRows = outs.map(o => `<tr>
-                <td style="padding:4px 14px 4px 0;"><code style="font-size:11.5px;">${this._esc(o.measurement)}</code>
+                <td style="padding:4px 14px 4px 0;"><code style="font-size:12px;">${this._esc(o.measurement)}</code>
                     ${o.enabled === false ? `<span class="sink-pill">${t('common.off', 'off')}</span>` : ''}</td>
-                <td style="padding:4px 14px 4px 0;"><code style="font-size:11px;">${this._esc(o.bucket || ix.bucket || p.id)}</code></td>
+                <td style="padding:4px 14px 4px 0;"><code style="font-size:12px;">${this._esc(o.bucket || ix.bucket || p.id)}</code></td>
                 <td style="padding:4px 14px 4px 0;font-size:12px;">${(o.fields || []).length} ${t('endpoints.outputs.fields', 'fields')} · ${this._esc(o.mode || 'changed')}</td>
                 <td style="padding:4px 0;white-space:nowrap;">
                     <button data-admin class="btn btn-ghost btn-sm" ${this._act('openInfluxOutputModal', [p.id, o.id])} aria-label="${t('common.edit', 'Edit')}"><i aria-hidden="true" class="bi bi-pencil"></i></button>
@@ -1479,7 +1685,7 @@ Object.assign(JanitzaMonitor.prototype, {
             <div class="settings-card-body">
                 <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;">
                     <span style="color:var(--text-secondary);font-size:12px;">${t('endpoints.influx.tags', 'Tags on every unit’s points')}</span>
-                    ${tags.length ? tags.map(([k, v]) => `<code style="font-size:11.5px;">${this._esc(k)}=${this._esc(v)}</code>`).join(' ')
+                    ${tags.length ? tags.map(([k, v]) => `<code style="font-size:12px;">${this._esc(k)}=${this._esc(v)}</code>`).join(' ')
                                   : `<span class="field-hint">${t('common.none', 'None')}</span>`}
                     <button data-admin class="btn btn-ghost btn-sm" ${this._act('openInfluxTagsModal', [p.id])}><i aria-hidden="true" class="bi bi-pencil"></i> ${t('common.edit', 'Edit')}</button>
                 </div>
@@ -1488,7 +1694,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     <button data-admin class="btn btn-secondary btn-sm" ${this._act('openInfluxOutputModal', [p.id, ''])}><i aria-hidden="true" class="bi bi-plus-lg"></i> ${t('endpoints.outputs.add', 'Add output')}</button>
                 </div>
                 ${outRows ? `<div style="overflow-x:auto;margin-top:6px;"><table style="font-size:13px;">
-                    <tr style="color:var(--text-secondary);font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;">
+                    <tr style="color:var(--text-secondary);font-size:12px;text-transform:uppercase;letter-spacing:.4px;">
                         <td style="padding-right:14px;">${t('endpoints.outputs.measurement', 'Measurement')}</td>
                         <td style="padding-right:14px;">${t('devices.wizard.bucket', 'InfluxDB bucket')}</td>
                         <td style="padding-right:14px;">${t('endpoints.outputs.what', 'What')}</td><td></td></tr>
@@ -1534,10 +1740,12 @@ Object.assign(JanitzaMonitor.prototype, {
         const save = document.querySelector('#endpointModal [data-endpoint-save]')
             || document.querySelector('#endpointModal .btn-primary');
         if (save) { save.innerHTML = `<i aria-hidden="true" class="bi bi-check-lg"></i> ${this.t('common.save', 'Save')}`; this._setAction(save, action, args); }
-        this.openModal('endpointModal');
+        this._openEndpointModal();
     },
 
-    async _endpointPutPartial(id, extra) {
+    _endpointPutPartial(id, extra) { return this._endpointOnce(() => this._endpointPutNow(id, extra)); },
+
+    async _endpointPutNow(id, extra) {
         const p = this._endpointDetail;
         const fb = document.getElementById('endpointFeedback');
         const rsp = await this._leaseSend(q => fetch(`/api/endpoints/${encodeURIComponent(id)}` + (q ? '?' + q : ''), {
@@ -1601,7 +1809,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <input id="totFilter" class="input" placeholder="${this._esc(t('common.search', 'Search…'))}" style="margin-bottom:6px;">
                 <div id="totFrom" style="max-height:240px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:6px 10px;columns:2;">
                     ${fields.map(f => `<label style="display:flex;gap:6px;align-items:center;font-size:12.5px;" data-f="${this._esc(f)}">
-                        <input type="checkbox" value="${this._esc(f)}" ${from.has(f) ? 'checked' : ''}> <code style="font-size:11.5px;">${this._esc(f)}</code></label>`).join('')}
+                        <input type="checkbox" value="${this._esc(f)}" ${from.has(f) ? 'checked' : ''}> <code style="font-size:12px;">${this._esc(f)}</code></label>`).join('')}
                 </div>
                 <div class="field-hint">${t('endpoints.totals.fromHint', 'Every checked field of every fresh unit goes into one pool, then the operation runs over it.')}</div></div>`,
             'saveEndpointTotal', [id, name]);
@@ -1614,6 +1822,14 @@ Object.assign(JanitzaMonitor.prototype, {
     async saveEndpointTotal(id, name) {
         const n = name || document.getElementById('totName').value.trim();
         const from = [...document.querySelectorAll('#totFrom input:checked')].map(i => i.value);
+        const bad = !n ? this.t('endpoints.totals.needName', 'Give the total a name.')
+            : !from.length ? this.t('endpoints.totals.needField', 'Tick at least one field to make it from.') : '';
+        if (bad) {
+            const fb = document.getElementById('endpointFeedback');
+            fb.textContent = bad; fb.className = 'save-feedback err';
+            (n ? document.getElementById('totFilter') : document.getElementById('totName')).focus();
+            return;
+        }
         const totals = { ...(this._endpointDetail.totals || {}), [n]: { op: document.getElementById('totOp').value, from } };
         await this._endpointPutPartial(id, { totals });
     },
@@ -1703,10 +1919,16 @@ Object.assign(JanitzaMonitor.prototype, {
         const p = this._endpointDetail;
         if (!p) return;
         const body = this._endpointPutBody(p, { aggregates: !!el.checked });
-        const rsp = await this._leaseSend(q => fetch(`/api/endpoints/${encodeURIComponent(id)}` + (q ? '?' + q : ''), {
+        el.disabled = true;
+        let rsp;
+        try { rsp = await this._leaseSend(q => fetch(`/api/endpoints/${encodeURIComponent(id)}` + (q ? '?' + q : ''), {
             method: 'PUT', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
-        }));
+        })); } catch (e) {
+            el.checked = !el.checked;
+            this.showToast('error', this.t('endpoints.saveFail', 'Save failed'), this._loadWhy(e));
+            return;
+        } finally { el.disabled = false; }
         if (!rsp.ok) {
             el.checked = !el.checked;
             const d = await rsp.json().catch(() => ({}));
@@ -1742,13 +1964,18 @@ Object.assign(JanitzaMonitor.prototype, {
         const out = document.getElementById('plTestOut');
         if (el) { el.disabled = true; }
         if (out) out.innerHTML = `<span class="field-hint">${this.t('common.loading', 'Loading…')}</span>`;
-        let d = {};
+        let d = {}, why = '';
         try {
             const rsp = await fetch(`/api/endpoints/${encodeURIComponent(id)}/test`, { method: 'POST' });
             d = await rsp.json().catch(() => ({}));
-        } catch (e) { d = { units: [] }; }
+            if (!rsp.ok) why = this._respError(rsp, d);
+        } catch (e) { why = this._loadWhy(e); }
         if (el) { el.disabled = false; }
         if (!out) return;
+        if (why) {
+            out.innerHTML = this._loadFailed(this.t('endpoints.testFailed', 'The test did not run'), { message: why });
+            return;
+        }
         const rows = d.units || [];
         if (!rows.length) {
             out.innerHTML = `<span class="field-hint">${this.t('endpoints.testNone', 'No units to probe.')}</span>`;
@@ -1849,7 +2076,7 @@ Object.assign(JanitzaMonitor.prototype, {
             document.getElementById('endpointFeedback').textContent = '';
             const _save = document.querySelector('#endpointModal [data-endpoint-save]');
             if (_save) this._setAction(_save, 'saveEndpoint');
-            this.openModal('endpointModal');
+            this._openEndpointModal();
             return;
         }
         document.getElementById('endpointModalBody').innerHTML = `
@@ -1920,7 +2147,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (_save) { this._setAction(_save, 'saveEndpoint'); _save.innerHTML = `<i aria-hidden="true" class="bi bi-check-lg"></i> ${this.t('common.save', 'Save')}`; }
         if (document.getElementById('plTemplate')?.tagName === 'SELECT')
             this._pickTemplate('plTemplate', { transport: () => this._tplTransportOf(document.getElementById('plProto')?.value) });
-        this.openModal('endpointModal');
+        this._openEndpointModal();
     },
 
     _parseUnitList(text) {
@@ -1940,7 +2167,9 @@ Object.assign(JanitzaMonitor.prototype, {
         return [...new Set(out)];
     },
 
-    async saveEndpoint() {
+    saveEndpoint() { return this._endpointOnce(() => this._saveEndpointNow()); },
+
+    async _saveEndpointNow() {
         const fb = document.getElementById('endpointFeedback');
         const editing = !!this._endpointEditId;
         const grouped = editing && this._endpointEditGrouped;
@@ -2071,9 +2300,26 @@ Object.assign(JanitzaMonitor.prototype, {
             return;
         }
         const d = ask.result || {};
-        this.showToast('success', this.t('endpoints.deleted', 'Installation deleted'),
-            (d.removed_devices || []).join(', '));
-        if (document.querySelector('[data-endpoint-page]')) this.closeEndpointDetail();
+        const name = (onPage && this._endpointDetail?.name) || (this._endpoints || []).find(x => x.id === id)?.name || id;
+        if (document.querySelector('[data-endpoint-page]')) { await this.closeEndpointDetail(); await this._routeSettled(); }
         else await this.renderDevicesList();
+        const title = this.t('endpoints.restored', 'Installation restored');
+        this._undoToast({ id, name, resets: d.restore_resets, title: this.t('endpoints.deleted', 'Installation deleted'),
+            restore: async () => {
+                const { ok, d: res, why } = await this._send(title, () => fetch(`/api/endpoints/${encodeURIComponent(id)}/restore`, { method: 'POST' }), { quiet: true });
+                return { ok, reset: res.reset, errors: [why] };
+            },
+            after: async msg => {
+                if (this.currentPage === 'devices' && this._view?.type !== 'device') await this.openEndpointDetail(id);
+                this.showToast('success', title, msg, 7000);
+            } });
+    },
+
+    // Enable, on a disabled installation's page: asks nothing, one click undoes it
+    async enableEndpointUi(id) {
+        const { ok } = await this._send(this.t('usedby.enable', 'Enable'), () => this._ubRawPut(id, { enabled: true }));
+        if (!ok) return;
+        this.showToast('success', this.t('endpoints.enabled', 'Installation enabled'), id);
+        await this.openEndpointDetail(id);
     },
 });

@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* InfluxDB heartbeat (ADR-0029): the value is a visible setting, never a
  * constant only the code knows.
  *  - Settings → InfluxDB shows the value stored in config.yaml (600, written

@@ -349,4 +349,9 @@ def main():
 
 
 if __name__ == "__main__":
+    # the two maps were edited by hand since (commands, enums, poll groups): what this writes is an
+    # older shape and would take those away (DEAD-GEN-1)
+    if "--historical" not in sys.argv:
+        sys.exit("The Fronius templates are edited by hand now; this would replace them with an old shape. "
+                 "Edit multibus/device_templates/fronius_sunspec_*.json instead.")
     main()

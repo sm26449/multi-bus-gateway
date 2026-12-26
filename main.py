@@ -86,13 +86,21 @@ class GatewayApp:
         cfg.ui.auth_enabled = True
         cfg.ui.auth_username = "admin"
         cfg.ui.auth_password = _auth.hash_password(password)
+        # the compose stack names its broker's login; alone, with nothing called
+        # `mosquitto` around, MQTT starts off instead of failing from the first minute
+        if not any(_os.getenv(k) for k in ("MQTT_ENABLED", "MQTT_BROKER", "MQTT_USERNAME")):
+            import socket
+            try:
+                socket.getaddrinfo(cfg.mqtt.broker, cfg.mqtt.port)
+            except OSError:
+                cfg.mqtt.enabled = False
         cfg.save_yaml_config()
         banner = (
             "\n" + "=" * 62 +
             "\n  FIRST RUN — generated admin credentials (shown ONLY once):" +
             "\n      username: admin" +
             f"\n      password: {password}" +
-            "\n  Change it in Config -> Security after logging in." +
+            "\n  Change it in Settings -> Security after logging in." +
             "\n" + "=" * 62)
         print(banner, flush=True)
         logger.warning("first run: auth enabled with a generated admin "
@@ -226,6 +234,14 @@ class GatewayApp:
             get_influx=lambda: getattr(_api_ctx, 'influxdb_publisher', None))
         self.endpoint_aggregator.start()
 
+        # the 5-minute archive of the history (ADR-0078): once an hour, in its own process
+        from multibus.devices import history_buckets
+        from multibus.outputs.history_store import HistoryArchive
+        self.history_archive = HistoryArchive(self.config, lambda: getattr(_api_ctx, 'influxdb_publisher', None),
+                                              history_buckets.specs, history_buckets.general_hold)
+        self.app.state.history_archive = self.history_archive
+        self.history_archive.start()
+
         self.vmeter_manager = VirtualMeterManager(self.app.state.current_values,
                                                   device_values=self.app.state.device_values,
                                                   primary_device_id=self.config.primary_id,
@@ -233,7 +249,9 @@ class GatewayApp:
                                                   modbus_client=self.modbus_client,
                                                   bounds_for=_device_stale_bound,
                                                   config_path=str(_cfg_dir / 'virtual_meters.yaml'),
-                                                  templates_dir=str(_cfg_dir / 'templates'))
+                                                  templates_dir=str(_cfg_dir / 'templates'),
+                                                  shipped_dir=str(Path(__file__).resolve().parent
+                                                                  / 'multibus' / 'vmeter_templates'))
         self.app.state.vmeter_manager = self.vmeter_manager   # for the /api/virtual-meters routes
 
         # Ensure each non-primary device's InfluxDB bucket exists (off-thread;
@@ -344,6 +362,8 @@ class GatewayApp:
         # Mark the config last-known-good once the app has PROVEN healthy:
         # 5 minutes up AND at least one successful device read (or no pollable
         # devices at all). Re-checks each minute until it succeeds once per boot.
+        from multibus.lifecycle.snapshots import may_mark_good
+
         def _lkg_when_healthy():
             # monotonic: a Pi booting at 1970 and NTP-stepping forward would
             # otherwise pass the 5-minute deadline at once (F-58, 3.83.0)
@@ -352,11 +372,7 @@ class GatewayApp:
                 time.sleep(max(1.0, deadline_first - time.monotonic()) if time.monotonic() < deadline_first else 60.0)
                 if not self.running:
                     return
-                clients = [c for _d, c in self.devices if c is not None]
-                healthy = (not clients) or any(
-                    getattr(getattr(c, 'connection', None), 'successful_reads', 0) > 0
-                    for c in clients)
-                if healthy:
+                if may_mark_good(self.config, [c for _d, c in self.devices]):
                     try:
                         store = getattr(self.app.state, 'snapshot_store', None)
                         if store:
@@ -447,6 +463,8 @@ class GatewayApp:
             _cd.stop()
         if self.vmeter_manager:
             self.vmeter_manager.stop_all()
+        if getattr(self, 'history_archive', None):
+            self.history_archive.stop()
         if getattr(self, 'endpoint_aggregator', None):
             self.endpoint_aggregator.stop()
 

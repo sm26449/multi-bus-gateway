@@ -45,7 +45,7 @@
                  "Navigation" disclosure. -->
             <div class="nav-group">
                 <button class="nav-disclosure" id="navDisclosure" aria-expanded="false" aria-controls="mainNav"
-                        aria-label="Navigation" data-i18n-aria="a11y.navMenu" hidden>
+                        aria-label="Navigation" data-i18n-aria="a11y.navMenu">
                     <i aria-hidden="true" class="bi bi-list"></i>
                     <span class="nav-current" id="navCurrentLabel" data-i18n="nav.dashboard">Dashboard</span>
                     <i aria-hidden="true" class="bi bi-chevron-down nav-disclosure-caret"></i>
@@ -59,6 +59,7 @@
                         <div class="mbg-menu nav-submenu" role="menu" id="navDataMenu" aria-labelledby="navData" hidden>
                             <a role="menuitem" class="nav-tab" href="#/energy" data-page="energy"><i class="bi bi-lightning-charge" aria-hidden="true"></i> <span data-i18n="nav.energy">Energy</span></a>
                             <a role="menuitem" class="nav-tab" href="#/history" data-page="history"><i class="bi bi-clock-history" aria-hidden="true"></i> <span data-i18n="nav.history">History</span></a>
+                            <a role="menuitem" class="nav-tab" href="#/alarms" data-page="alarms"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> <span data-i18n="nav.alarms">Alarms</span></a>
                         </div>
                     </span>
                     <span class="mbg-menu-wrap nav-submenu-wrap">
@@ -69,6 +70,7 @@
                             <a role="menuitem" class="nav-tab" href="#/devices" data-page="devices" title="Physical hardware devices" data-i18n-title="nav.devices.desc"><i class="bi bi-cpu" aria-hidden="true"></i> <span data-i18n="nav.devices">Devices</span></a>
                             <a role="menuitem" class="nav-tab" href="#/vmeters" data-page="vmeters" title="Virtual meters / consumption aggregates" data-i18n-title="nav.vmeters.desc"><i class="bi bi-hdd-network" aria-hidden="true"></i> <span data-i18n="nav.vmeters">Virtual Meters</span></a>
                             <a role="menuitem" class="nav-tab" href="#/vbms" data-page="vbms" title="Virtual battery management systems" data-i18n-title="nav.vbms.desc"><i class="bi bi-battery-charging" aria-hidden="true"></i> <span data-i18n="nav.vbms">Virtual BMS</span> <span class="badge-exp" data-i18n="vbms.experimental">Experimental</span></a>
+                            <a role="menuitem" class="nav-tab" href="#/points" data-page="points"><i class="bi bi-list-columns" aria-hidden="true"></i> <span data-i18n="nav.points">Point list</span></a>
                         </div>
                     </span>
                     <span class="mbg-menu-wrap nav-submenu-wrap">
@@ -96,10 +98,18 @@
             <!-- Status Indicators / utilities -->
             <div class="titlebar-right">
                 <div class="status-indicators">
+                    <button class="status-item clickable" id="statusAll" aria-label="Status" data-i18n-aria="nav.status" data-action="navigateTo" data-args='["status"]'>
+                        <span class="status-dot"></span>
+                        <i class="bi bi-activity" aria-hidden="true"></i>
+                    </button>
                     <button class="status-item clickable" id="statusDevices" title="Devices online / total — click to open" data-i18n-title="status.devicesTip" aria-label="Devices online" data-i18n-aria="a11y.devicesOnline">
                         <span class="status-dot"></span>
                         <span class="status-label"><span class="status-word" data-i18n="status.devices">Devices</span><span class="status-abbr" data-i18n="status.devicesShort">Dev</span> <span id="devicesOnlineCount">0/0</span></span>
                         <span class="state-badge st-lv-critical" id="devicesDownCount" hidden aria-hidden="true"><i class="bi bi-x-octagon-fill"></i><span></span></span>
+                    </button>
+                    <button class="status-item clickable" id="statusAlarms" hidden>
+                        <span class="status-dot"></span>
+                        <span class="status-label"><span class="status-word" data-i18n="nav.alarms">Alarms</span><span class="status-abbr"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i></span> <span id="alarmsCount">0</span></span>
                     </button>
                     <button class="status-item clickable" id="statusMqtt" title="MQTT — click for details" data-i18n-title="a11y.mqttTip" aria-label="MQTT status" data-i18n-aria="a11y.mqttStatus">
                         <span class="status-dot"></span>
@@ -182,6 +192,9 @@
                         <i aria-hidden="true" class="bi bi-exclamation-triangle"></i>
                         <span data-i18n="fleet.onlyProblems">Only problems</span>
                     </button>
+                    <button class="btn btn-ghost btn-sm" id="overviewBack" data-admin data-action="overviewShow" hidden>
+                        <i aria-hidden="true" class="bi bi-lightning-charge"></i> <span data-i18n="eo.back">Energy overview…</span>
+                    </button>
                     <span class="fleet-summary" id="fleetSummary"></span>
                 </div>
                 <div class="fleet-view" id="fleetView" hidden>
@@ -250,7 +263,7 @@
                         <!-- Active Monitors - Below Graph -->
                         <div class="monitor-active">
                             <div class="monitor-active-header">
-                                <h4 data-i18n="mon.activeMonitors">Active Monitors</h4>
+                                <h4><span data-i18n="mon.activeMonitors">Active Monitors</span> <span class="held-age" id="monitorHeld" role="status"></span></h4>
                             </div>
                             <div class="monitor-table-wrapper">
                                 <table class="monitor-table">
@@ -261,7 +274,8 @@
                                             <th scope="col" data-i18n="lbl.value">Value</th>
                                             <th scope="col" data-i18n="lbl.min">Min</th>
                                             <th scope="col" data-i18n="lbl.max">Max</th>
-                                            <th scope="col"></th>
+                                            <th scope="col" data-i18n="lbl.unit">Unit</th>
+                                            <th scope="col"><span class="sr-only" data-i18n="common.remove">Remove</span></th>
                                         </tr>
                                     </thead>
                                     <tbody id="monitorTableBody"></tbody>
@@ -296,6 +310,9 @@
                                         <option value="-24h" data-i18n="time.24h">Last 24h</option>
                                         <option value="-7d" data-i18n="time.7d">Last 7d</option>
                                         <option value="-30d" data-i18n="time.30d">Last 30d</option>
+                                        <option value="-90d" data-i18n="time.90d">Last 90d</option>
+                                        <option value="-365d" data-i18n="time.1y">Last year</option>
+                                        <option value="-1095d" data-i18n="time.3y">Last 3 years</option>
                                     </select>
                                     <select id="histEvery" class="input input-sm" data-i18n-title="tip.resolution" title="Resolution">
                                         <option value="1m" data-i18n="time.res1m">1 min</option>
@@ -313,7 +330,7 @@
                                 <canvas id="historyCanvas" role="img" aria-label="Measurement history chart" data-i18n-aria="a11y.historyChart"></canvas>
                             </div>
                             <div id="histLegend" class="graph-legend"></div>
-                            <div id="histInfo" style="color:var(--text-secondary);font-size:11.5px;padding:2px 12px 8px;" data-i18n="history.pickIntro">Pick one or more measurements · hover the chart for values · min/max band shown for a single measurement.</div>
+                            <div id="histInfo" style="color:var(--text-secondary);font-size:12px;padding:2px 12px 8px;" data-i18n="history.pickIntro">Pick one or more measurements · hover the chart for values · min/max band shown for a single measurement.</div>
                         </div>
                     </div>
                 </div>
@@ -367,7 +384,7 @@
                                 <div id="pqOverlay" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--text-secondary);font-size:13px;text-align:center;padding:20px;"></div>
                             </div>
                             <div id="pqLegend" class="graph-legend"></div>
-                            <div id="pqInfo" style="color:var(--text-secondary);font-size:11.5px;padding:2px 12px 8px;"></div>
+                            <div id="pqInfo" style="color:var(--text-secondary);font-size:12px;padding:2px 12px 8px;"></div>
                         </div>
                     </div>
                 </div>
@@ -380,14 +397,15 @@
                     <div class="header-actions energy-controls">
                         <select id="energyViewDevice" class="input view-device-sel" aria-label="Device" data-i18n-aria="a11y.device" data-i18n-title="devices.selector" title="Device" style="display:none;"></select>
                         <input type="month" id="energyMonth" class="input" aria-label="Month" data-i18n-aria="energy.month" data-i18n-title="energy.month" title="Month">
-                        <button class="btn btn-ghost" id="energyFieldsBtn" data-action="openEnergyFields" data-i18n-title="energy.fieldsTip" title="Choose which counters to total"><i aria-hidden="true" class="bi bi-sliders"></i> <span data-i18n="energy.fields">Fields</span></button>
+                        <button class="btn btn-ghost" data-admin id="energyFieldsBtn" data-action="openEnergyFields" data-i18n-title="energy.fieldsTip" title="Choose which counters to total"><i aria-hidden="true" class="bi bi-sliders"></i> <span data-i18n="energy.fields">Fields</span></button>
                         <button class="btn btn-ghost" id="energyRefresh"><i aria-hidden="true" class="bi bi-arrow-clockwise"></i> <span data-i18n="common.refresh">Refresh</span></button>
                     </div>
                 </div>
                 <div id="energyInfo" style="color:var(--text-secondary);font-size:12.5px;margin:6px 0;"></div>
-                <div id="energyTotals" style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:16px;"></div>
-                <div class="graph-container" style="height:340px;"><canvas id="energyCanvas" role="img" aria-label="Daily energy import and export chart" data-i18n-aria="a11y.energyChart"></canvas></div>
-                <div style="color:var(--text-secondary);font-size:11.5px;margin-top:6px;" data-i18n="energy.footer">Daily import vs export (kWh) · totals are the month's counter delta · local time · read from InfluxDB.</div>
+                <div id="energyTotals"></div>
+                <div id="energyPlots"></div>
+                <details id="energyDays" hidden style="margin-top:10px;"><summary data-i18n="energy.byDay">Day by day, as numbers</summary><div style="overflow-x:auto;"><table class="data-table" id="energyDaysTable"></table></div></details>
+                <div style="color:var(--text-secondary);font-size:12px;margin-top:6px;" data-i18n="energy.footer">Energy per day, one chart per unit · totals are the month's counter delta · local time · read from InfluxDB.</div>
             </div>
 
             <!-- Registers Page -->
@@ -721,8 +739,8 @@
                                 <h3><i aria-hidden="true" class="bi bi-archive"></i> <span data-i18n="backup.title">Backup &amp; Restore</span></h3>
                             </div>
                             <div class="settings-card-body">
-                                <p class="field-hint" data-i18n="backup.intro" style="margin-bottom:10px;">Download a ZIP with all devices, measurement selections, device templates and virtual meters — or restore one. Secrets and network settings are excluded by default.</p>
-                                <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;">
+                                <p class="field-hint" data-i18n="backup.intro" style="margin-bottom:10px;">Download a ZIP with the devices and their measurements, templates, virtual meters, rules, sequences and settings, or restore one. It holds the addresses of your devices. Left out unless you tick the box: passwords and tokens. Always left out: this gateway's own address and port, site coordinates, certificates, the tokens of other programs, and what was recorded (event log, alarms, audit, database).</p>
+                                <label data-admin style="display:flex;align-items:center;gap:6px;font-size:12.5px;">
                                     <input type="checkbox" id="backupSecrets" aria-label="Include secrets" data-i18n-aria="a11y.includeSecrets">
                                     <span data-i18n="backup.includeSecrets">Include secrets (MQTT password, InfluxDB token)</span>
                                 </label>
@@ -793,7 +811,8 @@
                                     </div>
                                     <div class="form-group">
                                         <label class="form-label" data-i18n="lbl.password" for="cfgMqttPassword">Password</label>
-                                        <input type="password" id="cfgMqttPassword" class="input" placeholder="(optional)" data-i18n-placeholder="common.phOptional">
+                                        <input type="password" id="cfgMqttPassword" class="input" autocomplete="new-password" placeholder="(optional)" data-i18n-placeholder="common.phOptional">
+                                        <button type="button" class="btn btn-ghost btn-sm" id="cfgMqttPasswordRemove" data-admin style="display:none;" data-action="removeSecret" data-args='["mqtt"]'><i aria-hidden="true" class="bi bi-trash"></i> <span data-i18n="secret.removePassword">Remove the stored password</span></button>
                                     </div>
                                 </div>
                                 <div class="form-row">
@@ -897,7 +916,8 @@
                                 <div class="form-row">
                                     <div class="form-group flex-3">
                                         <label class="form-label" data-i18n="lbl.token" for="cfgInfluxToken">Token</label>
-                                        <input type="password" id="cfgInfluxToken" class="input" placeholder="(required)" data-i18n-placeholder="common.phRequired">
+                                        <input type="password" id="cfgInfluxToken" class="input" autocomplete="new-password" placeholder="(required)" data-i18n-placeholder="common.phRequired">
+                                        <button type="button" class="btn btn-ghost btn-sm" id="cfgInfluxTokenRemove" data-admin style="display:none;" data-action="removeSecret" data-args='["influx"]'><i aria-hidden="true" class="bi bi-trash"></i> <span data-i18n="secret.removeToken">Remove the stored token</span></button>
                                     </div>
                                 </div>
                                 <div class="form-row">
@@ -933,11 +953,26 @@
                                         <span class="field-hint" id="cfgInfluxHeartbeatHint" data-i18n="influx.heartbeatHint">In “On change” mode, a value that has not changed is written again once this long has passed, so charts and “last value” panels always have a recent point. Shorter means more points, longer means emptier panels. 0 = off. A blank field keeps the stored value.</span>
                                     </div>
                                 </div>
+                                <div class="form-row">
+                                    <div class="form-group">
+                                        <label class="form-label" data-i18n="influx.rawDays" for="cfgInfluxRawDays">Keep every point for (days)</label>
+                                        <input type="number" id="cfgInfluxRawDays" class="input" min="0" max="3650" step="1" aria-describedby="cfgInfluxRawDaysHint">
+                                        <span class="field-hint" id="cfgInfluxRawDaysHint" data-i18n="influx.rawDaysHint">For the buckets made from now on; those that exist are in the list below. 0 = for ever, otherwise 30 to 3650.</span>
+                                    </div>
+                                    <div class="form-group">
+                                        <label class="form-label" style="display:flex;gap:8px;align-items:center;"><input type="checkbox" id="cfgInfluxArchive" aria-describedby="cfgInfluxArchiveHint"> <span data-i18n="influx.archive">Keep older history at 5 minutes</span></label>
+                                        <span class="field-hint" id="cfgInfluxArchiveHint" data-i18n="influx.archiveHint">One row every 5 minutes with the mean, the lowest, the highest and the last value, without expiry, in a second bucket (name_5m).</span>
+                                    </div>
+                                </div>
                             </div>
                             <div class="settings-card-footer">
                                 <span class="save-feedback" id="influxSaveFeedback"></span>
                                 <button class="btn btn-primary btn-sm" data-admin data-action="saveAndApply" data-args='["influx"]' data-with-el><i aria-hidden="true" class="bi bi-check-lg"></i> <span data-i18n="settings.saveApply">Save &amp; Apply</span></button>
                             </div>
+                        </div>
+                        <div class="settings-card">
+                            <div class="settings-card-header"><h3><i aria-hidden="true" class="bi bi-hourglass-split"></i> <span data-i18n="keep.title">How long the history is kept</span></h3></div>
+                            <div class="settings-card-body" id="historyStorage" aria-live="polite"></div>
                         </div>
                 </div>
 
@@ -1066,6 +1101,13 @@
                                 </div>
 
                                 <div class="settings-subsection">
+                                    <h4 id="cfgMetricsAllowTitle" data-i18n="security.metrics.title">Who may read /metrics</h4>
+                                    <p class="field-hint" id="cfgMetricsAllowHint" data-i18n="security.metrics.hint">IPs/subnets that may read the Prometheus metrics (/metrics) without a login. They get nothing else. One per line (e.g. 192.168.1.20). Empty = this host only.</p>
+                                    <textarea id="cfgMetricsAllow" aria-labelledby="cfgMetricsAllowTitle" aria-describedby="cfgMetricsAllowHint cfgMetricsAllowError" class="input" rows="2" style="font-family:monospace;" placeholder="192.168.1.20"></textarea>
+                                    <p class="field-error" id="cfgMetricsAllowError" role="alert" hidden></p>
+                                </div>
+
+                                <div class="settings-subsection">
                                     <h4 data-i18n="security.https.title">HTTPS (web UI)</h4>
                                     <label class="checkbox-label">
                                         <input type="checkbox" id="cfgUiTls" aria-label="Enable HTTPS" data-i18n-aria="a11y.enableHttps">
@@ -1120,6 +1162,10 @@
                                                 <label class="form-label" data-i18n="security.auth.adminPass" for="cfgAuthPass">Admin password</label>
                                                 <input type="password" id="cfgAuthPass" class="input" autocomplete="new-password" placeholder="(unchanged)" data-i18n-placeholder="common.phUnchanged">
                                             </div>
+                                            <div class="form-group">
+                                                <label class="form-label" data-i18n="security.auth.repeat" for="cfgAuthPass2">The same password again</label>
+                                                <input type="password" id="cfgAuthPass2" class="input" autocomplete="new-password">
+                                            </div>
                                         </div>
                                         <div class="form-row">
                                             <div class="form-group">
@@ -1129,6 +1175,10 @@
                                             <div class="form-group">
                                                 <label class="form-label" data-i18n="security.auth.viewerPass" for="cfgViewerPass">Viewer password</label>
                                                 <input type="password" id="cfgViewerPass" class="input" autocomplete="new-password" placeholder="(unchanged)" data-i18n-placeholder="common.phUnchanged">
+                                            </div>
+                                            <div class="form-group">
+                                                <label class="form-label" data-i18n="security.auth.repeat" for="cfgViewerPass2">The same password again</label>
+                                                <input type="password" id="cfgViewerPass2" class="input" autocomplete="new-password">
                                             </div>
                                         </div>
                                         <div class="form-row">
@@ -1140,9 +1190,13 @@
                                                 <label class="form-label" data-i18n="security.auth.operatorPass" for="cfgOperatorPass">Operator password</label>
                                                 <input type="password" id="cfgOperatorPass" class="input" autocomplete="new-password" placeholder="(unchanged)" data-i18n-placeholder="common.phUnchanged">
                                             </div>
+                                            <div class="form-group">
+                                                <label class="form-label" data-i18n="security.auth.repeat" for="cfgOperatorPass2">The same password again</label>
+                                                <input type="password" id="cfgOperatorPass2" class="input" autocomplete="new-password">
+                                            </div>
                                         </div>
                                         <p class="field-hint" data-i18n="security.auth.operatorHint" style="margin-top:2px;">The operator can use the commissioning tools (trace, probe, discovery) and write to devices within template bounds, but cannot change any configuration.</p>
-                                        
+                                        <p class="field-hint" data-i18n="security.auth.renameHint">Renaming or removing an account deletes its passkeys. A rename, a removal or a new password also ends every open session except yours.</p>
                           </div>
                         </div>
                         <div class="settings-subsection">
@@ -1234,6 +1288,11 @@
                                         <span data-i18n="security.writes.enable">Allow Modbus writes (FC5 / FC6 / FC16)</span>
                                     </label>
                                     <label class="checkbox-label" style="margin-top:6px;">
+                                        <input type="checkbox" id="cfgAllowWriteEntities" aria-describedby="cfgAllowWriteEntitiesHint">
+                                        <span data-i18n="security.mqttWrites">Allow writes over MQTT (Home Assistant and other controllers)</span>
+                                    </label>
+                                    <p class="field-hint" id="cfgAllowWriteEntitiesHint" data-i18n="security.mqttWritesHint">Needs Modbus writes on as well, and a broker connection with a username. The number and select entities in Home Assistant are registered when the gateway starts.</p>
+                                    <label class="checkbox-label" style="margin-top:6px;">
                                         <input type="checkbox" id="cfgAllowNonlanHttp" aria-label="Allow non-LAN HTTP devices" data-i18n-aria="a11y.allowNonLan">
                                         <span data-i18n="security.nonlanHttp">Allow HTTP/JSON devices with a non-LAN URL (opens an SSRF path)</span>
                                     </label>
@@ -1256,7 +1315,7 @@
                         </div>
                         <span class="st-count" id="auditCount"></span>
                         <div style="display:flex;gap:8px;align-items:center;">
-                                    <a class="btn btn-ghost btn-sm" href="/api/audit/export.csv" id="auditCsv" download="audit.csv">
+                                    <a data-admin class="btn btn-ghost btn-sm" href="/api/audit/export.csv" id="auditCsv" download="audit.csv">
                                         <i aria-hidden="true" class="bi bi-filetype-csv"></i> CSV</a>
                                     <button class="btn btn-ghost btn-sm" data-action="loadAudit">
                                         <i aria-hidden="true" class="bi bi-arrow-repeat"></i> <span data-i18n="common.refresh">Refresh</span></button>
@@ -1361,6 +1420,47 @@
             </div>
 
             <!-- Virtual Meters page -->
+            <div class="page" id="alarmsPage" tabindex="0">
+                <div class="section-header page-head">
+                    <div>
+                        <h2 tabindex="-1"><i aria-hidden="true" class="bi bi-exclamation-octagon"></i> <span data-i18n="nav.alarms">Alarms</span></h2>
+                        <p class="page-lead" data-i18n="alarms.intro">What is wrong now, and what happened that nobody has acknowledged yet. An alarm leaves the list when it is over and acknowledged.</p>
+                    </div>
+                    <div class="header-actions">
+                        <button data-live class="btn btn-ghost btn-sm" id="alarmsAckAll" data-action="ackAllAlarms" hidden><i aria-hidden="true" class="bi bi-check2-all"></i> <span></span></button>
+                    </div>
+                </div>
+                <div id="alarmsContent" style="padding-bottom:24px;"></div>
+            </div>
+
+            <div class="page" id="pointsPage" tabindex="0">
+                <div class="section-header page-head">
+                    <div>
+                        <h2 tabindex="-1"><i aria-hidden="true" class="bi bi-list-columns"></i> <span data-i18n="nav.points">Point list</span></h2>
+                        <p class="page-lead" data-i18n="points.intro">Every measurement of the installation: where it is read, under which name it goes out, and what it says now. For mapping it into a SCADA, and for the acceptance report.</p>
+                    </div>
+                    <div class="header-actions">
+                        <button class="btn btn-primary btn-sm" id="pointsReportBtn" data-action="pointsReport"><i aria-hidden="true" class="bi bi-printer"></i> <span data-i18n="points.report">Acceptance report</span></button>
+                        <a class="btn btn-ghost btn-sm" href="/api/points.csv" download id="pointsCsv"><i aria-hidden="true" class="bi bi-download"></i> <span data-i18n="points.csv">CSV</span></a>
+                        <button class="btn btn-ghost btn-sm" data-action="loadPoints"><i aria-hidden="true" class="bi bi-arrow-clockwise"></i> <span data-i18n="common.refresh">Refresh</span></button>
+                    </div>
+                </div>
+                <div class="points-filters">
+                    <input type="search" id="pointsSearch" class="input" placeholder="Search…" data-i18n-placeholder="common.search" aria-label="Search…" data-i18n-aria="common.search">
+                    <select id="pointsDevice" class="input" aria-label="Device" data-i18n-aria="a11y.device"></select>
+                    <select id="pointsQuality" class="input" aria-label="Quality" data-i18n-aria="points.quality">
+                        <option value="" data-i18n="points.anyQuality">Any quality</option>
+                        <option value="good" data-i18n="points.good">good</option>
+                        <option value="verify" data-i18n="points.verify">Read · check type and scale</option>
+                        <option value="held" data-i18n="points.heldShort">its device does not answer now</option>
+                        <option value="old" data-i18n="points.old">old</option>
+                        <option value="missing" data-i18n="points.missing">no value</option>
+                        <option value="off" data-i18n="points.off">switched off</option>
+                    </select>
+                </div>
+                <div id="pointsContent" style="padding-bottom:24px;"></div>
+            </div>
+
             <div class="page" id="rulesPage" tabindex="0">
                 <div class="section-header page-head">
                     <div>
@@ -1378,14 +1478,14 @@
                     </div>
                 </div>
                 <div id="rulesContent" style="padding-bottom:24px;"></div>
-                <div style="display:flex;justify-content:space-between;align-items:flex-start;padding:8px 0 12px;gap:16px;border-top:1px solid var(--border,#e5e7eb);">
+                <div class="section-header page-head" style="padding-top:8px;border-top:1px solid var(--border,#e5e7eb);">
                     <div>
                         <h3 style="margin:8px 0 0;"><i aria-hidden="true" class="bi bi-list-ol"></i> <span data-i18n="seq.title">Sequences</span></h3>
                         <p style="margin:6px 0 0;color:var(--text-secondary);font-size:13px;max-width:720px;" data-i18n="seq.intro">
                             Commands in order, with waits and checks — undone in reverse when a step fails or you cancel.
                             Each command meets every gate of a command; a safety rule holding a device still stops it.</p>
                     </div>
-                    <div style="display:flex;gap:8px;margin-top:8px;">
+                    <div class="header-actions" style="margin-top:8px;">
                         <button data-admin class="btn btn-ghost btn-sm" id="seqAddBtn"><i aria-hidden="true" class="bi bi-plus-lg"></i> <span data-i18n="seq.add">Add sequence</span></button>
                     </div>
                 </div>
@@ -1488,6 +1588,25 @@
                             <option value="chart" data-i18n="lbl.chart">Chart</option>
                         </select>
                     </div>
+                </div>
+                <div class="form-section">
+                    <h4><i aria-hidden="true" class="bi bi-rulers"></i> <span data-i18n="registers.howRead">How it is read</span></h4>
+                    <p class="hint-text" id="editReadInfo"></p>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="form-label" data-i18n="registers.custom.scale" for="editScale">Scale (÷)</label>
+                            <input type="number" id="editScale" class="input input-sm" step="any">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" data-i18n="registers.offset" for="editOffset">Offset</label>
+                            <input type="number" id="editOffset" class="input input-sm" step="any">
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" data-i18n="registers.custom.unit" for="editUnit">Unit</label>
+                            <input type="text" id="editUnit" class="input input-sm" maxlength="24">
+                        </div>
+                    </div>
+                    <p class="hint-text" data-i18n="registers.howReadHint">value = raw ÷ scale + offset. A change applies to this device alone, not to its template.</p>
                 </div>
                 <div class="form-section gauge-options" id="editGaugeOptions" style="display: none;">
                     <h4><i aria-hidden="true" class="bi bi-speedometer2"></i> <span data-i18n="reg.gaugeOptions">Gauge Options</span></h4>
@@ -1779,8 +1898,8 @@
                 <button class="modal-close" aria-label="Close" data-i18n-aria="common.close" data-action="closeModal" data-args='["csvImportModal"]'>&times;</button>
             </div>
             <div class="modal-body">
-                <p class="field-hint" id="csvIntroCsv" style="margin:0 0 10px;" data-i18n-html="csv.intro">A CSV register list from a vendor or the community becomes a device template. Columns are matched loosely — <b>address</b> and <b>name</b> are required; <b>label, unit, type, scale, category, json_path</b> are optional. Address accepts decimal or 0x hex.</p>
-                <p class="field-hint" id="csvIntroYaml" style="margin:0 0 10px;display:none;" data-i18n-html="csv.introYaml">A community/vendor YAML register map becomes a device template. Accepts a bare list, a <b>registers:</b> list, or a <b>device_template:</b> wrapper. Richer than CSV — per-register <b>enum, bits, thresholds</b> and the write envelope pass through untouched. Field names are matched loosely (reg/addr, type/datatype, factor/gain).</p>
+                <p class="field-hint" id="csvIntroCsv" style="margin:0 0 10px;" data-i18n-html="csv.intro">A CSV register list from a vendor or the community becomes a device template. Columns are matched loosely — <b>address</b> and <b>name</b> are required; <b>label, unit, type, scale, multiplier, category, json_path</b> are optional. Address accepts decimal or 0x hex. <b>scale</b> divides the raw value; <b>multiplier</b>, <b>gain</b> and <b>factor</b> multiply it.</p>
+                <p class="field-hint" id="csvIntroYaml" style="margin:0 0 10px;display:none;" data-i18n-html="csv.introYaml">A community/vendor YAML register map becomes a device template. Accepts a bare list, a <b>registers:</b> list, or a <b>device_template:</b> wrapper. Richer than CSV — per-register <b>enum, bits, thresholds</b> and the write envelope pass through untouched. Field names are matched loosely (reg/addr, type/datatype). <b>scale</b> divides the raw value; <b>multiplier</b>, <b>gain</b> and <b>factor</b> multiply it.</p>
                 <div class="form-row">
                     <div class="form-group"><label class="form-label" data-i18n="csv.id" for="csvId">Template id</label>
                         <input type="text" id="csvId" class="input" placeholder="eastron_sdm630"></div>
@@ -1982,9 +2101,11 @@
                         </div>
                         <div class="form-group" id="addRegTypeGroup">
                             <label class="form-label" for="addRegType" data-i18n="registers.custom.regType">Register type</label>
-                            <select id="addRegType" class="input">
+                            <select id="addRegType" class="input" data-action="_addRegTypeSync" data-on="change">
                                 <option value="holding" data-i18n="reg.fc3">Holding (FC3)</option>
                                 <option value="input" data-i18n="reg.fc4">Input (FC4)</option>
+                                <option value="coil" data-i18n="reg.fc1">Coil (FC1)</option>
+                                <option value="discrete" data-i18n="reg.fc2">Discrete (FC2)</option>
                             </select>
                         </div>
                         <div class="form-group">
@@ -1997,7 +2118,9 @@
                                 <option value="uint32">uint32</option>
                                 <option value="int64">int64</option>
                                 <option value="uint64">uint64</option>
+                                <option value="double">double</option>
                                 <option value="string">string</option>
+                                <option value="bool" disabled data-i18n="reg.dt.bool">bool (coil, discrete)</option>
                             </select>
                         </div>
                     </div>
@@ -2049,6 +2172,11 @@
                             <label class="form-label" for="addScaleInput" data-i18n="registers.custom.scale">Scale (÷)</label>
                             <input type="number" id="addScaleInput" class="input" value="1" step="any" min="0.000001">
                             <span class="field-hint" data-i18n="registers.custom.scaleHint">Modbus: value = raw ÷ scale.</span>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="addOffsetInput" data-i18n="registers.offset">Offset</label>
+                            <input type="number" id="addOffsetInput" class="input" placeholder="0" step="any">
+                            <span class="field-hint" data-i18n="registers.offsetHint">value = raw ÷ scale + offset</span>
                         </div>
                     </div>
                 </div>
@@ -2216,6 +2344,7 @@
                 <div class="form-group">
                     <label class="form-label" for="siteCardMetric" data-i18n="fleet.cardMetric">Metric shown on the card</label>
                     <select class="input" id="siteCardMetric"></select>
+                    <p class="field-hint" id="siteCardWhy" role="alert" hidden></p>
                 </div>
                 <div class="form-group">
                     <label class="form-label" for="siteCardLabel" data-i18n="fleet.cardLabel">Card label (optional)</label>
@@ -2242,12 +2371,13 @@
             </div>
             <div class="modal-body">
                 <p class="hint-text" data-i18n="dash.customizeHint">Drag to reorder widgets. Configure visibility, type, and size.</p>
+                <p class="hint-text" id="customizeCount" role="status"></p>
                 <div class="customize-list" id="customizeList"></div>
             </div>
             <div class="modal-footer">
                 <button class="btn btn-ghost btn-sm" data-action="reapplyDefaultColors" data-with-el style="margin-right:auto;" data-i18n-title="dash.reapplyHint" title="Overwrite every dashboard widget's color with the convention defaults (phase/category) from Settings → General">
                     <i aria-hidden="true" class="bi bi-palette"></i> <span data-i18n="dash.reapplyColors">Reapply default colors</span></button>
-                <button class="btn btn-ghost" data-action="closeCustomizeDashModal" data-i18n="common.cancel">Cancel</button>
+                <button class="btn btn-ghost" data-action="_dismissModal" data-args='["customizeDashModal"]' data-i18n="common.cancel">Cancel</button>
                 <button data-admin class="btn btn-primary" id="customizeDashSave" data-i18n="common.save">Save</button>
             </div>
         </div>
@@ -2289,6 +2419,16 @@
                             <option value="uint16">UInt16</option>
                             <option value="double" data-i18n="reg.dt.double">Double (64-bit)</option>
                             <option value="int64">Int64</option>
+                        </select>
+                    </div>
+                    <div class="form-group flex-1">
+                        <label class="form-label" data-i18n="registers.queryTable" for="queryRegType">Register table</label>
+                        <select id="queryRegType" class="input">
+                            <option value="" data-i18n="registers.queryTableAuto">As in the map (FC3 if unknown)</option>
+                            <option value="holding" data-i18n="reg.fc3">Holding (FC3)</option>
+                            <option value="input" data-i18n="reg.fc4">Input (FC4)</option>
+                            <option value="coil" data-i18n="reg.fc1">Coil (FC1)</option>
+                            <option value="discrete" data-i18n="reg.fc2">Discrete (FC2)</option>
                         </select>
                     </div>
                     <div class="form-group">
@@ -2355,7 +2495,7 @@
                 </div>
                 <div class="graph-container" style="height:300px;"><canvas id="valHistCanvas" role="img" aria-label="Value history chart" data-i18n-aria="a11y.valueChart"></canvas></div>
                 <div id="valHistLegend" class="graph-legend"></div>
-                <div id="valHistInfo" style="color:var(--text-secondary);font-size:11.5px;padding:4px 2px;"></div>
+                <div id="valHistInfo" style="color:var(--text-secondary);font-size:12px;padding:4px 2px;"></div>
             </div>
         </div>
     </div>
@@ -2434,7 +2574,7 @@
             </div>
             <div class="modal-footer">
                 <span class="save-feedback" id="energyFieldsFeedback"></span>
-                <button class="btn btn-secondary btn-sm" data-action="closeModal" data-args='["energyFieldsModal"]'><span data-i18n="common.cancel">Cancel</span></button>
+                <button class="btn btn-secondary btn-sm" data-action="_dismissModal" data-args='["energyFieldsModal"]'><span data-i18n="common.cancel">Cancel</span></button>
                 <button data-admin class="btn btn-primary btn-sm" data-action="saveEnergyFields"><i aria-hidden="true" class="bi bi-check-lg"></i> <span data-i18n="common.save">Save</span></button>
             </div>
         </div>
@@ -2559,14 +2699,15 @@
             </div>
         </div>
     </div>
-    <input type="file" id="devTplUploadInput" accept=".json,.yaml,.yml" style="display:none">
+    <input type="file" id="devTplUploadInput" accept=".json,application/json" style="display:none">
 
     <!-- app.js was split by domain; core first (defines the class), boot last
          (instantiates). All augment JanitzaMonitor.prototype. ?v= is rewritten
          from each file's mtime at serve time. -->
+    <script src="/static/js/device-state.js?v=0"></script>
+    <script src="/static/js/template-labels.js?v=0"></script>
     <script src="/static/js/app-core.js?v=0"></script>
     <script src="/static/js/live-watch.js?v=0"></script>
-    <script src="/static/js/device-state.js?v=0"></script>
     <script src="/static/js/device-store.js?v=0"></script>
     <script src="/static/js/app-dialogs.js?v=0"></script>
     <script src="/static/js/app-usedby.js?v=0"></script>
@@ -2585,6 +2726,8 @@
     <script src="/static/js/app-vmeters.js?v=0"></script>
     <script src="/static/js/app-rules.js?v=0"></script>
     <script src="/static/js/app-sequences.js?v=0"></script>
+    <script src="/static/js/app-alarms.js?v=0"></script>
+    <script src="/static/js/app-points.js?v=0"></script>
     <script src="/static/js/app-attributes.js?v=0"></script>
     <script src="/static/js/app-history.js?v=0"></script>
     <script src="/static/js/app-powerquality.js?v=0"></script>

@@ -23,6 +23,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from multibus import auth as _auth
 from multibus.api.ui_assets import _render_index_html
+from multibus.core import storage, why
 from multibus.core.config import ConfigSaveBlocked
 from multibus.core.ip_allow import metrics_peer_allowed, parse_networks, peer_in_networks
 from multibus.service_tokens import bearer as _bearer
@@ -48,19 +49,20 @@ _OPERATOR_WRITE_PREFIXES = ("/api/bus-trace", "/api/diagnostics",
                             "/api/discover", "/api/query",
                             "/api/previews",          # the read preview (ADR-0031 §5)
                             "/api/bus-scan",          # the bus scan / Listen for addresses (L3.7)
-                            "/api/auth/logout", "/api/alerts/test",
+                            "/api/auth/logout", "/api/alerts/test", "/api/alarms/ack",
                             "/api/config/reload-registers",
                             # self-service passkey enrollment/removal
                             "/api/auth/passkey", "/api/auth/passkeys")
 
 _HA_WRITES = {"/api/role", "/api/alerts/fire", "/api/state/mirror", "/api/state/config"}
 
-_auth_open = {"/api/auth/login", "/api/auth/status", "/health", "/metrics", "/favicon.ico",
+_auth_open = {"/api/languages",            # the words of the sign-in page itself
+              "/api/auth/login", "/api/auth/status", "/health", "/metrics", "/favicon.ico",
               "/api/auth/forward",     # checks the session itself (Traefik forwardAuth)
               # passkey assertion happens BEFORE a session exists
               "/api/auth/passkey/login/begin", "/api/auth/passkey/login/finish"}
 
-_auth_open_prefixes = ("/static/",)
+_auth_open_prefixes = ("/static/", "/api/languages/")
 
 _STANDBY_REFUSED = _re.compile(
     r"^/api/(discover/(modbus|sunspec)(/|$)|query/|diagnostics/probe$|meters(/|$)"
@@ -92,7 +94,7 @@ ACTION_ROUTES = frozenset({
     "POST /api/devices/test", "POST /api/devices/{device_id}/test", "POST /api/endpoints/{endpoint_id}/test",
     "POST /api/devices/{device_id}/rest-push/test", "POST /api/devices/{device_id}/calculated/test",
     "POST /api/devices/{device_id}/payload-sample", "POST /api/devices/{device_id}/preview",
-    "POST /api/alerts/test", "POST /api/alerts/fire",
+    "POST /api/alerts/test", "POST /api/alerts/fire", "POST /api/alarms/ack",
     # a device or installation DOES something (SNAP-CMD-1)
     "POST /api/devices/{device_id}/write", "POST /api/devices/{device_id}/commands/{name}",
     "POST /api/devices/{device_id}/commands/{name}/dry-run", "POST /api/devices/{device_id}/actions/power_limit",
@@ -106,14 +108,14 @@ ACTION_ROUTES = frozenset({
     "POST /api/vbms/{instance_id}/arm", "POST /api/vbms/{instance_id}/disarm",
     "POST /api/vbms/{instance_id}/packs/{pack}/clear", "POST /api/can-interfaces/{name}",
     "POST /api/bridges/{bridge_id}/ports/{key}/serial", "POST /api/bridges/{bridge_id}/ports/{key}/enable",
-    # user canonical fields: their file is not in the bundle yet (SNAP-CANON-1)
-    "POST /api/canonical-fields/user", "DELETE /api/canonical-fields/user/{name}",
     # identity and the HA partner (auth routes audit themselves; SNAP-PASSKEY-1)
     "POST /api/auth/login", "POST /api/auth/logout", "POST /api/auth/passkey/login/begin",
     "POST /api/auth/passkey/login/finish", "POST /api/auth/passkey/register/begin",
     "POST /api/auth/passkey/register/finish", "POST /api/auth/service-tokens",
     "DELETE /api/auth/service-tokens/{name}", "DELETE /api/auth/passkeys/{cred_id}",
     "PUT /api/role", "POST /api/state/config", "POST /api/state/mirror",
+    # a retention in InfluxDB, not in config.yaml
+    "POST /api/history/storage/{bucket}/keep",
     # the bundle operations (each takes its own pre-op snapshot, or is one)
     "POST /api/config/import", "POST /api/config/snapshots", "POST /api/config/snapshots/{sid}/restore",
     "DELETE /api/config/snapshots/{sid}", "POST /api/config/reload-registers", "POST /api/config/apply",
@@ -179,6 +181,14 @@ class Middleware:
         async def _save_blocked(_request, exc):
             return JSONResponse(status_code=409, content={"detail": {"errors": [str(exc)], "config_blocked": True}})
 
+        @app.exception_handler(OSError)
+        async def _disk_said(_request, exc):
+            said = storage.note(exc, config.config_path.parent)
+            if said is None:
+                raise exc                        # not the disk: an internal error, as any other
+            logger.error("%s", said)
+            return JSONResponse(status_code=507, content={"detail": {"errors": [str(said)], "why": why.wire(said)}})
+
         def _allow_networks():
             sec = getattr(config, 'security', None)
             return parse_networks(sec.allowlist if sec else [], "security.allowlist")
@@ -221,7 +231,7 @@ class Middleware:
                 # /metrics also admits security.metrics_allowlist (OBS-PROM-1): a
                 # scraper listed there reaches /metrics and nothing else
                 if not _ip_allowed(peer) and not (
-                        request.url.path == "/metrics" and metrics_peer_allowed(config, peer)):
+                        request.scope["path"] == "/metrics" and metrics_peer_allowed(config, peer)):
                     return JSONResponse({"detail": "forbidden (IP not in allowlist)"},
                                         status_code=403)
             return await call_next(request)
@@ -239,7 +249,7 @@ class Middleware:
             # operator's job (the saved-device sibling below always was); the
             # docs promised it and the matcher missed the 4-segment shape
             if path == "/api/devices/test":
-                return True
+                return method == "POST"          # a device may bear that id: its edit is the admin's
             parts = path.split("/")   # ['', 'api', 'devices', '<id>', '<action>']
             # an installation's Test: the same read-only probe as a device's, over
             # each of its units (commissioning, the operator's job)
@@ -302,7 +312,7 @@ class Middleware:
                         return JSONResponse({"detail": "cross-origin request blocked"}, status_code=403)
                 # Optional X-API-Key (opt-in), skipping the read-only query POSTs.
                 # A valid service token is a credential of its own and needs no key.
-                if (_api_key and request.url.path not in _open_writes
+                if (_api_key and request.scope["path"] not in _open_writes
                         and not hmac.compare_digest(request.headers.get("X-API-Key", ""), _api_key)
                         and not service_tokens.check(_bearer(request.headers))):
                     return JSONResponse({"detail": "missing or invalid API key"}, status_code=401)
@@ -310,7 +320,7 @@ class Middleware:
 
         @app.middleware("http")
         async def _standby_guard(request, call_next):
-            if not gw_role.active and _STANDBY_REFUSED.match(request.url.path):
+            if not gw_role.active and _STANDBY_REFUSED.match(request.scope["path"]):
                 return JSONResponse({"detail": gw_role.status_text(), "role": gw_role.status()}, status_code=503)
             return await call_next(request)
 
@@ -318,7 +328,7 @@ class Middleware:
         async def _auth_guard(request, call_next):
             if not auth_state.enabled:
                 return await call_next(request)
-            path = request.url.path
+            path = request.scope["path"]
             if path in _auth_open or path.startswith(_auth_open_prefixes):
                 return await call_next(request)
             if path == "/api/role" and request.method in ("GET", "HEAD"):
@@ -362,7 +372,7 @@ class Middleware:
             ident = auth_state.identity_for(token)
             request.state.user = ident[1] if ident else role
             if role == "viewer" and request.method not in ("GET", "HEAD", "OPTIONS"):
-                if request.url.path not in _open_writes:
+                if request.scope["path"] not in _open_writes:
                     return JSONResponse({"detail": "read-only account"}, status_code=403)
             if role == "operator" and request.method not in ("GET", "HEAD", "OPTIONS"):
                 if not _operator_may_write(path, request.method):
@@ -385,7 +395,7 @@ class Middleware:
             response = await call_next(request)
             try:
                 if response.status_code < 400:
-                    p = request.url.path
+                    p = request.scope["path"]
                     # a dry run stores nothing: there is nothing to snapshot
                     _dry = str(request.query_params.get('dry_run', '')).lower() in ('1', 'true', 'yes', 'on')
                     if takes_snapshot(request.method, _route_of(request), _dry):
@@ -407,7 +417,7 @@ class Middleware:
         @app.middleware("http")
         async def _audit_mw(request: Request, call_next):
             body_summary = None
-            p = request.url.path
+            p = request.scope["path"]
             # F-19 (3.83.0): one body cap for every /api/ write. Handlers read
             # the body through Starlette, which buffers it whole — without a cap
             # any authenticated peer (or, on an auth-off box, any LAN peer) could

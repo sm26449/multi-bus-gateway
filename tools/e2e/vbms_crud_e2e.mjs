@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* vbms_crud_e2e (ADR-0045 L1): the Virtual BMS page's add/edit/delete UI against a real gateway.
  * Covers what needs no CAN interface — the Add modal wiring (profiles/sources/ports loaded, the
  * "no CAN interfaces" message in the loopback fixture) and the delete flow. The create-with-a-real-

@@ -91,7 +91,9 @@ try {
   check('the search has a name a screen reader says', /find|caut/i.test(name), name);
   await page.locator('#devicesListView .section-header h2').click();
   await page.keyboard.press('/');
-  check('"/" puts the cursor in the search', await page.evaluate(() => document.activeElement?.id) === 'devFindQ');
+  check('a bare "/" moves nothing (CX-A11Y-05)', await page.evaluate(() => document.activeElement?.id) !== 'devFindQ');
+  await page.keyboard.press('Control+k');
+  check('Ctrl+K puts the cursor in the search', await page.evaluate(() => document.activeElement?.id) === 'devFindQ');
   check('Devices has the one page header (an h2)', await page.locator('#devicesListView > .section-header h2').count() === 1);
 
   // ── search: rows hidden, never redrawn; case and diacritics never matter ──

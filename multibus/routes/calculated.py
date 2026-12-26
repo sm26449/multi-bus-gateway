@@ -27,6 +27,7 @@ from fastapi import APIRouter, Body, HTTPException
 
 from ..catalog.device_template import aggregate_errors
 from ..core import expressions
+from ..devices import text_inputs
 
 _CALC_NAME_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_\[\]]*$')
 
@@ -95,6 +96,7 @@ def build(ctx) -> APIRouter:
         if not isinstance(items, list):
             raise HTTPException(status_code=422, detail={"errors": ["'calculated' must be a list"]})
         errors, clean, seen, warnings = [], [], set(), []
+        stored = {str(c.get('expr', '')).strip() for c in config.load_calculated(device_id)}
         for i, it in enumerate(items):
             name = str(it.get('name', '')).strip()
             expr = str(it.get('expr', '')).strip()
@@ -113,6 +115,11 @@ def build(ctx) -> APIRouter:
             # block every other edit of the list)
             for tok in expressions.dashed_unknown(expr):
                 warnings.append(f"#{i+1} ({name or '?'}): {expressions.dashed_unknown_text(tok)}")
+            # a value decoded to text never reaches a formula (UC-G1): a new
+            # formula is refused, one already stored is only told
+            for ref in text_inputs.text_reads(config, expr, own=device_id, own_calculated=items):
+                (warnings if expr in stored else errors).append(
+                    f"#{i+1} ({name or '?'}): {text_inputs.sentence(ref)}")
             dec = it.get('decimals')
             entry = {
                 'name': name, 'label': str(it.get('label', '') or name),

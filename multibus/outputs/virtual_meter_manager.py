@@ -41,7 +41,7 @@ from multibus.codec.encoder import RegisterEncoder
 from multibus.codec.register_parser import RegisterParser
 from multibus.core import write_gate
 from multibus.core.config.models import ConfigSaveBlocked
-from multibus.core.expressions import ageless
+from multibus.core.expressions import ageless, newest_of
 from multibus.core.role import is_active
 from .virtual_meter import VirtualMeter, _parse_source, load_template
 from multibus.outputs.alerting.vmeter_alerts import overrides_from
@@ -100,19 +100,16 @@ def _lookup(store: dict, name: str) -> Optional[tuple]:
     derived_bound is GROUP_STALE_MULT × the producing poll group's interval
     (from the store entry), or None for push sources / legacy entries — the
     instance bound then applies."""
-    for info in list(store.values()):          # snapshot vs concurrent poller writes
-        if not isinstance(info, dict) or info.get("name") != name:
-            continue
-        value = info.get("value")
-        if value is None:
-            return None
-        _iv = info.get("interval")
-        bound = (min(GROUP_STALE_MULT * float(_iv), MAX_DERIVED_STALE_S)
-                 if _iv else None)
-        # mono None → not fresh; the fourth says whether a sum may still add it
-        mono, none = info.get("mono"), ageless(info)
-        return (value, mono, bound) if mono is not None or none is None else (value, None, bound, none)
-    return None
+    info = newest_of(store, name)
+    value = info.get("value") if info else None
+    if value is None:
+        return None
+    _iv = info.get("interval")
+    bound = (min(GROUP_STALE_MULT * float(_iv), MAX_DERIVED_STALE_S)
+             if _iv else None)
+    # mono None → not fresh; the fourth says whether a sum may still add it
+    mono, none = info.get("mono"), ageless(info)
+    return (value, mono, bound) if mono is not None or none is None else (value, None, bound, none)
 
 
 def make_provider(current_values: dict):
@@ -186,7 +183,7 @@ def _interval_error(v) -> str:
 class VirtualMeterManager:
     def __init__(self, current_values: dict,
                  config_path: str = "config/virtual_meters.yaml",
-                 templates_dir: str = "config/templates",
+                 templates_dir: str = "config/templates", shipped_dir: str = "",
                  mqtt_publisher=None, modbus_client=None,
                  device_values: dict = None, primary_device_id: str = "",
                  bounds_for=None):
@@ -202,6 +199,9 @@ class VirtualMeterManager:
         self._no_source_warned: set = set()      # vmeters told they have no source
         self.config_path = Path(config_path)
         self.templates_dir = Path(templates_dir)
+        # the templates that ship in the image, read where the user has no file of that
+        # id: a mounted ./config hides the ones baked into config/templates
+        self.shipped_dir = Path(shipped_dir) if shipped_dir else None
         self.meters: list[VirtualMeter] = []
         # guards mutations of self.meters (API thread) vs iterations
         # (state-publisher thread) — prevents 'list changed size during
@@ -464,7 +464,7 @@ class VirtualMeterManager:
             name = vm.t.name if vm else tid
             if vm is None:
                 try:
-                    _p = self._template_path(str(tid or ""))
+                    _p = self.template_file(str(tid or ""))
                     if _p is not None:
                         name = load_template(str(_p)).name
                 except Exception:  # noqa: BLE001
@@ -589,6 +589,16 @@ class VirtualMeterManager:
         except ConfigSaveBlocked as e:
             logger.warning("virtual meters: rollback not written — %s", e)
 
+    def _unit_of(self, inst: dict, name: str) -> str:
+        """The unit of a source as the preview names it: ``register`` or ``device.register``."""
+        store, reg = self._store_for(inst), name
+        dev, _, rest = name.partition(".")
+        if rest and (dev == self.primary_device_id or dev in self.device_values):
+            store = self.current_values if dev == self.primary_device_id else self.device_values[dev]
+            reg = rest
+        return next((str(e.get("unit") or "") for e in list((store or {}).values())
+                     if isinstance(e, dict) and e.get("name") == reg), "")
+
     def overview(self) -> list[dict]:
         """All configured instances merged with live running status + preview."""
         running = {vm.t.id: vm for vm in self._snap()}
@@ -601,7 +611,7 @@ class VirtualMeterManager:
                 name = vm.t.name
             else:                                    # load template for the friendly name
                 try:
-                    _p = self._template_path(str(tid or ""))
+                    _p = self.template_file(str(tid or ""))
                     if _p is not None:
                         name = load_template(str(_p)).name
                 except Exception:  # noqa: BLE001
@@ -620,15 +630,18 @@ class VirtualMeterManager:
                    "running": vm is not None and vm._running,
                    "name": name,
                    "preview": vm.preview() if vm else {}}
+            row["preview_units"] = {n: u for n in row["preview"] if (u := self._unit_of(inst, n))}
             if vm:
                 row.update(vm.status())
             out.append(row)
         return out
 
     def list_templates(self) -> list[dict]:
-        """Available templates (config/templates/*.yaml) for the UI dropdown."""
+        """Available templates (the user's and the shipped ones) for the UI dropdown."""
+        files = {p.name: p for d in (self.shipped_dir, self.templates_dir) if d
+                 for p in d.glob("*.yaml")}
         out = []
-        for p in sorted(self.templates_dir.glob("*.yaml")):
+        for _, p in sorted(files.items()):
             try:
                 t = load_template(str(p))
                 out.append({"id": t.id, "name": t.name, "kind": t.kind,
@@ -668,9 +681,19 @@ class VirtualMeterManager:
             return None
         return p
 
+    def template_file(self, template_id: str) -> Optional[Path]:
+        """The file a template is READ from: the user's own, else the shipped one
+        of that id. The user's path when there is neither; None for an invalid id."""
+        p = self._template_path(template_id)
+        if p is not None and self.shipped_dir and not p.exists():
+            shipped = self.shipped_dir / p.name
+            if shipped.is_file():
+                return shipped
+        return p
+
     def get_template(self, template_id: str) -> dict:
         """Full editor-shaped view of a template (raw fields per register)."""
-        path = self._template_path(template_id)
+        path = self.template_file(template_id)
         if path is None:
             return {"error": "invalid template id"}
         if not path.exists():
@@ -803,6 +826,9 @@ class VirtualMeterManager:
         path = self._template_path(template_id)
         if path is None:
             return {"error": "invalid template id (use a-z 0-9 _)"}
+        if payload.get("create") is True and self.template_file(template_id).exists():
+            # "new" never replaces a map a live meter may serve from (AUD-UI-3)
+            return {"error": f"a template named {template_id} already exists", "exists": True}
         name = (payload.get("name") or "").strip()
         if not name:
             return {"error": "name is required"}
@@ -849,6 +875,8 @@ class VirtualMeterManager:
         if path is None:
             return {"error": "invalid template id"}
         if not path.exists():
+            if self.template_file(template_id).exists():
+                return {"error": "this template ships with the gateway and cannot be deleted"}
             return {"error": f"unknown template {template_id}"}
         if any(i.get("template") == template_id for i in self._load_cfg().get("instances", [])):
             return {"error": "template in use by an instance — remove the instance first"}
@@ -941,7 +969,7 @@ class VirtualMeterManager:
 
     def export_template(self, template_id: str) -> dict:
         """Return the raw template YAML for download."""
-        path = self._template_path(template_id)
+        path = self.template_file(template_id)
         if path is None or not path.exists():
             return {"error": "unknown template"}
         return {"id": template_id, "filename": f"{template_id}.yaml", "yaml": path.read_text()}
@@ -960,7 +988,7 @@ class VirtualMeterManager:
         path = self._template_path(tid)
         if path is None:
             return {"error": "invalid template id (use a-z 0-9 _)"}
-        if path.exists() and not overwrite:
+        if self.template_file(tid).exists() and not overwrite:
             return {"error": f"template '{tid}' already exists", "exists": True, "id": tid}
         # full structural validation: must load as a Template with >= 1 register
         tmpname = None
@@ -1080,7 +1108,7 @@ class VirtualMeterManager:
                 return {"error": f"{_nm} must be a number"}
             if not math.isfinite(_f) or _f <= 0:
                 return {"error": f"{_nm} must be a positive, finite number"}
-        tmpl_path = self._template_path(template_id)   # validates id, blocks traversal
+        tmpl_path = self.template_file(template_id)   # validates id, blocks traversal
         if tmpl_path is None or not tmpl_path.exists():
             return {"error": f"unknown template {template_id}"}
         cfg = self._load_cfg()
@@ -1140,9 +1168,9 @@ class VirtualMeterManager:
         # MQTT (and any alertd rule watching it) forever.
         if self.mqtt_publisher:
             try:
-                self.mqtt_publisher.publish_state(f"vmeter/{template_id}/state", "")
+                self.mqtt_publisher.forget_vmeter(template_id)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("vmeter %s: its topics were not cleared", template_id, exc_info=True)
         return {"template": template_id, "removed": True}
 
     @_cfg_mutation
@@ -1176,9 +1204,9 @@ class VirtualMeterManager:
             # a meter that is no longer serving
             if self.mqtt_publisher:
                 try:
-                    self.mqtt_publisher.publish_state(f"vmeter/{template_id}/state", "")
+                    self.mqtt_publisher.forget_vmeter(template_id)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("vmeter %s: its topics were not cleared", template_id, exc_info=True)
         return {"template": template_id, "enabled": bool(on)}
 
     @_cfg_mutation
@@ -1318,7 +1346,7 @@ class VirtualMeterManager:
         provider = make_multi_provider(self._store_for(inst), self.device_values,
                                        self.current_values, self.primary_device_id,
                                        bounds_for=self.bounds_for)
-        tmpl_path = self._template_path(str(inst.get("template", "")))
+        tmpl_path = self.template_file(str(inst.get("template", "")))
         if tmpl_path is None:                # invalid id / traversal attempt
             raise ValueError(f"invalid template id {inst.get('template')!r} "
                              "in virtual_meters.yaml — instance not started")

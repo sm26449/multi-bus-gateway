@@ -16,7 +16,8 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set,
 from .core.config import CAN_PROTOCOLS, MODBUS_PROTOCOLS, VIRTUAL_MAP_FAMILY, VIRTUAL_MAP_PROTOCOLS
 from .catalog.device_kind import KINDS, normalize
 
-DEVICE_STATES = ('online', 'offline', 'disabled')
+# what a device counts as in every "n of m online" of the interface (GROUPS in ui/js/device-state.js)
+DEVICE_STATES = ('online', 'offline', 'listening', 'waiting', 'disabled')
 DEVICE_SORTS = ('name', 'id', 'kind', 'state', 'protocol')
 TEMPLATE_ORIGINS = ('builtin', 'custom')
 TEMPLATE_SORTS = ('name', 'id', 'vendor', 'kind', 'used_by')
@@ -114,10 +115,18 @@ def _text(parts: Iterable[Any]) -> str:
     return ' '.join(str(p) for p in parts if p not in (None, '')).lower()
 
 
-def device_state(entry: Dict) -> str:
+def device_state(entry: Dict, standby: bool = False) -> str:
+    """The group a device is counted in, as the interface counts it: ``online`` (read, or not read
+    on purpose: asleep with the sun, a standby gateway), ``offline`` (not responding),
+    ``listening`` (nothing heard any more), ``waiting`` (never read yet), ``disabled``."""
     if not entry.get('enabled', True):
         return 'disabled'
-    return 'online' if entry.get('connected') else 'offline'
+    if entry.get('asleep') or standby:
+        return 'online'
+    health = entry.get('health') or entry.get('data_health') or 'idle'
+    if health == 'degraded' and 'staleness_age_s' in entry and entry['staleness_age_s'] is None:
+        return 'waiting'
+    return {'ok': 'online', 'degraded': 'online', 'down': 'offline', 'stale': 'listening'}.get(health, 'waiting')
 
 
 def device_protocols(dev) -> Set[str]:
@@ -170,7 +179,7 @@ def filter_devices(rows: List[Tuple[Dict, Set[str], str]], *, q: Optional[str] =
                    kind: Optional[str] = None, state: Optional[str] = None,
                    protocol: Optional[str] = None, installation: Optional[str] = None,
                    sort: Optional[str] = None, type: Optional[str] = None,  # noqa: A002 — the API's word
-                   label: Optional[str] = None) -> List[Dict]:
+                   label: Optional[str] = None, standby: bool = False) -> List[Dict]:
     """``rows`` = [(entry, protocols, search text)] in registry order; the
     entries that match, sorted if asked. ``type``: the device's type (a user
     type or a built-in); ``label``: any of its identity labels."""
@@ -194,7 +203,7 @@ def filter_devices(rows: List[Tuple[Dict, Set[str], str]], *, q: Optional[str] =
             continue
         if labels and not set(labels) & set(entry.get('labels') or ()):
             continue
-        if states and device_state(entry) not in states:
+        if states and device_state(entry, standby) not in states:
             continue
         if protos and not _proto_hit({p.lower() for p in protocols}, protos):
             continue
@@ -210,7 +219,7 @@ def filter_devices(rows: List[Tuple[Dict, Set[str], str]], *, q: Optional[str] =
             'name': name,
             'id': lambda e: str(e.get('id') or ''),
             'kind': lambda e: str(e.get('kind') or ''),
-            'state': lambda e: DEVICE_STATES.index(device_state(e)),
+            'state': lambda e: DEVICE_STATES.index(device_state(e, standby)),
             'protocol': lambda e: str(e.get('protocol') or ''),
         }[key]
         out = _sorted(out, get, desc, name)

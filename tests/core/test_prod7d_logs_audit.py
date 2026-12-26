@@ -253,15 +253,37 @@ def _kinds(c):
     return [e["kind"] for e in c.snapshot_events() if e["kind"].startswith("overrun")]
 
 
+def _late(p, elapsed, t):
+    """The sweeps that open an episode: late ones in a row."""
+    from multibus.transports.modbus import modbus_client as M
+    for _ in range(M.OVERRUN_LATE_SWEEPS):
+        p._note_sweep(elapsed, t); t += elapsed
+    return t
+
+
+def test_one_late_sweep_is_counted_and_not_called_a_group_that_cannot_keep_up(caplog):
+    from multibus.transports.modbus import modbus_client as M
+    p, c = _poller(5)
+    with caplog.at_level(logging.WARNING):
+        for _ in range(10):                   # late, but never several in a row
+            for _ in range(M.OVERRUN_LATE_SWEEPS - 1):
+                p._note_sweep(6.0, 0.0)
+            p._note_sweep(4.0, 0.0)
+        assert _kinds(c) == [] and not caplog.records
+        assert p.overruns == 10 * (M.OVERRUN_LATE_SWEEPS - 1)
+        _late(p, 6.0, 0.0)
+    assert _kinds(c) == ["overrun"] and len(caplog.records) == 1
+
+
 def test_one_in_time_sweep_does_not_clear_an_overrun_episode():
     from multibus.transports.modbus import modbus_client as M
     p, c = _poller(5)
-    t = 0.0
+    t = _late(p, 6.0, 0.0)
     for _ in range(48):                       # an hour of hovering at the interval
         p._note_sweep(6.0, t); t += 6
         p._note_sweep(4.0, t); t += 5
     assert _kinds(c) == ["overrun"]
-    assert p.overruns == 48
+    assert p.overruns == 48 + M.OVERRUN_LATE_SWEEPS
     # in time for N sweeps but under 5 min: still open
     for _ in range(M.OVERRUN_CLEAR_SWEEPS):
         p._note_sweep(4.0, t); t += 5
@@ -269,14 +291,14 @@ def test_one_in_time_sweep_does_not_clear_an_overrun_episode():
     while t < 1000:                           # and well over 5 min: cleared, once
         p._note_sweep(4.0, t); t += 5
     assert _kinds(c) == ["overrun", "overrun_cleared"]
-    p._note_sweep(6.0, t)
+    _late(p, 6.0, t)
     assert _kinds(c) == ["overrun", "overrun_cleared", "overrun"]
 
 
 def test_long_in_time_but_too_few_sweeps_does_not_clear():
     from multibus.transports.modbus import modbus_client as M
     p, c = _poller(120)
-    p._note_sweep(130.0, 0.0)
+    _late(p, 130.0, -390.0)
     for i in range(1, M.OVERRUN_CLEAR_SWEEPS):
         p._note_sweep(1.0, i * 400.0)
     assert _kinds(c) == ["overrun"]
@@ -287,7 +309,7 @@ def test_long_in_time_but_too_few_sweeps_does_not_clear():
 def test_a_sub_second_interval_is_printed_as_such(caplog):
     p, c = _poller(0.25)
     with caplog.at_level(logging.WARNING):
-        p._note_sweep(0.4, 0.0)
+        _late(p, 0.4, 0.0)
     msg = [e["message"] for e in c.snapshot_events() if e["kind"] == "overrun"][0]
     assert "interval is 0.25s" in msg and "took 0.4s" in msg
     assert any("interval is 0.25s" in r.getMessage() for r in caplog.records)

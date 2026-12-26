@@ -29,8 +29,8 @@ Object.assign(JanitzaMonitor.prototype, {
         if (/^(voltage_l\d(_n)?($|_)|voltage_ln|u_?l\d|uln)/.test(nameLower)) {
             return 'voltage_ln';
         }
-        // Frequency — the unit is unambiguous
-        if (unitLower === 'hz' || /^freq/.test(nameLower)) {
+        // Frequency — the mains' own; a drive's or a compressor's runs anywhere
+        if (/^((grid|mains|line|ac)_)?freq(uency)?(_(l\d|hz|grid|mains|line|ac))?$/.test(nameLower) && ['', 'hz'].includes(unitLower)) {
             return 'frequency';
         }
         // Power factor
@@ -110,9 +110,10 @@ Object.assign(JanitzaMonitor.prototype, {
         }
 
         // a percentage and a temperature read best with one decimal
-        if (unit === '%' || unit === '°C' || unit === '°F') return { value, unit, decimals: 1 };
+        if (unit === '%' || unit === '°C' || unit === '°F') return { value, unit, decimals: 1, keep: unit !== '%' };
 
-        return { value, unit, decimals: 2 };
+        // keep: read on a scale with decimals, so a round reading still shows them
+        return { value, unit, decimals: 2, keep: ['V', 'A', 'Hz', 'hPa'].includes(unit) };
     },
 
     /**
@@ -125,6 +126,8 @@ Object.assign(JanitzaMonitor.prototype, {
             return 'value-normal';
         }
 
+        // switched off for this value: no limits, not the usual ones either
+        if (register?.thresholds && register.thresholds.enabled === false) return 'value-normal';
         // Get thresholds - prefer per-register, fallback to template
         let thresholds = null;
         let measurementType = null;
@@ -215,7 +218,9 @@ Object.assign(JanitzaMonitor.prototype, {
         const unitLine = unit
             ? `<div>${this.t('thr.unitHint', 'Thresholds are compared against the RAW value in')} <b>${this._esc(unit)}</b>${liveTxt}</div>` : '';
         if (template) {
-            detectedDiv.innerHTML = `Detected: <span class="detected-type">${this._esc(typeNames[template.templateType] || template.templateType)}</span> - thresholds auto-filled${unitLine}`;
+            const kind = this.t('thr.type.' + template.templateType, typeNames[template.templateType] || template.templateType);
+            detectedDiv.innerHTML = `${this.t('thr.detected', 'Usual limits for this kind of value')}: <span class="detected-type">${this._esc(kind)}</span>${
+                existingThresholds || prefix !== 'edit' ? '' : ' · ' + this.t('thr.tickToUse', 'they colour the value; tick the box to change them or to have alarms')}${unitLine}`;
             detectedDiv.classList.add('visible');
         } else {
             detectedDiv.innerHTML = unitLine;
@@ -226,7 +231,13 @@ Object.assign(JanitzaMonitor.prototype, {
         const thresholds = existingThresholds || template || {};
 
         // Enable checkbox
-        enabledCheckbox.checked = existingThresholds ? existingThresholds.enabled !== false : !!template;
+        // editing a label must not switch limits (and their alarms) on: the usual ones are offered, not ticked
+        enabledCheckbox.checked = existingThresholds ? existingThresholds.enabled !== false : (!!template && prefix !== 'edit');
+
+        if (!enabledCheckbox._wired) {
+            enabledCheckbox._wired = true;
+            enabledCheckbox.addEventListener('change', () => { this._thrTouched = true; });
+        }
 
         // Fill the fields
         document.getElementById(`${prefix}ThreshDangerLow`).value = thresholds.dangerLow ?? '';
@@ -246,6 +257,8 @@ Object.assign(JanitzaMonitor.prototype, {
                 .map(v => v.name))].sort();
             dl.innerHTML = names.map(n => `<option value="${this._esc(n)}"></option>`).join('');
         }
+        this._thrTouched = false;
+        this._thrShown = JSON.stringify(this.readThresholdsFromForm(prefix));
     },
 
     /**
@@ -309,7 +322,7 @@ Object.assign(JanitzaMonitor.prototype, {
         this._vhReg = reg;
         this._vhRange = this._vhRange || '-1h';
         const title = document.getElementById('valHistTitle');
-        if (title) title.textContent = reg.label || this._humanizeKey(reg.name);
+        if (title) title.textContent = this._labelWord(reg.label || this._humanizeKey(reg.name), reg.name);
         const ranges = document.querySelectorAll('#valueHistoryModal .vh-range');
         if (!this._vhWired) {
             this._vhWired = true;
@@ -330,10 +343,12 @@ Object.assign(JanitzaMonitor.prototype, {
     _syncDeviceStaleBadge(grid) {
         const dev = this._dashDeviceId();
         const s = (this.status?.devices || []).find(d => d.id === dev) || {};
-        // ADR-0054: the state every page shows — an asleep unit has no banner
+        // ADR-0054: the state every page shows; a sleeping one says so, calmly
         const state = window.DeviceState ? DeviceState.of(s) : (s.data_health || 'idle');
         let b = document.getElementById('devStaleBadge');
-        const show = (state === 'down' || state === 'stale') && !document.body.classList.contains('ws-stale');
+        const held = window.DeviceState && DeviceState.held(state);
+        grid?.parentElement?.classList.toggle('dev-held', !!held);       // its values are drawn as past ones
+        const show = held && !document.body.classList.contains('ws-stale');
         if (!show) { if (b) b.remove(); return; }
         const t = this.t.bind(this);
         if (!b) {
@@ -348,21 +363,27 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         const name = s.name || dev;
         const live = b.querySelector('.dsb-live');
-        const key = `${dev}|${state}`;
+        const why = window.DeviceState ? DeviceState.why(s, t) : (s.health_reason || '');
+        const key = `${this._lang}|${dev}|${state}|${why}`;
         if (live.dataset.key !== key) {
             live.dataset.key = key;
             live.innerHTML = `${window.DeviceState ? DeviceState.chip(state, t) : ''} <b>${this._esc(name)}</b>
                 <span class="dsb-what">${this._esc(state === 'down'
                     ? t('dash.devDownBanner2', 'not responding — the values shown are the last received')
-                    : t('dash.devStaleBanner2', 'its values are not updating — the values shown are the last received'))}</span>`;
+                    : state === 'asleep' ? t('dash.devAsleepBanner', 'asleep, as expected now — the values shown are the last received')
+                    : state === 'reconnecting' ? t('dash.devReconnectBanner', 'its link is being restored — the values shown are the last received')
+                    : t('dash.devStaleBanner2', 'its values are not updating — the values shown are the last received'))}${why ? ` · ${this._esc(why)}` : ''}</span>`;
             const open = b.querySelector('.dsb-open');
             // the visible text starts the accessible name (voice control: WCAG 2.5.3)
             open.innerHTML = `${this._esc(t('dash.openDevice', 'Open device'))}<span class="sr-only"> ${this._esc(name)}</span> <i class="bi bi-arrow-right" aria-hidden="true"></i>`;
             open.setAttribute('data-action', 'openDeviceDetail');
             open.setAttribute('data-args', JSON.stringify([dev]));
             b.classList.toggle('dsb-down', state === 'down');
+            b.classList.toggle('dsb-asleep', state === 'asleep');
         }
         const age = typeof s.staleness_age_s === 'number' ? s.staleness_age_s : null;
+        // and beside each value (dashboard.css), in few letters
+        grid?.parentElement?.style.setProperty('--held-age', JSON.stringify(age == null ? '' : this._ago(age)));
         b.querySelector('.dsb-age').textContent = age == null ? ''
             : t('dash.forSinceRead', 'for {d} · last read {t}', { d: this._stDur(age), t: this._agoClock(age) });
     },
@@ -378,6 +399,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (info) info.textContent = this.t('common.loading', 'Loading…');
         if (leg) leg.innerHTML = '';
         this._clearCanvas(canvas);
+        this._chartBox(canvas, true);            // its place is kept while it loads
         // the device on screen, not the primary — a secondary's history lives
         // in its own bucket; and the last request wins over a slower one
         const devQs = this._dashIsPrimary() ? '' : `&device=${encodeURIComponent(this._dashDeviceId())}`;
@@ -385,12 +407,16 @@ Object.assign(JanitzaMonitor.prototype, {
         try {
             const r = await fetch(`/api/history?name=${encodeURIComponent(reg.name)}&start=${encodeURIComponent(range)}&every=${every}&fn=all${devQs}`);
             if (seq !== this._vhSeq) return;
-            if (r.status === 503) { if (info) info.textContent = this.t('valhist.needInflux'); return; }
-            if (!r.ok) { if (info) info.textContent = `HTTP ${r.status}`; return; }
-            const d = await r.json();
+            if (r.status === 503) {
+                this._chartBox(canvas, false);
+                if (info) info.innerHTML = this._esc(this.t('valhist.needInflux')) + this._dbSettingsBtn();
+                return;
+            }
+            const d = await r.json().catch(() => ({}));
             if (seq !== this._vhSeq) return;
+            if (!r.ok) throw new Error(this._respError(r, d));
             const mean = d.series_mean || [];
-            if (!mean.length) { if (info) info.textContent = this.t('valhist.noData'); return; }
+            if (!mean.length) { this._chartBox(canvas, false); if (info) info.textContent = this.t('valhist.noData'); return; }
             const series = [{
                 name: reg.name, label: reg.label || reg.name, unit: reg.unit || '',
                 color: (this._histColors && this._histColors()[0]) || '#2f81f7',
@@ -400,7 +426,9 @@ Object.assign(JanitzaMonitor.prototype, {
             // Render next frame so the now-visible canvas has a measured width.
             requestAnimationFrame(() => this._renderHistory(null, { canvas, series, legendId: 'valHistLegend' }));
         } catch (e) {
-            if (info) info.textContent = this.t('settings.saveFailed', 'Save failed');
+            if (seq !== this._vhSeq) return;
+            this._chartBox(canvas, false);
+            if (info) info.textContent = `${this.t('history.queryFailed', 'Query failed')}: ${this._loadWhy(e)}`;
         }
     },
 
@@ -413,6 +441,20 @@ Object.assign(JanitzaMonitor.prototype, {
         // Per-device empty state: distinguish "no widgets picked" from "source
         // is down" so the operator isn't guessing which problem they have.
         const dashRegs = this._dashRegs();
+        if (!dashRegs.length && Array.isArray(this._devices) && !this._devices.length) {
+            if (grid && !grid.querySelector('.dash-first')) grid.innerHTML = `
+                <div class="empty-state dash-first">
+                    <div class="empty-state-icon"><i class="bi bi-hdd-network" aria-hidden="true"></i></div>
+                    <div class="empty-state-title">${this._esc(this.t('dash.noDevices', 'No devices yet'))}</div>
+                    <div class="empty-state-desc">${this._esc(this.t('dash.noDevicesDesc', 'Add the first device, or let the gateway look for devices on the network.'))}</div>
+                    <button data-admin class="btn btn-primary" ${this._act('dashFirstDevice', ['openDeviceWizard'])}><i class="bi bi-plus-lg" aria-hidden="true"></i> ${this._esc(this.t('devices.add', 'Add Device'))}</button>
+                    <button data-live class="btn btn-ghost" ${this._act('dashFirstDevice', ['openDiscoverModal'])}><i class="bi bi-search" aria-hidden="true"></i> ${this._esc(this.t('devices.discover', 'Discover devices'))}</button>
+                </div>`;
+            const none = document.getElementById('deviceSections');
+            if (none) { none.innerHTML = ''; this._sectionsKey = ''; }
+            return;
+        }
+        grid?.querySelector('.dash-first')?.remove();
         if (!dashRegs.length && !this._dashIsPrimary()) {
             const dev = this._dashDeviceId();
             const h = DeviceState.of((this.status?.devices || []).find(d => d.id === dev));
@@ -487,7 +529,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     : existingCard.classList.contains('widget-chart') ? 'chart' : 'value';
                 const targetType = reg.ui_widget || 'value';
 
-                if (currentType !== targetType) {
+                if (currentType !== targetType || existingCard._sig !== this._cardSig(reg)) {
                     // Widget type changed - replace with new widget
                     const newCard = this.createWidgetCard(reg, numValue);
                     existingCard.replaceWith(newCard);
@@ -537,6 +579,12 @@ Object.assign(JanitzaMonitor.prototype, {
         }
     },
 
+    // both dialogs live on the Devices page: what they make shows there
+    dashFirstDevice(open) {
+        this.navigateTo('devices');
+        this[open]();
+    },
+
     // The MODAL (most frequent) poll group of the dashboard set — used to
     // silence its badge: 15 identical REALTIME chips carry zero information
     // (data-ink); only the exceptions (slow/normal rows) stay labelled.
@@ -551,12 +599,18 @@ Object.assign(JanitzaMonitor.prototype, {
     // renders as text — it used to fall through the numeric formatter as '--'.
     _displayValue(numValue, reg) {
         if (typeof numValue === 'string' && numValue !== '') {
-            return { text: numValue, unit: '', isText: true };
+            return { text: this._valueWord(numValue), unit: '', isText: true };
         }
         const moment = this._fmtMoment(numValue, reg.unit);
         if (moment) return { ...moment, isText: true };
         const fmt = this.formatValueWithUnit(numValue, reg.unit);
-        return { text: this._fmtNum(fmt.value, fmt.decimals), unit: fmt.unit, isText: false };
+        return { text: this._fmtNum(fmt.value, fmt.decimals, fmt.keep), unit: fmt.unit, isText: false };
+    },
+
+    // what a card shows besides its value: changed, the card is made again
+    _cardSig(reg) {
+        return JSON.stringify([reg.label, reg.name, reg.unit, reg.ui_config, reg.thresholds,
+            reg.poll_group !== this._dashDominantGroup && reg.poll_group, this._lang]);
     },
 
     createWidgetCard(reg, numValue) {
@@ -568,22 +622,23 @@ Object.assign(JanitzaMonitor.prototype, {
         card.className = `widget-card widget-${reg.ui_widget || 'value'}`;
         if (reg.ui_config?.wide) card.classList.add('widget-wide');
         card.dataset.address = this._rk(reg);
+        card._sig = this._cardSig(reg);
         card.tabIndex = 0;
         card.setAttribute('role', 'button');
-        card.setAttribute('aria-label', `${reg.label || reg.name} — ${this.t('valhist.open', 'show history')}`);
+        card.setAttribute('aria-label', `${this._labelWord(reg.label || reg.name, reg.name)} — ${this.t('valhist.open', 'show history')}`);
 
         // Poll-group badge only when this row DIFFERS from the dashboard's
         // dominant group — the majority chip is noise, the exception is signal.
         const dom = this._dashDominantGroup;
         const pollBadge = (reg.poll_group && reg.poll_group !== dom)
-            ? `<span class="poll-hint" title="${this.t('dash.pollGroup', 'Poll group')}: ${this._esc(reg.poll_group)}"><i aria-hidden="true" class="bi bi-clock"></i> ${this._esc(reg.poll_group)}</span>`
+            ? `<span class="poll-hint" title="${this.t('dash.pollGroup', 'Poll group')}: ${this._esc(this.t('pg.' + reg.poll_group, reg.poll_group))}"><i aria-hidden="true" class="bi bi-clock"></i> ${this._esc(this.t('pg.' + reg.poll_group, reg.poll_group))}</span>`
             : '';
 
         // Header with edit button
         const header = `
             <div class="widget-header">
                 <div class="widget-header-left">
-                    <span class="widget-label" title="${this._esc(reg.name)}">${this._esc(reg.label)}</span>
+                    <span class="widget-label" title="${this._esc(reg.name)}">${this._esc(this._labelWord(reg.label, reg.name))}</span>
                 </div>
                 <div class="widget-header-right">
                     ${pollBadge}
@@ -621,7 +676,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (editBtn) {
             editBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
-                this.editRegister(reg);
+                this.editRegister(reg, { dash: true });
             });
         }
 
@@ -715,7 +770,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const rest = allRegs.filter(r => !heroSet.has(this._rk(r)));
         // what the sections are built from: the rows (with the labels and
         // categories an Update from template may change) and the display block
-        const key = dev + '|' + rest.map(r => `${this._rk(r)}:${r.label || ''}:${r.category || ''}`).join(',')
+        const key = this._lang + '|' + dev + '|' + rest.map(r => `${this._rk(r)}:${r.label || ''}:${r.category || ''}`).join(',')
             + '|' + JSON.stringify(this.dashDisplay || {});
 
         if (this._sectionsKey !== key) {
@@ -745,7 +800,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     const widget = secCfg.widget || '';
                     const rowHtml = r => `
                         <tr data-address="${this._rk(r)}" tabindex="0">
-                            <td class="ds-label" title="${this._esc(r.name)}">${this._esc(r.label || this._humanizeKey(r.name))}</td>
+                            <td class="ds-label" title="${this._esc(r.name)}">${this._esc(this._labelWord(r.label || this._humanizeKey(r.name), r.name))}</td>
                             <td class="ds-value"><span class="table-value value-normal">--</span></td>
                             <td class="ds-unit"></td>
                         </tr>`;
@@ -769,7 +824,7 @@ Object.assign(JanitzaMonitor.prototype, {
                         others.forEach(r => { if (tileUnits.has(r.unit || '')) fine.add(String(this._rk(r))); });
                         body = `<div class="cell-grid">${tiles.map(r => `
                             <div class="cell-tile" data-address="${this._rk(r)}" data-grid="${this._esc(id)}" data-fine="1" tabindex="0" role="button" title="${this._esc(r.name)}">
-                                <div class="ct-label" title="${this._esc(r.name)}">${this._esc(r.label || this._humanizeKey(r.name))}</div>
+                                <div class="ct-label" title="${this._esc(r.name)}">${this._esc(this._labelWord(r.label || this._humanizeKey(r.name), r.name))}</div>
                                 <div class="ct-val"><span class="table-value value-normal">--</span> <span class="ds-unit"></span></div>
                             </div>`).join('')}</div>`
                             + (others.length ? `<table class="dev-sec-table"><tbody>${others.map(rowHtml).join('')}</tbody></table>` : '');
@@ -816,7 +871,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 disp = { text: this._bitList(numValue, bitmasks[r.name]), unit: '' };
             } else if (cell.decimals !== null && typeof numValue === 'number') {
                 // the grid (and its summaries) read at the resolution the template asked for
-                disp = { text: this._fmtNum(numValue, cell.decimals), unit: r.unit || '' };
+                disp = { text: this._fmtNum(numValue, cell.decimals, true), unit: r.unit || '' };
             }
             if (cell.val.textContent !== disp.text) cell.val.textContent = disp.text;
             const cls = 'table-value ' + (this.getValueColorClass(numValue, r) || 'value-normal');
@@ -903,7 +958,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     updateGaugeWidget(card, reg, value) {
-        const { min, max } = this.getGaugeRange(reg);
+        const { min, max } = this.getGaugeRange(reg, value);
         const color = this.getGaugeColor(value, reg);
 
         // Update gauge arc
@@ -927,7 +982,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const unitEl = card.querySelector('.gauge-unit');
         if (numberEl) {
             const fmt = this.formatValueWithUnit(value, reg.unit);
-            const displayValue = this._fmtNum(fmt.value, fmt.decimals);
+            const displayValue = this._fmtNum(fmt.value, fmt.decimals, fmt.keep);
             if (numberEl.textContent !== displayValue) {
                 numberEl.textContent = displayValue;
             }
@@ -1009,13 +1064,14 @@ Object.assign(JanitzaMonitor.prototype, {
         `;
     },
 
-    getGaugeRange(reg) {
+    getGaugeRange(reg, value) {
         // Derive min/max from thresholds if not set in ui_config
         let min = reg.ui_config?.min;
         let max = reg.ui_config?.max;
 
-        if ((min == null || max == null) && reg.thresholds && reg.thresholds.enabled) {
-            const t = reg.thresholds;
+        const usual = reg.thresholds ? (reg.thresholds.enabled ? reg.thresholds : null) : this.getThresholdTemplate(reg.unit, reg.name);
+        if ((min == null || max == null) && usual) {
+            const t = usual;
             const vals = [t.dangerLow, t.warningLow, t.warningHigh, t.dangerHigh].filter(v => v != null);
             if (vals.length > 0) {
                 const tMin = Math.min(...vals);
@@ -1026,7 +1082,23 @@ Object.assign(JanitzaMonitor.prototype, {
             }
         }
 
-        return { min: min ?? 0, max: max ?? 100 };
+        // nothing says its scale: 0 to 100, widened to a round number the value fits in
+        if (max == null) {
+            max = 100;
+            if (typeof value === 'number' && value > max) {
+                const p = 10 ** Math.floor(Math.log10(value));
+                max = [2, 5, 10, 20].map(k => k * p).find(m => m >= value * 1.1);
+            }
+        }
+        if (min == null) {
+            min = 0;
+            if (typeof value === 'number' && value < 0 && reg.ui_config?.max == null) {
+                const p = 10 ** Math.floor(Math.log10(-value));
+                min = -[2, 5, 10, 20].map(k => k * p).find(m => m >= -value * 1.1);
+                if (!usual) max = Math.max(max, -min);
+            }
+        }
+        return { min, max };
     },
 
     getGaugeColor(value, reg) {
@@ -1045,7 +1117,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     renderGaugeWidget(reg, value) {
-        const { min, max } = this.getGaugeRange(reg);
+        const { min, max } = this.getGaugeRange(reg, value);
         const color = this.getGaugeColor(value, reg);
 
         // Calculate percentage (0-100) using raw value against raw range
@@ -1061,7 +1133,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
         // Format display value with unit scaling
         const fmt = this.formatValueWithUnit(value, reg.unit);
-        const displayValue = this._fmtNum(fmt.value, fmt.decimals);
+        const displayValue = this._fmtNum(fmt.value, fmt.decimals, fmt.keep);
         const displayUnit = fmt.unit;
 
         return `
@@ -1101,7 +1173,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
         const currentValue = history[history.length - 1]?.value;
         const fmt = this.formatValueWithUnit(currentValue, reg.unit);
-        const displayValue = this._fmtNum(fmt.value, fmt.decimals);
+        const displayValue = this._fmtNum(fmt.value, fmt.decimals, fmt.keep);
         const fmtMin = this.formatValueWithUnit(minVal, reg.unit);
         const fmtMax = this.formatValueWithUnit(maxVal, reg.unit);
 
@@ -1133,12 +1205,13 @@ Object.assign(JanitzaMonitor.prototype, {
         })) return;
         if (btn) btn.disabled = true;
         try {
-            this._dashRegs().forEach(reg => {
+            const rows = this._dashCopy();
+            rows.forEach(reg => {
                 if (!reg.ui_show_on_dashboard) return;
                 reg.ui_config = reg.ui_config || {};
                 reg.ui_config.color = this._defaultColorFor(reg);
             });
-            await this._saveDashRegisters();
+            await this._saveDashRegisters(rows);
             this.updateDashboard(true);
             this.showToast('success', this.t('dash.reapplyColors', 'Reapply default colors'),
                            this.t('toast.done', 'done'));
@@ -1157,6 +1230,15 @@ Object.assign(JanitzaMonitor.prototype, {
         try { devices = (await this._fetchDevices(true)) || []; } catch (e) {}
         this._dashDevList = devices;
         if (devices.length < 2) { wrap.hidden = true; return; }   // one device → no switcher
+        this._wireDeviceSwitcher(wrap);
+        this._paintDashSwitcher();
+    },
+
+    // the switcher from what is known now: also after every status answer,
+    // so it says "not responding" when no value arrives any more
+    _paintDashSwitcher() {
+        const devices = this._dashDevList || [];
+        if (devices.length < 2) return;
         // button face: where am I, and is it healthy
         // ADR-0054: each device's one state, as every page says it
         const health = {};
@@ -1171,8 +1253,8 @@ Object.assign(JanitzaMonitor.prototype, {
             dot.title = DeviceState.word(h, this.t.bind(this));
         }
         if (name) name.textContent = (cur && (cur.name || cur.id)) || active;
-        this._wireDeviceSwitcher(wrap);
-        this._renderDeviceSwitchList(devices, health, active);
+        // the open list is somebody's: their search and place in it stay, it is drawn again when it opens
+        if (document.getElementById('deviceSwitchPanel')?.hidden !== false) this._renderDeviceSwitchList(devices, health, active);
     },
 
     _renderDeviceSwitchList(devices, health, active) {
@@ -1228,6 +1310,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const panel = document.getElementById('deviceSwitchPanel');
         const btn = document.getElementById('deviceSwitcherBtn');
         if (!panel || !btn) return;
+        if (open && panel.hidden) this._paintDashSwitcher();
         panel.hidden = !open;
         btn.setAttribute('aria-expanded', String(open));
         if (open) {
@@ -1263,7 +1346,9 @@ Object.assign(JanitzaMonitor.prototype, {
             const r = e.target.closest('.dsw-row');
             if (!r || r.getAttribute('aria-disabled') === 'true') return;
             this._deviceSwitchOpen(false);
-            this.switchDashDevice(r.dataset.id);
+            // the way a row of the overview opens it: the address names the
+            // device, so Back, a reload and a shared link keep it
+            this.openFleetDevice(r.dataset.id);
         });
         document.addEventListener('click', (e) => {
             if (panel && !panel.hidden && !wrap.contains(e.target)) this._deviceSwitchOpen(false);
@@ -1290,7 +1375,9 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     async switchDashDevice(id) {
-        if (id === this._dashDeviceId()) return;
+        // the same device, its rows read: before the device list was known the
+        // first device was "" and its rows an empty list (H4)
+        if (id === this._dashDeviceId() && this._dashRegsFor === id) return;
         await this._setDashDevice(id);
         // rebuild the grid from scratch — widgets belong to another device now
         const grid = document.getElementById('dashboardGrid');
@@ -1300,11 +1387,17 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     // Persist the DASHBOARD device's register list (?device= for non-primary).
-    async _saveDashRegisters() {
+    // `rows`: a changed copy — it becomes what the dashboard shows only once
+    // the gateway has taken it, so a refused save leaves the screen as it was
+    async _saveDashRegisters(rows = this._dashRegs()) {
         const qs = this._dashIsPrimary() ? '' : ('?device=' + encodeURIComponent(this._dashDeviceId()));
-        const r = await this._selSave(this._dashSel, qs, this._dashRegs());
-        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const r = await this._selSave(this._dashSel, qs, rows);
+        if (!r.ok) throw new Error(this._respError(r, await r.json().catch(() => ({}))));
+        // the Measurements page may hold the same list (the primary's)
+        if (this.selectedRegisters === this.dashRegisters) this.selectedRegisters = rows;
+        this.dashRegisters = rows;
     },
+    _dashCopy() { return JSON.parse(JSON.stringify(this._dashRegs())); },
 
     openCustomizeDashModal() {
         const modal = document.getElementById('customizeDashModal');
@@ -1329,8 +1422,8 @@ Object.assign(JanitzaMonitor.prototype, {
                     <i aria-hidden="true" class="bi bi-grip-vertical customize-drag-handle"></i>
                     <input type="checkbox" data-address="${this._rk(reg)}" ${checked} aria-label="${this._esc(reg.label || reg.name)}">
                     <div class="customize-item-info">
-                        <div class="customize-item-label">${this._esc(reg.label || reg.name)}</div>
-                        <div class="customize-item-details">${this._esc(reg.name)} · ${this._esc(reg.unit || 'N/A')}</div>
+                        <div class="customize-item-label">${this._esc(this._labelWord(reg.label || reg.name, reg.name))}</div>
+                        <div class="customize-item-details">${this._esc(reg.name)} · ${this._esc(reg.unit || 'N/A')}<span class="customize-over-note"> · ${this._esc(this.t('dash.overCap', 'only in the list under the cards'))}</span></div>
                     </div>
                     <div class="customize-item-controls">
                         <select class="customize-select" data-address="${this._rk(reg)}" data-field="widget" aria-label="${this._esc(this.t('dash.widgetType', 'Widget type'))} — ${this._esc(reg.label || reg.name)}">
@@ -1339,7 +1432,7 @@ Object.assign(JanitzaMonitor.prototype, {
                             <option value="chart" ${widgetType === 'chart' ? 'selected' : ''}>${this.t('lbl.chart', "Chart")}</option>
                         </select>
                         <button class="customize-size-toggle ${isWide}" data-address="${this._rk(reg)}" title="${this._esc(this.t('dash.wideWidget', 'Wide widget'))}" aria-pressed="${isWide ? 'true' : 'false'}">
-                            <i aria-hidden="true" class="bi bi-arrows-expand"></i> Wide
+                            <i aria-hidden="true" class="bi bi-arrows-expand"></i> ${this._esc(this.t('dash.wide', 'Wide'))}
                         </button>
                         <button class="btn-action customize-move" data-dir="-1" title="${this._esc(this.t('dash.moveUp', 'Move up'))}" aria-label="${this._esc(this.t('dash.moveUp', 'Move up'))} — ${this._esc(reg.label || reg.name)}"><i aria-hidden="true" class="bi bi-chevron-up"></i></button>
                         <button class="btn-action customize-move" data-dir="1" title="${this._esc(this.t('dash.moveDown', 'Move down'))}" aria-label="${this._esc(this.t('dash.moveDown', 'Move down'))} — ${this._esc(reg.label || reg.name)}"><i aria-hidden="true" class="bi bi-chevron-down"></i></button>
@@ -1373,10 +1466,38 @@ Object.assign(JanitzaMonitor.prototype, {
                 if (!sib || !sib.classList.contains('customize-item')) return;
                 if (+btn.dataset.dir < 0) sib.before(item); else sib.after(item);
                 btn.focus();
+                this._customizeCount();
             });
         });
+        list.querySelectorAll('.customize-item > input[type="checkbox"]').forEach(c =>
+            c.addEventListener('change', () => this._customizeCount()));
+        this._customizeCount();
+
+        // the order, the ticks, the kinds and the widths, not only what was typed
+        const now = () => JSON.stringify([...list.querySelectorAll('.customize-item')].map(i => [i.dataset.address,
+            i.querySelector('input[type="checkbox"]').checked, i.querySelector('.customize-select').value,
+            i.querySelector('.customize-size-toggle').classList.contains('active')]));
+        const was = now();
+        modal._dirty = () => now() !== was;
 
         this.openModal('customizeDashModal');
+    },
+
+    // the dashboard shows the first HERO_CAP ticked as cards: where the line
+    // falls is said here, not found out after saving
+    _customizeCount() {
+        const list = document.getElementById('customizeList'), cap = this.HERO_CAP;
+        const on = [...list.querySelectorAll('.customize-item')].filter(i => {
+            i.classList.remove('customize-over', 'customize-cap');
+            return i.querySelector('input[type="checkbox"]').checked;
+        });
+        on.slice(cap).forEach(i => i.classList.add('customize-over'));
+        if (on.length > cap) on[cap - 1].classList.add('customize-cap');
+        const el = document.getElementById('customizeCount');
+        const text = on.length > cap
+            ? this.t('dash.cardsOver', '{n} ticked: the first {cap} are cards, the other {m} appear only in the list under the cards.', { n: on.length, cap, m: on.length - cap })
+            : this.t('dash.cardsOf', '{n} of {cap} cards', { n: on.length, cap });
+        if (el && el.textContent !== text) el.textContent = text;
     },
 
     setupCustomizeDragDrop(list) {
@@ -1420,6 +1541,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     } else {
                         item.parentNode.insertBefore(draggedItem, item);
                     }
+                    this._customizeCount();
                 }
             });
         });
@@ -1434,10 +1556,11 @@ Object.assign(JanitzaMonitor.prototype, {
         const items = list.querySelectorAll('.customize-item');
         const btn = document.getElementById('customizeDashSave');
 
-        // Update selectedRegisters based on order, visibility, widget type, and size
+        // a copy: a refused save must not leave the change on the screen
+        const rows = this._dashCopy();
         items.forEach((item, index) => {
             const address = parseInt(item.dataset.address);       // the register's key (_rk)
-            const reg = this._dashRegs().find(r => this._rk(r) === address);
+            const reg = rows.find(r => this._rk(r) === address);
             if (reg) {
                 // Visibility
                 const checkbox = item.querySelector('input[type="checkbox"]');
@@ -1463,11 +1586,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
         // Save to server
         try {
-            const qs = this._dashIsPrimary() ? '' : ('?device=' + encodeURIComponent(this._dashDeviceId()));
-            const response = await this._selSave(this._dashSel, qs, this._dashRegs());
-
-            if (!response.ok) throw new Error('Failed to save');
-
+            await this._saveDashRegisters(rows);
             this.closeCustomizeDashModal();
             this.showToast('success', this.t('toast.dashboardUpdated', 'Dashboard Updated'), this.t('toast.layoutSaved', 'Layout and settings saved'));
 
@@ -1478,7 +1597,7 @@ Object.assign(JanitzaMonitor.prototype, {
         } catch (error) {
             this.showToast('error', this.t('toast.saveFailed', 'Save Failed'), error.message);
         } finally {
-            this.setButtonLoading(btn, false, 'Save');
+            this.setButtonLoading(btn, false);
         }
     }
 });

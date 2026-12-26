@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """What the 2026-10-21 UI audit found broken or misleading (section B):
 a Test that only spoke Modbus, a footer time read in the wrong zone, an
 installation test the operator could not run, a rule nobody could enable."""

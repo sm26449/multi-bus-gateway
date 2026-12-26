@@ -47,16 +47,17 @@ def test_purge_drops_deselected_keeps_selected_and_calc():
 
 
 def test_purge_unblocks_name_lookup_after_readdress():
-    """The exact M2 failure: same canonical name moves 100→110; before the
-    purge, _lookup (insertion order) binds the FROZEN ghost at 100."""
+    """The M2 failure: the same canonical name moves 100→110 and the frozen ghost at 100 is first.
+    A lookup takes the newest since CALC-FRESH-1; the purge still removes the ghost."""
     now = time.monotonic()
     store = {
         100: {"name": "power_active_total", "value": -1.0, "mono": now - 9999},
         110: {"name": "power_active_total", "value": -2.0, "mono": now},
     }
     got = _lookup(store, "power_active_total")
-    assert got[0] == -1.0                                  # the ghost wins — the bug
+    assert got[0] == -2.0                                  # never the ghost
     purge_deselected(store, [_Reg(110)])
+    assert 100 not in store
     got = _lookup(store, "power_active_total")
     assert got[0] == -2.0 and got[1] == now                # fresh entry after purge
 

@@ -225,6 +225,11 @@ night, so a fault is never hidden by the evening. At night, with all of them
 asleep, the power reads 0 and `status` is `asleep`. This needs a location;
 without one, nothing changes.
 
+**Energy since commissioning.** A datalogger that sleeps with the sun answers with
+the sum of the inverters awake at that moment. Where the installation also reads its
+inverters' own counters, the site's `energy_lifetime` is the sum of those: an inverter
+asleep keeps what it last said, and there is no value until each was read once.
+
 **What consumers see change:**
 - the totals' power is 0 at night (MQTT and InfluxDB) instead of a gap;
 - `status` has a new value, `asleep`;

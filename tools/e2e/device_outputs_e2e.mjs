@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* Device → Outputs, as a list and the chosen output's settings — in the Edit
  * device modal (⋯ → Outputs…, L3.4):
  *  - every output on the left with its state and summary, the open one on

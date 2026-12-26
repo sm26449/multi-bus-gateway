@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """S0 check (P0.2), table form since ADR-0049: a moved module's old import path
 must be the SAME object as the new one, not a copy.
 

@@ -10,6 +10,7 @@ import pytest
 
 from multibus.outputs.alerting.alerts import AlertManager
 from multibus.outputs.alerting.episode_reconcile import EpisodeReconciler
+from multibus.outputs.alerting.episodes import REPEAT_S
 
 
 
@@ -20,6 +21,8 @@ class Klopot:
         self.open = {}               # key -> resolved_type
         self.sent = []               # (kind, type) notices it would send
         self.log = []
+        self.quiet = False           # quiet hours: an opening is logged, nobody is told
+        self.told = set()
         self.lock = threading.Lock()
 
     def fire(self, body):
@@ -33,14 +36,18 @@ class Klopot:
                 rt = self.open.pop(key, "missing")
                 if rt == "missing":
                     return {"id": "", "status": "not_found", "episode": "not_found"}
-                if rt:
+                if rt and key in self.told:
                     self.sent.append(("resolved", rt))
                 return {"id": "n", "status": "sent", "episode": "resolved"}
-            if key in self.open:
-                return {"id": "n", "status": "sent", "episode": "repeat"}
+            episode = "repeat" if key in self.open else "opened"
             self.open[key] = body.get("resolved_type")
+            if key in self.told:                          # fire_service: a repeat is quiet
+                return {"id": "n", "status": "sent", "episode": episode}
+            if self.quiet:                                # … and re-gated while nobody was told
+                return {"id": "n", "status": "suppressed", "episode": episode}
+            self.told.add(key)
             self.sent.append(("opened", body["type"]))
-            return {"id": "n", "status": "sent", "episode": "opened"}
+            return {"id": "n", "status": "sent", "episode": episode}
 
 
 @pytest.fixture
@@ -96,6 +103,27 @@ def test_a_restart_carries_the_episode_and_evidence_closes_it(klopot, tmp_path):
     assert am2.flush(5)
     assert klopot.open == {} and klopot.sent[-1] == ("resolved", "mbg_device_ok")
     am2.stop()
+
+
+def test_an_outage_that_began_in_quiet_hours_is_announced_when_they_end(klopot, tmp_path):
+    """KLOPOT-EP-9: Klopot decides again only on a repeat, so the gateway has to send one."""
+    am = _am(klopot, tmp_path)
+    clock = [1000.0]
+    am.sender.clock = lambda: clock[0]
+    klopot.quiet = True
+    am.fire("error", "dev:a:down", "A", "down — not responding", episode="dev:a")
+    assert am.flush(5) and klopot.sent == []
+    am.sender.stop()                                  # step by hand from here
+    am.sender._stop.clear()
+    am.sender.step()
+    klopot.quiet = False
+    clock[0] += REPEAT_S
+    am.sender.step()
+    assert klopot.sent == [("opened", "mbg_device")]
+    assert klopot.log[-1] == klopot.log[0]            # the same opening, word for word
+    clock[0] += 10 * REPEAT_S
+    assert am.sender.step() == 0
+    assert klopot.sent == [("opened", "mbg_device")]
 
 
 def test_klopot_down_then_back_delivers_in_order(klopot, tmp_path):

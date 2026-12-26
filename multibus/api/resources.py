@@ -8,7 +8,8 @@ import time
 
 # Process start (approx = module import) for uptime, and last CPU sample for the
 # %-delta. Read from /proc/self so no psutil dependency is needed (Linux/container).
-_APP_START_TS = time.time()
+# On the monotonic clock: a wall clock put right after boot gave a negative uptime (CX-RES-06).
+_APP_START_MONO = time.monotonic()
 _CPU_SAMPLE = {"wall": None, "cpu_s": None}
 
 
@@ -18,7 +19,7 @@ def _read_self_resources() -> dict:
     CPU% is the delta since the previous call, so the first call after start
     returns null and subsequent polls (the Status page refreshes) report a real
     figure. All fields are best-effort: missing /proc entries just omit a key."""
-    out: dict = {"num_cpus": os.cpu_count(), "uptime_s": int(time.time() - _APP_START_TS)}
+    out: dict = {"num_cpus": os.cpu_count(), "uptime_s": int(time.monotonic() - _APP_START_MONO)}
     try:
         with open("/proc/self/status") as f:
             for line in f:
@@ -51,7 +52,7 @@ def _read_self_resources() -> dict:
         with open("/proc/self/stat") as f:
             fields = f.read().split()
         cpu_s = (int(fields[13]) + int(fields[14])) / os.sysconf("SC_CLK_TCK")
-        now = time.time()
+        now = time.monotonic()
         prev_w, prev_c = _CPU_SAMPLE["wall"], _CPU_SAMPLE["cpu_s"]
         _CPU_SAMPLE["wall"], _CPU_SAMPLE["cpu_s"] = now, cpu_s
         out["cpu_pct"] = (round(100.0 * (cpu_s - prev_c) / (now - prev_w), 1)

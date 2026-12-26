@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """Raw register writes — the write path (ADR-0022 D4–D8).
 
 A raw write is a register written by address, not through a command: an HA
@@ -35,7 +37,7 @@ class RawWriteExecutor:
     def __init__(self, *, lanes, registry, gw_role, lease_mgr, cmd_dispatch,
                  audit_log, pub, app, logger, find_device,
                  push_readback_to_store, modbus_driver_of, modbus_template_of,
-                 commands_for, write_rate_ok, cmds_gen) -> None:
+                 commands_for, write_rate_ok, cmds_gen, config) -> None:
         # instances / closures available where the executor is built
         _lane_key = lanes.lane_key
         _cmd_lock_for = lanes.cmd_lock_for
@@ -131,8 +133,7 @@ class RawWriteExecutor:
         def _conflict_text(address: int, regname: str, k: Dict[str, Any]) -> str:
             return (f"register {address} ({regname or k['register']}) is written through the command "
                     f"{k['command']} (channel {k['channel']}"
-                    + (f" of {k['device']}" if k.get('device') else '') + "): "
-                    f"POST /api/devices/{k['device']}/commands/{k['command']}")
+                    + (f" of {k['device']}" if k.get('device') else '') + "): run that command instead")
 
         def _raw_exec_timeout(client) -> float:
             """A raw job's running time: one write and one read, each up to the
@@ -211,6 +212,9 @@ class RawWriteExecutor:
                                      'reason': f"device {dev_id} was rebuilt while the write waited "
                                                "— nothing written, send it again"}
                     cur_cfg = cur2 or cur_cfg
+                    if not config.security.allow_writes and not is_revert:
+                        return 403, {**base, 'status': 'rejected', 'ts': round(time.time(), 3),
+                                     'reason': "writes were switched off while the write waited — nothing written"}
                     if cur_cfg.write_locked and not is_revert:
                         # locked while the job waited: the lock is asked again at
                         # the head, as the command path asks it (RP-10); a revert
@@ -234,11 +238,22 @@ class RawWriteExecutor:
                     if k is not None and not is_revert:
                         return 422, {**base, 'status': 'rejected', 'ts': round(time.time(), 3),
                                      'reason': _conflict_text(address, ctx.get('register'), k)}
+                    if k is not None and is_revert:
+                        # a legacy raw lease on a command's register: a safety rule on its channel
+                        # decides, as for a command's lease (AUD-CMD-1)
+                        rt = getattr(app.state, 'rules_runtime', None)
+                        holder = rt.safety_holder(k['device'], k['command']) if rt is not None else None
+                        if holder is not None:
+                            return 409, {**base, 'status': 'cancelled', 'safety_holder': holder, 'ts': round(time.time(), 3),
+                                         'reason': f"safety rule '{holder}' holds this channel now — nothing written"}
                     if not is_revert and ctx.get('rate_key') and not _write_rate_ok(ctx['rate_key']):
                         return 429, {**base, 'status': 'rejected', 'reason': 'write rate limit exceeded',
                                      'ts': round(time.time(), 3)}
                     ok, err, words = c.write_value(address, rtype, data_type, value, scale=scale, offset=offset,
                                                    prefer_fc6=bool(ctx.get('prefer_fc6')))
+                    # a unit read by several ways writes through its Modbus source, not its first one
+                    unanswered = not ok and getattr(getattr(_modbus_driver_of(c) or c, 'connection', None),
+                                                    'last_write_unsure', False) is True
                     read_back, verified, rb_why = None, None, None
                     # a return to safe that someone waits for (a device going away, a
                     # shutdown) is read back too: "written" is not yet "holds it"
@@ -307,9 +322,11 @@ class RawWriteExecutor:
                 audit_log.append(**audit, detail=detail)
             except Exception:  # noqa: BLE001
                 pass
-            if not ok:
-                return 502, {**base, 'status': 'error', 'reason': f"write failed: {err}",
+            unsure = not ok and unanswered
+            if not ok and not (unsure and via == 'api' and int(ctx.get('lease_ms') or 0) > 0):
+                return 502, {**base, 'status': 'error', 'reason': f"write failed: {err}", **({'maybe_applied': True} if unsure else {}),
                              'words': list(words) if words else None, 'ts': round(time.time(), 3)}
+            armed = False
             if via == 'api':
                 # the dead-man of this register: armed / renewed, or cancelled
                 lease_ms = int(ctx.get('lease_ms') or 0)
@@ -324,8 +341,17 @@ class RawWriteExecutor:
                                    meta={'device': dev_id, 'register_type': rtype, 'address': address,
                                          'data_type': data_type, 'scale': scale, 'offset': offset,
                                          'safe_value': ctx.get('safe'), 'lease_ms': lease_ms})
+                    armed = True
                 else:
                     _lease_mgr.clear(dev_id, rtype, address)
+            if not ok:
+                # sent and not answered: it may be on the device, so its dead-man runs (AUD-CMD-2)
+                return 502, {**base, 'status': 'error', 'maybe_applied': True,
+                             'reason': f"write failed: {err} — it was sent and not answered: the device may have "
+                                       "applied it" + (", so its lease runs and puts the safe value back" if armed
+                                                       else "; the device was removed or changed meanwhile, so no "
+                                                            "lease runs — set it by hand"),
+                             'words': list(words) if words else None, 'ts': round(time.time(), 3)}
             status = 'success' if verified else 'mismatch' if verified is False else 'unverified'
             res = {**base, 'status': status, 'read_back': read_back, 'verified': verified,
                    'words': list(words) if words else None, 'ts': round(time.time(), 3)}
@@ -406,7 +432,7 @@ class RawWriteExecutor:
                         raise TimeoutError(f"device {dev}: the revert still runs past the time given; "
                                            "the lease is kept")
                 code, res = got
-                if res.get('lease_renewed'):
+                if res.get('lease_renewed') or res.get('safety_holder'):
                     return
                 if res.get('status') not in ('success', 'mismatch', 'unverified'):
                     raise RuntimeError(f"lease-revert failed: {res.get('reason') or res.get('status')}")

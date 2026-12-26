@@ -287,3 +287,43 @@ def test_probe_asks_another_unit_through_the_devices_own_connection(tmp_path):
     assert client.post("/api/diagnostics/probe", json={"device": "umg512", "address": 0,
                                                        "unit_id": 300}).status_code == 400
     _TRANSPORTS.clear()
+
+
+@needs_tc
+@pytest.mark.parametrize('rtype', ['input', 'coil'])
+def test_probe_tells_an_exception_from_silence(tmp_path, rtype):
+    """FE-08: an exception is an answer. It is this read's own, never what another read on the bus ended with."""
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    from multibus.api import create_api
+    from multibus.modbus_client import ModbusConfig, ModbusConnection, _TRANSPORTS
+    from tests.bus.test_shared_transport import _Client
+
+    class Refuses(_Client):
+        def read_input_registers(self, address, count, device_id):
+            if address == 901:
+                raise TimeoutError('timeout')
+            return SimpleNamespace(isError=lambda: True, exception_code=11 if address == 902 else 2, registers=[])
+        read_coils = read_input_registers
+
+    _TRANSPORTS.clear()
+    own = ModbusConnection(ModbusConfig(host="192.0.2.91", port=502, unit_id=1, retry_attempts=1, retry_delay=0),
+                           trace_label="umg512")
+    own._new_client = Refuses
+    cfg = write_config(tmp_path)
+    fake = SimpleNamespace(publish_callback=None, connection=own)
+    app, _ = create_api(cfg, fake, None, None, devices=[(d, fake) for d in cfg.devices])
+    client = TestClient(app, raise_server_exceptions=False)
+
+    def ask(address):
+        d = client.post("/api/diagnostics/probe", json={"device": "umg512", "address": address, "register_type": rtype}).json()
+        assert d["ok"] is False
+        return d["kind"], d.get("exception")
+    assert ask(900) == ("exception", 2)
+    assert ask(901) == ("timeout", None)
+    assert ask(902) == ("exception", 11)
+    own._ensure_connected = lambda: False              # nothing was asked: the exception before it is not repeated
+    assert ask(900) == ("connection", None)
+    own._retired = True
+    assert ask(900) == ("other", None)
+    _TRANSPORTS.clear()

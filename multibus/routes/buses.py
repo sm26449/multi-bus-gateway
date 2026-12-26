@@ -97,8 +97,10 @@ def build(ctx) -> APIRouter:
         # the master write switch like every other hardware write. Into listen-only, or down,
         # is the safe direction and is never refused for it.
         if mode == "transmit" and not config.security.allow_writes:
+            from ..core import prerequisites as prereq
             raise HTTPException(status_code=409, detail={"errors": [
-                "Writes are disabled — set security.allow_writes=true before a CAN port may transmit"]})
+                "Writes are disabled — set security.allow_writes=true before a CAN port may transmit"],
+                **prereq.detail([prereq.allow_writes(config)])})          # the guided dialog (ADR-0046)
         # any change cycles the link. An ARMED Virtual BMS on this port would stop reaching its
         # inverter mid-flight: disarm it first — a deliberate act, not a side effect.
         _app = getattr(ctx, "app", None)

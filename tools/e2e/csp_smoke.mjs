@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* CSP smoke (3.82.0): the page runs with script-src 'self' — no inline
  * handlers, no inline script — and every action is a data-action attribute
  * dispatched by app-core.js. This checks, in a real browser: login under the
@@ -86,7 +88,10 @@ if (kinds.length > 1) {
     check('data-with-value passes the select value (on_stale)', await page.evaluate(() => document.getElementById('rlStaleValueWrap')?.hidden === false));
 }
 await page.locator('#ruleModal [data-action="closeModal"]').first().click().catch(() => {});
-await page.waitForTimeout(200);
+await page.waitForTimeout(400);
+// the form was touched: closing it asks
+const ask = page.locator('#appDialog.active .btn-danger, #appDialog.active .btn-primary');
+if (await ask.count()) { await ask.first().click(); await page.waitForTimeout(300); }
 
 // ---- 5. input dispatch (data-on="input") + the audit export link -------------
 await openPage(page, 'config'); await page.waitForTimeout(500);
@@ -101,7 +106,7 @@ if (await auditInput.count() && await auditInput.first().isVisible()) {
     await auditInput.first().fill('login');
     await page.waitForTimeout(700);
     check('data-on=input debounced audit reload', requests.some(u => u.includes('/api/audit')), requests.filter(u => u.includes('/api/audit')).slice(0, 2).join(' '));
-    const csvLink = page.locator('a[href="/api/audit/export.csv"]').first();
+    const csvLink = page.locator('a#auditCsv[href^="/api/audit/export.csv"]').first();
     check('audit export is a plain link (no navigation helper in markup)', await csvLink.count() === 1);
 } else {
     check('audit filter visible (skipped input/export checks)', false, 'not visible on this page');

@@ -5,9 +5,7 @@ southbound field devices (Modbus TCP, Modbus RTU — direct serial or over a
 network serial bridge —, HTTP/JSON, MQTT), verifies and normalizes them, and
 routes them to independent northbound sinks (MQTT, InfluxDB, REST push,
 HTTP/JSON feeds) and to **virtual Modbus meters** that re-serve the data to
-downstream consumers. It can also *author* its own southbound endpoints: the
-**Device Builder** generates, compiles and flashes ESPHome firmware for remote
-ESP32/ESP8266 Modbus-reader nodes that publish back over MQTT. It is *not* an
+downstream consumers. It is *not* an
 energy-reporting or billing application — cost, tariff and analytics are the
 job of whatever sits downstream.
 
@@ -23,7 +21,7 @@ flowchart LR
         MT["Modbus TCP slave<br/>(meter, inverter, PLC)"]
         MR["Modbus RTU slave<br/>direct RS-485 serial, or<br/>rtu-tcp via the serial bridge"]
         HJ["HTTP/JSON endpoint<br/>(Solar API, Shelly, Tasmota)"]
-        MI["MQTT publisher<br/>(Zigbee2MQTT, Theengs,<br/>Builder-flashed ESPHome nodes)"]
+        MI["MQTT publisher<br/>(Zigbee2MQTT, Theengs,<br/>ESPHome nodes)"]
     end
 
     subgraph CORE["Gateway core (one container)"]
@@ -34,13 +32,11 @@ flowchart LR
         CALC["CalcEngine<br/>expression-derived registers<br/>(synthetic addresses ≥ 8,000,000)"]
         THR["Threshold engine<br/>value limits → alert events<br/>(hysteresis bands)"]
         TPL["Device templates<br/>bundled catalog + user uploads +<br/>CSV/YAML import · canonical names"]
-        BLD["Device Builder<br/>ESPHome YAML generation ·<br/>compile/OTA via external engine"]
         DIAG["Diagnostics<br/>bus trace · register probe ·<br/>discovery · SunSpec walk"]
         SAFE["Config safety<br/>snapshots · rollback · LKG seatbelt ·<br/>self-healing config"]
         SEC["Security<br/>sessions/roles · passkeys · audit ·<br/>IP allowlist · write gate + leases"]
         DRV --> DEC --> REG
         TPL -.->|register maps| DRV
-        TPL -.->|firmware YAML| BLD
         REG --> CALC
         CALC --> REG
         REG --> THR
@@ -129,10 +125,6 @@ One paragraph per module group; every file lives in `multibus/` unless noted.
 - **Alerting** — `alerts.py` (AlertManager: signal gating, rate limiting,
   MQTT + webhook delivery), `threshold_engine.py` (value-threshold
   hysteresis bands), `event_log.py` (persisted event ring).
-- **Device Builder** — `esphome_generator.py` (device template → ESPHome
-  node YAML), `esphome_client.py` (HTTP/WS client for the external ESPHome
-  build engine), `routes/builder_routes.py` (node management, compile/OTA
-  consoles, adopt flow, web flasher).
 - **Security** — `auth.py` (sessions, roles, lockout), `passkeys.py`
   (WebAuthn), `audit.py` (append-only JSONL), `redact.py` (secret masking),
   `write_lease.py` (crash-safe dead-man write leases).
@@ -140,10 +132,38 @@ One paragraph per module group; every file lives in `multibus/` unless noted.
   LKG), `tombstone_store.py` (device soft-delete/restore).
 - **Diagnostics** — `bus_trace.py` (frame-level TX/RX), `discovery.py`
   (Modbus + ESPHome-node LAN sweeps, SunSpec walk).
-- **API & UI** — `api.py` (`create_api`) plus the extracted `routes/`
-  modules (auth, builder, calculated, commissioning, config, templates,
-  diagnostics, discovery, energy, metrics, registers, status, system,
-  values, vmeters); the SPA lives in `ui/`.
+- **API & UI** — the `api/` package: `api/__init__.py` holds `create_api`,
+  now **composition only** — it builds the services, builds one `ApiCtx` of
+  shared singletons (`routes/__init__.py`) and mounts the `routes/` modules
+  (auth, bridges, calculated, commissioning, config, templates, diagnostics,
+  discovery, energy, metrics, registers, status, system, values, vmeters…).
+  Each router is `build(ctx) -> APIRouter`. The former 10.8k-line god-function
+  was decomposed into cohesive, individually-tested services,
+  each in its own module: device payload validation (`api/validation.py`),
+  device-row view (`api/view.py`), attribute-meta + HA discovery
+  (`api/discovery.py`), the device read-model + ETag write decorators
+  (`api/read_model.py`), device CRUD/lifecycle (`api/device_service.py`),
+  installations/endpoints (`api/endpoints_service.py`), the command seam
+  (`api/command_service.py`, transport-neutral over `control/command_transport.py`'s
+  `CommandTransport` protocol + Modbus/MQTT adapters, one `transport_of`
+  instead of a scattered `drv`/`mq` branch) + MQTT-write/revert
+  (`api/command_exec.py`) + rules-reload/sequences (`api/rules_seq.py`), the
+  poll→store→publish ingest
+  (`devices/ingest.py`), the raw-write executor (`control/raw_writes.py`), the
+  event/alert harvester (`outputs/alerting/alert_harvest.py`), the HTTP middleware/
+  security guards (`api/middleware.py`), the restart + role-change/take-over
+  hooks (`api/lifecycle.py`), the probe/connection-test (`api/probe.py`), the
+  config reload/restore tail (`api/reload.py`) and the error→HTTP map
+  (`api/errors.py`). Stateless helpers sit in `api/ui_assets.py` (the SPA shell
+  + cache-bust), `api/ws.py` (the WebSocket fan-out), `api/resources.py`
+  (/proc self-stats), `api/device_validation.py` (connection-shape checks) and
+  `api/driver_names.py`. The live MQTT and InfluxDB publishers are reached
+  through one `outputs/holder.py` `PublisherHolder`, mutated in place on
+  `/api/config/apply` and never rebound. The SPA lives in `ui/`.
+
+  > `create_api` itself is still ~1.6k lines: what is left in it is composition
+  > (service construction, the `ApiCtx` wiring and its comments), with each
+  > responsibility in a module of its own.
 - **Serial bridge** — `serial-bridge/supervisor.py` (separate container):
   ser2net managed by a Python supervisor, exposing USB serial adapters as
   stable TCP endpoints (§3).
@@ -282,9 +302,7 @@ power factor is **derived** (Σ active / Σ apparent), never an average of ratio
 Identity strings, status codes and event bitfields are skipped. The census and
 `status` publish on every cycle, including the one where nothing is fresh. The namespace convention is deliberate: device values
 live under `mbg/devices/<id>/…`, endpoint values under `mbg/endpoints/<id>/…`,
-so a consumer always knows which entity published a topic. The roadmap
-for making the aggregate counter-safe and giving endpoints a full UI is in
-the Fronius migration plan (operator's notes, not part of this repository).
+so a consumer always knows which entity published a topic.
 
 ### Value flow conventions
 
@@ -320,9 +338,11 @@ RTU has two modes (both live-validated; details in
 Bridge properties: ports are keyed by USB serial number (FTDI/CP210x) or,
 for serial-less adapters (cheap CH340), by physical USB port-path, persisted
 across replug/restart — *same adapter, same port, for life*. Hotplug is
-handled by kernel uevents plus a periodic reconcile; each adapter is held
-exclusive (TIOCEXCL), single TCP client, data ports internal-only, control
-API (`GET /adapters`, consumed by the gateway's adapter scan) on localhost.
+handled by kernel uevents plus a periodic reconcile; one TCP client per
+adapter (whether ser2net's open is exclusive on real hardware is still to be
+checked), data ports internal-only, control API
+(`GET /adapters`, consumed by the gateway's adapter scan) on localhost. The
+bridge also reports each bus's line and transport health.
 A `BRIDGE_EXCLUDE` list guarantees an adapter owned by another service is
 never opened. The supervisor also survives unclean shutdowns: stale UUCP
 lockfiles are cleared before (re)starting ser2net, and a dead ser2net is
@@ -504,37 +524,22 @@ dashboard — into alert **events**, delivered over the existing alert path
   reconnect. Band state is pruned when a register or device goes away, so
   a removed limit cannot leave a stuck alarm.
 
-## 8. Device Builder (ESPHome)
+## 8. ESP nodes (a separate service)
 
-The Builder turns the gateway into a firmware authoring point for remote
-ESP32/ESP8266 nodes — RS485/Modbus readers at other locations that publish
-back over MQTT. The gateway does **not** compile firmware itself: an
-external, stock **ESPHome** container does, driven entirely over its HTTP/WS
-API (`esphome_client.py` — no shared volume, no new Python dependencies).
-Off by default; one URL in Devices → Device Builder enables it, and
-everything degrades gracefully without it.
+ESP32/ESP8266 firmware is outside this process. The **Device Builder** that
+used to generate, compile and flash ESPHome nodes from the gateway was moved
+out of the gateway, into a service available in **MBG Pro**: it flashes boards
+from the user's browser (Web Serial), drives its own ESPHome build engine,
+and lists the nodes that announce themselves over MQTT. The gateway's part
+is small and generic:
 
-- **Generate from template** (`esphome_generator.py`) — the differentiator:
-  pick any Modbus device template + register subset and get firmware YAML
-  (`uart`/`modbus`/`modbus_controller` with correct value types, byte
-  order, scale folded into filters, poll groups → `update_interval` /
-  `skip_updates`) publishing scalars to explicit per-register topics.
-- **One-click Adopt** — the same wizard creates the *paired* gateway side:
-  a user device-template and an MQTT-input device with byte-identical
-  topics, so data flows in with zero double configuration.
-- **Node management** (`routes/builder_routes.py`) — list (including
-  mDNS-discovered adoptables and a native-API LAN sweep on port 6053),
-  YAML import/editor with server-side validation, live-log console for
-  compile / OTA flash / device logs (WebSocket relay), artifact downloads,
-  fleet "update all".
-- **USB web flasher** — first-time flashing from the browser via locally
-  vendored esp-web-tools (no CDN), with Improv Wi-Fi provisioning over the
-  same cable; **hardware profiles** (`config/builder_profiles.json`) are
-  shareable board/pin presets for the wizard.
-- **Security** — YAML content and command streams are admin-only under
-  auth; every state change and stream lands in the audit log; secrets are
-  redacted everywhere (the secrets.yaml helper only appends missing keys
-  and never logs values).
+- **Login** — `GET /api/auth/forward` answers a reverse proxy's forwardAuth
+  with the session's user and role (`X-Mbg-User` / `X-Mbg-Role`), so the
+  companion sits behind the same login and roles.
+- **A link** — `ui.nodes_url` (empty = none) lists the service in Settings
+  → Modules, like a `modules:` entry.
+- **Data** — a node publishing over MQTT is an ordinary `mqtt_input`
+  device; the ESPHome native-API LAN sweep (`discovery.py`) stays.
 
 ## 9. Security model
 
@@ -579,14 +584,15 @@ flowchart TB
 
 Highlights (details in the manual):
 
-- **Roles**: `admin` (everything, including the Device Builder), `operator`
+- **Roles**: `admin` (everything), `operator`
   (live commissioning actions, including bounded Modbus writes, but nothing
   that lands in a config file), `viewer` (read-only). Anti-enumeration
   decoy hashing and per-IP lockout on login; sessions persist across
   restarts as SHA-256 token hashes (`config/sessions.json`, 0600).
 - **Passkeys (WebAuthn)**: per-user credentials in `config/passkeys.json`;
   require a secure context (localhost, or a hostname over HTTPS — an IP
-  address is rejected as RP ID); passkey login shares the password lockout.
+  address is rejected as RP ID); passkey login shares the password lockout
+  (failures of either flow count, a locked IP is refused at begin and finish).
 - **CSRF / SSRF**: mutating requests are refused when `Sec-Fetch-Site` /
   `Origin` indicate cross-site; HTTP-device URLs must resolve to private
   LAN addresses (pinned literal IP, redirects refused) unless explicitly
@@ -606,7 +612,7 @@ Highlights (details in the manual):
   rate limit, audit — because the broker is not a trusted caller.
 - **Audit trail** (`audit.py`): append-only JSONL
   (`config/audit.jsonl`, 1 MB × 5 files rotation) of who did what — logins,
-  writes, exports, restores, Builder actions — with secrets redacted from
+  writes, exports, restores — with secrets redacted from
   detail payloads (`redact.py`, applied uniformly to audit, snapshot diffs
   and API responses).
 
@@ -644,7 +650,7 @@ so stripped secrets survive the round-trip.
 |---|---|
 | `/api/status` + Status page | per-device health, poll rates, error taxonomy (`timeout`/`exception_N`/`connection`), staleness, latency, forced reopens, sink stats, buffer counters, config health |
 | `/metrics` (Prometheus) | `gateway_device_*`, `gateway_mqtt_*`, `gateway_influx_*`, `gateway_vmeter_*` (incl. per-state quality gauges) |
-| `/health` | container probe; HTTP 503 only for a genuinely down virtual meter — an unreachable upstream degrades the body but never restart-loops the container |
+| `/health` | container probe; HTTP 503 only for a genuinely down virtual meter — a device that is down is said in the body (`status`, `devices`) but never restart-loops the container |
 | Event log (`config/events.jsonl`) | persisted ring of reachability edges, sink transitions, vmeter lifecycle + failover switches, rollbacks, alerts |
 | Alerts (`alerts:` block) | infrastructure-health signals (device/sink/latency/buffer) **and** value-threshold crossings (§7), plus three ungated conditions (config-load failure, config-downgrade stamp, InfluxDB write-auth rejection) to MQTT `<prefix>/alert` and/or an HTTP webhook — see [`alerts-webhooks.md`](alerts-webhooks.md) |
 | Home Assistant | per-device retained `…/availability` + `connectivity` binary_sensor, vmeter diagnostics via discovery |
@@ -653,7 +659,7 @@ so stripped secrets survive the round-trip.
 ## 12. Process model
 
 One primary container, one Python process (`main.py`), plus the bundled
-stack (mosquitto, mqtt-explorer, influxdb, grafana, esphome — all default
+stack (mosquitto, mqtt-explorer, influxdb, grafana — all default
 services of the compose file) and one profile-gated companion
 (`serial-bridge`, under `rtu-bridge`):
 
@@ -669,11 +675,10 @@ services of the compose file) and one profile-gated companion
   container restart; only UI TLS changes and (recommended) newly imported
   devices need one.
 
-Companion containers, both optional and independently restartable:
+A companion container, optional and independently restartable:
 
 - **`serial-bridge`** — ser2net + supervisor exposing USB serial adapters
   as stable TCP endpoints for `rtu-tcp` devices (§4). The gateway degrades
   gracefully when it is absent (adapter scan reports the bridge down;
   direct-serial mode is unaffected).
-- **`esphome`** — the stock ESPHome build engine behind the Device Builder
-  (§8); dashboard port unpublished — the gateway proxies everything.
+

@@ -120,6 +120,26 @@ Object.assign(JanitzaMonitor.prototype, {
         </div>`;
     },
 
+    // a command's settings, closed under it: its channel's pace (ch: given with
+    // the first command of the channel) and its auto-revert. The line says what
+    // is set; open while they are edited.
+    _cbSettingsHtml(c, ch, ctx) {
+        const t = (k, d, p) => this.t(k, d, p);
+        const body = (ch ? this._cbChannelHtml(ch, ctx) : '') + (c.from_template ? this._cbBindingHtml(c, ctx) : '');
+        if (!body || (c.alias && !ch)) return body;
+        const cnt = c.counters || {};
+        const set = [
+            Number(c.min_interval_s) > 0 ? `${this._cbFieldLabel('min_interval_s')}: ${c.min_interval_s}` : '',
+            Number(c.lease_s) > 0 ? `${t('write.lease', 'Auto-revert (s)')}: ${c.lease_s}` : '',
+            ctx.readOnly && Number(cnt.superseded) > 0 ? t('cmdb.cnt.superseded', 'superseded {n}', { n: cnt.superseded }) : '',
+            ctx.readOnly && Number(cnt.expired) > 0 ? t('cmdb.cnt.expired', 'expired {n}', { n: cnt.expired }) : '',
+            ctx.readOnly && Number(cnt.held) > 0 ? t('cmdb.cnt.held', 'held {n}', { n: cnt.held }) : '',
+        ].filter(Boolean);
+        return `<details class="cb-set" data-cb-set="${this._esc(c.name)}" ${ctx.readOnly ? '' : 'open'}>
+            <summary>${this._esc(t('cmdb.settings', 'Channel and auto-revert'))}${set.length ? ` <span class="field-hint">${this._esc(set.join(' · '))}</span>` : ''}</summary>
+            ${body}</details>`;
+    },
+
     // a command's auto-revert and safe value, beside its Enabled tick
     _cbBindingHtml(c, ctx) {
         const M = window.CmdBindingModel;
@@ -273,7 +293,9 @@ Object.assign(JanitzaMonitor.prototype, {
         (host || document).querySelectorAll('.cb-form [data-cb-field]').forEach(inp => {
             if (inp.value !== inp.defaultValue) typed.push([inp.id, inp.value]);
         });
+        const opened = [...(host || document).querySelectorAll('.cb-set[open]')].map(d => d.dataset.cbSet);
         return () => {
+            (host || document).querySelectorAll('.cb-set').forEach(d => { if (opened.includes(d.dataset.cbSet)) d.open = true; });
             for (const [id, v] of typed) {
                 const inp = document.getElementById(id);
                 if (inp && !inp.disabled) inp.value = v;
@@ -374,9 +396,15 @@ Object.assign(JanitzaMonitor.prototype, {
         return [...document.querySelectorAll('#deviceDetailView [data-dpanel="commands"] .cb-form[data-cb-scope="dev"]')];
     },
 
+    // something typed that cannot be read: not a change, but not nothing either
+    _cbBad(form, r) {
+        return Object.keys(r.errors).length > 0
+            && [...form.querySelectorAll('[data-cb-field]')].some(x => x.value !== x.defaultValue || x.validity?.badInput);
+    },
+
     _cmdDirty() {
         if (Object.keys(this._cmdStaged || {}).length) return true;
-        return this._cmdForms().some(f => (this._cbUpdate(f, true) || {}).dirty);
+        return this._cmdForms().some(f => { const r = this._cbUpdate(f, true); return !!r && (r.dirty || this._cbBad(f, r)); });
     },
 
     // the editor's Save: {saved, failed, skipped} (each named by its command or channel)
@@ -394,7 +422,7 @@ Object.assign(JanitzaMonitor.prototype, {
         // every changed form judged first: nothing is written while one is wrong
         for (const form of this._cmdForms()) {
             const r = this._cbUpdate(form);
-            if (!r || !r.dirty) continue;
+            if (!r || !(r.dirty || this._cbBad(form, r))) continue;
             if (Object.keys(r.errors).length) {
                 rep.failed = { id: form.dataset.cbName || form.dataset.cbCid, error: t('cmdb.refused', 'Refused — see the fields.') };
                 rep.skipped = steps.map(s => s.label);
@@ -433,6 +461,7 @@ Object.assign(JanitzaMonitor.prototype, {
             if (st.form) st.form.querySelectorAll('[data-cb-field]').forEach(inp => { inp.defaultValue = inp.value; });
         }
         await this._fetchDevices?.(true);
+        this._ddvCommandsChanged(id);
         // drawn again from what is stored — not after a refusal, whose words
         // stay at their fields (what was typed is kept either way)
         if (!rep.failed && this._devDetail?.id === id) await this._initDeviceCommands(id);

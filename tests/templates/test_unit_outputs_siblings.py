@@ -136,3 +136,17 @@ def test_pq_archive_pacing_keys_validated_and_kept_across_a_form_save(tmp_path):
     assert r.status_code == 200, r.text
     assert r.json()["pq_recorder"]["archive_gap_s"] == 2
     assert r.json()["pq_recorder"]["archive_settle_s"] == 90
+
+
+@needs_tc
+def test_a_pq_save_keeps_what_it_does_not_name(tmp_path):
+    """API-P0-: a save of one setting put the others back to their defaults."""
+    cfg, client = make_app(tmp_path, extra_yaml=PQ_SETUP)
+    url = "/api/pq/config?device=jz"
+    full = {"enabled": False, "poll_s": 600, "archive_waveforms": False, "base_url": "http://192.0.2.30", "bucket": "pq"}
+    assert client.post(url, json=full).status_code == 200
+    r = client.post(url, json={"poll_s": 900})
+    assert r.status_code == 200 and r.json()["pq_recorder"] == dict(full, poll_s=900), r.text
+    assert cfg.get_device("jz").pq_recorder == dict(full, poll_s=900)
+    r = client.post(url, json={"base_url": ""})                               # said empty: cleared
+    assert r.json()["pq_recorder"]["base_url"] == "" and r.json()["pq_recorder"]["bucket"] == "pq"

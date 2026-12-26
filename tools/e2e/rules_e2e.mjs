@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* The Rules page: the empty state, the editor built from parts with a live
  * preview, a new rule saved in shadow, its card in words (state, want, last
  * decision), the arming confirmation that names the target, decisions, and
@@ -61,10 +63,12 @@ try {
   check('arming asks a confirmation that names the target', /sunfield-u1 · power_limit/.test(dialogText), dialogText);
   check('dismissed: still shadow', /shadow/i.test(await card.innerText()));
   // accepted — but on this fixture writes are off, so arming is refused in words
-  dlg.answers.push(true);
-  await card.locator('button:has-text("Arm")').click(); await page.waitForTimeout(1500);
-  const msgs = await page.locator('.toast').allInnerTexts();
-  check('with writes off, arming is refused in words', msgs.some(x => /writes are disabled/i.test(x)), msgs.join(' | ').slice(0, 160));
+  // and the way to turn them on is offered in the same place (declined here)
+  dlg.answers.push(true, false);
+  const n0 = dlg.seen.length;
+  await card.locator('button:has-text("Arm")').click(); await page.waitForTimeout(2500);
+  const said = dlg.seen.slice(n0).map(d => `${d.title} ${d.message}`).concat(await page.locator('.toast').allInnerTexts()).join(' | ');
+  check('with writes off, arming is refused in words', /writes? .*(off|disabled)|(off|disabled).*writes?|Enable Modbus writes\?/i.test(said), said.slice(0, 260));
   check('still shadow after the refusal', /shadow/i.test(await content.locator('[data-rule="ov-test"]').innerText()));
   // decisions in words
   await content.locator('[data-rule="ov-test"] button:has-text("Decisions")').click(); await page.waitForTimeout(1000);

@@ -367,6 +367,9 @@ def _vm_stub(tmp_path, client, rows_yaml, instance=None):
     class _Stub:
         templates_dir = tdir
 
+        def template_file(self, tid):
+            return tdir / f"{tid}.yaml"
+
         def _load_cfg(self):
             return {"instances": [dict({"template": "comp", "port": 1503}, **(instance or {}))]}
     client.app.state.vmeter_manager = _Stub()
@@ -382,6 +385,30 @@ def test_a_virtual_meters_failover_candidate_is_a_dependent(tmp_path):
     assert _blocking(client.delete("/api/devices/em-hall")) == [('virtual_meter', 'comp', 'source')]
     _vm_stub(tmp_path, client, '    - { addr: 0, type: float, source: { failover: ["em-hall.p"] } }\n')
     assert client.delete("/api/devices/em-hall?dry_run=true").status_code == 409
+
+
+@needs_tc
+def test_a_virtual_meter_that_names_no_device_uses_the_primary(tmp_path):
+    """USEDBY-VM-1: both live virtual meters read the grid meter and its page did not name them."""
+    cfg, app, client = _plant(tmp_path, rule=False)
+    prim = next(d.id for d in cfg.devices if d.primary)
+    rows = '    - { addr: 0, type: float, source: { register: power_active_total } }\n'
+    _vm_stub(tmp_path, client, rows)
+    got = client.get(f"/api/devices/{prim}/dependents").json()
+    assert ("virtual_meter", "comp") in {(d["type"], d["id"]) for d in got["blocking"]}, got
+    other = client.get("/api/devices/pv-u1/dependents").json()
+    assert not [d for d in other["blocking"] if d["type"] == "virtual_meter"]
+
+
+@needs_tc
+def test_the_energy_overview_is_said_and_blocks_nothing(tmp_path):
+    cfg, app, client = _plant(tmp_path, rule=False)
+    assert client.post("/api/devices", json=EM).status_code == 200
+    cfg.energy_overview = {"grid": {"device": "em-hall", "power": "power_active_total"},
+                           "solar": [{"endpoint": "pv", "power": "power_pv"}, {"device": "gone"}]}
+    got = client.get("/api/devices/em-hall/dependents").json()
+    assert [(d["type"], d["id"]) for d in got["warnings"]] == [("energy_overview", "grid")] and not got["blocking"]
+    assert client.delete("/api/devices/em-hall?dry_run=true").status_code == 200
 
 
 @needs_tc

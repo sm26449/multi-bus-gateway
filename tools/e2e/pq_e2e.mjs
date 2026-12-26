@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* End-to-end validation of the MBG Power Quality feature (3.38.0)
  * against the ephemeral instance on :8093 (real Janitza meter + real InfluxDB,
  * known credentials, MQTT off, register polling pointed away).

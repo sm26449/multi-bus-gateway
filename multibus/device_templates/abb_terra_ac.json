@@ -1,0 +1,468 @@
+{
+ "device_template": {
+  "schema_version": 1,
+  "id": "abb_terra_ac",
+  "kind": "charger",
+  "name": "ABB Terra AC wallbox",
+  "vendor": "ABB",
+  "model": "Terra AC (firmware 1.8 and newer, models with Modbus)",
+  "version": "0.1.0",
+  "author": "",
+  "description": "ABB Terra AC wallbox over Modbus TCP or RTU: charging state, error, socket, currents, voltages, power, session energy and the limits in force; charge at a current or pause in one command (charge_at, the one for rules). Switch Modbus on in the Terra Config app first. No command is enabled until you enable it on the device.",
+  "source_document": "ABB Terra AC Charger Modbus Communication v1.11 (March 2025); error codes from the Terra AC user manual V004, section 6.2. Not checked on a charger.",
+  "protocol": {
+   "transports": [
+    "tcp",
+    "rtu"
+   ],
+   "byte_order": "big",
+   "default_unit_id": 1
+  },
+  "poll_groups": {
+   "fast": {
+    "interval": 10,
+    "description": "everything measured; also keeps the charger's communication time-out fed"
+   },
+   "limits": {
+    "interval": 20,
+    "description": "limits set over Modbus (newer firmware)"
+   }
+  },
+  "categories": {
+   "status": {
+    "label": "Status",
+    "order": 1
+   },
+   "measure": {
+    "label": "Measurements",
+    "order": 2
+   },
+   "controls": {
+    "label": "Controls",
+    "order": 3
+   },
+   "settings": {
+    "label": "Settings",
+    "order": 4
+   }
+  },
+  "canonical": false,
+  "registers": [
+   {
+    "address": 16390,
+    "name": "installation_current_max",
+    "label": "Highest current allowed",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "settings",
+    "poll_group": "fast",
+    "unit": "A",
+    "scale": 1000,
+    "description": "4006H, set in Terra Config",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 16392,
+    "name": "error_code",
+    "label": "Error",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "status",
+    "poll_group": "fast",
+    "enum": {
+     "0": "None",
+     "2": "Residual current",
+     "4": "Earth missing, or N and L swapped",
+     "8": "Overvoltage",
+     "16": "Undervoltage",
+     "32": "Overcurrent",
+     "64": "Severe overcurrent",
+     "128": "Overtemperature",
+     "1024": "Relay fault",
+     "2048": "Internal communication",
+     "4096": "Socket lock",
+     "8192": "Phase missing",
+     "16384": "Modbus communication lost"
+    },
+    "description": "4008H",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 16394,
+    "name": "socket_state",
+    "label": "Socket and cable",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "status",
+    "poll_group": "fast",
+    "enum": {
+     "0": "No cable",
+     "1": "Cable at the station, unlocked",
+     "17": "Cable at the station, locked",
+     "257": "Car connected, unlocked",
+     "273": "Car connected, locked"
+    },
+    "description": "400AH",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 16396,
+    "name": "charging_state_word",
+    "label": "Charging state word",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "status",
+    "poll_group": "fast",
+    "description": "400CH: the state is in bits 8 to 14; bit 15 says that it charges under the current set",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 16398,
+    "name": "current_limit_actual",
+    "label": "Current limit in force",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "controls",
+    "poll_group": "fast",
+    "unit": "A",
+    "scale": 1000,
+    "description": "400EH: the lowest of all limits, not only the one set here",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 16400,
+    "name": "current_l1",
+    "label": "Current L1",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "measure",
+    "poll_group": "fast",
+    "unit": "A",
+    "scale": 1000,
+    "description": "4010H",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 16402,
+    "name": "current_l2",
+    "label": "Current L2",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "measure",
+    "poll_group": "fast",
+    "unit": "A",
+    "scale": 1000,
+    "description": "4012H",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 16404,
+    "name": "current_l3",
+    "label": "Current L3",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "measure",
+    "poll_group": "fast",
+    "unit": "A",
+    "scale": 1000,
+    "description": "4014H",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 16406,
+    "name": "voltage_l1_n",
+    "label": "Voltage L1",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "measure",
+    "poll_group": "fast",
+    "unit": "V",
+    "scale": 10,
+    "description": "4016H. Between phases on the grid types without neutral (Terra Config)",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 16408,
+    "name": "voltage_l2_n",
+    "label": "Voltage L2",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "measure",
+    "poll_group": "fast",
+    "unit": "V",
+    "scale": 10,
+    "description": "4018H",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 16410,
+    "name": "voltage_l3_n",
+    "label": "Voltage L3",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "measure",
+    "poll_group": "fast",
+    "unit": "V",
+    "scale": 10,
+    "description": "401AH",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 16412,
+    "name": "ev_power",
+    "label": "Charging power",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "measure",
+    "poll_group": "fast",
+    "unit": "W",
+    "description": "401CH",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 16414,
+    "name": "ev_energy_session",
+    "label": "Energy of this session",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "measure",
+    "poll_group": "fast",
+    "unit": "Wh",
+    "description": "401EH. The charger has no lifetime counter on Modbus",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 16416,
+    "name": "comm_timeout",
+    "label": "Communication time-out",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "settings",
+    "poll_group": "limits",
+    "unit": "s",
+    "description": "4020H, 60 s from the factory",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 16418,
+    "name": "ev_current_limit",
+    "label": "Current limit set over Modbus",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "controls",
+    "poll_group": "limits",
+    "unit": "A",
+    "scale": 1000,
+    "description": "4022H, firmware that follows document 1.8 or newer",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 16420,
+    "name": "fallback_current",
+    "label": "Current when communication is lost",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "settings",
+    "poll_group": "limits",
+    "unit": "A",
+    "description": "4024H, document 1.9 or newer; 255 = not set",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 16640,
+    "name": "set_current_limit",
+    "label": "Set the current limit (write only)",
+    "data_type": "uint32",
+    "register_type": "holding",
+    "category": "controls",
+    "poll_group": "limits",
+    "unit": "A",
+    "scale": 1000,
+    "access": "WR",
+    "writable": true,
+    "write_min": 0,
+    "write_max": 32,
+    "description": "4100H. Written only by the charge_at command; leave it unselected, it cannot be read"
+   }
+  ],
+  "calculated": [
+   {
+    "name": "ev_status",
+    "label": "Charger state",
+    "category": "status",
+    "poll_group": "fast",
+    "expr": "(charging_state_word // 256) % 128",
+    "enum": {
+     "0": "Idle, no car",
+     "1": "Car connected, waiting for approval",
+     "2": "Ready, waiting for the car",
+     "3": "Car ready, charging not allowed",
+     "4": "Charging",
+     "5": "Other"
+    }
+   },
+   {
+    "name": "ev_connected",
+    "label": "Car connected",
+    "category": "status",
+    "poll_group": "fast",
+    "expr": "1 if 1 <= (charging_state_word // 256) % 128 <= 4 else 0"
+   }
+  ],
+  "commands": {
+   "charge_at": {
+    "label": "Charge at a current (0 = pause)",
+    "params": {
+     "value": {
+      "label": "Current (under 6 A = pause)",
+      "unit": "A",
+      "min": 0,
+      "max": 32,
+      "required": true
+     }
+    },
+    "on": "${value} >= 6",
+    "writes": [
+     {
+      "register": "set_current_limit",
+      "value": {
+       "if": "${value} < 6",
+       "then": 0,
+       "else": "${value}"
+      }
+     }
+    ],
+    "settle_s": 2,
+    "verify": [
+     {
+      "read": "ev_current_limit",
+      "expect": {
+       "if": "${value} < 6",
+       "then": 0,
+       "else": "${value}"
+      },
+      "tolerance": 0.05
+     }
+    ],
+    "safe": {
+     "value": 0
+    },
+    "readback_group": "fast",
+    "confirm": true,
+    "channel": "charging"
+   }
+  },
+  "channels": {
+   "charging": {
+    "label": "Charging (start, pause, current)",
+    "combine": "priority",
+    "min_off_s": 60,
+    "max_starts_per_h": 12
+   }
+  },
+  "display": {
+   "icon": "ev-station",
+   "glance": [
+    "ev_status",
+    "ev_power",
+    "ev_energy_session",
+    "current_limit_actual"
+   ],
+   "hero": [
+    "ev_power",
+    "ev_status"
+   ],
+   "alarms": [
+    {
+     "field": "error_code",
+     "severity": "danger"
+    }
+   ]
+  },
+  "notes": [
+   {
+    "level": "warning",
+    "text": "Written from the maker's document, not yet checked on a device: compare the first readings with the device, and try each command once by hand before a rule uses it."
+   },
+   {
+    "level": "warning",
+    "text": "When nothing speaks to the charger for its communication time-out (60 s from the factory) it may stop the session with an error, unless a fallback current is set. Reading every 10 s keeps it fed; do not poll it slower than the time-out.",
+    "fields": [
+     "comm_timeout",
+     "fallback_current"
+    ]
+   },
+   {
+    "level": "info",
+    "text": "Under 6 A the charger pauses the session; charge_at therefore sends 0 for anything under 6. Setting 6 A exactly is not clear in the document: use 7 A as the lowest if it stays paused.",
+    "fields": [
+     "ev_current_limit"
+    ]
+   }
+  ]
+ }
+}

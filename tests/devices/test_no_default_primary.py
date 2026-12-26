@@ -230,6 +230,8 @@ def _fingerprint(tmp_path, legacy_defaults=False):
     # ADR-0031 §5: and the read preview's budget, in its own section
     out["saved_preview_budget"] = saved.pop("preview", "ABSENT")
     # OBS-PROM-1: and the (empty) metrics allowlist
+    # ADR-0078: how long the history is kept
+    out["saved_history"] = {k: (saved.get("influxdb") or {}).pop(k, "ABSENT") for k in ("raw_days", "archive")}
     out["saved_metrics_allowlist"] = (saved.get("security") or {}).pop("metrics_allowlist", "ABSENT")
     out["saved"] = saved
     out["selection_untouched"] = (tmp_path / "selected_registers.json").read_bytes() == before
@@ -253,6 +255,7 @@ def test_prod_config_publishes_exactly_what_it_did(tmp_path, variant):
     assert got.pop("saved_influx_heartbeat") == 600
     assert got.pop("saved_preview_budget") == {"max_requests": 4, "listen_s": 10}
     assert got.pop("saved_metrics_allowlist") == []
+    assert got.pop("saved_history") == {"raw_days": 365, "archive": True}
     digests = {k: _digest(v) for k, v in got.items()}
     counts = {"devices": len(got["devices"]), "ha": len(got["ha"]), "meta": len(got["meta"]),
               "primary_topics": len(got["primary_topics"]),
@@ -511,3 +514,9 @@ devices:
     r = client.post('/api/config/import?apply=false', content=data.getvalue())
     assert r.status_code == 200, r.text
     assert r.json()['restart_required'] is True, r.json()
+    # what the restart is for is said as it is (RESTORE-RR-1): nothing was
+    # applied here; applied, added devices run already and only a moved one waits
+    assert 'not applied' in r.json()['note'] and 'newly added' in r.json()['note']
+    r = client.post('/api/config/import', content=data.getvalue())
+    assert r.status_code == 200, r.text
+    assert 'applied already' in r.json()['note'] and 'already here changed' in r.json()['note']

@@ -29,7 +29,8 @@ from typing import Dict
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
-from ..payload import flag
+from ..devices.save_merge import MASKED
+from ..payload import flag, number
 
 _FRONIUS_HOST_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
 
@@ -97,7 +98,7 @@ def build(ctx) -> APIRouter:
             port = int(payload.get('port', 502))
             unit = int(payload.get('unit_id', 1))
             timeout = min(3.0, max(0.1, float(payload.get('timeout', 0.5))))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise HTTPException(status_code=422, detail={"errors": ["port/unit_id/timeout must be numbers"]})
         if not 1 <= port <= 65535:
             raise HTTPException(status_code=422, detail={"errors": ["port must be 1..65535"]})
@@ -108,8 +109,10 @@ def build(ctx) -> APIRouter:
         # a host:port a device only listens to is not knocked on (ADR-0025)
         from multibus.transports.serial.bus_claims import bus_of, listeners
         tr = getattr(ctx, "template_registry", None)
-        skipped = [{"host": h, "listeners": ids} for h in hosts
-                   for ids in [listeners(config, bus_of("tcp", {"host": h, "port": port}), tr)] if ids]
+        # (a device given by name may have to be asked for: never on the event loop)
+        skipped = await asyncio.to_thread(lambda: [
+            {"host": h, "listeners": ids} for h in hosts
+            for ids in [listeners(config, bus_of("tcp", {"host": h, "port": port}), tr)] if ids])
         held = {s["host"] for s in skipped}
         # …nor a host:port a device of ours polls, nor a bridge port of ours
         # with a client that is not us (or that nobody can name, unless
@@ -119,7 +122,7 @@ def build(ctx) -> APIRouter:
         env = env_of(ctx)
         confirm = payload.get("confirm_open") is True
         for h in [h for h in hosts if h not in held]:
-            why = preview.second_connection(env, h, port, confirm)
+            why = await asyncio.to_thread(preview.second_connection, env, h, port, confirm)
             if why:
                 skipped.append({"host": h, **{k: v for k, v in why.items() if k in ("pollers", "client", "unknown")},
                                 "reason": why["errors"][0]})
@@ -140,7 +143,7 @@ def build(ctx) -> APIRouter:
         try:
             port = int(payload.get('port', discovery.ESPHOME_API_PORT))
             timeout = min(3.0, max(0.1, float(payload.get('timeout', 0.5))))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise HTTPException(status_code=422, detail={"errors": ["port/timeout must be numbers"]})
         if not 1 <= port <= 65535:
             raise HTTPException(status_code=422, detail={"errors": ["port must be 1..65535"]})
@@ -168,7 +171,7 @@ def build(ctx) -> APIRouter:
             u0 = int(payload.get('unit_start', 1))
             u1 = int(payload.get('unit_end', 32))
             timeout = min(3.0, max(0.2, float(payload.get('timeout', 0.5))))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise HTTPException(status_code=422, detail={"errors": ["unit range / timeout must be numbers"]})
         if proto in SERIAL_PROTOCOLS:
             sp = str(payload.get('serial_port', '') or '').strip()
@@ -182,7 +185,7 @@ def build(ctx) -> APIRouter:
                 raise HTTPException(status_code=422, detail={"errors": [f"host required for {proto}"]})
             try:
                 tcp_port = _port_or_422(int(payload.get('port', 502)))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 raise HTTPException(status_code=422, detail={"errors": ["port must be a number"]})
             conn = {"protocol": proto, "host": host, "port": tcp_port}
         else:
@@ -200,7 +203,8 @@ def build(ctx) -> APIRouter:
                 return JSONResponse(status_code=202, content={"protocol": proto, "job": job.id, "state": "running"})
             await asyncio.sleep(0.1)
         if job.final == 'failed' and not job.found:
-            raise HTTPException(status_code=502, detail={"errors": [job.error or "the sweep failed"], "job": job.id})
+            # our own job broke: not an answer of the device's (L3.7-N2)
+            raise HTTPException(status_code=500, detail={"errors": [job.error or "the sweep failed"], "job": job.id})
         return {"protocol": proto, "units": [f["unit_id"] for f in job.found if f.get("asked")],
                 "known": [{"unit": f["unit_id"], "device": f["device"]} for f in job.found if not f.get("asked")],
                 "job": job.id}
@@ -221,7 +225,7 @@ def build(ctx) -> APIRouter:
             port = int(payload.get('port', 502))
             unit = int(payload.get('unit_id', 1))
             timeout = min(5.0, max(0.5, float(payload.get('timeout', 2.0))))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise HTTPException(status_code=422, detail={"errors": ["port/unit_id/timeout must be numbers"]})
         _port_or_422(port)
         _refuse_if_listened("A SunSpec walk", "tcp", {"host": host, "port": port})
@@ -236,7 +240,10 @@ def build(ctx) -> APIRouter:
     async def discover_mqtt_browse(payload: Dict = Body(...)):
         """Collect the broker's speaking topics with payload previews so the
         user PICKS a topic instead of typing it blind. Retained messages give
-        an instant tree; the listen window catches live publishers. Read-only."""
+        an instant tree; the listen window catches live publishers. Read-only.
+        ``device_id``: a saved MQTT device being edited — a password left blank
+        (or masked) is its stored one, only while the broker is the stored one:
+        a stored secret never goes to a host the caller chose."""
         from ..commissioning import discovery
         broker = str(payload.get('broker', '') or '').strip()
         if not broker:
@@ -247,21 +254,37 @@ def build(ctx) -> APIRouter:
         try:
             port = int(payload.get('port', 1883))
             duration = float(payload.get('duration_s', 3.0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise HTTPException(status_code=422, detail={"errors": ["port/duration_s must be numbers"]})
         _port_or_422(port)
+        password = str(payload.get('password', '') or '')
+        if password == MASKED:
+            password = ''
+        tls_ca = ''
+        did = str(payload.get('device_id') or '').strip()
+        stored = ((config.get_raw_device(did) or {}).get('connection') or {}) if did else {}
+        if (str(stored.get('protocol', '')).lower() == 'mqtt'
+                and str(stored.get('broker', '') or '').strip().lower() == broker.lower()
+                and str(stored.get('port') or 1883) == str(port)):      # another port is another listener
+            password = password or str(stored.get('password', '') or '')
+            tls_ca = str(stored.get('tls_ca', '') or '')
         return await asyncio.to_thread(
             discovery.mqtt_browse, broker, port,
-            str(payload.get('username', '') or ''), str(payload.get('password', '') or ''),
+            str(payload.get('username', '') or ''), password,
             flag(payload, 'tls', False), str(payload.get('filter', '#') or '#'),
-            duration, int(payload.get('max_topics', 500) or 500))
+            duration, number(payload, 'max_topics', 500, low=1, high=100000, whole=True),
+            flag(payload, 'tls_insecure', False), tls_ca)
 
     @r.get("/api/fronius/discover")
-    async def fronius_discover(host: str = Query(...), port: int = Query(80)):
+    async def fronius_discover(request: Request, host: str = Query(...), port: int = Query(80)):
         """Enumerate the devices behind a Fronius DataManager via its Solar API
         (HTTP JSON) — inverters + meters with their ids/models, plus live meter
         readings. Read-only; the Solar API tolerates concurrent clients (unlike
         the DataManager's single-client Modbus TCP)."""
+        # it makes the gateway connect to an address of the caller's choice, like every discovery: a
+        # viewer could try the ports of the whole LAN with it (AUD-SEC-3)
+        if getattr(request.state, "role", None) not in (None, "admin", "operator"):
+            raise HTTPException(status_code=403, detail="read-only account")
         if not _FRONIUS_HOST_RE.match(host):
             raise HTTPException(status_code=400, detail="invalid host")
         if not (1 <= int(port) <= 65535):
@@ -288,7 +311,10 @@ def build(ctx) -> APIRouter:
             # loopback/metadata, and urllib would follow it WITHOUT re-validating
             # (re-resolving off the pinned IP) — that would defeat the LAN guard.
             with _NO_REDIRECT_OPENER.open(req, timeout=8) as r_:   # noqa: S310
-                return json.loads(r_.read().decode("utf-8", "replace"))
+                raw = r_.read(4 * 1024 * 1024 + 1)
+                if len(raw) > 4 * 1024 * 1024:
+                    raise ValueError("the answer is too long for a Solar API")
+                return json.loads(raw.decode("utf-8", "replace"))
 
         try:
             info = await asyncio.to_thread(_fetch, "/solar_api/v1/GetActiveDeviceInfo.cgi?DeviceClass=System")

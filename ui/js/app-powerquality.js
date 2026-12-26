@@ -38,7 +38,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const ov = document.getElementById('pqOverlay');
         const canvas = document.getElementById('pqCanvas');
         if (ov) { ov.textContent = msg || ''; ov.style.display = msg ? 'flex' : 'none'; }
-        if (msg && canvas) this._clearCanvas(canvas);
+        if (msg && canvas) { this._clearCanvas(canvas); this._chartBox(canvas, true); }     // the message lies over the chart
         if (msg) { const leg = document.getElementById('pqLegend'); if (leg) leg.innerHTML = ''; }
     },
 
@@ -139,7 +139,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const d = new Date(ev.ts_ms);
             const day = d.toLocaleDateString(this._loc(), { weekday: 'short', day: '2-digit', month: 'short' });
             if (day !== lastDay) {
-                html += `<div class="monitor-category-header" style="cursor:default;padding:6px 10px 2px;color:var(--text-tertiary);font-size:11px;text-transform:uppercase;letter-spacing:.4px;">${this._esc(day)}</div>`;
+                html += `<div class="monitor-category-header" style="cursor:default;padding:6px 10px 2px;color:var(--text-tertiary);font-size:12px;text-transform:uppercase;letter-spacing:.4px;">${this._esc(day)}</div>`;
                 lastDay = day;
             }
             const sev = this._pqEventSeverity(ev);
@@ -153,9 +153,9 @@ Object.assign(JanitzaMonitor.prototype, {
                 <div style="display:flex;align-items:center;gap:7px;">
                     <span style="width:8px;height:8px;border-radius:50%;background:${sev.color};flex:none;"></span>
                     <b style="font-variant-numeric:tabular-nums;">${this._esc(time)}</b>
-                    <span style="margin-left:auto;color:var(--text-secondary);font-size:11.5px;">${this._pqDur(ev.duration_ms)}</span>
+                    <span style="margin-left:auto;color:var(--text-secondary);font-size:12px;">${this._pqDur(ev.duration_ms)}</span>
                 </div>
-                <div style="font-size:11.5px;color:var(--text-secondary);padding-left:15px;">
+                <div style="font-size:12px;color:var(--text-secondary);padding-left:15px;">
                     ${causes}${chans ? ` · ${this._esc(chans)}` : ''}${ev.vmin != null ? ` · min ${Number(ev.vmin).toFixed(1)}` : ''}
                 </div>
             </div>`;
@@ -201,7 +201,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const sev = this._pqSeverity(c.cause);
             const ch = c.channel !== 'all' ? ` ${this._esc(c.channel)}` : '';
             return `<span style="display:inline-flex;align-items:center;gap:5px;border:1px solid ${sev.color};
-                        color:${sev.color};border-radius:10px;padding:1px 8px;font-size:11.5px;white-space:nowrap;">
+                        color:${sev.color};border-radius:10px;padding:1px 8px;font-size:12px;white-space:nowrap;">
                 <span style="width:6px;height:6px;border-radius:50%;background:${sev.color};"></span>
                 ${this._pqCauseLabel(c.cause)}${ch}</span>`;
         }).join(' ');

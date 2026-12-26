@@ -254,9 +254,10 @@ class DeviceValidator:
             return msg
 
         def _test_on_shared_bus(conn: Dict, unit_id: int, address: int, timeout: float,
-                                where: str, busy_id: str) -> Dict:
+                                where: str, busy_id: str, table: str = 'holding') -> Dict:
             """One read on a bus a running device already holds, through the same
             socket and lock (a temporary unit on the shared transport)."""
+            from multibus.core import why as _why
             from multibus.core.config import ModbusConfig
             from multibus.transports.modbus.modbus_client import ModbusConnection
             mc = ModbusConnection(ModbusConfig(
@@ -268,11 +269,11 @@ class DeviceValidator:
                 stopbits=int(conn.get('stopbits', 1) or 1)), trace_label=f"test:{where}")
             t0 = time.perf_counter()
             try:
-                words = mc.read_registers(address, 2, "holding")
+                words = (mc.read_bits(address, 1, table) if table in ('coil', 'discrete')
+                         else mc.read_registers(address, 2, table))
+                said = mc.why
             except Exception as e:  # noqa: BLE001
-                words, err = None, str(e)
-            else:
-                err = ""
+                words, said = None, _why.said(e, mc.bus)
             finally:
                 mc.disconnect()                     # releases the claim, keeps the socket
             lat = round((time.perf_counter() - t0) * 1000, 1)
@@ -287,10 +288,18 @@ class DeviceValidator:
                         "message": f"Unit {unit_id} answered in {lat} ms — through the connection "
                                    f"device '{busy_id}' already uses on this bus (one connection, "
                                    f"taking turns)"}
+            code = getattr(said, 'code', '')
+            if code == 'exception':                 # it answered: the unit is there
+                return {"ok": True, "latency_ms": lat, "shared_with": busy_id,
+                        "message": f"Device is alive (answered with Modbus exception code "
+                                   f"{said.params.get('exc')} @ {address} — try another register address)"}
+            if said and code != 'no_answer':        # the bus was not reached, or gave no turn
+                return {"ok": False, "latency_ms": lat, "shared_with": busy_id, "message": said,
+                        "why": _why.wire(said)}
             return {"ok": False, "latency_ms": lat, "shared_with": busy_id,
                     "message": f"No answer from unit {unit_id} on {where} — the bus itself works "
                                f"(device '{busy_id}' reads on it): check the unit id and that the "
-                               f"slave is wired to this bus{(' — ' + err) if err else ''}"}
+                               f"slave is wired to this bus"}
 
         def _meter_only_raw(payload: Dict, did: str, template_id: str, errors: List[str],
                             existing_id: Optional[str]) -> Dict:
@@ -362,7 +371,7 @@ class DeviceValidator:
                 return None
             try:
                 t = float(conn['timeout'])
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 return "connection.timeout: must be 1..30 seconds"
             return None if 1 <= t <= 30 else "connection.timeout: must be 1..30 seconds"
 
@@ -406,6 +415,8 @@ class DeviceValidator:
                 errors.append("id: cannot be changed after creation")
             if not existing_id and registry.has(did):
                 errors.append(f"id: '{did}' already exists")
+            elif did == 'test' and existing_id is None:
+                errors.append("id: 'test' is an address of the API itself — choose another")
             if not existing_id:
                 # both publish under the device topic pattern: one id, one MQTT identity
                 # (R2D-NAMESPACE-1 — the Virtual BMS side already refuses a device's id)
@@ -544,7 +555,7 @@ class DeviceValidator:
                     mp = int(conn.get('port', 1883))
                     if not (1 <= mp <= 65535):
                         raise ValueError
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     errors.append("connection.port: must be 1..65535")
             elif protocol in CAN_PROTOCOLS:
                 # a CAN bus listened to through a carrier (can_client.py)
@@ -569,7 +580,7 @@ class DeviceValidator:
                             try:
                                 if not (lo <= int(conn.get(fld)) <= hi):
                                     raise ValueError
-                            except (TypeError, ValueError):
+                            except (TypeError, ValueError, OverflowError):
                                 errors.append(f"connection.{fld}: must be {lo}..{hi}")
                     if str(conn.get('parity', 'N')).upper() not in ('N', 'E', 'O'):
                         errors.append("connection.parity: must be N, E or O")
@@ -581,14 +592,14 @@ class DeviceValidator:
                     try:
                         if not (1 <= int(conn.get('port', 0)) <= 65535):
                             raise ValueError
-                    except (TypeError, ValueError):
+                    except (TypeError, ValueError, OverflowError):
                         errors.append("connection.port: must be 1..65535")
                     else:
                         errors.extend(_network_bus_conflicts(protocol, conn, existing_id))
                 try:
                     if not (0 <= int(conn.get('unit_id', 0)) <= 255):
                         raise ValueError
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     errors.append("connection.unit_id: must be 0..255 (the pack address)")
             elif protocol == 'rtu_tap' and _bridge_ref:
                 # a tap through a bridge: the bus is the bridge's port
@@ -596,7 +607,7 @@ class DeviceValidator:
                 try:
                     if not (0 <= int(conn.get('unit_id', 1)) <= 255):
                         raise ValueError
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     errors.append("connection.unit_id: must be 0..255")
             elif protocol in SERIAL_PROTOCOLS + ('rtu_tap',):
                 sp = str(conn.get('serial_port', '')).strip()
@@ -612,7 +623,7 @@ class DeviceValidator:
                                                    "baudrate": 9600}[fld]))
                             if not (lo <= v <= hi):
                                 raise ValueError
-                        except (TypeError, ValueError):
+                        except (TypeError, ValueError, OverflowError):
                             errors.append(f"connection.{fld}: must be {lo}..{hi}")
                 if str(conn.get('parity', 'N')).upper() not in ('N', 'E', 'O'):
                     errors.append("connection.parity: must be N, E or O")
@@ -625,7 +636,7 @@ class DeviceValidator:
                     port = int(conn.get('port', 502))
                     if not (1 <= port <= 65535):
                         raise ValueError
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     errors.append("connection.port: must be 1..65535")
                 if protocol in BUS_OVER_TCP_PROTOCOLS or _bridge_ref:
                     errors.extend(_network_bus_conflicts(protocol, conn, existing_id))
@@ -633,7 +644,7 @@ class DeviceValidator:
                     unit = int(conn.get('unit_id', 1))
                     if not (0 <= unit <= 255):
                         raise ValueError
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     errors.append("connection.unit_id: must be 0..255")
             # the advanced keys a save sets anew, each in its range (L3-F7)
             from multibus.devices.conn_advanced import errors as _advanced_errors

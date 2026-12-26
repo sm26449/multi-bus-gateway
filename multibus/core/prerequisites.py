@@ -50,7 +50,7 @@ def allow_write_entities(config: Any) -> Prereq:
     return Prereq(
         id="allow_write_entities", title="Writes over MQTT", where="Settings → Security",
         met=bool(getattr(mqtt, "allow_write_entities", False)),
-        fix={"method": "POST", "url": "/api/config/security", "body": {"allow_write_entities": True}})
+        fix={"method": "POST", "url": "/api/config/mqtt", "body": {"allow_write_entities": True}})
 
 
 def can_transmit(channel: str, interface: Optional[Dict[str, Any]]) -> Prereq:

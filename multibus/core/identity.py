@@ -54,6 +54,9 @@ def pattern_error(pattern: str, gateway_id: str) -> Optional[str]:
     """Why a default pattern cannot be used now, or None."""
     if '{gateway}' in str(pattern or '') and not gateway_id:
         return "{gateway} needs a gateway id — set it first (Settings → General)"
+    left = re.findall(r'\$?\{[^{}]*\}?|\}', fill(str(pattern or ''), 'x', 'x'))
+    if left:
+        return f"{left[0]} is not a placeholder — use {{device}} or {{gateway}}"
     return None
 
 

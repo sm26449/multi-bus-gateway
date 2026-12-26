@@ -56,6 +56,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from multibus.codec.register_parser import RegisterParser
 from multibus.codec.value_decode import apply_corrections
+from multibus.core import why as _why
 from multibus.transports.health import health
 
 logger = logging.getLogger(__name__)
@@ -672,14 +673,9 @@ class _SerialPort:
             self._s = serial.Serial(port=path, baudrate=baud, parity=parity, stopbits=stop,
                                     bytesize=bits, timeout=0.05)
             return
-        # listening: RTS and DTR are set low BEFORE the port opens, so an
-        # adapter whose driver-enable follows RTS never drives the bus (SV2-13)
-        s = serial.Serial(baudrate=baud, parity=parity, stopbits=stop, bytesize=bits, timeout=0.05)
-        s.rts = False
-        s.dtr = False
-        s.port = path
-        s.open()
-        self._s = s
+        from multibus.transports.listening import open_quiet_serial
+        self._s = open_quiet_serial(path, baudrate=baud, parity=parity, stopbits=stop, bytesize=bits,
+                                    timeout=0.05)
 
     def read(self, n: int) -> bytes:
         return self._s.read(n)
@@ -700,14 +696,19 @@ class _TcpPort:
 
     def __init__(self, host: str, port: int):
         import socket
+        from multibus.transports.listening import notice_a_dead_peer
         self._sock = socket.create_connection((host, port), timeout=5)
+        notice_a_dead_peer(self._sock)
         self._sock.settimeout(0.05)
 
     def read(self, n: int) -> bytes:
         import socket
+        from multibus.transports.listening import quiet
         try:
             data = self._sock.recv(n)
-        except socket.timeout:
+        except socket.timeout as e:
+            if not quiet(e):
+                raise
             return b''
         if not data:
             raise ConnectionError("the bridge closed the connection")
@@ -814,9 +815,10 @@ class _Bus:
         try:
             self._port = open_port(self.conn)
         except Exception as e:  # noqa: BLE001 — missing port / refused bridge: say why, retry next cycle
-            if str(e) != self.open_error:
+            said = _why.said(e, self.name)
+            if said != self.open_error:
                 logger.warning("seplos_v2 %s: cannot open — %s", self.name, e)
-            self.open_error = str(e)
+            self.open_error = said
             self._port = None
             return False
         self.open_error = ''
@@ -870,10 +872,10 @@ class _Bus:
             except (FrameError, RtnError, ResponseTimeout):
                 raise
             except Exception as e:  # noqa: BLE001 — the port went away: reopen next time
-                self.open_error = str(e)
+                self.open_error = _why.said(e, self.name)
                 logger.warning("seplos_v2 %s: I/O failed — %s (reopening)", self.name, e)
                 self.close()
-                raise ConnectionError(str(e)) from e
+                raise ConnectionError(self.open_error) from e
             finally:
                 self.dropped_bytes += framer.dropped_bytes
 
@@ -993,10 +995,11 @@ class _Listener:
         try:
             self._port = open_port(self.conn)
         except Exception as e:  # noqa: BLE001 — missing now, plugged in later: try again
-            if str(e) != self.open_error:
+            said = _why.said(e, self.name)
+            if said != self.open_error:
                 logger.warning("seplos_v2 %s: cannot open — %s (trying again every %g s)",
                                self.name, e, self.REOPEN_S)
-            self.open_error = str(e)
+            self.open_error = said
             self._port = None
             return False
         self.open_error = ''
@@ -1028,7 +1031,7 @@ class _Listener:
             except Exception as e:  # noqa: BLE001 — adapter pulled / bridge dropped: reopen
                 if stop.is_set():
                     break
-                self.open_error = str(e)
+                self.open_error = _why.said(e, self.name)
                 logger.warning("seplos_v2 %s: read failed — %s (opening it again)", self.name, e)
                 with self._lock:
                     if self._port is port:

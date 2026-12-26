@@ -260,6 +260,7 @@ class PqRecorder(threading.Thread):
                  poll_s: float,
                  archive_waveforms: bool,
                  influx_bucket: str,
+                 own_bucket: bool = False,
                  influx_device_tag: str,
                  mqtt_topic_prefix: str,
                  get_influx: Callable[[], Any],
@@ -279,6 +280,7 @@ class PqRecorder(threading.Thread):
         self.poll_s = max(30.0, float(poll_s or 300))
         self.archive_waveforms = bool(archive_waveforms)
         self.influx_bucket = influx_bucket
+        self.own_bucket = own_bucket              # made for these events alone: they never expire
         self.influx_device_tag = influx_device_tag
         self.mqtt_topic_prefix = (mqtt_topic_prefix or "").rstrip("/")
         self._get_influx = get_influx
@@ -347,7 +349,7 @@ class PqRecorder(threading.Thread):
         try:
             influx = self._get_influx()
             if influx is not None and hasattr(influx, "ensure_bucket"):
-                influx.ensure_bucket(self.influx_bucket)
+                influx.ensure_bucket(self.influx_bucket, keep_days=0 if self.own_bucket else None)
         except Exception as e:  # noqa: BLE001
             logger.debug("pq[%s]: ensure_bucket failed: %s",
                          self.device_id, e)
@@ -672,6 +674,7 @@ class PqRecorderManager:
             # retention from the device's high-frequency telemetry bucket.
             influx_bucket=(cfg.get("bucket") or "").strip()
                           or device.influxdb_bucket,
+            own_bucket=(cfg.get("bucket") or "").strip() not in ("", device.influxdb_bucket),
             influx_device_tag=device.influxdb_device_tag or device.id,
             mqtt_topic_prefix=device.mqtt_topic_prefix,
             get_influx=self._get_influx,

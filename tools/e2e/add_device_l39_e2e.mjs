@@ -168,8 +168,7 @@ let c = await AD.waitCheck(page);
 check('A: a converter nobody can vouch for: refused, "open the connection anyway" offered',
       c.refused && (await page.locator('#adChkConfirmOpen').count()) === 1, c);
 check('A: Next is still possible — "Next — without a check"', /without a check/.test(c.next), c.next);
-await page.check('#adChkConfirmOpen');
-await page.click('#adCheckAgain');
+await page.click('#adChkConfirmOpen');
 c = await AD.waitCheck(page);
 check('A: confirmed: the slave\'s values read, quality ok', valueOf(c, 'reg_a') === '1111' && valueOf(c, 'reg_b') === '2222'
       && c.values.every(v => v.q === 'ok'), c);
@@ -186,6 +185,9 @@ check('A: the Writes card', /write-locked/.test(await page.locator('#adWrites').
 await page.fill('#adId', 'e2e-l39-s1');
 await page.locator('#adId').dispatchEvent('input');
 let res = await AD.create(page, { name: 'L39 slave 1' });
+// "reading" is said once a first value came
+await page.waitForFunction(() => /· reading ·/.test(document.getElementById('adResultState')?.textContent || ''), null, { timeout: 20000 }).catch(() => {});
+res = await page.locator('#adResult').innerText();
 check('A: the result panel: Created · reading · write-locked', /Created · reading · write-locked/.test(res), res);
 const sent = JSON.parse(page.posts[page.posts.length - 1] || '{}');
 check('A: the create is today\'s payload, key for key, then how the check ended (L3.9-F3)',

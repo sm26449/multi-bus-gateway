@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* UX-06: a device's human-readable name must stay visible on a phone. The device
  * header reserves the whole first line for the name (ui/css/config.css ≤600px) and
  * wraps the action group to its own row, instead of letting a nonshrinking action

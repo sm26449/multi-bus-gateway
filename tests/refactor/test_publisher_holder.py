@@ -80,6 +80,8 @@ def test_apply_enabling_sinks_repoints_rules_and_sequences(tmp_path, monkeypatch
             self.connected = False
         def close(self):
             pass
+        def write_check(self):
+            return None
 
     monkeypatch.setattr(capply, "MQTTPublisher", _FakeMqtt)
     monkeypatch.setattr(capply, "InfluxDBPublisher", _FakeInflux)

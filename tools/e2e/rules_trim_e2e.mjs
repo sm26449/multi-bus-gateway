@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* A trim rule in the editor: the kind shows its own fields and hides the
  * others, a wrong band is refused in words, the rule is saved in shadow, its
  * card says the band, the step and the limits, editing brings every field

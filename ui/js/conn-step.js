@@ -100,12 +100,12 @@ Object.assign(JanitzaMonitor.prototype, {
         if (opts.context !== 'edit') this._csDefaults(form);
         this._cfRender(form);
         // read afresh at every mount: a device added or a line changed since shows
-        this._csLoad(true).then(() => {
+        this._csLoad(true).then(() => this._cfAfterPress(() => {
             if ((this._cf || {})[px] !== form || !form.host.isConnected) return;
             form.read();
             this._csSettle(form, { first: true });
             this._cfRender(form);
-        });
+        }));
         return form;
     },
 
@@ -128,6 +128,7 @@ Object.assign(JanitzaMonitor.prototype, {
     _csWire(host, px) {
         if (host._csWired) return;
         host._csWired = true;
+        this._cfAfterPress(() => {});                       // from now on it knows a press under way
         host.addEventListener('click', ev => {
             const el = ev.target.closest && ev.target.closest('input[aria-disabled="true"]');
             if (el && /^(radio|checkbox)$/.test(el.type)) {
@@ -165,7 +166,15 @@ Object.assign(JanitzaMonitor.prototype, {
             if (to) {
                 ev.preventDefault();
                 to.focus();
+                el.closest('.cs-seg')._csArrow = true;
                 if (form && to.getAttribute('aria-disabled') === 'true') this._csSay(form, to.getAttribute('data-cs-why') || '');
+                return;
+            }
+            // walked by arrows and left with Tab, nothing chosen in it: what it
+            // rests on is the choice (L3); a chosen one is never changed so
+            if (k === 'Tab' && el.closest('.cs-seg')._csArrow && !group.some(r => r.checked) && el.getAttribute('aria-disabled') !== 'true') {
+                el.checked = true;
+                el.dispatchEvent(new Event('change', { bubbles: true }));
                 return;
             }
             if (k === ' ' || k === 'Enter') {
@@ -452,7 +461,7 @@ Object.assign(JanitzaMonitor.prototype, {
     _csBusChanged(form) {
         if (form.rendering) return;
         clearTimeout(form._busT);
-        form._busT = setTimeout(() => {
+        form._busT = setTimeout(() => this._cfAfterPress(() => {
             if ((this._cf || {})[form.px] !== form || !form.host.isConnected || form.rendering) return;
             const key = () => JSON.stringify([form.cs.busId, form.cs.role, form.M.baudrate, form.M.parity,
                                               form.M.stopbits, form.M.bytesize, form.M.unit_id, form.M.channel]);
@@ -461,14 +470,10 @@ Object.assign(JanitzaMonitor.prototype, {
             this._csAfterBus(form, false);
             if (key() !== was && !this._csPatch(form)) {
                 const a = document.activeElement;
-                const fid = a && form.host.contains(a) ? a.id : null;
-                const caret = fid && typeof a.selectionStart === 'number' ? [a.selectionStart, a.selectionEnd] : null;
-                this._cfRender(form, fid);
-                const b = fid ? document.getElementById(fid) : null;
-                if (b && caret) { try { b.setSelectionRange(caret[0], caret[1]); } catch (e) { /* not a text field */ } }
+                this._cfRender(form, a && form.host.contains(a) ? a.id : null);
             }
             form.opts.onChange?.(form);
-        }, 0);
+        }), 0);
     },
 
     // what the bus decides drawn again in place — its facts, the role, the
@@ -490,10 +495,11 @@ Object.assign(JanitzaMonitor.prototype, {
         for (const id of parts) {
             const cur = document.getElementById(px + id);
             if (!cur) continue;
-            if (fid && cur.contains(a)) moved = true;
-            cur.replaceWith(tmp.querySelector(`#${px}${id}`));
+            const next = tmp.querySelector(`#${px}${id}`);
+            // the field in use stays the same element (H3: a double click under way)
+            if (fid && cur.contains(a) && cur !== a) { if (!this._cfSwap(cur, next, true)) moved = true; } else cur.replaceWith(next);
         }
-        form.shown = this._cfIn(form);
+        form.shown = form.inputs();
         if (moved && fid) document.getElementById(fid)?.focus();
         return true;
     },
@@ -544,6 +550,29 @@ Object.assign(JanitzaMonitor.prototype, {
         this._csAfterBus(form, false);
         this._cfRender(form, `${px}Can-${this._csSafe(name)}`);
         form.opts.onChange?.(form);
+    },
+
+    // a bridge saved in the dialog opened over this step: the buses are read
+    // again, and a bridge just added is the bus chosen (on a saved device only
+    // when it had none: Edit never moves a device by itself)
+    async _csBridgeSaved(id, created) {
+        for (const [px, form] of Object.entries(this._cf || {})) {
+            const live = () => (this._cf || {})[px] === form && form.host.isConnected
+                && (!form.host.closest('.modal') || form.host.closest('.modal').classList.contains('active'));
+            if (!form.cs || form.cs.axes.reach !== 'bridge' || !live()) continue;
+            await this._csLoad(true);
+            if (!live()) continue;
+            form.read();
+            const bus = created && (form.opts.context !== 'edit' || !form.M.bridge)
+                ? this._csBridgeBuses(form).find(b => b.bridge.id === id) : null;
+            if (bus) {
+                form.M.bridge = id;
+                form.M.bridge_port = bus.port ?? null;
+                this._csSyncM(form);
+                this._csAfterBus(form, false);
+            } else this._csSettle(form);
+            this._cfRender(form, document.getElementById(`${px}Bus`) || bus ? `${px}Bus` : `${px}CsRefresh`);
+        }
     },
 
     async _csRefresh(px) {
@@ -822,7 +851,7 @@ Object.assign(JanitzaMonitor.prototype, {
         return `<div class="cs-bus" id="${px}BusQ"><div class="form-row">
             <div class="form-group flex-2"><label class="form-label" for="${px}Host">${this._esc(eth ? t('lbl.hostIp', 'Host / IP') : t('cf.bridgeHost', 'Bridge address'))}</label>
                 <input type="text" id="${px}Host" class="input" value="${this._esc(M.host || '')}" placeholder="${eth ? '192.168.1.60' : '192.168.1.80'}" spellcheck="false" autocomplete="off"></div>
-            ${this._cfNum(px, 'Port', t('lbl.port', 'Port'), M.port ?? (eth ? 502 : ''), 1, 65535, eth ? `1–65535 · ${t('common.default', 'default')} 502` : '')}
+            ${this._cfNum(px, 'Port', t('lbl.port', 'Port'), M.port ?? (eth ? 502 : ''), eth ? `1–65535 · ${t('common.default', 'default')} 502` : '')}
             </div>
             ${eth && ax.reach === 'address' ? `<label class="checkbox-label cf-check" title="${this._esc(t('devices.wizard.udpHint', 'Some devices and gateways answer Modbus TCP frames in UDP datagrams (usually port 502) instead of a TCP connection. Use it only when the manual says UDP.'))}">
                 <input type="checkbox" id="${px}Udp" ${M.udp ? 'checked' : ''}> <span>${this._esc(t('devices.wizard.udp', 'Over UDP (datagrams instead of a connection)'))}</span></label>` : ''}
@@ -840,7 +869,8 @@ Object.assign(JanitzaMonitor.prototype, {
         const devs = (b.devices || []).filter(x => x.id !== self);
         const roleWord = r => (r === 'listen-only' ? t('cs.role.listenShort', 'Listen-only') : t('cs.role.masterShort', 'Master'));
         const items = devs.map(x => `${x.name || x.id}${x.unit != null ? ` (${t('cs.bus.unit', 'unit {n}', { n: x.unit })}, ${roleWord(x.role)})` : ''}`);
-        const load = b.load && b.load.pct != null ? t('cs.bus.load', 'about {pct} % busy', { pct: b.load.pct }) : '';
+        const load = b.load && b.load.pct != null ? t('cs.bus.load', 'about {pct} % busy', { pct: b.load.pct })
+            + (b.load.waiting_on ? ` (${this._busWaiting(b.load)})` : '') : '';
         const client = b.bridge && b.bridge.client ? `<p class="field-hint cs-warn"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(t('cs.bus.client',
             'The bridge reports a client at {addr} on this bus: if that is not this gateway, another master may be connected.', { addr: b.bridge.client }))}</p>` : '';
         return `<div class="cs-busfacts-box" id="${form.px}BusFacts"><p class="field-hint cs-busfacts">${items.length
@@ -964,7 +994,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const hint = [a.text, dflt, a.full ? t('cs.addr.full', 'Every address on this bus is taken.') : ''].filter(Boolean).join(' · ');
         return `<fieldset class="cf-fieldset cs-q" id="${px}AddrQ"><legend class="wiz-eyebrow">${this._esc(seplos ? t('cf.packAddr', 'Pack address') : t('cs.q.address', 'Address'))}</legend>
             <div class="form-row">
-                ${this._cfNum(px, 'Unit', seplos ? t('cf.packAddr', 'Pack address') : t('lbl.unitId', 'Unit ID'), M.unit_id, 0, 255,
+                ${this._cfNum(px, 'Unit', seplos ? t('cf.packAddr', 'Pack address') : t('lbl.unitId', 'Unit ID'), M.unit_id,
                     this._esc(seplos ? t('cf.packAddrHint', 'The pack’s DIP switch address (ADR)') : `0–255`))}
                 ${asks ? this._cfTimeout(px, 'Timeout', M) : ''}
             </div>
@@ -1009,7 +1039,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     <input type="text" id="${px}CanChannel" class="input" value="${this._esc(M.channel || '')}" placeholder="can0" spellcheck="false" autocomplete="off"></div>
                 <div class="form-group"><label class="form-label" for="${px}CanBitrate">${this._esc(t('cf.canBitrate', 'Bitrate — set by the host, shown only'))}</label>
                     <select id="${px}CanBitrate" class="input">${rates.map(r => `<option value="${r}" ${+M.bitrate === r ? 'selected' : ''}>${r / 1000} kbit/s</option>`).join('')}</select></div>
-                ${this._cfNum(px, 'CanStale', t('cf.canStale', 'Stale after (s)'), M.stale_after_s ?? 5, 1, 3600, `1–3600 · ${t('common.default', 'default')} 5`)}
+                ${this._cfNum(px, 'CanStale', t('cf.canStale', 'Stale after (s)'), M.stale_after_s ?? 5, `1–3600 · ${t('common.default', 'default')} 5`)}
             </div>
             ${gateBox}
             <p class="field-hint"><i aria-hidden="true" class="bi bi-ear"></i> ${this._esc(t('cs.can.role', 'Role on the bus: Listen-only — the gateway decodes the frames it hears and never transmits.'))}</p></fieldset>`;
@@ -1080,7 +1110,7 @@ Object.assign(JanitzaMonitor.prototype, {
             this.showToast('error', t('busline.title', 'Edit bus line'), t('busline.noBus', 'This bus is not known to the gateway any more: reload the page.'));
             return false;
         }
-        const where = bus.kind === 'bridge' && bus.bridge ? `${bus.bridge.name || bus.bridge.id} :${bus.port}` : (bus.where || bus.id);
+        const where = this._busWhere(bus);
         // an installation's unit or a component on it: the line is set there (m5)
         const owned = (bus.devices || []).find(d => d.installation || d.component_of);
         if (owned) {
@@ -1116,24 +1146,49 @@ Object.assign(JanitzaMonitor.prototype, {
         });
         if (!v) return false;
         const body = { baudrate: +v.baudrate, parity: v.parity, bytesize: +v.bytesize, stopbits: +v.stopbits };
-        const send = async dry => {
-            const r = await fetch(`/api/buses/${encodeURIComponent(bus.id)}/line${dry ? '?dry_run=true' : ''}`, {
-                method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-            return { r, d: await r.json().catch(() => ({})) };
-        };
-        let got;
-        try { got = await send(true); } catch (e) { got = { r: { ok: false, status: 0 }, d: { detail: String(e.message || e) } }; }
-        if (!got.r.ok) {
-            this.showToast('error', t('busline.title', 'Edit bus line'), this._respError(got.r, got.d));
-            return false;
-        }
-        const plan = got.d;
-        if (plan.status === 'unchanged') {
-            this.showToast('info', t('busline.title', 'Edit bus line'), t('busline.same', 'Every device on {where} already reads it at {line}: nothing to change.', { where, line: plan.line.to }));
+        if (!await this._busLineReview(bus, body)) return false;
+        // what the page and an open editor hold is read again
+        if (this._csCache) this._csCache.at = 0;
+        if (this._devEdit?.open) await this._deRebase({ busLine: true });
+        else if (this._devDetail && typeof this._ddvRedraw === 'function') await this._ddvRedraw(this._devDetail.id);
+        // the list says each device's line
+        await this._fetchDevices(true).catch(() => null);
+        if (!this._devDetail && document.getElementById('devicesList')?.offsetParent) await this.renderDevicesList();
+        return true;
+    },
+
+    _busWhere(bus) {
+        return bus.kind === 'bridge' && bus.bridge ? `${bus.bridge.name || bus.bridge.id} :${bus.port}` : (bus.where || bus.id);
+    },
+
+    // a line for a bus with devices: the dry run, what changes and who
+    // restarts, the yes, the change. `also`: what the caller changes on the
+    // same bus itself (the bridge's RS-485 tick), listed in the same review —
+    // it is asked about even when the line stays. true: go on / done.
+    async _busLineReview(bus, body, also = []) {
+        const t = (k, d, p) => this.t(k, d, p);
+        const title = t('busline.title', 'Edit bus line');
+        const where = this._busWhere(bus);
+        const send = dry => this._send(title, () => fetch(`/api/buses/${encodeURIComponent(bus.id)}/line${dry ? '?dry_run=true' : ''}`, {
+            method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
+        const dry = await send(true);
+        if (!dry.ok) return false;
+        const plan = dry.d;
+        const same = plan.status === 'unchanged';
+        if (same && !also.length) {
+            this.showToast('info', title, t('busline.same', 'Every device on {where} already reads it at {line}: nothing to change.', { where, line: plan.line.to }));
             return false;
         }
         const n = (plan.restart || []).length;
         const details = (plan.devices || []).map(d => (d.from && d.from !== d.to ? `${d.name} (${d.id}): ${d.from} → ${d.to}` : `${d.name} (${d.id})`));
+        if (same) {
+            return this.confirmAction({
+                title: t('busline.alsoTitle', 'Change how {where} is driven?', { where }),
+                message: t('busline.alsoMsg', 'These devices are read on this bus; their readings pause while the bridge opens it again:'),
+                details: [...also, ...details], confirmLabel: t('busline.alsoGo', 'Apply'), danger: true,
+            });
+        }
+        details.unshift(...also);
         if (plan.bridge) details.unshift(t('busline.bridgeLine', 'The bridge {name}, port :{port}: set to {line} through its API', { name: plan.bridge.name, port: plan.bridge.port, line: plan.line.to }));
         const ok = await this.confirmAction({
             title: t('busline.reviewTitle', 'Change the line of {where} to {line}?', { where, line: plan.line.to }),
@@ -1141,17 +1196,10 @@ Object.assign(JanitzaMonitor.prototype, {
             details, confirmLabel: this.tn('busline.apply', n, 'Apply and restart {n} device(s)'), danger: true,
         });
         if (!ok) return false;
-        try { got = await send(false); } catch (e) { got = { r: { ok: false, status: 0 }, d: { detail: String(e.message || e) } }; }
-        if (!got.r.ok) {
-            this.showToast('error', t('busline.title', 'Edit bus line'), this._respError(got.r, got.d));
-            return false;
-        }
-        this.showToast('success', t('busline.title', 'Edit bus line'), this.tn('busline.done', (got.d.restarted || []).length,
+        const got = await send(false);
+        if (!got.ok) return false;
+        this.showToast('success', title, this.tn('busline.done', (got.d.restarted || []).length,
             '{where}: {line} — {n} device(s) restarted.', { where, line: plan.line.to }));
-        // what the page and an open editor hold is read again
-        if (this._csCache) this._csCache.at = 0;
-        if (this._devEdit?.open) await this._deRebase({ busLine: true });
-        else if (this._devDetail && typeof this._ddvRedraw === 'function') await this._ddvRedraw(this._devDetail.id);
         return true;
     },
 });

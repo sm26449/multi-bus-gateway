@@ -36,6 +36,8 @@ import weakref
 from collections import deque
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from multibus.core import why
+
 logger = logging.getLogger(__name__)
 
 POLL_S = 30.0                # one /adapters + one /events per bridge per poll
@@ -636,7 +638,7 @@ class BridgeDiag:
             data = self.fetch(self._url(b, "/adapters"), b.get("token", ""))
         except Exception as e:  # noqa: BLE001
             with self._lock:
-                st["error"] = f"no answer from {b.get('host')}: {e}"
+                st["error"] = why.said(e, b.get("host"))         # remembers its code: port_view says it
                 st["fetched_ts"] = now
             with self._lock:
                 ports = [p for p in st["ports"] if self._missing(st, p) < PORT_GONE_POLLS]
@@ -821,7 +823,7 @@ class BridgeDiag:
                     "tap_bus": ps.get("tap_bus"),
                     "rates": ps.get("rates") or {},
                     "diagnosis": ps.get("diagnosis") or diagnose({"reachable": False}),
-                    "events": events, "error": st.get("error", ""),
+                    "events": events, "error": st.get("error", ""), "error_why": why.wire(st.get("error")),
                     "supported": st.get("supported")}
 
     def bridge_view(self, bridge_id: str) -> Optional[Dict[str, Any]]:
@@ -831,6 +833,7 @@ class BridgeDiag:
                 return None
             ports = list(st["ports"])
             out = {"fetched_ts": st.get("fetched_ts"), "error": st.get("error", ""),
+                   "error_why": why.wire(st.get("error")),
                    "supported": st.get("supported"), "version": st.get("version", ""),
                    "events": list(st["events"])[-30:], "events_lost": st.get("events_lost", False)}
         out["ports"] = {str(p): self.port_view(bridge_id, p) for p in ports}

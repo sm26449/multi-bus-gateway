@@ -185,7 +185,13 @@
     const bridgeOf = M => (['tcp', 'rtu-tcp', 'rtu_tap'].includes(M.mode) ? (M.bridge || '') : '');
 
     const intOrNull = v => (/^-?\d+$/.test(String(v ?? '').trim()) ? parseInt(String(v).trim(), 10) : null);
-    const numOrNull = v => { const s = String(v ?? '').trim(); return s === '' || !Number.isFinite(+s) ? null : +s; };
+    // a number as typed: null only for an empty field (its default); a text
+    // that is no number stays that text, so a check refuses it and a redraw
+    // shows it — it never turns into a default (FE-07)
+    const typedInt = v => intOrNull(v) ?? (String(v ?? '').trim() || null);
+    const typedNum = v => { const s = String(v ?? '').trim().replace(',', '.'); return s === '' ? null : Number.isFinite(+s) ? +s : s; };
+    const whole = (v, lo, hi) => { const n = intOrNull(v); return n !== null && n >= lo && n <= hi; };
+    const within = (v, lo, hi) => v != null && v !== '' && +v >= lo && +v <= hi;
 
     // M with what was typed. With `shown` (Edit), a field counts only when it
     // differs from what the form showed — an untouched field never turns a
@@ -214,15 +220,15 @@
             if (touched(k)) out[k] = String(inputs[k]).trim();
         }
         if (touched('password')) out.password = String(inputs.password);
-        for (const k of ['port', 'baudrate', 'stopbits', 'bytesize', 'mqtt_port', 'bitrate']) if (touched(k)) out[k] = intOrNull(inputs[k]);
-        if (touched('stale_after_s')) out.stale_after_s = numOrNull(inputs.stale_after_s);
-        if (touched('unit_id')) out.unit_id = intOrNull(inputs.unit_id);
-        if (touched('timeout')) out.timeout = numOrNull(inputs.timeout);
+        for (const k of ['port', 'baudrate', 'stopbits', 'bytesize', 'mqtt_port', 'bitrate']) if (touched(k)) out[k] = typedInt(inputs[k]);
+        if (touched('stale_after_s')) out.stale_after_s = typedNum(inputs.stale_after_s);
+        if (touched('unit_id')) out.unit_id = typedInt(inputs.unit_id);
+        if (touched('timeout')) out.timeout = typedNum(inputs.timeout);
         for (const k of ['tls', 'tls_insecure']) if (touched(k)) out[k] = !!inputs[k];
         if (touched('vars')) out.vars = text2vars(inputs.vars);
         if (['ka_mode', 'ka_topic', 'ka_first', 'ka_payload', 'ka_every'].some(touched)) {
             const mode = inputs.ka_mode ?? (shown || {}).ka_mode ?? 'template';
-            const every = numOrNull(inputs.ka_every);
+            const every = typedNum(inputs.ka_every);
             out.keepalive = mode === 'off' ? false : mode === 'template' ? null : {
                 topic: String(inputs.ka_topic ?? '').trim(),
                 first_payload: String(inputs.ka_first ?? ''),
@@ -388,24 +394,25 @@
         const e = {};
         const modbus = classOf(M.mode) === 'modbus';
         const seplos = M.mode === 'seplos_v2';
-        if (modbus && (M.unit_id === null || M.unit_id < 0 || M.unit_id > 255)) {
+        const portRange = t('cf.portRange', 'Port: a whole number from 1 to 65535.');
+        if (modbus && !whole(M.unit_id, 0, 255)) {
             e['connection.unit_id'] = t('devices.unitIdNeeded', 'Unit ID: a whole number 0–255 (most devices answer on 1).');
         }
         if (seplos) {
-            if (M.unit_id === null || M.unit_id < 0 || M.unit_id > 255) {
+            if (!whole(M.unit_id, 0, 255)) {
                 e['connection.unit_id'] = t('cf.packAddrNeeded', 'Pack address: a whole number 0–255 (the pack’s DIP switch).');
             }
             if (M.net) {
                 if (!String(M.host || '').trim()) e['connection.host'] = t('cf.hostNeeded', 'Say the address it is reached at.');
                 else if (isSerialPath(M.host)) e['connection.host'] = t('cf.svHostIsSerial', 'This is a serial port, not a network address — choose a serial port on this host.');
-                if (M.port === null || M.port < 1 || M.port > 65535) e['connection.port'] = t('cf.portRange', 'Port: 1–65535.');
+                if (!whole(M.port, 1, 65535)) e['connection.port'] = portRange;
             } else if (!String(M.serial_port || '').trim()) {
                 e['connection.serial_port'] = t('cf.serialNeeded', 'Say the serial port (for example /dev/ttyUSB0).');
             }
             if (!M.bus_mode) {
                 e['connection.mode'] = t('cf.svModeNeeded', 'Choose how the gateway reads the bus: ask the packs, or only listen.');
             }
-            if (M.bus_mode === 'poll' && (M.timeout === null || M.timeout < 1 || M.timeout > 30)) {
+            if (M.bus_mode === 'poll' && !within(M.timeout, 1, 30)) {
                 e['connection.timeout'] = t('cf.timeoutRange', 'Timeout: 1–30 seconds.');
             }
         }
@@ -413,9 +420,9 @@
         if (hostNeeded) {
             if (!String(M.host || '').trim()) e['connection.host'] = t('cf.hostNeeded', 'Say the address it is reached at.');
             else if (isSerialPath(M.host)) e['connection.host'] = t('cf.hostIsSerial', 'This is a serial port, not a network address — choose Modbus RTU, direct serial.');
-            if (M.port === null || M.port < 1 || M.port > 65535) e['connection.port'] = t('cf.portRange', 'Port: 1–65535.');
+            if (!whole(M.port, 1, 65535)) e['connection.port'] = portRange;
         }
-        if (modbus && M.mode !== 'rtu_tap' && (M.timeout === null || M.timeout < 1 || M.timeout > 30)) {
+        if (modbus && M.mode !== 'rtu_tap' && !within(M.timeout, 1, 30)) {
             e['connection.timeout'] = t('cf.timeoutRange', 'Timeout: 1–30 seconds.');
         }
         if ((M.mode === 'rtu' || (M.mode === 'rtu_tap' && !M.bridge)) && !String(M.serial_port || '').trim()) {
@@ -429,7 +436,7 @@
         if (M.mode === 'mqtt') {
             if (!String(M.broker || '').trim()) e['connection.broker'] = t('cf.brokerNeeded', 'Say the broker’s address.');
             if (!String(M.topic || '').trim()) e['connection.topic'] = t('cf.topicNeeded', 'Say the topic it publishes on.');
-            if (M.mqtt_port === null || M.mqtt_port < 1 || M.mqtt_port > 65535) e['connection.port'] = t('cf.portRange', 'Port: 1–65535.');
+            if (!whole(M.mqtt_port, 1, 65535)) e['connection.port'] = portRange;
             const ka = M.keepalive;
             if (ka && typeof ka === 'object') {
                 if (!ka.topic) e['connection.keepalive.topic'] = t('cf.kaTopic', 'Say the keepalive topic.');
@@ -448,10 +455,10 @@
         if (!CAN_CHANNEL.test(String(M.channel || ''))) {
             e['connection.channel'] = t('cf.canChannelNeeded', 'The CAN interface’s name, as the host shows it (can0, vcan0).');
         }
-        if (M.bitrate == null || M.bitrate < 10000 || M.bitrate > 1000000) {
+        if (!whole(M.bitrate, 10000, 1000000)) {
             e['connection.bitrate'] = t('cf.canBitrateRange', 'Bitrate: 10000–1000000 bit/s (most batteries: 500000).');
         }
-        if (M.stale_after_s == null || M.stale_after_s < 1 || M.stale_after_s > 3600 || !Number.isInteger(M.stale_after_s)) {
+        if (!whole(M.stale_after_s, 1, 3600)) {
             e['connection.stale_after_s'] = t('cf.canStaleRange', 'Stale after: a whole number of seconds, 1–3600.');
         }
         return e;

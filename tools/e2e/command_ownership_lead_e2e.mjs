@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* UX-08: the commands tab leads with a compact, honest ownership sentence —
  * "Controlled by <rule(s)> · manual control available/blocked" (or "Manual
  * control — no rule drives this unit") — derived from the channel data, before

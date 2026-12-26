@@ -16,9 +16,10 @@ required:
 | `address` | yes* | `addr`, `reg`, `register`, `offset` | decimal or `0x` hex, 0–65535 |
 | `name` | yes | `key`, `tag`, `signal`, `point`, `variable` | the canonical register name |
 | `label` | no | `description`, `desc`, `parameter`, `measurement`, `title`, `quantity` | human label |
-| `unit` | no | `units`, `uom` | `V`, `A`, `W`, `Hz`, … A canonical energy name promises **Wh** (varh/VAh) — a native-kWh map must fold ÷1000 into `scale`, else the save logs a unit-contract warning |
+| `unit` | no | `units`, `uom` | `V`, `A`, `W`, `Hz`, … A canonical energy name promises **Wh** (varh/VAh) — a native-kWh map must fold ×1000 in (`scale` 0.001, or `multiplier` 1000), else the save logs a unit-contract warning |
 | `data_type` | no | `type`, `format`, `dtype` | see types below (default: float) |
-| `scale` | no | `factor`, `multiplier`, `gain` | engineering = raw ÷ scale |
+| `scale` | no | `divisor`, `divider`, `divide_by` | a divisor: value = raw ÷ scale |
+| `multiplier` | no | `multiply_by`, `mult`, `factor`, `gain` | value = raw × multiplier |
 | `category` | no | `group`, `cat` | grouping for the UI |
 | `poll_group` | no | `poll`, `rate` | `realtime` / `normal` / `slow` |
 | `access` | no | `rw`, `mode` | `RW`/`WR` → marks writable (informative) |
@@ -33,6 +34,21 @@ order reads floats as nonsense; see
 **Addresses** are protocol addresses (0-based): if every address sits in
 40001… or 30001…, the import warns that the manual probably uses the 1-based
 register-number notation ([§2.1](device-templates.md#21-addresses-protocol-address-not-register-number)).
+
+**Scale or multiplier.** The two are opposite operations, told apart by the
+column's name: a raw 830 with `scale` 10 is 83, and so is a raw 830 with
+`multiplier` 0.1. The template stores the divisor (`multiplier` 0.1 becomes
+`scale` 10). The preview says which operation each column stands for and works
+it out on a row of your file: compare that line with the manual, since some
+vendors print a divisor under the name *gain* (then rename the column to
+`scale`). `0.1` and `0,1` are the same number; an empty cell, `-` or `n/a` means
+no factor. A row is **refused by name**, never guessed, when its factor is zero,
+is not a number, can be read two ways (`1,000`), comes from a column that does
+not say the operation (`scale factor`, `ratio`, `coefficient`), or when two
+columns both give one (a `1` beside another factor does not count). Up to
+3.104.0 `multiplier`, `gain` and `factor` were taken as the divisor; a template
+imported then keeps its stored `scale`: check it against the device, or import
+the file again.
 
 \* Provide **`address`** for Modbus devices, or **`json_path`** for HTTP/JSON
 devices (then a synthetic address is assigned automatically).
@@ -64,7 +80,8 @@ The **Import CSV** dialog has a *download example* link with this content
 
 - **Preview first** — it reports how many measurements parsed, which columns were
   recognized, and any **warnings** (rows skipped for a bad/missing address,
-  duplicate address+name, unknown type coerced to the default). Warnings never
+  duplicate address+name, a factor that cannot be used, unknown type coerced to
+  the default), and a worked example for each factor column. Warnings never
   abort the import; only a broken header (no `address`/`name`) is fatal.
 - **Validation** — the resulting template is validated exactly like an uploaded
   JSON template; blocking problems (bad id, duplicate address+name, unsupported

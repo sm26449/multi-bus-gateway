@@ -17,13 +17,15 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
+from multibus.core import why
 from multibus.core.redact import same_address
+from multibus.devices.device_registry import client_verdict
 from multibus.transports.serial.bridges import (FRAMING_PROTOCOL, TYPES, _crc16, _exchange, _mbap_ok,  # noqa: F401 — _crc16 is used by tests
                        _mbap_read, _rtu_ok, _rtu_read, public_view, validate_bridge)
 from multibus.transports.serial import bridge_diag, bridge_guard
 from multibus.transports.modbus import modbus_client
 from multibus.transports.serial import bridges as bridge_api
-from ..payload import flag
+from ..payload import flag, number
 from ._shared import may_use_secrets
 
 logger = logging.getLogger(__name__)
@@ -61,10 +63,7 @@ def build(ctx) -> APIRouter:
             if d.id == dev_id:
                 if not d.enabled:
                     return "disabled"
-                try:
-                    return (c.data_health() or {}).get("status", "idle") if c else "idle"
-                except Exception:  # noqa: BLE001
-                    return "idle"
+                return client_verdict(c)[0]              # the word every page shows (ADR-0054)
         return "idle"
 
     _checking: set = set()
@@ -84,8 +83,9 @@ def build(ctx) -> APIRouter:
                       "detail": h.get("reason") or "; ".join(warn or []),
                       "version": h.get("version", ""), "source": "bridge"}
             except Exception as e:  # noqa: BLE001
-                st = {"status": "offline", "detail": f"no answer from {b['host']}: {e}",
-                      "source": "bridge"}
+                logger.debug("bridge %s: %s", b["id"], e)
+                said = why.said(e, b["host"])
+                st = {"status": "offline", "detail": str(said), "why": why.wire(said), "source": "bridge"}
             _health_cache[b["id"]] = (time.monotonic(), st)
             _checking.discard(b["id"])
         threading.Thread(target=run, daemon=True, name=f"bridge-health-{b['id']}").start()
@@ -168,10 +168,10 @@ def build(ctx) -> APIRouter:
     def _other_protocol(bus: str) -> List[str]:
         """Devices reading this bus in another protocol through the bridge's
         host and port: a Seplos V2 bus, where a Modbus frame is noise to the packs."""
-        from multibus.transports.serial.bus_claims import bus_of
+        from multibus.transports.serial.bus_claims import bus_of, same_bus
         from ..core.config import VIRTUAL_MAP_OVER_TCP
         return [d.id for d in config.devices
-                if d.protocol in VIRTUAL_MAP_OVER_TCP and bus_of(d.protocol, d.connection) == bus]
+                if d.protocol in VIRTUAL_MAP_OVER_TCP and same_bus(bus_of(d.protocol, d.connection), bus)]
 
     def _refuse_if_tapped(bridge_id: str, port: int, what: str) -> None:
         from multibus.transports.serial.bus_claims import refusal_detail
@@ -197,7 +197,7 @@ def build(ctx) -> APIRouter:
                 "silent_s": st.get("silent_s"), "connects_10min": st.get("connects_10min"),
                 "line": st.get("line"), "line_note": st.get("line_note", ""),
                 "sampled_ts": v.get("sampled_ts"), "supported": v.get("supported"),
-                "error": v.get("error", "")}
+                "error": v.get("error", ""), "error_why": v.get("error_why")}
 
     def _view(b: Dict, deep: bool = False) -> Dict:
         devs = config.bridge_devices(b["id"])
@@ -371,7 +371,7 @@ def build(ctx) -> APIRouter:
             hosts = discovery.hosts_from_cidr(str(payload.get("cidr", "") or ""),
                                               allow_nonlan=config.security.allow_nonlan_http_devices)
             unit = int(payload.get("unit_id", 1))
-        except (TypeError, ValueError) as e:
+        except (TypeError, ValueError, OverflowError) as e:
             raise HTTPException(status_code=422, detail={"errors": [str(e)]})
         from multibus.transports.serial.bridges import lan_ports
         known = {str(b.get("host", "")).strip().lower(): b["id"] for b in config.bridges}
@@ -426,7 +426,7 @@ def build(ctx) -> APIRouter:
             for p in raw["ports"]:
                 try:
                     n = int(p.get("port"))
-                except (TypeError, ValueError):
+                except (TypeError, ValueError, OverflowError):
                     continue
                 # the bus's adapter and its own alert thresholds: the form
                 # carries neither, an edit must not drop them
@@ -513,7 +513,7 @@ def build(ctx) -> APIRouter:
 
     # ── its buses ────────────────────────────────────────────────────────────
     @r.get("/api/bridges/{bridge_id}/scan")
-    def scan_bridge(bridge_id: str):
+    def scan_bridge(bridge_id: str, request: Request):
         """The buses the box has now: asked of our bridge, declared for a
         converter (which cannot be asked)."""
         b = _bridge(bridge_id)
@@ -523,9 +523,10 @@ def build(ctx) -> APIRouter:
         try:
             data = _api_get(b, "/adapters")
         except Exception as e:  # noqa: BLE001
+            said = why.said(e, b["host"])
             raise HTTPException(status_code=502, detail={"errors": [
-                f"the bridge at {b['host']} did not answer ({e}) — is it running, "
-                "is the control port open to the gateway, is the token right?"]})
+                f"the bridge did not answer: {said} — is it running, "
+                "is the control port open to the gateway, is the token right?"], "why": why.wire(said)})
         ports = []
         for a in data.get("adapters") or []:
             # every port the bridge lists, the ones it cannot serve too (a HAT
@@ -556,7 +557,8 @@ def build(ctx) -> APIRouter:
         used = {int(d.connection.port) for d in config.bridge_devices(b["id"])}
         used |= {int(p["port"]) for p in b.get("ports") or [] if p.get("port")}
         for p in ports:
-            if p["port"] in used and p["key"]:
+            # looking is anyone's, recording is not: a viewer's GET stores nothing (AUD-SEC-5)
+            if p["port"] in used and p["key"] and getattr(request.state, "role", None) in (None, "admin"):
                 try:
                     config.record_bus_adapter(str(b.get("host", "")), p["port"], p["key"])
                 except Exception:  # noqa: BLE001 — a failed save is retried next scan
@@ -586,7 +588,8 @@ def build(ctx) -> APIRouter:
                     kinds = {a.get("stable_id"): a.get("kind") for a in
                              (_api_get(b, "/adapters").get("adapters") or [])}
                 except Exception as e:  # noqa: BLE001
-                    raise HTTPException(status_code=502, detail={"errors": [f"bridge unreachable: {e}"]})
+                    said = why.said(e, b["host"])
+                    raise HTTPException(status_code=502, detail={"errors": [str(said)], "why": why.wire(said)})
                 if kinds.get(key) != "board":
                     raise HTTPException(status_code=422, detail={"errors": [
                         "RS-485 mode is only for a board UART (an RS-485 HAT channel); "
@@ -607,7 +610,7 @@ def build(ctx) -> APIRouter:
         try:
             return bridge_api.api_post(b, key, what, fields)
         except bridge_api.BridgeApiError as e:
-            raise HTTPException(status_code=e.status, detail={"errors": [e.text]})
+            raise HTTPException(status_code=e.status, detail={"errors": [str(e.text)], "why": why.wire(e.text)})
 
     # ── scan a bus: which slaves answer, and what they probably are ──────────
     @r.post("/api/bridges/{bridge_id}/ports/{port}/scan")
@@ -665,9 +668,10 @@ def build(ctx) -> APIRouter:
         converter that takes one client drops the gateway's for a moment."""
         b = _bridge(bridge_id)
         t = TYPES.get(b.get("type"), {})
-        port = int(payload.get("port") or ((b.get("ports") or [{}])[0].get("port") or t.get("default_port", 502)))
-        unit = int(payload.get("unit_id", 1))
-        addr = int(payload.get("address", 0))
+        port = number(payload, "port", None, low=1, high=65535, whole=True) \
+            or int((b.get("ports") or [{}])[0].get("port") or t.get("default_port", 502))
+        unit = number(payload, "unit_id", 1, low=0, high=255, whole=True)
+        addr = number(payload, "address", 0, low=0, high=65535, whole=True)
         _refuse_if_tapped(b["id"], port, "Check mode")
         res: Dict[str, Any] = {"port": port, "unit_id": unit, "configured_as": t.get("framing")}
         try:
@@ -682,7 +686,7 @@ def build(ctx) -> APIRouter:
             else:
                 res["modbus_tcp"] = "not tried"
         except OSError as e:
-            res["error"] = f"cannot connect to {b['host']}:{port} ({e})"
+            res["error"] = str(why.said(e, f"{b['host']}:{port}"))
             res["verdict"] = "The box does not accept connections on that port — check its IP, port and that it is on."
             return res
         speaks = "rtu" if res["rtu"] == "answers" else \

@@ -23,6 +23,7 @@ DELETE /api/vbms/{instance_id} vbms_delete
 DELETE /api/virtual-meters/template/{template_id} vm_delete_template
 DELETE /api/virtual-meters/{template} delete_virtual_meter
 GET / root
+GET /api/alarms get_alarms
 GET /api/alerts get_alerts
 GET /api/alerts/alertd-pack alertd_pack
 GET /api/attributes attributes_all
@@ -44,6 +45,7 @@ GET /api/bridges/{bridge_id} get_bridge
 GET /api/bridges/{bridge_id}/diagnostics bridge_diagnostics
 GET /api/bridges/{bridge_id}/scan scan_bridge
 GET /api/bridges/{bridge_id}/setup bridge_setup
+GET /api/bus-scan bus_scan_list
 GET /api/bus-scan/{job} bus_scan_status
 GET /api/bus-trace get_bus_trace
 GET /api/buses list_buses
@@ -98,6 +100,7 @@ GET /api/fleet get_fleet
 GET /api/fronius/discover fronius_discover
 GET /api/history get_history
 GET /api/history/registers history_registers
+GET /api/history/storage history_storage
 GET /api/languages list_languages
 GET /api/languages/{code} get_language
 GET /api/meter-roles meter_roles
@@ -109,6 +112,8 @@ GET /api/opcua/certificate opcua_certificate
 GET /api/overview get_overview
 GET /api/overview/config get_overview_config
 GET /api/overview/today get_overview_today
+GET /api/points get_points
+GET /api/points.csv get_points_csv
 GET /api/poll-groups get_poll_groups
 GET /api/pq/events pq_events
 GET /api/pq/status pq_status
@@ -165,6 +170,7 @@ PATCH /api/devices/{device_id}/organise organise_device
 PATCH /api/endpoints/{endpoint_id}/units/{unit} rename_endpoint_unit
 PATCH /api/vbms/{instance_id} vbms_edit
 PATCH /api/virtual-meters/{template} edit_virtual_meter
+POST /api/alarms/ack acknowledge_alarms
 POST /api/alerts/fire fire_alert
 POST /api/alerts/test test_alert
 POST /api/attributes/devices/{target}/{category}/copy copy_category
@@ -245,8 +251,10 @@ POST /api/endpoints create_endpoint
 POST /api/endpoints/{endpoint_id}/groups/{group_id}/actions/power_limit group_power_limit
 POST /api/endpoints/{endpoint_id}/groups/{group_id}/commands/{name} run_group_command
 POST /api/endpoints/{endpoint_id}/refresh-from-template refresh_endpoint_from_template
+POST /api/endpoints/{endpoint_id}/restore restore_endpoint
 POST /api/endpoints/{endpoint_id}/test test_endpoint
 POST /api/energy/fields set_energy_fields
+POST /api/history/storage/{bucket}/keep history_keep
 POST /api/mqtt-discovery/enabled mqtt_discovery_enabled
 POST /api/mqtt-discovery/{key}/adopt mqtt_discovery_adopt
 POST /api/mqtt-discovery/{key}/ignore mqtt_discovery_ignore

@@ -13,7 +13,8 @@ answer has three parts:
 - ``follows``: what goes with the object (its components, an installation's
   units, its attribute entries, a saved formula preset that names it).
 - ``warnings``: what keeps working but should be known (a rule that commands
-  the unit's whole group: it goes on with the units that remain).
+  the unit's whole group: it goes on with the units that remain; a Virtual
+  BMS that is not armed: armed, it is a blocking one, an inverter reads it).
 
 Each entry is ``{type, id, label, where, ref: {type, id, tab?}, of}``:
 ``type`` says what kind of dependent it is, ``where`` the field in it that
@@ -67,8 +68,12 @@ class Sources:
     sequences: Callable[[], List[Dict]] = field(default=lambda: [])
     # template id -> the device ids its rows and instance read
     vmeter_sources: Callable[[], Dict[str, Iterable[str]]] = field(default=lambda: {})
+    # template id -> (the instance's own device, every reference in its rows)
+    vmeter_refs: Callable[[], Dict[str, List[Tuple[str, Set[str]]]]] = field(default=lambda: {})
     templates: Callable[[], Iterable[Any]] = field(default=lambda: ())
     attributes: Callable[[], Dict[str, Any]] = field(default=lambda: {})
+    # {id, name, packs, inverter, fields: [the pack values it reads], armed}
+    vbms: Callable[[], Iterable[Dict[str, Any]]] = field(default=lambda: ())
     # device id -> its calculated rows; raises when its file cannot be read
     calculated: Optional[Callable[[str], List[Dict]]] = None
     # sources that report they could not be read ("rules.yaml: …")
@@ -76,7 +81,7 @@ class Sources:
 
 
 def _dep(type_: str, oid: str, label: str, where: str, ref_type: str, ref_id: str,
-         of: str, tab: str = '') -> Dict[str, Any]:
+         of: str = '', tab: str = '') -> Dict[str, Any]:
     ref = {'type': ref_type, 'id': ref_id}
     if tab:
         ref['tab'] = tab
@@ -135,6 +140,7 @@ class _Ref:
     names: Set[str]               # the ids it names
     owner: str = ''               # the device it lives on (its own formula is not a dependent)
     group: Tuple[str, str] = ('', '')   # a rule target {endpoint, group}
+    soft: bool = False            # said, never a reason to refuse
 
 
 class Index:
@@ -155,6 +161,8 @@ class Index:
         problems += self._calculated()
         self._meter_links()
         problems += self._vmeters()
+        self._vbms()
+        self._overview()
         self._template_formulas()
         if problems:
             raise Unreadable('; '.join(problems))
@@ -162,10 +170,10 @@ class Index:
             for n in r.names:
                 self.by_name.setdefault(n, []).append(i)
 
-    def _add(self, dep, names, owner='', group=('', '')):
+    def _add(self, dep, names, owner='', group=('', ''), soft=False):
         names = set(names)
         if names or group[0]:
-            self.refs.append(_Ref(dep, names, owner, group))
+            self.refs.append(_Ref(dep, names, owner, group, soft))
 
     def _rules(self, rules):
         for rid, raw in rules.items():
@@ -248,6 +256,24 @@ class Index:
                 self._add(_dep('virtual_meter', tid, tid, 'source', 'virtual_meter', tid, ''), ns)
         return []
 
+    def _vbms(self):
+        """A bank's packs: while it is armed an inverter charges by them. The
+        inverter it names is only compared with, never needed."""
+        for v in self.src.vbms() or ():
+            iid = str(v.get('id') or '')
+            for where, names, soft in (('packs', v.get('packs') or [], not v.get('armed')),
+                                       ('inverter', [v.get('inverter')], True)):
+                self._add(_dep('virtual_bms', iid, v.get('name') or iid, where, 'virtual_bms', iid, ''),
+                          {str(x) for x in names if x} & self.known, soft=soft)
+
+    def _overview(self):
+        """The energy overview's roles: said, never a reason to refuse."""
+        for role, v in (getattr(self.src.config, 'energy_overview', None) or {}).items():
+            for s in v if isinstance(v, list) else [v]:
+                if isinstance(s, dict):
+                    self._add(_dep('energy_overview', role, role, role, 'energy_overview', role, ''),
+                              {str(s.get(k)) for k in ('device', 'endpoint') if s.get(k)} & self.known, soft=True)
+
     def _template_formulas(self):
         for t in self.src.templates() or ():
             for c in getattr(t, 'calculated', None) or []:
@@ -259,14 +285,17 @@ class Index:
                                    f"calculated.{name}", 'template', t.id, ''), ns)
 
     # ── answers ──
-    def blocking(self, ids: Set[str], *, installations: Set[str] = frozenset()) -> List[Dict]:
+    def blocking(self, ids: Set[str], *, installations: Set[str] = frozenset(), soft: bool = False) -> List[Dict]:
         """What outside ``ids`` names one of them. A rule targeting an
-        installation's group blocks only through the installation itself."""
+        installation's group blocks only through the installation itself.
+        ``soft``: the ones that are said and block nothing, instead."""
         out = []
         seen = set()
         for n in sorted(ids):
             for i in self.by_name.get(n, ()):
                 r = self.refs[i]
+                if r.soft != soft:
+                    continue
                 if r.owner in ids:
                     continue                 # its own formula, or one that goes with it
                 if r.group[0] and r.group[0] not in installations:
@@ -329,7 +358,7 @@ def _unit_ids(ix: Index, ep: str) -> Set[str]:
 
 def _device_answer(ix: Index, oid: str) -> Dict[str, List[Dict]]:
     ids = _device_ids(ix, oid)
-    out = {'blocking': ix.blocking(ids), 'follows': [], 'warnings': []}
+    out = {'blocking': ix.blocking(ids), 'follows': [], 'warnings': ix.blocking(ids, soft=True)}
     for c in sorted(ids - {oid}):
         d = ix.devices[c]
         out['follows'].append(_dep('component', c, d.name or c, 'components', 'device', c, oid))
@@ -349,7 +378,7 @@ def _device_answer(ix: Index, oid: str) -> Dict[str, List[Dict]]:
 def _installation_answer(ix: Index, ep: str) -> Dict[str, List[Dict]]:
     units = _unit_ids(ix, ep)
     ids = {ep} | units
-    out = {'blocking': ix.blocking(ids, installations={ep}), 'follows': [], 'warnings': []}
+    out = {'blocking': ix.blocking(ids, installations={ep}), 'follows': [], 'warnings': ix.blocking(ids, soft=True)}
     for u in sorted(units):
         d = ix.devices[u]
         out['follows'].append(_dep('device', u, d.name or u, 'units', 'device', u, ep))
@@ -426,7 +455,7 @@ def units_dependents(src: Sources, ep: str, unit_ids: Set[str], groups: Set[str]
     blocking = ix.blocking(ids)
     if groups:
         blocking += ix.group_targets(ep, set(groups))      # a rule whose whole group goes
-    warnings: List[Dict] = []
+    warnings: List[Dict] = ix.blocking(ids, soft=True)
     left: Dict[str, Set[str]] = {}
     for u in ids:
         d = ix.devices.get(u)
@@ -449,7 +478,7 @@ def summary(deps: Dict[str, List[Dict]], what: str) -> str:
              'calculated': 'calculated field on another device', 'meter_link': 'device it measures',
              'virtual_meter': 'virtual meter', 'template_formula': 'template formula',
              'installation': 'installation', 'installation_group': 'installation',
-             'installation_source': 'installation', 'device': 'device'}
+             'installation_source': 'installation', 'device': 'device', 'virtual_bms': 'armed Virtual BMS'}
     counted: Dict[str, Set[str]] = {}
     for d in deps.get('blocking') or []:
         counted.setdefault(words.get(d['type'], d['type']), set()).add(d['id'])
@@ -459,6 +488,110 @@ def summary(deps: Dict[str, List[Dict]], what: str) -> str:
         parts.append(f"{n} {word}{'' if n == 1 else 's'} ({', '.join(sorted(ids)[:5])}"
                      f"{', …' if n > 5 else ''})")
     return f"{what} is used by " + '; '.join(parts) + " — change or remove them first, or disable it instead"
+
+
+# ── what uses one device's VALUES (its model changes, some of them go) ────────
+
+_VALUE_REF = re.compile(r'(?<![\w.\-])([A-Za-z0-9_][\w\-]*)\.([A-Za-z_][\w.\[\]]*)')
+_BARE = re.compile(r'(?<![\w.\-])([A-Za-z_]\w*)(?![\w.(])')
+
+
+def values_named(expr: Any, device: str, names: Set[str], known: Set[str], own: bool = False) -> Set[str]:
+    """Which of ``names`` a formula reads of ``device``. ``own``: a formula on
+    the device itself, where a bare name (or `{device}.x`) is its own value."""
+    text = str(expr or '').replace(_SELF, device)
+    found = {m.group(2) for m in _VALUE_REF.finditer(text) if _resolve(m.group(1), known) == device}
+    if own:
+        found |= set(_BARE.findall(_QUOTED.sub('', text)))
+    found |= {f.split('[', 1)[0] for f in found}         # one element of an array is read of the whole
+    return found & names
+
+
+def _overview_refs(config: Any, device: str) -> Iterable[Tuple[str, Dict[str, Any]]]:
+    for role, v in (getattr(config, 'energy_overview', None) or {}).items():
+        for s in v if isinstance(v, list) else [v]:
+            if isinstance(s, dict) and s.get('device') == device:
+                yield role, s
+
+
+def value_users(src: Sources, device: str, names: Iterable[str], commands: Iterable[str] = (),
+                own_calculated: Optional[List[Dict]] = None) -> List[Dict]:
+    """What reads one of ``names`` of ``device``, or runs one of its ``commands``:
+    the entries of a "used by" list with ``of`` the value or the command.
+    ``own_calculated``: the device's own formulas as they will be."""
+    names, commands = set(names), set(commands)
+    config = src.config
+    devices = {d.id: d for d in list(getattr(config, 'devices', None) or [])}
+    known = set(devices) | {str(p['id']) for p in getattr(config, 'endpoints', None) or [] if p.get('id')}
+    out: List[Dict] = []
+
+    def add(found, *entry, tab=''):
+        out.extend(_dep(*entry, of=n, tab=tab) for n in sorted(found))
+
+    def step(cmd):
+        return {str(cmd.get('name') or cmd.get('command') or '')} & commands if cmd.get('device') == device else set()
+
+    for rid, raw in (src.rules() or {}).items():
+        if not isinstance(raw, dict):
+            continue
+        label = str(raw.get('label') or rid)
+        t = raw.get('target') if isinstance(raw.get('target'), dict) else {}
+        add(step(t), 'rule_target', rid, label, 'target', 'rule', rid)
+        for key in RULE_INPUT_KEYS:
+            add(values_named(raw.get(key), device, names, known), 'rule_input', rid, label, key, 'rule', rid)
+    for raw in src.sequences() or []:
+        if not isinstance(raw, dict):
+            continue
+        sid = str(raw.get('id') or '')
+        label = str(raw.get('label') or sid)
+        for part in ('steps', 'on_abort'):
+            for i, st in enumerate(raw.get(part) or []):
+                if not isinstance(st, dict):
+                    continue
+                add(step(st['command'] if isinstance(st.get('command'), dict) else {}),
+                    'sequence_step', sid, label, f"{part}[{i}].command", 'sequence', sid)
+                for key in SEQUENCE_EXPR_KEYS:
+                    add(values_named(st.get(key), device, names, known),
+                        'sequence_step', sid, label, f"{part}[{i}].{key}", 'sequence', sid)
+    problems = list(src.unreadable() or [])
+    read = src.calculated or getattr(config, 'load_calculated', None) or (lambda _id: [])
+    for d in devices.values():
+        own = d.id == device
+        try:
+            rows = own_calculated if own and own_calculated is not None else (read(d.id) or [])
+        except Exception as e:  # noqa: BLE001 — said: the answer would not be whole
+            problems.append(f"the calculated fields of {d.id!r} could not be read ({e})")
+            rows = []
+        for row in rows:
+            if isinstance(row, dict):
+                add(values_named(str(row.get('expr') or '').replace(_SELF, d.id), device, names, known, own),
+                    'calculated', d.id, d.name or d.id, f"calculated.{row.get('name') or ''}", 'device', d.id,
+                    tab='calculated')
+        for ln in links_of(d):
+            if ln['device'] == device:
+                add({ln.get('power'), ln.get('energy')} & names, 'meter_link', d.id, d.name or d.id,
+                    f"meters.{ln['role']}", 'device', d.id, tab='meters')
+    for tid, uses in sorted((src.vmeter_refs() or {}).items()):
+        found = set()
+        for inst, refs in uses:
+            found |= {n for n in names if f"{device}.{n}" in refs or (inst == device and n in refs)}
+        add(found, 'virtual_meter', tid, tid, 'source', 'virtual_meter', tid)
+    for v in src.vbms() or ():
+        if device in (v.get('packs') or []):
+            add(set(v.get('fields') or []) & names, 'virtual_bms', v['id'], v.get('name') or v['id'], 'packs',
+                'virtual_bms', v['id'])
+    for role, s in _overview_refs(config, device):
+        add({v for k, v in s.items() if k not in ('device', 'positive_is')} & names,
+            'energy_overview', role, role, role, 'energy_overview', role)
+    fields = _safe(lambda: config.load_energy_fields(device), []) or []
+    add({f.get('name') for f in fields if isinstance(f, dict)} & names, 'energy_fields', device, device,
+        'energy', 'device', device, tab='energy')
+    dev = devices.get(device)
+    add(set(getattr(dev, 'opcua_fields', None) or []) & names, 'opcua', device, device, 'opcua', 'device', device,
+        tab='outputs')
+    if problems:
+        raise Unreadable('; '.join(problems))
+    return _finish({'users': out})['users']
 
 
 def dependents_index(src: Sources) -> Dict[str, int]:

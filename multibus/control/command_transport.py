@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """CommandTransport — the one seam the Modbus/MQTT command branches collapse into.
 
 ADR-0036 (§2 L0). The command path above the engine is transport-neutral; the
@@ -203,7 +205,13 @@ class ModbusCommandTransport:
                                                   getattr(r, 'register_type', 'holding') or 'holding')
         try:
             if cmd.readback_group and isinstance(drv, RegisterReadable):
-                drv.poll_now(cmd.readback_group)
+                # the command's group, and the one each register read back is polled in on THIS device: a
+                # row moved to another group waited for that group's own turn (DEYE-W3)
+                groups = {cmd.readback_group} | {
+                    g for r in getattr(drv, 'registers', None) or []
+                    if getattr(r, 'name', None) in (res.get('after') or {}) and (g := getattr(r, 'poll_group', None))}
+                for g in sorted(groups):
+                    drv.poll_now(g)
         except Exception:  # noqa: BLE001
             pass
         # a device-side revert timer (``revert_s``) changes the device again when

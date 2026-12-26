@@ -26,6 +26,7 @@ import copy
 import time
 import json
 import logging
+from multibus.core import storage
 from multibus.core.config import ConfigSaveBlocked
 from datetime import datetime
 
@@ -40,6 +41,7 @@ from .. import write_guard
 from ..codec.can_signal import can_fields
 from ._models import RegisterBatchQuery, RegisterQuery, SelectedRegisterUpdate
 from ..catalog.canonical_fields import CANONICAL_FIELDS
+from ..devices.device_seed import seed_row
 from ..codec.value_decode import apply_corrections
 from ..core.config import store_key
 
@@ -170,7 +172,15 @@ def build(ctx) -> APIRouter:
         except (OSError, ValueError):
             return []
 
-    def _carry_unedited(rows: List[Dict], stored: List[Dict], tpl=None) -> List[Dict]:
+    # how a value is read: one a client did not send keeps what is stored, never the model's default —
+    # a scale of 1 or a holding table written by omission changes every reading (AUD-UI-2)
+    # (and so for what Home Assistant is told about it)
+    _DECODING = frozenset(('data_type', 'register_type', 'scale', 'offset', 'scale_from', 'json_path', 'topic',
+                           'nan', 'monotonic', 'enum', 'bits', 'mask', 'shift',
+                           'device_class', 'state_class', 'entity_category', 'enabled_by_default', 'icon',
+                           'suggested_display_precision'))
+
+    def _carry_unedited(rows: List[Dict], stored: List[Dict], tpl=None, unsent: Optional[Dict] = None) -> List[Dict]:
         """Keep what this editor does not edit. The Measurements page sends
         the fields it knows; a stored row may carry more — its template
         section (the InfluxDB measurement of a field nothing else
@@ -185,11 +195,15 @@ def build(ctx) -> APIRouter:
                    for r in stored if r.get('name') not in names}
         trows = {r.name: r for r in (tpl.registers or [])} if tpl is not None else {}
         for row in rows:
-            old = by_name.get(row.get('name')) or by_addr.get(
-                ((row.get('register_type') or 'holding'), row.get('address')))
+            old = by_name.get(row.get('name'))
+            # a renamed row; but a name the map has is that row of the map, not a neighbour at the
+            # same address unticked in the same save (two bits of one word: another mask and shift)
+            if old is None and row.get('name') not in trows:
+                old = by_addr.get(((row.get('register_type') or 'holding'), row.get('address')))
+            left_out = (unsent or {}).get(row.get('name'), ())
             if old is not None:
                 for k, v in old.items():
-                    if k not in row:
+                    if k not in row or k in left_out:
                         row[k] = v
                 continue
             t = trows.get(row.get('name'))
@@ -203,6 +217,14 @@ def build(ctx) -> APIRouter:
             if (row.get('register_type') or 'holding') == 'holding' \
                     and (getattr(t, 'register_type', 'holding') or 'holding') != 'holding':
                 row['register_type'] = t.register_type
+            # and it is read as the map reads it, scale and offset included: a new device's row
+            # and one ticked later are the same row (AUD-UI-9)
+            seed = seed_row(t)
+            for k in left_out:
+                if k in seed:
+                    row[k] = copy.deepcopy(seed[k])
+            if 'aggregates' in seed and 'aggregates' not in row:      # its part in the installation's totals
+                row['aggregates'] = copy.deepcopy(seed['aggregates'])
             for k in ('enum', 'bits', 'mask', 'shift', 'nan'):
                 tv = getattr(t, k, None)
                 if row.get(k) in (None, '', {}) and tv not in (None, '', {}):
@@ -270,7 +292,9 @@ def build(ctx) -> APIRouter:
             "suggested_display_precision": getattr(x, "suggested_display_precision", None),
             "register_type": getattr(x, "register_type", "holding"),
             # what it measures, in the one vocabulary the whole UI groups by
-            "category": canonical_category(x.name, x.unit),
+            # (a name the dictionary does not know: the section it was filed under)
+            "category": (getattr(x, "category", "") if str(x.name).lower() not in CANONICAL_FIELDS else "")
+                        or canonical_category(x.name, x.unit),
             "mqtt_enabled": x.mqtt_enabled,
             "mqtt_topic": x.mqtt_topic,
             "influxdb_enabled": x.influxdb_enabled,
@@ -563,6 +587,7 @@ def build(ctx) -> APIRouter:
             # the Calculated tab — a dashboard save must not duplicate them
             # into the register file
             registers = [x for x in registers if x.address < CALC_ADDR_BASE]
+            unsent = {x.name: _DECODING - x.model_fields_set for x in registers}
             reg_list = [
                 {
                     "address": x.address,
@@ -610,6 +635,7 @@ def build(ctx) -> APIRouter:
                         "widget": x.ui_widget,
                     },
                     "thresholds": x.thresholds.dict() if x.thresholds else None,
+                    **({"category": x.section.strip()} if (x.section or "").strip() else {}),
                     **can_fields(x),
                 }
                 for x in registers
@@ -643,7 +669,7 @@ def build(ctx) -> APIRouter:
                             e = by_name.get(nm)
                             if e is not None and nm not in consumed:
                                 consumed.add(nm)
-                                merged = _carry_unedited([dict(e)], [row])[0]
+                                merged = _carry_unedited([dict(e)], [row], unsent=unsent)[0]
                                 if row != merged:
                                     row.clear()
                                     row.update(merged)
@@ -688,7 +714,7 @@ def build(ctx) -> APIRouter:
                     tpg = {n: {"interval": g.get("interval", 5),
                                "description": g.get("description", "")}
                            for n, g in tpl.poll_groups.items()}
-                _carry_unedited(reg_list, _stored_rows(_path), tpl)
+                _carry_unedited(reg_list, _stored_rows(_path), tpl, unsent)
                 config.save_device_registers(device, reg_list, poll_groups=tpg,
                                              source_id=source)
                 regs, groups = config.load_device_registers(dev_cfg, source=src)
@@ -720,7 +746,7 @@ def build(ctx) -> APIRouter:
                 raise HTTPException(status_code=404, detail="device not found")
             _ptpl = template_registry.get(_prim.template) \
                 if (template_registry and getattr(_prim, 'template', '')) else None
-            _carry_unedited(reg_list, _stored_rows(config.registers_path), _ptpl)
+            _carry_unedited(reg_list, _stored_rows(config.registers_path), _ptpl, unsent)
             topics_before = _unit_topics(None)
             config.save_selected_registers(reg_list)
 
@@ -753,6 +779,8 @@ def build(ctx) -> APIRouter:
         except ConfigSaveBlocked:
             raise                             # 409: a restore/import runs (A5-08)
         except Exception as e:
+            if storage.note(e, config.config_path.parent):
+                raise                         # a full disk, a directory that cannot be written: said in words
             logger.exception("selected-registers save failed")
             raise HTTPException(status_code=500, detail=f"internal error ({type(e).__name__}) — see the server log")
 
@@ -793,6 +821,7 @@ def build(ctx) -> APIRouter:
         value the poll path publishes. Stateless — no monotonic filter here,
         a debug read must never advance filter state. Returns the corrected
         value, or ``...`` (Ellipsis) meaning "not a selected register"."""
+        client = getattr(client, 'reader', None) or client       # of several sources, the one that was asked
         for reg in (getattr(client, 'registers', None) or []):
             if (getattr(reg, 'address', None) == address
                     and (getattr(reg, 'register_type', 'holding') or 'holding') == rt):
@@ -808,7 +837,7 @@ def build(ctx) -> APIRouter:
     async def query_register(query: RegisterQuery):
         """Query a single register on-demand (on the primary or a named device)."""
         client = _read_client(query.device_id)
-        rt = 'input' if str(query.register_type).lower() in ('input', 'ir', 'fc4', '4') else 'holding'
+        rt = query.register_type
         value = client.read_register(query.address, query.data_type, rt)
         if value is not None:
             out = {
@@ -831,10 +860,13 @@ def build(ctx) -> APIRouter:
         """Query multiple registers on-demand (on the primary or a named device)."""
         client = _read_client(query.device_id)
         registers = [{"address": x.address, "data_type": x.data_type,
-                      "register_type": ('input' if str(x.register_type).lower() in ('input', 'ir', 'fc4', '4') else 'holding')}
+                      "register_type": x.register_type}
                      for x in query.registers]
         from ..core.config import store_key
-        results = client.read_registers_batch(registers)   # keyed by store key
+        if not callable(getattr(client, 'read_registers_batch', None)):
+            raise HTTPException(status_code=409, detail="this device is not read register by register")
+        failed: Dict[int, str] = {}
+        results = client.read_registers_batch(registers, failed)   # keyed by store key
         # answer by address, as always; the same address asked in both tables
         # gives the second one as "<table>:<address>"
         named: Dict[int, tuple] = {}
@@ -862,6 +894,8 @@ def build(ctx) -> APIRouter:
         }
         if corrected:
             out["corrected"] = corrected
+        if failed:
+            out["failed"] = {named[k][0]: why for k, why in failed.items() if k in named}
         return out
 
     def _matches_query(entry: Dict, query: str) -> bool:
@@ -979,8 +1013,7 @@ def build(ctx) -> APIRouter:
                     "history — keep them, or create a new field"], "used_by": users})
         fields = dict(cf.USER_FIELDS)
         fields[name] = d
-        cf.set_user_fields(fields)
-        cf.save_user_fields(_user_fields_path())
+        cf.change_user_fields(_user_fields_path(), fields)
         return {"status": "saved", "field": {"name": name, **cf.USER_FIELDS[name]}}
 
     @r.delete("/api/canonical-fields/user/{name}")
@@ -994,8 +1027,7 @@ def build(ctx) -> APIRouter:
                 f"'{name}' is read by {', '.join(users)} — rename those registers first"],
                 "used_by": users})
         fields = {k: v for k, v in cf.USER_FIELDS.items() if k != name}
-        cf.set_user_fields(fields)
-        cf.save_user_fields(_user_fields_path())
+        cf.change_user_fields(_user_fields_path(), fields)
         return {"status": "deleted"}
 
     @r.post("/api/canonical-fields/guess")

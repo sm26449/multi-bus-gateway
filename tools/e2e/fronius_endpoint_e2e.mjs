@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* End-to-end validation of the Fronius endpoint UI (3.40.x, migration F1):
  * the installations in the devices list with their units nested, the
  * endpoint-managed Read via / Outputs panels in the device workspace, the
@@ -61,11 +63,12 @@ try {
   check('meter group shows the unit census chip',
         await meterGroup.locator('.dev-chip', { hasText: /unit/ }).count() >= 1);
   // the datalogger path is live: the stand-in answers 4200 W per inverter
-  await page.waitForFunction(() => /2\/2 answering/.test(
+  await page.waitForFunction(() => /2\/2 online/.test(
     document.querySelector('[data-endpoint-toggle="fronius-inverters"]')?.innerText || ''), null, { timeout: 30000 }).catch(() => {});
   const invText = await invGroup.innerText();
-  check('the datalogger group answers, with its total power', /2\/2 answering/.test(invText) && /8,400 W/.test(invText), invText);
-  check('the direct meter group says nobody answers', /0\/1 answering/.test(await meterGroup.innerText()));
+  check('the datalogger group answers, with its total power', /2\/2 online/.test(invText) && /8,400 W/.test(invText), invText);
+  const meterText = await meterGroup.innerText();
+  check('the direct meter group says nobody answers', /0\/1 online/.test(meterText), meterText);
   // how each unit is read, in its row: the datalogger over HTTP, the meter over Modbus TCP
   const rowsText = async ep => (await page.locator(`[data-endpoint-units="${ep}"] .device-row`).allInnerTexts()).join(' | ');
   check('inverter units are read over HTTP (the Solar API)', /HTTP/.test(await rowsText('fronius-inverters')));

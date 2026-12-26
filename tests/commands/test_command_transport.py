@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """Contract tests for the CommandTransport seam (ADR-0036, §2 L0 step 1).
 
 The adapters must reproduce today's Modbus/MQTT branches so steps 2-5 can route
@@ -323,6 +325,23 @@ def test_modbus_readback_pushes_store_and_polls_group():
     assert pushes == [("d9", 40020, 42, "holding")]
     assert drv.polled and drv.polled[0][0] == ("controls",)
     assert arms == []                      # no revert_s -> no revert re-read armed
+
+
+def test_modbus_readback_sweeps_the_group_the_register_is_really_in():
+    """DEYE-W3: a row moved to another poll group on the device kept its old value on MQTT until that
+    group's own turn; the sweep went to the command's group, where it no longer is."""
+    from types import SimpleNamespace as NS
+    deps, pushes, arms = make_deps()
+    drv = modbus_client()
+    drv.registers = [NS(name="out", poll_group="slow"), NS(name="other", poll_group="fast")]
+    t = ct.ModbusCommandTransport(drv, deps)
+    ctx = {"dev": FakeDev(), "cmd": FakeCmd(name="limit", readback_group="controls"), "norm": {}, "regs": {}}
+    t.readback(ctx, {"status": "success", "after": {"out": 42}})
+    assert sorted(a[0] for a, _k in drv.polled) == ["controls", "slow"]
+    drv.polled.clear()
+    drv.registers[0].poll_group = "controls"
+    t.readback(ctx, {"status": "success", "after": {"out": 42}})
+    assert [a[0] for a, _k in drv.polled] == ["controls"]            # never twice
 
 
 def test_modbus_readback_arms_revert_reread_when_revert_s():

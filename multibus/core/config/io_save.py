@@ -10,6 +10,7 @@ import os
 import yaml
 
 from multibus import __version__
+from multibus.core.config.connection import ModbusConfig
 from multibus.core.config.models import ConfigSaveBlocked
 from multibus.core.config.util import _copy_private
 
@@ -53,6 +54,11 @@ class ConfigWriterMixin:
                 'startup_jitter_s': self.modbus.startup_jitter_s,
                 'illegal_registers': list(self.modbus.illegal_registers),
                 'drop_all_zero': self.modbus.drop_all_zero,
+                # the pacing of a delicate endpoint, when it is set (a save dropped it, AUD-CFG-5)
+                **{k: getattr(self.modbus, k)
+                   for k in ('serialize_endpoint', 'share_transport', 'max_connections', 'endpoint_wait_s',
+                             'endpoint_min_gap_s', 'connect_settle_s')
+                   if getattr(self.modbus, k) != getattr(ModbusConfig(), k)},
             },
             # the read preview's budget (ADR-0031 §5)
             'preview': self.preview_budget(),
@@ -102,6 +108,8 @@ class ConfigWriterMixin:
                 'buffer_minutes': self.influxdb.buffer_minutes,
                 'buffer_max_points': self.influxdb.buffer_max_points,
                 'buffer_persist': self.influxdb.buffer_persist,
+                'raw_days': self.influxdb.raw_days,
+                'archive': self.influxdb.archive,
                 **self._pattern_out('default_bucket_pattern', self._bucket_pattern_explicit,
                                     self.influxdb.default_bucket_pattern),
             },
@@ -150,6 +158,11 @@ class ConfigWriterMixin:
                 }
             }
         }
+
+        for path, (env, stored) in self._env_shadow.items():     # unless someone changed it since
+            section, name = path.split('.')
+            if data[section][name] == env:
+                data[section][name] = stored
 
         # HTTP/JSON output sink for the primary device (opt-in; off = omit for a
         # clean file). Non-primary flags live inside their `devices[]` entry.

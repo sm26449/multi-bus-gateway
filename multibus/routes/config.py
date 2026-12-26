@@ -13,8 +13,13 @@ rebound), so binding them once here is safe — unlike the publishers.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+from multibus.core import storage, why
 from multibus.core.config import ConfigSaveBlocked
+from multibus.core.ip_allow import parse_networks, peer_in_networks
+from multibus.devices import history_buckets
+from multibus.outputs import history_store
 from typing import Dict
 
 from fastapi import APIRouter, Body, HTTPException, Request
@@ -22,7 +27,7 @@ from ..payload import flag
 from fastapi.responses import JSONResponse
 
 from ._models import InfluxDBConfigUpdate, ModbusConfigUpdate, MQTTConfigUpdate, PreviewBudgetUpdate
-from ._shared import blind_edit as _blind_edit, secrets_visible as _secrets_visible
+from ._shared import blind_edit as _blind_edit, influx_failed, secrets_visible as _secrets_visible
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +103,8 @@ def build(ctx) -> APIRouter:
         except ConfigSaveBlocked:
             raise                             # 409: a restore/import runs (A5-08)
         except Exception as e:
+            if storage.note(e, config.config_path.parent):
+                raise                         # a full disk, a directory that cannot be written: said in words
             logger.exception("modbus config update failed")
             raise HTTPException(status_code=500, detail=f"internal error ({type(e).__name__}) — see the server log")
 
@@ -122,6 +129,7 @@ def build(ctx) -> APIRouter:
             "broker": config.mqtt.broker,
             "port": config.mqtt.port,
             "username": config.mqtt.username,
+            "password_set": bool(config.mqtt.password),      # said, never returned
             "topic_prefix": config.mqtt.topic_prefix,
             "retain": config.mqtt.retain,
             "qos": config.mqtt.qos,
@@ -152,6 +160,8 @@ def build(ctx) -> APIRouter:
         except ConfigSaveBlocked:
             raise                             # 409: a restore/import runs (A5-08)
         except Exception as e:
+            if storage.note(e, config.config_path.parent):
+                raise                         # a full disk, a directory that cannot be written: said in words
             logger.exception("mqtt config update failed")
             raise HTTPException(status_code=500, detail=f"internal error ({type(e).__name__}) — see the server log")
 
@@ -349,6 +359,11 @@ def build(ctx) -> APIRouter:
             return cleaned
         # validate both before applying either (a 422 leaves the config untouched)
         lists = {k: _cidr_list(k) for k in ("allowlist", "metrics_allowlist") if k in payload}
+        if "dry_run" in payload and flag(payload, "dry_run"):
+            # what the page asks before a save: would this list still admit the one who saves it?
+            peer = request.client.host if request.client else ""
+            nets = parse_networks(lists.get("allowlist", config.security.allowlist), "security.allowlist")
+            return {"status": "dry_run", "your_ip": peer, "covers_you": not nets or peer_in_networks(peer, nets)}
         if "allowlist" in lists:
             config.security.allowlist = lists["allowlist"]
         if "metrics_allowlist" in lists:
@@ -389,12 +404,57 @@ def build(ctx) -> APIRouter:
             "enabled": config.influxdb.enabled,
             "url": _url,
             "org": config.influxdb.org,
+            "token_set": bool(config.influxdb.token),        # said, never returned
             "bucket": config.influxdb.bucket,
             "write_interval": config.influxdb.write_interval,
             "publish_mode": config.influxdb.publish_mode,
             "heartbeat_interval": config.influxdb.heartbeat_interval,
             "default_bucket_pattern": config.influxdb.default_bucket_pattern,
+            "raw_days": config.influxdb.raw_days,
+            "archive": config.influxdb.archive,
         }
+
+    def _said(e: Exception) -> Dict:
+        logger.warning("history storage: %s", str(e)[:300])
+        told = why.said_db(e, "InfluxDB")
+        return {"error": str(told), "why": why.wire(told)}
+
+    @r.get("/api/history/storage")
+    async def history_storage():
+        """Each bucket: how long it keeps its points, how far its 5-minute archive got, and whether its
+        retention can be made the one of the settings (ADR-0078)."""
+        if not config.influxdb.enabled:
+            return {"buckets": [], "raw_days": config.influxdb.raw_days, "archive": config.influxdb.archive}
+        try:
+            rows = await asyncio.to_thread(history_store.overview, config, history_buckets.names(config))
+        except Exception as e:  # noqa: BLE001 — a database that does not answer
+            raise influx_failed(_said(e))
+        worker = getattr(app.state, "history_archive", None)
+        report = worker.report if worker else {}
+        for row in rows:
+            row["last"] = report.get(row["bucket"])
+        return {"buckets": rows, "raw_days": config.influxdb.raw_days, "archive": config.influxdb.archive,
+                "last_run": worker.last_run if worker else None, "error": worker.error if worker else None}
+
+    @r.post("/api/history/storage/{bucket}/keep")
+    async def history_keep(bucket: str, payload: Dict = Body(...)):
+        """Give a bucket the retention of the settings; ``keep_s`` = the one the person was shown (409 when the
+        setting is another one by now). Refused (409) when points that would go are not in the archive yet."""
+        shown = payload.get("keep_s")
+        if not isinstance(shown, int) or isinstance(shown, bool):
+            raise HTTPException(status_code=422, detail="keep_s: the retention shown, in seconds (0 = for ever)")
+        if not config.influxdb.enabled:
+            raise HTTPException(status_code=503, detail="InfluxDB not enabled")
+        try:
+            return await asyncio.to_thread(history_store.keep_raw, config, bucket, shown, history_buckets.names(config))
+        except KeyError:
+            raise HTTPException(status_code=404, detail=f"unknown bucket: {bucket!r}")
+        except history_store.Changed:
+            raise HTTPException(status_code=409, detail="the setting has changed since this list was read: read it again")
+        except history_store.NotArchived:
+            raise HTTPException(status_code=409, detail="the 5-minute archive does not hold everything that would be deleted yet")
+        except Exception as e:  # noqa: BLE001
+            raise influx_failed(_said(e))
 
     @r.post("/api/config/influxdb")
     async def update_influxdb_config(request: Request, update: InfluxDBConfigUpdate):
@@ -419,6 +479,8 @@ def build(ctx) -> APIRouter:
         except (ConfigSaveBlocked, HTTPException):
             raise                             # 409: a restore/import runs (A5-08); 422: refused above
         except Exception as e:
+            if storage.note(e, config.config_path.parent):
+                raise                         # a full disk, a directory that cannot be written: said in words
             logger.exception("influxdb config update failed")
             raise HTTPException(status_code=500, detail=f"internal error ({type(e).__name__}) — see the server log")
 

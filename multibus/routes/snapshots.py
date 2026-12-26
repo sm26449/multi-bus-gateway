@@ -151,7 +151,7 @@ def build(ctx) -> APIRouter:
         _bytes = p.read_bytes()
         # F20: what the snapshot would unlock/arm — shown on dry-run AND the real apply.
         try:
-            unlock = _disclosure(_bytes, is_restore=True)
+            unlock = _disclosure(_bytes, is_restore=True, live_dir=config.config_path.parent)
         except Exception:  # noqa: BLE001 — a malformed bundle fails validation below anyway
             unlock = None
         if dry_run:
@@ -186,11 +186,10 @@ def build(ctx) -> APIRouter:
         _locknote = "writes LOCKED (safe default)" if lock_writes else "writes kept at the snapshot's states"
         event_log.add("warn", "snapshots", f"config rolled back to snapshot {sid} — {_locknote}")
         logger.warning(f"config restored from snapshot {sid} — {_locknote}: {summary}")
-        # _reload_from_disk hot-applies the PRIMARY only; non-primary devices are
-        # reconstructed on the next restart, so tell the operator when one is
-        # needed (more than one device present) rather than leave it implicit.
-        # non-primary devices materialize only on restart (REFAC-RESTART-1): a
-        # lone non-primary device needs one too, which `len > 1` missed.
+        # devices the snapshot adds or removes were started / stopped just now (an
+        # added one only on an apply; api/reload.py → reconcile_runtime); a restart
+        # is needed where a kept device's connection or registers changed, or the
+        # legacy primary did. The flag says "may be needed" for any non-primary device (REFAC-RESTART-1, RESTORE-RR-1).
         restart_required = any(not d.primary for d in config.devices) or _reload_state['primary_changed']
         resp = {"status": "ok", "restored": sid, "restart_required": restart_required,
                 "write_locked_forced": bool(lock_writes), "would_unlock": unlock,

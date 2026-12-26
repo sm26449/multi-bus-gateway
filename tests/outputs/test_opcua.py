@@ -432,6 +432,7 @@ def test_enabled_from_the_settings_it_starts_says_so_and_stops(tmp_path):
         r = client.get("/api/opcua/certificate")
         assert r.status_code == 200 and r.content[:1] == b'\x30'                 # a DER certificate
         st = client.put("/api/opcua", json={'public_url': 'opc.tcp://lb.lan:4840/mbg'}).json()
+        st = _until_running(client, st)                      # a new address restarts it (RP-16)
         assert st['public_url'] == 'opc.tcp://lb.lan:4840/mbg' and st['endpoint'] == 'opc.tcp://lb.lan:4840/mbg'
         assert 'public_url: opc.tcp://lb.lan:4840/mbg' in (tmp_path / 'config.yaml').read_text()
         assert client.put("/api/opcua", json={'enabled': False}).json()['running'] is False

@@ -62,5 +62,20 @@ check('dot: role img + aria-label = the word', /role="img"/.test(dot) && /aria-l
 check('label override (a device measured by meters)', S.chip('down', null, { label: 'Its meters <x>' }).includes('Its meters &lt;x&gt;'));
 check('unknown key paints idle', /data-state="idle"/.test(S.dot('nope')));
 
+// one count for every page, and what the others are
+{
+  const n = S.count([{ health: 'ok' }, { health: 'degraded', health_cause: 'slow' }, { asleep: true, health: 'down' }, { health: 'down' },
+                     { health: 'stale' }, { health: 'idle' }, { enabled: false, health: 'ok' }]);
+  check('count: online of the enabled, the others named', n.online === 3 && n.total === 6 && n.offline === 1 && n.listening === 1
+    && n.waiting === 1 && n.disabled === 1, n);
+  const w = S.count([{ health: 'ok', last_seen: null }, { health: 'degraded', staleness_age_s: null }, { asleep: true, last_seen: null },
+                     { health: 'ok', last_seen: '2026-12-25T10:00:00' }, { health: 'degraded', staleness_age_s: 9 }]);
+  check('count: a device never read waits for its first value', w.waiting === 2 && w.online === 3, w);
+  check('count: a standby polls nothing on purpose', S.count([{ health: 'down' }], { standby: true }).online === 1);
+  const t = (k, d, p) => (k === 'why.refused' ? `refuzat: ${p.where}` : d);
+  check('why: said in the page language', S.why({ health_reason: 'connection refused', health_why: { code: 'refused', where: 'a:1' } }, t) === 'refuzat: a:1');
+  check('why: the source of several is named', S.why({ health_reason: 'x', health_why: { code: 'refused', where: 'a:1', source: 'http' } }, t) === 'http: refuzat: a:1');
+  check('why: a text without a code stays', S.why({ health_reason: 'odd' }, t) === 'odd' && S.why({}, t) === '');
+}
 console.log(`\n${n - failed}/${n} passed`);
 process.exit(failed ? 1 : 0);

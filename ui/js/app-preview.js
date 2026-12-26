@@ -77,7 +77,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _pvQualityWord(q) {
         const t = (k, d) => this.t(k, d);
-        return ({ ok: t('pv.q.ok', 'ok'), no_answer: t('pv.q.no_answer', 'no answer'), illegal_address: t('pv.q.illegal_address', 'illegal address'),
+        return ({ ok: t('pv.q.ok', 'ok'), no_answer: t('pv.q.no_answer', 'no answer'), not_asked: t('pv.q.not_asked', 'not read in this check'), illegal_address: t('pv.q.illegal_address', 'illegal address'),
                   out_of_range: t('pv.q.out_of_range', 'out of range'), byte_swap_suspect: t('pv.q.byte_swap_suspect', 'looks byte-swapped'),
                   sentinel: t('pv.q.sentinel', 'no value (sentinel)') })[q] || String(q || '');
     },
@@ -103,7 +103,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <th scope="col">${this._esc(t('pv.col.unit', 'Unit'))}</th><th scope="col">${this._esc(t('pv.col.quality', 'Quality'))}</th>
                 <th scope="col">${this._esc(t('pv.col.group', 'Group'))}</th></tr></thead>
             <tbody>${rows.map(v => `<tr data-pv-row="${this._esc(v.name)}" data-q="${this._esc(v.quality)}">
-                <td><span class="pv-name">${this._esc(v.label || v.name)}</span><span class="field-hint pv-where">${this._esc(this._pvWhere(v))}</span></td>
+                <td><span class="pv-name">${this._esc(this._labelWord(v.label || v.name, v.name))}</span><span class="field-hint pv-where">${this._esc(this._pvWhere(v))}</span></td>
                 <td class="pv-val">${this._esc(this._pvValue(v.value))}</td>
                 <td>${this._esc(v.unit || '')}</td>
                 <td><span class="pv-q is-${this._esc(v.quality)}">${this._esc(this._pvQualityWord(v.quality))}</span>${v.note ? `<span class="field-hint"> ${this._esc(v.note)}</span>` : ''}</td>
@@ -167,12 +167,53 @@ Object.assign(JanitzaMonitor.prototype, {
         else line = `<i aria-hidden="true" class="bi bi-x-circle"></i> ${this._esc(view.error || t('pv.failed', 'The check failed.'))}`;
         const h = M.heard(view);
         const budget = b.max_requests ? t('pv.budget', '{n} of {max} requests, {ms} ms', { n: b.requests || 0, max: b.max_requests, ms: b.ms ?? '—' }) : '';
+        // nothing came back: why, then what to look at, the likeliest first
+        const checks = v === 'none' || v === 'failed' ? M.noAnswerChecks(view) : [];
+        const why = v === 'none' && view.why ? this._whySaid({ why: view.why }) : '';
+        const help = !checks.length && !why ? '' : `${why ? `<p>${this._esc(why)}</p>` : ''}${checks.length
+            ? `<p>${this._esc(t('pv.chk.title', 'Check, in this order:'))}</p><ol class="pv-why">${checks.map(c =>
+                `<li>${this._esc(this._pvCheckText(c))}</li>`).join('')}</ol>` : ''}`;
         return `<p class="pv-status is-${v}">${line}${h ? ` <b class="pv-heard">${this._esc(t('pv.heard', 'heard {n} of {m} groups', { n: h.n, m: h.of }))}</b>` : ''}</p>
-            ${where || budget ? `<p class="field-hint pv-where-line">${this._esc([where, budget].filter(Boolean).join(' · '))}</p>` : ''}`;
+            ${where || budget ? `<p class="field-hint pv-where-line">${this._esc([where, budget].filter(Boolean).join(' · '))}</p>` : ''}${help}`;
+    },
+
+    // one thing to look at (AddDevModel.noAnswerChecks)
+    _pvCheckText(name) {
+        const t = (k, d) => this.t(k, d);
+        return ({
+            ab: t('pv.chk.ab', 'A and B may be swapped: exchange the two wires and run the check again. It harms nothing.'),
+            unit: t('pv.chk.unit', 'The unit address: the one set on the device, in its menu or on its switches. Two devices on one bus never share one.'),
+            line: t('pv.chk.line', 'Speed, parity and stop bits: the same as on the device, all of them.'),
+            termination: t('pv.chk.termination', 'Termination: 120 Ω at the two ends of the cable, and nowhere else.'),
+            master: t('pv.chk.master', 'Another master on the bus: only one may ask. If a logger or an inverter already reads this bus, choose Listen-only.'),
+            power: t('pv.chk.power', 'The device is powered, and its communication is switched on in its menu.'),
+            asks: t('pv.chk.asks', 'The other master is running and asks this device: a listener hears only what others say.'),
+            port: t('pv.chk.port', 'The port: the adapter is plugged in, and its path is mapped into the container.'),
+            holder: t('pv.chk.holder', 'Another program that holds the port: only one can have it open.'),
+            busy: t('pv.chk.busy', 'The bus is kept busy by the devices already on it: try again in a moment, or read them less often.'),
+            portClosed: t('pv.chk.portClosed', 'The port is closed: check its number (Modbus TCP is usually 502).'),
+            service: t('pv.chk.service', 'Modbus TCP is switched on in the device: many come with it off.'),
+            oneClient: t('pv.chk.oneClient', 'Another program connected to it: many devices serve one at a time.'),
+            ip: t('pv.chk.ip', 'The address: the one the device has now. It may have changed if the router gives it.'),
+            behind: t('pv.chk.behind', 'If a converter stands between: the wiring behind it (A and B, speed, parity, termination).'),
+            model: t('pv.chk.model', 'The model: the device answers, but does not have the values of this one.'),
+            url: t('pv.chk.url', 'The address of the page, with its path.'),
+            login: t('pv.chk.login', 'The user and the password.'),
+            broker: t('pv.chk.broker', 'The address and the port of the broker.'),
+            topic: t('pv.chk.topic', 'The topic, letter by letter: capitals count.'),
+            publishes: t('pv.chk.publishes', 'The device publishes now: some only when a value changes.'),
+            retained: t('pv.chk.retained', 'Messages kept by the broker are not taken unless “accept retained” is on.'),
+            canHL: t('pv.chk.canHL', 'CAN H and CAN L may be swapped.'),
+            canRate: t('pv.chk.canRate', 'The bitrate: the same as on the device.'),
+            canAlive: t('pv.chk.canAlive', 'A second device on the bus: a sender alone on it is not confirmed, and stops.'),
+            canUp: t('pv.chk.canUp', 'The CAN interface is up on this machine.'),
+        })[name] || name;
     },
 
     _pvWarningsHtml(view) {
-        const w = (view || {}).warnings || [];
+        // the one the user answered is said in the page's words, not the API's
+        const w = ((view || {}).warnings || []).map(x => (/\(confirm_open\)$/.test(x)
+            ? this.t('pv.openedAnyway', 'Read at your request, although another program may use this address.') : x));
         if (!w.length) return '';
         return `<ul class="pv-warnings">${w.map(x => `<li class="field-hint"><i aria-hidden="true" class="bi bi-info-circle"></i> ${this._esc(x)}</li>`).join('')}</ul>`;
     },
@@ -189,12 +230,22 @@ Object.assign(JanitzaMonitor.prototype, {
             ${this._pvWarningsHtml(view)}`;
     },
 
+    // what a connection nobody can vouch for may do, in plain words (the
+    // server's own sentence names an API field)
+    _pvAskText(det) {
+        const where = det.where || '';
+        return det.asks === 'serial'
+            ? this.t('pv.ask.serial', '{where} is open in another program ({who}). Reading it at the same time can disturb both.',
+                { where, who: (det.processes || []).join(', ') || '?' })
+            : this.t('pv.ask.network', '{where} looks like a converter that serves one program at a time. If another program reads through it, that one may be disconnected. If nothing else uses it, go on.', { where });
+    },
+
     // a refusal: its reason, and what can be done about it
     _pvRefusalHtml(ref, px, o = {}) {
         const t = (k, d, p) => this.t(k, d, p);
         const det = ref.detail || {};
         const head = ({
-            confirm: t('pv.ref.confirm', 'Nobody can say whether another program holds this connection.'),
+            confirm: t('pv.ref.confirm', 'Another program may be using this connection.'),
             busy: t('pv.ref.busy', 'The bus is busy: try again in a moment.'),
             listened: t('pv.ref.listened', 'Another master polls this bus: the gateway never transmits on it. Choose Listen-only, or another bus.'),
         })[ref.kind] || t('pv.ref.refused', 'The check could not run.');
@@ -202,9 +253,10 @@ Object.assign(JanitzaMonitor.prototype, {
         // or timeout) without its field path — its words say the field
         // (review m5: any other refusal keeps its subject)
         const strip = e => (det.line ? String(e).replace(/^connection\.(timeout|baudrate|parity|bytesize|stopbits):\s*/, '') : String(e));
-        const why = (ref.errors || []).map(e => `<li>${this._esc(strip(e))}</li>`).join('');
-        const confirm = ref.kind === 'confirm' ? `<label class="checkbox-label pv-confirm"><input type="checkbox" id="${px}ConfirmOpen" ${o.confirmed ? 'checked' : ''}>
-            <span>${this._esc(t('pv.ref.openAnyway', 'Open the connection anyway (audited): {why}', { why: det.unknown || '' }))}</span></label>` : '';
+        const why = ref.kind === 'confirm' ? `<li>${this._esc(this._pvAskText(det))}</li>`
+            : (ref.errors || []).map(e => `<li>${this._esc(strip(e))}</li>`).join('');
+        const confirm = ref.kind === 'confirm' ? `<button type="button" class="btn btn-primary btn-sm pv-confirm" id="${px}ConfirmOpen">${
+            this._esc(t('pv.ref.readAnyway', 'Read it now'))}</button>` : '';
         const retry = ref.kind === 'busy' && ref.retryAfter ? `<p class="field-hint">${this._esc(t('pv.ref.retryIn', 'Try again in {s} s.', { s: ref.retryAfter }))}</p>` : '';
         return `<div class="pv-refused is-${this._esc(ref.kind)}" role="status"><p><i aria-hidden="true" class="bi bi-slash-circle"></i> <b>${this._esc(head)}</b></p>
             ${why ? `<ul class="pv-why">${why}</ul>` : ''}${confirm}${retry}</div>`;
@@ -227,8 +279,7 @@ Object.assign(JanitzaMonitor.prototype, {
         body.innerHTML = `<p class="field-hint" role="status"><span class="btn-spinner" aria-hidden="true"></span> ${this._esc(t('pv.starting', 'Asking the gateway…'))}</p>`;
         if (!modal.classList.contains('active')) {
             modal._onClose = () => { const r = this._pvRun; this._pvRun = null; if (r) { r.stop = true; this._pvCancel(r.job); } };
-            again.onclick = () => this.ddvPreview(id, Object.assign({}, opts, {
-                confirmed: !!document.getElementById('pvDevConfirmOpen')?.checked }));
+            again.onclick = () => this.ddvPreview(id, opts);
             this.openModal('previewModal', { focus: document.getElementById('previewModalTitle') });
         }
         const req = {};
@@ -246,7 +297,9 @@ Object.assign(JanitzaMonitor.prototype, {
             return;
         }
         if (got.refused) {
-            body.innerHTML = this._pvRefusalHtml(got.refused, 'pvDev', { confirmed: run.confirmed });
+            body.innerHTML = this._pvRefusalHtml(got.refused, 'pvDev');
+            document.getElementById('pvDevConfirmOpen')?.addEventListener('click',
+                () => this.ddvPreview(id, Object.assign({}, opts, { confirmed: true })));
             return;
         }
         run.job = got.job;

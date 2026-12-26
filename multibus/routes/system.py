@@ -20,12 +20,13 @@ Moved verbatim from create_api().
 """
 from __future__ import annotations
 
+import json
 import time
-from typing import Dict
+from typing import Dict, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import Response
-from ..payload import flag
+from ..payload import flag, number
 from multibus.transports.serial.bridge_diag import DEFAULT_THRESHOLDS as DEFAULT_BRIDGE_THRESHOLDS
 from multibus.outputs.alerting.vmeter_alerts import DEFAULT_VMETER_THRESHOLDS
 
@@ -33,6 +34,15 @@ from ._shared import blind_edit as _blind_edit, saved_or_undone as _saved_or_und
 
 _TEST_FIRE_COOLDOWN_S = 10.0
 _HDR_MASK = "••••••"      # ●●●●●● — masked header value
+
+
+def _masked_body(v):
+    """The webhook body with its shape kept and its texts hidden."""
+    if isinstance(v, dict):
+        return {k: _masked_body(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_masked_body(x) for x in v]
+    return _HDR_MASK if isinstance(v, str) and v else v
 
 
 def build(ctx) -> APIRouter:
@@ -63,13 +73,14 @@ def build(ctx) -> APIRouter:
 
     @r.get("/api/audit/export.csv")
     async def export_audit_csv(request: Request, stream: str = "people"):
-        """The audit as CSV (same admin gate and ``stream`` as the JSON view)."""
+        """The audit as CSV (same admin gate and ``stream`` as the JSON view).
+        The times are the gateway's own zone (Settings → General), with the
+        offset said: the container's clock is UTC, the page's is not."""
         if auth_state.enabled and getattr(request.state, "role", None) != "admin":
             raise HTTPException(status_code=403,
                                 detail="the audit trail requires the admin role")
         import csv
         import io as _io
-        from datetime import datetime as _dt
 
         def _safe(v):
             # CSV formula-injection guard: a spreadsheet executes a cell that
@@ -78,11 +89,12 @@ def build(ctx) -> APIRouter:
             s = "" if v is None else str(v)
             return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
 
+        from multibus.core import clock
         buf = _io.StringIO()
         w = csv.writer(buf)
         w.writerow(["time", "user", "ip", "action", "target", "status", "detail"])
         for e in reversed(ctx.audit_log.recent(10000, stream=_stream(stream))):
-            w.writerow([_dt.fromtimestamp(e.get("ts", 0)).isoformat(sep=" ", timespec="seconds"),
+            w.writerow([clock.local(e.get("ts", 0)).isoformat(sep=" ", timespec="seconds"),
                         _safe(e.get("user", "")), _safe(e.get("ip", "")), _safe(e.get("action", "")),
                         _safe(e.get("target", "")), _safe(e.get("status", "")), _safe(e.get("detail", ""))])
         from fastapi.responses import Response as _Resp
@@ -90,15 +102,41 @@ def build(ctx) -> APIRouter:
                      headers={"Content-Disposition": 'attachment; filename="audit.csv"'})
 
     @r.get("/api/events")
-    async def get_events(limit: int = 100):
-        """Recent events (newest first), persisted across restarts."""
-        return {"events": event_log.recent(min(max(1, limit), 300))}
+    def get_events(limit: int = 100, before: Optional[float] = None):
+        """Recent events (newest first, at most 300), persisted across restarts.
+        ``before``: those said at that time (epoch seconds) or earlier. The ``ts`` of the
+        last one received asks for the page before it, which starts with that one again."""
+        return {"events": event_log.recent(min(max(1, limit), 300), before=before)}
 
     @r.get("/api/alerts")
     async def get_alerts(limit: int = 50):
         """Alerting config/status + recently fired alerts."""
         return {"status": alert_mgr.status(),
                 "alerts": alert_mgr.recent(min(max(1, limit), 100))}
+
+    @r.get("/api/alarms")
+    async def get_alarms(history: int = 100):
+        """The alarm list (ADR-0073): what is wrong or not yet acknowledged, and what
+        was (newest first, up to ``history``)."""
+        return alert_mgr.alarms.view(min(max(0, history), 500))
+
+    @r.post("/api/alarms/ack")
+    def acknowledge_alarms(request: Request, payload: Dict = Body(...)):
+        """Say that alarms were seen: ``{ids: […], note?, rev?}``. One that is over goes
+        to the history; one still true stays, acknowledged. ``rev`` is that of the list it
+        was seen in: what got worse or was raised again since stays unacknowledged."""
+        ids, note = payload.get("ids"), payload.get("note") or ""
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 500 or not all(isinstance(i, str) for i in ids):
+            raise HTTPException(status_code=422, detail={"errors": ["ids: a list of 1..500 alarm ids"]})
+        if not isinstance(note, str) or len(note) > 300:
+            raise HTTPException(status_code=422, detail={"errors": ["note: a text of at most 300 characters"]})
+        rev = payload.get("rev")
+        if rev is not None and (isinstance(rev, bool) or not isinstance(rev, int)):
+            raise HTTPException(status_code=422, detail={"errors": ["rev: the number the list came with"]})
+        by = getattr(request.state, "user", None) or "operator"
+        done = alert_mgr.alarms.acknowledge(ids, by, note.strip(), rev)
+        alert_mgr.alarms.flush()
+        return {"acknowledged": done, "counts": alert_mgr.alarms.counts()}
 
     @r.post("/api/alerts/test")
     async def test_alert(payload: Dict = Body(default={})):
@@ -133,15 +171,20 @@ def build(ctx) -> APIRouter:
         if _webhook and not _secrets_visible(request, auth_state, api_key):
             from ..core.redact import redact_url
             _webhook = redact_url(_webhook)
+        # an SMS or push body often holds a credential, and so may the service's address (AUD-SEC-2)
+        _body, _ad_url = a.get("webhook_body", None), (a.get("alertd") or {}).get("url", "") or ""
+        if not _secrets_visible(request, auth_state, api_key):
+            from ..core.redact import redact_url
+            _body, _ad_url = _masked_body(_body), redact_url(_ad_url) if _ad_url else ""
         return {
             "enabled": bool(a.get("enabled", False)),
             "mqtt": bool(a.get("mqtt", True)),
             "webhook_url": _webhook,
             "webhook_headers": {k: _HDR_MASK for k in (a.get("webhook_headers") or {})},
-            "webhook_body": a.get("webhook_body", None),
+            "webhook_body": _body,
             "alertd": {
                 "enabled": bool((a.get("alertd") or {}).get("enabled", False)),
-                "url": (a.get("alertd") or {}).get("url", "") or "",
+                "url": _ad_url,
                 "api_key": (_HDR_MASK if (a.get("alertd") or {}).get("api_key") else ""),
                 "source": (a.get("alertd") or {}).get("source", "") or "",
                 "timeout_s": (a.get("alertd") or {}).get("timeout_s", 8),
@@ -185,6 +228,11 @@ def build(ctx) -> APIRouter:
         body = payload.get("webhook_body", a.get("webhook_body"))
         if body not in (None, "") and not isinstance(body, dict):
             errors.append("webhook_body must be a JSON object or empty")
+        elif body and body != a.get("webhook_body"):
+            if body == _masked_body(a.get("webhook_body")):
+                body = a.get("webhook_body")            # the hidden form, sent back as it was shown
+            elif _HDR_MASK in json.dumps(body, ensure_ascii=False):
+                errors.append("webhook_body: it still holds the mask in place of its texts — enter the whole body")
         # a number is stored as sent or refused, never replaced by a default
         # (ADR-0064); null or absent keeps the stored one
         for key, whole, low, said in (("min_interval_s", False, 1, "seconds, 1 or more"),
@@ -218,10 +266,8 @@ def build(ctx) -> APIRouter:
             a["signals"] = {**(a.get("signals") or {}),
                             **{k: flag(payload["signals"], k) for k in payload["signals"]}}
         if "threshold_deadband_pct" in payload:
-            try:
-                a["threshold_deadband_pct"] = max(0.0, float(payload["threshold_deadband_pct"]))
-            except (TypeError, ValueError):
-                errors.append("threshold_deadband_pct must be a number")
+            a["threshold_deadband_pct"] = number(payload, "threshold_deadband_pct",
+                                                 a.get("threshold_deadband_pct", 2.0), low=0, high=100)
         if "bridge" in payload:
             from multibus.transports.serial.bridge_diag import validate_thresholds
             bt = payload.get("bridge")
@@ -251,7 +297,15 @@ def build(ctx) -> APIRouter:
             if not isinstance(ad_in, dict):
                 raise HTTPException(status_code=422, detail={"errors": [*errors, "alertd must be a JSON object"]})
             ad_old = (config.alerts or {}).get("alertd") or {}
-            url = str(ad_in.get("url", ad_old.get("url", "")) or "").strip()
+            _ad_cur = str(ad_old.get("url", "") or "")
+            url = str(ad_in.get("url", _ad_cur) or "").strip()
+            if url and _ad_cur:
+                from ..core.redact import redact_url
+                if url == redact_url(_ad_cur) != _ad_cur:
+                    url = _ad_cur
+            why = _blind_edit(request, auth_state, api_key, url, _ad_cur)
+            if why:
+                errors.append(f"alertd.url: {why}")
             if url and not (url.startswith("http://") or url.startswith("https://")):
                 errors.append("alertd.url must start with http:// or https://")
             # merge over the stored block: a key the form does not show

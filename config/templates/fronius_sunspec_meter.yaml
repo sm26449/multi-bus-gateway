@@ -5,7 +5,7 @@
 #
 # NOTE: a real Fronius Symo DataManager does NOT accept this — it reads its Smart
 # Meter over the native Carlo Gavazzi map, not SunSpec. For Fronius use the
-# `fronius_ts_native` template instead (see docs/VIRTUAL-METER.md). This template
+# `fronius_ts_native` template instead (see docs/MANUAL.md, chapter 11). This template
 # is kept as a clean SunSpec reference + encoder conformance fixture.
 template:
   id: fronius_sunspec_meter

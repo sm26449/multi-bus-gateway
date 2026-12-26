@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timezone
-from typing import Tuple
+from typing import Optional, Tuple
 
 SUNRISE_DEG = -0.833        # true (geometric) elevation at sunrise and sunset
 # "asleep, not missing": a PV unit quiet with the sun below this at its place is asleep
@@ -41,7 +41,7 @@ SUNRISE_DEG = -0.833        # true (geometric) elevation at sunrise and sunset
 ASLEEP_BELOW_DEG = 5.0
 NIGHT_BELOW_DEG = -1.0
 LAST_LIGHT_DEG = 10.0       # below this a PV unit makes so little that its day may be called whole
-_place_provider = None       # (place id) -> the sun's elevation there, or None
+_place_provider = None       # (place id[, when]) -> the sun's elevation there, or None
 
 
 def set_place_provider(fn) -> None:
@@ -51,13 +51,13 @@ def set_place_provider(fn) -> None:
     _place_provider = fn
 
 
-def elevation_at(place: str):
-    """The sun's elevation at a place, or None: no provider, no location."""
+def elevation_at(place: str, when: Optional[float] = None):
+    """The sun's elevation at a place, now or at ``when`` (epoch), or None: no provider, no location."""
     fn = _place_provider
     if fn is None:
         return None
     try:
-        return fn(place)
+        return fn(place) if when is None else fn(place, when)
     except Exception:  # noqa: BLE001 — no sun, no asleep handling
         return None
 

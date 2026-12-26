@@ -149,6 +149,20 @@ try {
   check('buses: Save sends RS-485 for that port only', /ports\/spi0\.0%3A0\/serial$/.test(p.url || '')
         && p.body && p.body.rs485 === true && p.body.baud === 9600, JSON.stringify(p));
   // enable a SoC UART: a warning first, then the opt-in is sent
+  // the same Save on a bus with devices: the review of Edit bus line… comes first
+  await page.route('**/api/buses', r => r.fulfill({ json: { buses: [{ id: 'b1', kind: 'bridge', bridge: { id: 'e2e-pi', name: 'e2e-pi' },
+    port: 7003, devices: [{ id: 'm1', name: 'm1' }] }] } }));
+  const lines = [];
+  await page.route('**/api/buses/b1/line*', r => { lines.push(r.request().url());
+    return r.fulfill({ json: { status: 'dry_run', line: { to: '19200 8N1' }, restart: ['m1'], devices: [{ id: 'm1', name: 'm1', from: '9600 8N1', to: '19200 8N1' }] } }); });
+  const before = page.posted.length;
+  page.dlg.answers.push(false);
+  await rows.nth(1).locator('button:has-text("Save")').click();
+  await page.waitForTimeout(500);
+  check('buses: Save on a bus with devices names them first, and Cancel changes nothing', page.posted.length === before
+        && lines.length === 1 && /dry_run=true/.test(lines[0]) && /m1/.test(JSON.stringify(page.dlg.seen.at(-1))), JSON.stringify([lines, page.dlg.seen.at(-1)]));
+  await page.unroute('**/api/buses');
+  await page.unroute('**/api/buses/b1/line*');
   await page.locator('#bridgeInfoBody .br-blocked-item[data-status="not-enabled"] button:has-text("Enable")').click();
   await page.waitForTimeout(400);
   const asked = page.dlg.seen.at(-1) || {};
@@ -156,6 +170,12 @@ try {
   check('buses: Enable warns before serving a SoC UART', /nothing else uses it/.test(asked.message || ''), JSON.stringify(asked));
   check('buses: Enable sends the opt-in for that port', /ports\/00%3A05\/enable$/.test(pe.url || '')
         && pe.body && pe.body.enabled === true, JSON.stringify(pe));
+  // Disable asks too: Cancel sends nothing
+  const sentEnable = page.posted.length;
+  page.dlg.answers.push(false);
+  await page.evaluate(() => window.app.bridgeEnablePort('e2e-pi', 'spi0.0:0', false));
+  check('buses: Disable asks first, and Cancel sends nothing', /Stop serving/.test((page.dlg.seen.at(-1) || {}).title || '')
+        && page.posted.length === sentEnable, JSON.stringify(page.dlg.seen.at(-1)));
   // ── the Devices page: a moved bus is said, and followed in one click ──
   await page.evaluate(() => window.app.closeModal?.('bridgeInfoModal'));
   await page.evaluate(() => window.app.navigateTo('devices'));

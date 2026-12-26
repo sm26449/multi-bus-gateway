@@ -96,7 +96,8 @@ def test_mqtt_cold_start_branches(frozen):
     q.last_msg_mono = None
     q.connected = False
     assert q.data_health() == {
-        "status": "down", "stale": False, "staleness_age_s": None}
+        "status": "down", "stale": False, "staleness_age_s": None,
+        "reason": "not connected to the MQTT broker :1883"}
     q.connected = True
     assert q.data_health() == {
         "status": "ok", "stale": False, "staleness_age_s": None}
@@ -111,7 +112,8 @@ def test_mqtt_fresh_and_stale(frozen):
         "status": "ok", "stale": False, "staleness_age_s": 2.0}
     q.last_msg_mono = NOW_MONO - 9999
     assert q.data_health() == {
-        "status": "down", "stale": True, "staleness_age_s": 9999.0}
+        "status": "down", "stale": True, "staleness_age_s": 9999.0,
+        "reason": "nothing heard for 2 h 46 min"}
 
 
 # ── CAN ───────────────────────────────────────────────────────────────────────
@@ -130,7 +132,7 @@ def test_can_no_frame_yet(frozen):
     c.last_rx_mono = None
     assert c.data_health() == {
         "status": "stale", "stale": True, "staleness_age_s": None,
-        "reason": "no frame heard yet"}
+        "reason": "no frame of this device heard yet"}
 
 
 def test_can_fresh_and_stale(frozen):
@@ -142,7 +144,7 @@ def test_can_fresh_and_stale(frozen):
     c.last_rx_mono = NOW_MONO - 9999
     assert c.data_health() == {
         "status": "stale", "stale": True, "staleness_age_s": 9999.0,
-        "reason": "no frame for 9999s"}
+        "reason": "nothing heard for 2 h 46 min"}
 
 
 # ── RTU tap ───────────────────────────────────────────────────────────────────
@@ -169,7 +171,7 @@ def test_rtu_no_traffic_fresh_stale(frozen):
     assert rt.data_health() == {"status": "ok"}
     rt.last_rx_mono = NOW_MONO - 9999
     # ADR-0054: a stale tap says how long it has been silent (the banner, the fleet age)
-    assert rt.data_health() == {"status": "stale", "reason": "no traffic for 9999s",
+    assert rt.data_health() == {"status": "stale", "reason": "nothing heard for 2 h 46 min",
                                 "staleness_age_s": 9999.0}
 
 

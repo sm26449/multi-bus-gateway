@@ -40,7 +40,10 @@ changelog section as **breaking** and documented in `docs/upgrade-guide.md`.
    ```
 
 6. Wait for the *Release image* workflow (Actions tab). It takes a few
-   minutes; arm64 is built under QEMU.
+   minutes; arm64 is built under QEMU. The tags appear only at its last step,
+   after both images passed the vulnerability scan on both architectures. If a
+   scan stops it, nothing was published: update the base image or the lock and
+   tag the next version.
 7. Verify the image, on an amd64 host and on an arm64 one if you can:
 
    ```bash
@@ -54,7 +57,7 @@ changelog section as **breaking** and documented in `docs/upgrade-guide.md`.
 ## After the release
 
 - Users on the published image upgrade with
-  `MBG_VERSION=X.Y.Z docker compose pull && docker compose up -d`; the
+  `MBG_VERSION=X.Y.Z` in `.env`, then `docker compose pull && docker compose up -d`; the
   upgrade guide covers pinning and rolling back by tag.
 - A pre-release (`vX.Y.Z-rc1`) also publishes images; only tag one when you
   want testers on it — `latest` moves only with non-prerelease tags (the workflow gates it).

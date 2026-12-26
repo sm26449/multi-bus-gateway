@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
-# Copyright (C) 2024-2026 Stefan Maldaianu <sm26449@diysolar.ro>
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU Affero General Public License as published by
@@ -70,8 +70,12 @@ def _transport(tpl):
     regs = tpl.get("registers", [])
     if "mqtt" in tr or (not tr and any(r.get("topic") for r in regs)):
         return "mqtt"
+    if any(x in ("can", "can_tap") for x in tr) or (not tr and any(r.get("can_id") for r in regs)):
+        return "can"
     if "rtu_tap" in tr:
         return "rtu_tap"
+    if any(x.startswith("seplos_v2") for x in tr):
+        return "seplos_v2"
     if any(x in ("tcp", "rtu", "rtu-tcp") for x in tr):
         return "modbus"
     if "http" in tr or (regs and all(r.get("json_path") for r in regs)):
@@ -87,6 +91,15 @@ def _transport_long(tpl):
         return "HTTP/JSON — values by `json_path`"
     if kind == "mqtt":
         return "MQTT — values by `json_path` from the subscribed payload"
+    if kind == "can":
+        br = (tpl.get("protocol", {}) or {}).get("bitrate")
+        return ("CAN **listen-only** — signals by frame id and bits, DBC semantics"
+                + (f" · {br // 1000} kbit/s" if br else ""))
+    if kind == "seplos_v2":
+        how = ("**listen only** (the inter-pack tap)" if (tpl.get("protocol") or {}).get("listen_only")
+               else "poll or listen")
+        return (f"Seplos V2 ASCII protocol (read-only; {how}) — rows read the "
+                f"driver's fixed virtual input map · byte order **{ORDER_LABEL.get(bo, bo)}**")
     fc = _fc_summary(regs)
     pre = "Modbus RTU **listen-only tap** (decodes another master's exchanges): " if kind == "rtu_tap" else ""
     return f"{pre}{fc} · byte order **{ORDER_LABEL.get(bo, bo)}**"
@@ -100,6 +113,10 @@ def _transport_short(tpl):
         return "HTTP/JSON"
     if kind == "mqtt":
         return "MQTT"
+    if kind == "seplos_v2":
+        return "Seplos V2 ASCII (virtual map)"
+    if kind == "can":
+        return "CAN (listen-only)"
     fcs = "+".join(FC_BY_TYPE.get(k, k).split(" ")[0]
                    for k in sorted({r.get("register_type", "holding") for r in regs})) or "FC03"
     return f"{'RTU tap ' if kind == 'rtu_tap' else ''}{fcs} / {bo}"
@@ -114,6 +131,22 @@ def _reg_table(regs):
             dec=addr, hx=addr, name=r.get("name", ""), label=r.get("label", ""),
             dt=r.get("data_type", ""), sc=r.get("scale", 1),
             unit=(r.get("unit") or "—"), pg=r.get("poll_group", "")))
+    return "\n".join(rows)
+
+
+def _can_table(regs):
+    rows = ["| CAN id | Bits (start+length, order) | Name | Description | Type | Scale | Unit |",
+            "|---|---|---|---|---|---|---|"]
+
+    def cid(r):
+        v = r.get("can_id")
+        return int(v, 0) if isinstance(v, str) else int(v)
+    for r in sorted(regs, key=lambda x: (cid(x), x.get("start_bit", 0))):
+        rows.append("| 0x{id:X}{ext} | {sb}+{bl} {bo} | `{name}` | {label} | {dt} | {sc} | {unit} |".format(
+            id=cid(r), ext=" (29-bit)" if r.get("can_id_extended") else "",
+            sb=r.get("start_bit"), bl=r.get("bit_length"), bo=r.get("byte_order", "little"),
+            name=r.get("name", ""), label=r.get("label", ""), dt=r.get("data_type", ""),
+            sc=r.get("scale", 1), unit=(r.get("unit") or "—")))
     return "\n".join(rows)
 
 
@@ -141,6 +174,8 @@ def _section(tpl):
         top = ", ".join(f"{k} ({v})" for k, v in sorted(cats.items(), key=lambda kv: -kv[1])[:10])
         lines.append(f"_Large built-in map ({len(regs)} registers) — not dumped here._ "
                      f"Categories: {top}.")
+    elif _transport(tpl) == "can":
+        lines.append(_can_table(regs))
     else:
         lines.append(_reg_table(regs))
     calcs = tpl.get("calculated") or []
@@ -158,6 +193,33 @@ def _section(tpl):
             lines.append("| `{n}` | `{t}` | `{e}` | {d} |".format(
                 n=c.get("name", ""), t=c.get("topic", "") or c.get("name", ""),
                 e=str(c.get("expr", "")).replace("|", "\\|"), d=decoded))
+    for key, comp in (tpl.get("components") or {}).items():
+        lines.append("")
+        lines.append(f"### Component `{key}` — {comp.get('name', key)}")
+        lines.append("")
+        lines.append(f"Added to a device of this template any number of times, by instance "
+                     f"(`{{instance}}` in its topics), and read through that device's "
+                     f"connection. Its own template id is `{tpl['id']}:{key}`.")
+        if comp.get("description"):
+            lines.append("")
+            lines.append(f"> {comp['description']}")
+        inst = comp.get("instance") or {}
+        if inst.get("hint"):
+            lines.append("")
+            lines.append(f"- **{inst.get('label') or 'Instance'}:** {inst['hint']}")
+        if (comp.get("discover") or {}).get("topic"):
+            lines.append(f"- **Found on the device** through `{comp['discover']['topic']}`.")
+        lines.append("")
+        lines.append(_reg_table(comp.get("registers") or []))
+        ccalcs = comp.get("calculated") or []
+        if ccalcs:
+            lines.append("")
+            lines.append("| Derived | MQTT topic | Formula |")
+            lines.append("|---|---|---|")
+            for c in ccalcs:
+                lines.append("| `{n}` | `{t}` | `{e}` |".format(
+                    n=c.get("name", ""), t=c.get("topic", "") or c.get("name", ""),
+                    e=str(c.get("expr", "")).replace("|", "\\|")))
     lines.append("")
     return "\n".join(lines)
 

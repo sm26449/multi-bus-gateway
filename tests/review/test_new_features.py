@@ -396,19 +396,15 @@ def test_query_history_reads_an_endpoint_total_as_a_field(monkeypatch):
     """An endpoint's totals are fields named after the total (tagged
     aggregate=endpoint), not a `name` tag over `value` — the per-register
     filter found nothing for every installation chart."""
-    import influxdb_client
+    from multibus.outputs import history_archive as ha
     seen = []
 
-    class _QA:
-        def query(self, flux, org=None):
-            seen.append(flux)
-            return []
-
-    class _Client:
-        def __init__(self, **kw): pass
-        def query_api(self): return _QA()
-        def close(self): pass
-    monkeypatch.setattr(influxdb_client, "InfluxDBClient", _Client)
+    def rows(self, flux):
+        if ha.SUFFIX + '"' in flux:                    # no archive beside this one
+            raise ha.InfluxError(404, "bucket not found")
+        seen.append(flux)
+        return iter(())
+    monkeypatch.setattr(ha.Influx, "rows", rows)
     _pub().query_history("pack_average_soc", bucket="seplos", device_tag="battery-bank",
                          aggregate=True)
     _pub().query_history("_TEMPERATUR")

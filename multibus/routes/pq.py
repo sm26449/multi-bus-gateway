@@ -26,6 +26,7 @@ from fastapi import APIRouter, Body, HTTPException, Query
 from ..vendors.pq_recorder import (ARCHIVE_PACING_KEYS, WAVEFORM_CHANNELS,
                                    _pacing_number, device_base_url,
                                    fetch_waveform_live, template_supports_pq)
+from ._shared import influx_failed
 
 
 def build(ctx) -> APIRouter:
@@ -80,7 +81,7 @@ def build(ctx) -> APIRouter:
             influx.query_pq_events, _pq_bucket(dev),
             dev.influxdb_device_tag or dev.id, start, limit)
         if "error" in res:
-            raise HTTPException(status_code=400, detail=res["error"])
+            raise influx_failed(res)
         return res
 
     @r.get("/api/pq/waveform")
@@ -101,7 +102,7 @@ def build(ctx) -> APIRouter:
             influx.query_pq_waveform, event, channel,
             _pq_bucket(dev), dev.influxdb_device_tag or dev.id)
         if "error" in res:
-            raise HTTPException(status_code=400, detail=res["error"])
+            raise influx_failed(res)
         if res.get("series"):
             return res
 
@@ -146,7 +147,8 @@ def build(ctx) -> APIRouter:
     async def pq_config(payload: Dict = Body(...),
                         device: str = Query(default="")):
         """Set a device's PQ recorder config and (re)start its poller.
-        Body: {enabled, poll_s?, archive_waveforms?, base_url?}. Non-GET, so
+        Body: {enabled?, poll_s?, archive_waveforms?, base_url?, bucket?}; a
+        key left out keeps what is stored. Non-GET, so
         the auth middleware already requires an operator/admin session."""
         dev = _device(device)
         if payload.get("enabled") and not _supports(dev):
@@ -156,10 +158,7 @@ def build(ctx) -> APIRouter:
         cfg = {k: payload[k] for k in
                ("enabled", "poll_s", "archive_waveforms", "base_url", "bucket")
                if k in payload}
-        # the waveform-archive pacing keys (PQ-STALL-1): numbers >= 0; kept
-        # from the current block when the body leaves them out (the UI form
-        # does not carry them, and a save must not drop a hand-set value)
-        _cur = dict(getattr(dev, "pq_recorder", {}) or {})
+        # the waveform-archive pacing keys (PQ-STALL-1): numbers >= 0
         for k in ARCHIVE_PACING_KEYS:
             if k in payload:
                 if _pacing_number(payload[k]) is None:
@@ -167,8 +166,6 @@ def build(ctx) -> APIRouter:
                         "errors": [f"{k}: a number, 0 or more"],
                         "fields": {k: "a number, 0 or more"}})
                 cfg[k] = payload[k]
-            elif k in _cur:
-                cfg[k] = _cur[k]
         # the interval: a number of seconds, at least 30 (the recorder's own
         # floor) — a word, a boolean or a blank is refused, never stored
         # (review of L3.11b, m5)
@@ -178,6 +175,9 @@ def build(ctx) -> APIRouter:
                 raise HTTPException(status_code=422, detail={
                     "errors": ["poll_s: seconds, a number of at least 30"],
                     "fields": {"poll_s": "seconds, a number of at least 30"}})
+        # a key the body leaves out stays as stored (a hand-set value too); only
+        # what the body names was checked above
+        cfg = {**(getattr(dev, "pq_recorder", {}) or {}), **cfg}
         try:
             config.set_pq_recorder(dev.id, cfg)
         except ValueError as e:

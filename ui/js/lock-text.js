@@ -22,6 +22,17 @@
     if (typeof JanitzaMonitor !== 'undefined') {
         Object.assign(JanitzaMonitor.prototype, {
             _lockText(lock) { return api.text(lock, (k, d, p) => this.t(k, d, p)); },
+            // the field a lock holds, as the forms name it
+            _lockField(f) {
+                const t = (k, d) => this.t(k, d);
+                return ({ device: t('lockf.device', 'The whole device'), id: t('lockf.id', 'Device ID'), template: t('lockf.template', 'Template'),
+                    'polling.enabled': t('lockf.enabled', 'Reading on or off'), 'identity.name': t('lockf.name', 'Name'),
+                    'identity.type': t('lockf.type', 'Type'), connection: t('lockf.connection', 'Connection'),
+                    'connection.protocol': t('lockf.protocol', 'Protocol'), 'connection.role': t('lockf.role', 'Role on the bus'),
+                    'connection.line': t('lockf.line', 'Line settings'), 'connection.template': t('lockf.template', 'Template'),
+                    'outputs.mqtt': 'MQTT', 'outputs.influxdb': 'InfluxDB', 'outputs.ha_discovery': 'Home Assistant',
+                    'outputs.http_output': t('lockf.rest', 'REST push') })[f] || String(f || '');
+            },
         });
     }
 }(typeof self !== 'undefined' ? self : this, function () {

@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* End-to-end validation of the endpoint's operator-defined totals, InfluxDB
  * tags and extra InfluxDB outputs (3.85.0): everything is set from the
  * endpoint page, persisted, kept by the settings dialog and live in the totals.

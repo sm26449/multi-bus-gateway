@@ -17,6 +17,8 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
+from multibus.core import storage
+
 # the fields a Virtual BMS instance persists (ADR-0037 + ADR-0045); `armed` is runtime, never config
 _FIELDS = ("id", "name", "profile", "channel", "packs", "bounds", "floor",
            "manufacturer", "period_s", "field_map", "fields", "inverter",
@@ -218,7 +220,7 @@ def build(ctx) -> APIRouter:
             e = _save_failed
             logger.error("virtual BMS: the configuration could not be saved (%s) — nothing changed", e)
             raise HTTPException(status_code=503, detail={"errors": [
-                f"the configuration could not be saved ({type(e).__name__}) — nothing was changed"]})
+                f"the configuration could not be saved ({storage.said(e, config.config_path.parent)}) — nothing was changed"]})
         m = _mgr(request)
         if apply is not None:
             m.add_or_replace(apply)

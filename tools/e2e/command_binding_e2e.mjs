@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* A command's binding and its channel's pace, edited where an operator
  * looks for them (ADR-0019): the Commands tab of a device of its own (GX,
  * drive), read-only with a pointer on an installation's unit, the same
@@ -187,6 +189,8 @@ try {
   const ro = panel.locator('.cb-form');
   check('unit: the fields are shown read-only', await ro.count() > 0 && await panel.locator('.cb-form input:not([disabled])').count() === 0);
   check('unit: no Save of its own', await panel.locator('.cb-form [data-cb-save]').count() === 0);
+  check('unit: the settings are closed under their command', await panel.locator('details.cb-set').count() > 0 && await panel.locator('details.cb-set[open]').count() === 0);
+  await panel.locator('details.cb-set > summary').first().click();
   check('unit: the pointer to the group', /Set in the installation's group/.test(await panel.locator('[data-cb-pointer]').first().innerText()));
   await shot(chan('power'), 'unit-readonly');
   await panel.locator('[data-cb-pointer] a').first().click();

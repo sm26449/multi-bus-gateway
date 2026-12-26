@@ -38,6 +38,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from multibus.codec.register_parser import RegisterParser
 from multibus.codec.value_decode import apply_corrections
+from multibus.core import why as _why
 from multibus.transports.health import age_s, health
 
 logger = logging.getLogger(__name__)
@@ -343,16 +344,17 @@ class TapReader:
 
     def _open_serial(self) -> bool:
         try:
-            import serial
-            self._serial = serial.Serial(
-                port=self.port, baudrate=self.baudrate, parity=self.parity,
+            from multibus.transports.listening import open_quiet_serial
+            self._serial = open_quiet_serial(
+                self.port, baudrate=self.baudrate, parity=self.parity,
                 stopbits=self.stopbits, bytesize=self.bytesize,
                 timeout=0.05)                      # poll the gap at 20 Hz
         except Exception as e:  # noqa: BLE001 — port missing/busy: say why, try again later
-            if str(e) != self.open_error:          # once per distinct reason, not every 3 s
+            said = _why.said(e, self.port)
+            if said != self.open_error:            # once per distinct reason, not every 3 s
                 logger.warning("rtu_tap %s: cannot open port — %s (trying again every %g s)",
                                self.port, e, self.REOPEN_S)
-            self.open_error = str(e)
+            self.open_error = said
             self._serial = None
             return False
         self.open_error = ""                       # a past failure is not today's
@@ -389,7 +391,7 @@ class TapReader:
             except Exception as e:  # noqa: BLE001 — adapter yanked mid-read
                 if stop.is_set():
                     break              # our own close() interrupted the read
-                self.open_error = str(e)
+                self.open_error = _why.said(e, self.port)
                 if isinstance(ser, _TcpSource):
                     # a network hiccup: say so, wait, connect again
                     logger.warning("rtu_tap %s: bridge connection lost — %s", self.port, e)
@@ -461,6 +463,19 @@ class TapReader:
             return None
         return self._shape.get((fc, nbytes))
 
+    # (what, when, words) of the write that was the LAST frame on the bus, not yet confirmed. Any
+    # other frame clears it, as it clears _last_req: after a refusal the same write sent again is
+    # a question again, not the slave's echo.
+    _open_write = None
+    # (what, when) of the single write a slave refused. FC6's echo is the question word for word, so
+    # while the master keeps repeating a refused one, a repetition proves nothing (AUD5-R10).
+    _refused_write = None
+
+    @staticmethod
+    def _taken(asked, what, now: float) -> bool:
+        """This frame confirms the write asked for just before it."""
+        return asked is not None and asked[0] == what and now - asked[1] <= 1.0      # a write may take a slave longer
+
     def _maybe_log_stats(self, now: float) -> None:
         if self._stats_log_mono is None:
             self._stats_log_mono = now
@@ -474,6 +489,7 @@ class TapReader:
 
     def _on_frame(self, frame: bytes, now: float, dropped_before: int = 0) -> None:
         prev, self._last_req = self._last_req, None      # strict: one frame of memory
+        asked, self._open_write = self._open_write, None
         if not frame_crc_ok(frame):
             self.crc_errors += 1
             return
@@ -487,13 +503,21 @@ class TapReader:
         body = frame[:-2]
         if fc & 0x80:
             self.exceptions += 1
+            if fc == 0x86 and asked is not None and asked[0][:2] == (unit, 6):
+                self._refused_write = (asked[0], now)
             self._note(now, unit, fc & 0x7F, kind='exception',
                        detail=f"code {body[2] if len(body) > 2 else '?'}")
             return
         if fc in (1, 2):
             # coil/discrete reads: the request counts BITS, the response packs
             # them 8 to a byte LSB-first. Dispatched in BIT-address space.
-            if len(frame) == 8:                            # request
+            # 17-24 bits come back in 3 bytes: that ANSWER is 8 bytes long too, and only the
+            # question just before it tells the two apart (AUD-ACQ-9). The same frame again is the
+            # question repeated (address 0x03xx, a silent slave), not an answer.
+            answers = (prev is not None and prev[:2] == (unit, fc) and body[2] == 3
+                       and (prev[3] + 7) // 8 == 3 and now - prev[4] <= _RESPONSE_WINDOW_S
+                       and prev[2:4] != ((body[2] << 8) | body[3], (body[4] << 8) | body[5]))
+            if len(frame) == 8 and not answers:            # request
                 addr = (body[2] << 8) | body[3]
                 count = (body[4] << 8) | body[5]
                 self._last_req = (unit, fc, addr, count, now)
@@ -557,14 +581,19 @@ class TapReader:
         if fc == 6 and len(frame) == 8:                    # write single (req == echo)
             addr = (body[2] << 8) | body[3]
             value = (body[4] << 8) | body[5]
-            # the echo repeats the request a few ms later — dispatch once
-            key = (unit, addr, value)
-            if getattr(self, '_last_w', None) == key and now - getattr(self, '_last_w_t', 0) < 0.5:
+            # the slave repeats the request when it took it: only then is it the device's value. A
+            # refused or unanswered write is not (AUD-ACQ-10)
+            what = (unit, 6, addr, value)
+            unproven = self._taken(self._refused_write, what, now)
+            if unproven:
+                self._refused_write = (what, now)          # as long as it goes on
+            if self._taken(asked, what, now):
+                if not unproven:
+                    self._dispatch(unit, addr, [value], now, fc)
                 return
-            self._last_w, self._last_w_t = key, now
+            self._open_write = (what, now, [value])
             self.writes_seen += 1
             self._note(now, unit, fc, kind='write', detail=f"@{addr} = {value}")
-            self._dispatch(unit, addr, [value], now, fc)
             return
         if fc == 16 and len(body) >= 7 and len(frame) == 9 + body[6]:  # write-multi request
             addr = (body[2] << 8) | body[3]
@@ -573,7 +602,13 @@ class TapReader:
                 words = [(body[7 + 2 * i] << 8) | body[8 + 2 * i] for i in range(count)]
                 self.writes_seen += 1
                 self._note(now, unit, fc, kind='write', detail=f"@{addr} x{count}")
-                self._dispatch(unit, addr, words, now, fc)
+                self._open_write = ((unit, 16, addr, count), now, words)
+            return
+        if fc == 16 and len(frame) == 8:                   # …and the slave's word that it took it
+            addr = (body[2] << 8) | body[3]
+            self._note(now, unit, fc, kind='write', detail=f"@{addr} confirmed")
+            if self._taken(asked, (unit, 16, addr, (body[4] << 8) | body[5]), now):
+                self._dispatch(unit, addr, asked[2], now, fc)
             return
         self._note(now, unit, fc, kind='other')
 
@@ -651,6 +686,7 @@ class _TcpSource:
 
     def read(self, n: int) -> bytes:
         import socket
+        from multibus.transports.listening import notice_a_dead_peer, quiet
         from multibus.transports.serial import bridge_guard
         if self._sock is None:
             # through our serial bridge: only the bus this tap was bound to
@@ -658,10 +694,13 @@ class _TcpSource:
                 st = bridge_guard.state(self.host, self.port) or {}
                 raise ConnectionError(st.get("detail") or "the bridge serves another adapter here")
             self._sock = socket.create_connection((self.host, self.port), timeout=5)
+            notice_a_dead_peer(self._sock)
             self._sock.settimeout(0.05)
         try:
             data = self._sock.recv(n)
-        except socket.timeout:
+        except socket.timeout as e:
+            if not quiet(e):
+                raise
             return b""
         if not data:
             raise ConnectionError("the bridge closed the connection")
@@ -788,7 +827,11 @@ class RtuTapClient:
                 raw_words = words[r.address - addr: r.address - addr + n]
                 in_window.append((r, raw_words))
                 if n == 1:
-                    raw_now[r.name] = raw_words[0]
+                    # as its row reads it: a scale factor of -1 is 65535 unsigned (AUD-ACQ-5)
+                    v = self.parser.parse_value(raw_words, getattr(r, 'data_type', 'uint16') or 'uint16',
+                                                nan=getattr(r, 'nan', None))
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        raw_now[r.name] = v
         siblings = {**self._sibling_raw, **raw_now}
         parsed = []
         for r, raw_words in in_window:
@@ -937,7 +980,7 @@ class RtuTapClient:
             return health('stale', reason='no traffic observed yet')
         age = time.monotonic() - self.last_rx_mono
         if age > max(1, bound):
-            return health('stale', reason=f'no traffic for {int(age)}s', staleness_age_s=round(age, 1))
+            return health('stale', reason=_why.reason('silent', age=_why.lasted(age)), staleness_age_s=round(age, 1))
         return health('ok')
 
     def recent_frames(self, limit: int = 50) -> List[Dict]:

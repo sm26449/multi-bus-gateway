@@ -14,6 +14,8 @@ import time
 from datetime import datetime, tzinfo
 from typing import Callable, Optional
 
+from multibus.codec import counter_filter
+
 logger = logging.getLogger(__name__)
 
 _tz: Optional[tzinfo] = None
@@ -75,3 +77,7 @@ def between(start: float, end: float, at: Optional[datetime] = None) -> bool:
     if start < end:
         return start <= h < end
     return h >= start or h < end
+
+
+# the day counters (codec, a layer below) start again on this day, not on the container's
+counter_filter.local_day = day_key

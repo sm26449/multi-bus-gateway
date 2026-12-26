@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """CommandService — the device-command seam REST / MQTT / OPC UA all call.
 
 The command catalog (build/list/find), the readback-refresh scheduler, command
@@ -36,6 +38,7 @@ from multibus.control.command_transport import (CommandTransports,
                                                 modbus_driver_of as _modbus_driver_of,
                                                 mqtt_driver_of as _mqtt_driver_of)
 from multibus.control.lanes import BusBusy as _BusBusy
+from multibus.core import prerequisites as prereq
 from multibus.core.config import NETWORK_PROTOCOLS, SERIAL_PROTOCOLS
 from multibus.devices.validation import (CHANNEL_OVERRIDE_KEYS,
                                           channel_override_errors as _channel_override_errors,
@@ -551,6 +554,12 @@ class CommandService:
                         # or cleared while the revert waited — nothing to undo
                         return 409, {'status': 'cancelled', 'lease_renewed': True,
                                      'reason': 'the lease was renewed or cleared while the revert waited — nothing written'}
+                    if ctx['is_revert'] and rt is not None:
+                        # a safety rule may have taken the channel while the revert waited (AUD-CMD-1)
+                        holder = rt.safety_holder(dev_cfg.id, cmd.name)
+                        if holder is not None:
+                            return 409, {'status': 'cancelled', 'safety_holder': holder,
+                                         'reason': f"safety rule '{holder}' holds this channel now — nothing written"}
                     still_wanted = ctx['still_wanted']
                     if still_wanted is not None and not dry_run and not still_wanted():
                         # queued behind the bus while its rule left armed: the
@@ -600,6 +609,10 @@ class CommandService:
                             return 409, {'status': 'error', 'reason':
                                          f"device {dev_cfg.id} was rebuilt while the command waited "
                                          "— nothing written, send it again"}
+                        if not config.security.allow_writes:
+                            # the master switch, asked again like the lock (AUD-CMD-6)
+                            return 403, {'status': 'rejected', 'reason':
+                                         "writes were switched off while the command waited — nothing written"}
                         if _cur.write_locked:
                             return 403, {'status': 'rejected', 'reason':
                                          f"device '{dev_cfg.id}' was write-locked while the command "
@@ -698,6 +711,38 @@ class CommandService:
                 _cmd_dispatch.count(dev_cfg.id, cmd.name, 'held')
             return 409, res
 
+        def _end_channel_leases(dev_cfg, channel, regs, keep: Optional[int] = None, by=None) -> int:
+            """End the dead-men taken through any command of this channel (each is keyed on its
+            command's first register), ``keep`` aside. How many there were. ``by``: the command that
+            takes their place — one that writes a register ``by`` does not write stays, or nothing
+            would ever put that register back."""
+            mine = None if by is None else {w.get('register') for w in by.writes}
+            offered = [oc for oc in _commands_for(dev_cfg) if oc.get('channel') == channel and oc['def'].writes]
+            ended = 0
+            for m in _lease_mgr.leases_of([dev_cfg.id]):
+                a = int(m.get('address') or 0)
+                if m.get('register_type') != 'command' or a == keep:
+                    continue
+                # commands may share their first register: the lease says whose it is
+                took = [oc for oc in offered if oc['def'].name == m.get('command')] or [
+                    oc for oc in offered if getattr(regs.get(oc['def'].writes[0].get('register')), 'address', None) == a]
+                if not took or (mine is not None and not {w.get('register') for w in took[0]['def'].writes} <= mine):
+                    continue
+                _lease_mgr.clear(dev_cfg.id, 'command', a)
+                ended += 1
+            return ended
+
+        def _rule_took_channel(dev_cfg, name: str) -> None:
+            """An armed rule found the device already holding what it wants and sent nothing: the
+            channel is its own all the same, so an outside dead-man must not fire over it (AUD-CMD-1)."""
+            c = _find_command(dev_cfg, name)
+            if c is None:
+                return
+            tpl = _modbus_template_of(dev_cfg)
+            regs = {r.name: r for r in (tpl.registers if tpl else [])}
+            if _end_channel_leases(dev_cfg, c.get('channel'), regs):
+                logger.info("COMMAND lease on %s %s ended: a rule holds the channel now", dev_cfg.id, name)
+
         def _record(ctx, res: Dict):
             """What a command that ran leaves behind: the log, the device's
             events, the audit, the last result, the channel's view, the read-back
@@ -773,14 +818,7 @@ class CommandService:
             # A sequence is an outside writer: its lease behaves as before.
             is_rule = via.startswith('rule:')
             if is_rule and (ok or int(res.get('frames_sent') or 0) > 0):
-                # the whole CHANNEL: an outside lease taken through another command
-                # of it (keyed on that command's first register) ends too
-                for oc in _commands_for(dev_cfg):
-                    if oc.get('channel') != ctx['channel'] or not oc['def'].writes:
-                        continue
-                    first = regs.get(oc['def'].writes[0].get('register'))
-                    if first is not None:
-                        _lease_mgr.clear(dev_cfg.id, 'command', int(first.address))
+                _end_channel_leases(dev_cfg, ctx['channel'], regs)
             lease = 0 if (via == 'refresh' or is_rule) else int(lease_s if lease_s is not None else c['lease_s'] or 0)
             vp = cmd.value_param
             safe_keys = [vp.name] if (vp is not None and cmd.safe and vp.name in cmd.safe) else list((cmd.safe or {}).keys())
@@ -788,7 +826,8 @@ class CommandService:
             # F-03 (3.83.0): frames that went out are on the device whatever the
             # read-back said — an unverified or mismatched command still needs
             # the dead-man, otherwise a dead controller leaves the limit in place
-            sent = int(res.get('frames_sent') or 0) > 0
+            # …and one that was sent and never answered may be there too (AUD-CMD-2)
+            sent = int(res.get('frames_sent') or 0) > 0 or res.get('maybe_applied') is True
             if (ok or sent) and lease > 0 and cmd.safe and not is_safe and not registry.still_as(dev_cfg):
                 # a forced change overtook this write: a dead-man armed now would
                 # write the safe value to whatever answers on the new wire
@@ -796,7 +835,6 @@ class CommandService:
                                                            'set it by hand')
                 logger.error("COMMAND %s on %s: %s", cmd.name, dev_cfg.id, res['lease_reason'])
             elif (ok or sent) and lease > 0 and cmd.safe and not is_safe:
-                _revert = _make_command_lease_revert(dev_cfg.id, cmd.name)
                 first = regs.get(cmd.writes[0]['register']) if cmd.writes else None
                 addr = int(first.address) if first is not None else 0
                 # the record is declarative for the listing and for boot recovery;
@@ -804,24 +842,41 @@ class CommandService:
                 # informational and are never written as such
                 # its own namespace ('command'): a raw leased write on the same
                 # register must never replace the recipe revert (F-75, 3.83.0)
-                _lease_mgr.arm(dev_cfg.id, 'command', addr, lease * 1000, _revert,
+                # one dead-man per channel: an older one, taken through another command of it, would
+                # fire over this setting
+                _end_channel_leases(dev_cfg, ctx['channel'], regs, keep=addr, by=cmd)
+                # …and one on the same first register that also covers registers this command does not
+                # write (a start, beside a new frequency) goes on as the dead-man of both: its safe
+                # value ends the start too
+                holder = cmd
+                for m in _lease_mgr.leases_of([dev_cfg.id]):
+                    if m.get('register_type') == 'command' and int(m.get('address') or 0) == addr and m.get('command') != cmd.name:
+                        wider = _find_command(dev_cfg, str(m.get('command') or ''))
+                        if (wider is not None and wider['def'].safe and wider.get('channel') == ctx['channel']
+                                and not {w.get('register') for w in wider['def'].writes} <= {w.get('register') for w in cmd.writes}):
+                            holder = wider['def']
+                _lease_mgr.arm(dev_cfg.id, 'command', addr, lease * 1000, _make_command_lease_revert(dev_cfg.id, holder.name),
                                meta={'device': dev_cfg.id, 'register_type': 'command', 'address': addr,
                                      'data_type': 'command', 'scale': 1.0, 'offset': 0.0,
-                                     'safe_value': cmd.safe.get('value'), 'lease_ms': lease * 1000,
-                                     'command': cmd.name})
+                                     'safe_value': holder.safe.get('value'), 'lease_ms': lease * 1000,
+                                     'command': holder.name})
                 res['lease_armed'] = True
             elif lease > 0 and not cmd.safe and (ok or sent):
                 # a dead-man without a release value never fires: said, not hidden
                 res.update(lease_armed=False, lease_reason='no safe value on the binding or the template — '
                                                           'the lease cannot release anything')
             elif ok and is_safe and cmd.writes:
-                first = regs.get(cmd.writes[0]['register'])
-                if first is not None:
-                    _lease_mgr.clear(dev_cfg.id, 'command', int(first.address))
+                _end_channel_leases(dev_cfg, ctx['channel'], regs, by=cmd)
+            elif ok and lease == 0 and not is_rule and via not in ('refresh', 'lease-revert'):
+                # a newer setting that asked for no dead-man: an older one's would put its safe value
+                # over it (AUD-CMD-9)
+                if _end_channel_leases(dev_cfg, ctx['channel'], regs, by=cmd):
+                    res['lease_ended'] = True
             if cmd.refresh_s:
                 if is_safe and (ok or sent):
                     _cancel_refresh(dev_cfg.id, cmd.name)     # the safe value ends the refresh
-                elif ok or sent:
+                elif ok or int(res.get('frames_sent') or 0) > 0:
+                    # one that was only maybe applied is not repeated: its caller was told it failed
                     _arm_refresh(dev_cfg, cmd.name, norm, float(cmd.refresh_s))
             _publish_command_result(dev_cfg, cmd.name, res)
             ctx['published'] = True
@@ -925,7 +980,8 @@ class CommandService:
         def _cmd_gate(request: Request, dry_run=False):
             if not dry_run and not config.security.allow_writes:
                 raise HTTPException(status_code=403, detail={"errors": [
-                    "Writes are disabled — set security.allow_writes=true to enable"]})
+                    "Writes are disabled — set security.allow_writes=true to enable"],
+                    **prereq.detail([prereq.allow_writes(config)])})      # the guided dialog (ADR-0046)
             if not dry_run and not (auth_state.enabled or _api_key):
                 raise HTTPException(status_code=403, detail={"errors": [
                     "writes require authentication — enable login (ui.auth) or set an API_KEY"]})
@@ -1193,6 +1249,7 @@ class CommandService:
         self._stamp = _stamp
         self._dropped = _dropped
         self._record = _record
+        self._rule_took_channel = _rule_took_channel
         self._submit_named_command = _submit_named_command
         self._await_command = _await_command
         self._run_named_command = _run_named_command

@@ -21,6 +21,7 @@
     const worst = (a, b) => ((RANK[a] || 0) >= (RANK[b] || 0) ? a : b);
     const TABS = ['devices', 'installations', 'outputs', 'automation', 'gateway'];
     const SEQ_RECENT_S = 3600;          // an aborted sequence matters for an hour
+    const FAILING_S = 300;              // a read that failed this lately is happening now
     const GROWTH_HOLD_S = 60;           // a counter that grew stays a warning this long
     const OPCUA_GRACE_S = 30;           // OPC UA starts after the web server
     const INFLUX_SILENT_S = 300;        // queued points and nothing confirmed for 5 min
@@ -41,13 +42,9 @@
         return d.health || d.data_health || 'idle';
     }
 
-    // the titlebar's "online / total": enabled devices answering, or asleep
-    function onlineCount(devices, standby) {
-        const enabled = (devices || []).filter(d => d.enabled !== false);
-        // a standby polls nothing on purpose: count its devices as accounted for
-        const on = enabled.filter(d => ['ok', 'degraded', 'asleep', 'standby'].includes(deviceWord(d, standby)));
-        return { online: on.length, total: enabled.length };
-    }
+    // the page's one count (device-state.js). A standby polls nothing on
+    // purpose: its devices are accounted for
+    const onlineCount = (devices, standby) => DS.count(devices, { standby });
 
     const brokerHost = b => String(b || '').replace(/^[a-z]+:\/\//i, '').replace(/^.*@/, '');
 
@@ -66,7 +63,9 @@
      * snap: {now (s), status (/api/status), health (/health), vm (instances),
      *        res, rules, sequences, bridges, opcua ({unavailable:true} on 503),
      *        alerts (/api/alerts), events, fleet (/api/fleet: the value alarms),
-     *        fleetFailed (its last request failed)}
+     *        fleetFailed (its last request failed),
+     *        alarmList (/api/alarms: the Alarms page's own list), alarmListState
+     *        ('waiting' | 'failed' | undefined)}
      * memo: an object kept between calls (latency streaks, counters, first seen)
      */
     function assess(snap, memo) {
@@ -99,7 +98,12 @@
             const slow = memo.lat[d.id] >= 2;              // one slow answer is noise
             const state = DS.of(d, { standby, slow });
             const sev = LEVEL_SEV[DS.level(state)] || 'ok';
-            return Object.assign({}, d, { word, slow, state, sev });
+            // a count since the start is no fault: only failures of the last minutes are,
+            // and never those of a device that sleeps
+            const grows = grew(memo, 'fails.' + d.id, d.failed_reads, now);
+            const failing = state !== 'asleep' && !!d.failed_reads
+                && (grows || (d.last_failure_age_s != null && d.last_failure_age_s < FAILING_S));
+            return Object.assign({}, d, { word, slow, state, sev, failing });
         });
         // value alarms, counted by the gateway for the fleet: a device that
         // reads fine may still say something is wrong (UI-TRUTH-1). A fact of
@@ -175,7 +179,10 @@
         const installations = (st.endpoints || []).map(e => {
             let word = e.enabled === false ? 'disabled' : standby ? 'standby' : (e.status || 'unknown');
             const sev = word === 'offline' ? 'error' : word === 'partial' ? 'warn' : 'ok';
-            return Object.assign({}, e, { word, sev });
+            // the page's one count, out of the units themselves
+            const mine = devices.filter(d => d.endpoint_id === e.id);
+            const c = mine.length ? onlineCount(mine, standby) : { online: e.units_online || 0, total: e.units_total || 0 };
+            return Object.assign({}, e, { word, sev, on: c.online, of: c.total });
         });
         installations.forEach(e => {
             if (e.sev === 'ok') return;
@@ -185,7 +192,7 @@
                 e.sev === 'error'
                     ? (noSun ? { k: 'status.why.instOfflineNoSun', d: 'offline · 0/{n} units — at night? set the plant location so inverters can sleep', p: { n: e.units_total || 0 } }
                              : { k: 'status.why.instOffline', d: 'offline · 0/{n} units', p: { n: e.units_total || 0 } })
-                    : { k: 'status.why.instPartial', d: 'partial · {on}/{n} units', p: { on: e.units_online || 0, n: e.units_total || 0 } },
+                    : { k: 'status.why.instPartial', d: 'partial · {on}/{n} units', p: { on: e.on, n: e.of } },
                 { open: { method: 'openEndpointDetail', args: [e.id] } });
             mark('installations', e.sev);
         });
@@ -194,12 +201,10 @@
             if (d.sev === 'ok') return;
             mark('devices', d.sev);
             if (folded.has(d.id)) return;
-            const fails = Object.entries(d.device_error_counts || d.error_counts || {}).sort((a, b) => b[1] - a[1])
-                .slice(0, 2).map(([k, n]) => `${k.replace(/^exception_/, 'exc ')} ${n}`).join(' · ');
             // the state chip says what; the text adds what is known beyond it
             const what = d.word === 'ok'                     // ok and slow: the latency is the news
                 ? { k: 'status.why.slow', d: 'slow · {ms} ms', p: { ms: Math.round(d.last_latency_ms) } }
-                : { k: 'state.' + d.state, d: DS.word(d.state), extra: [d.health_reason, fails].filter(Boolean).join(' · ') };
+                : { k: 'state.' + d.state, d: DS.word(d.state), extra: d.health_reason || '', of: d };
             add(d.sev, 'devices', 'dev:' + d.id, d.name || d.id, what,
                 { since: d.up_since_s, state: d.state, lastReadAge: d.staleness_age_s,
                   open: { method: 'openDeviceDetail', args: [d.id] } });
@@ -211,9 +216,10 @@
             if (!d.alarmSev || d.state === 'down') return;
             mark('devices', d.alarmSev);
             const n = d.alarmSev === 'error' ? d.alarms.danger : d.alarms.warning;
+            const alarms = (d.alarms.active || []).filter(a => a.severity === (d.alarmSev === 'error' ? 'danger' : 'warning'));
             add(d.alarmSev, 'devices', 'alarm:' + d.id, d.name || d.id,
-                d.alarmSev === 'error' ? { k: 'status.why.alarms', d: 'alarms active: {n}', p: { n } }
-                                       : { k: 'status.why.alarmWarnings', d: 'warnings active: {n}', p: { n } },
+                d.alarmSev === 'error' ? { k: 'status.why.alarms', d: 'alarms active: {n}', p: { n }, alarms }
+                                       : { k: 'status.why.alarmWarnings', d: 'warnings active: {n}', p: { n }, alarms },
                 { open: { method: 'openDeviceDetail', args: [d.id] } });
         });
 
@@ -339,6 +345,19 @@
                 { open: { method: 'statusTab', args: ['gateway'] } });
             mark('gateway', 'warn');
         }
+        if (st.storage && st.storage.state && st.storage.state !== 'ok') {
+            const sev = st.storage.ok ? 'warn' : 'error', { code, ...p } = st.storage.why || {};
+            add(sev, 'gateway', 'storage', 'config/', { k: 'why.' + (code || 'disk_full'), d: st.storage.text || st.storage.state, p },
+                { open: { method: 'statusTab', args: ['gateway'] } });
+            mark('gateway', sev);
+        }
+        if (st.event_log && st.event_log.ok === false) {
+            add('error', 'gateway', 'event-log', 'events.jsonl',
+                { k: 'status.why.eventLog', d: 'the event log cannot be written ({why}): {n} events are only in memory',
+                  p: { why: st.event_log.error || '?', n: st.event_log.not_stored || 0 } },
+                { open: { method: 'statusTab', args: ['gateway'] } });
+            mark('gateway', 'error');
+        }
         if ((cfg.ignored_blocks || []).length) {
             add('warn', 'gateway', 'config:blocks', 'config.yaml',
                 { k: 'status.why.ignoredBlocks', d: 'a device block could not be read and was ignored: {what}',
@@ -347,12 +366,39 @@
             mark('gateway', 'warn');
         }
 
+        // ── the alarm list (the Alarms page's own source) ──
+        // an alarm that is also a row above gives that row its start; one that
+        // no row says is a row of its own, so the two pages never disagree
+        const rowOf = a => {
+            const [head, id] = String(a.key || '').split(':');
+            return ({ dev: ['dev:' + id], lat: ['dev:' + id], alarm: ['alarm:' + id], thr: ['alarm:' + id], mqtt: ['mqtt'], influx: ['influx'],
+                'influx-auth': ['influx.auth'], buffer: ['influx.silent', 'influx.buffer'], 'dropped-schema': ['influx.dropped'],
+                'dropped-buffer': ['influx.dropped'], config: ['config'], 'config-downgrade': ['config'], 'config-storage': ['storage'],
+                rule: ['rule:' + id], 'rule-fail': ['rule:' + id], bridge: ['bridge:' + (a.about || {}).id] })[head] || [];
+        };
+        const TAB = { device: 'devices', rule: 'automation', rules: 'automation', sequence: 'automation', virtual_meter: 'outputs',
+            settings: 'outputs', bridge: 'gateway', status: 'gateway' };
+        (((snap.alarmList || {}).alarms) || []).filter(a => !a.cleared).forEach(a => {
+            const keys = rowOf(a), row = issues.find(i => keys.includes(i.key));
+            // a row that counts its own time keeps it: an alarm is raised only after a wait
+            if (row) { if (row.since == null && a.raised) row.onset = Math.min(row.onset || a.raised, a.raised); return; }
+            const about = a.about || {}, tab = TAB[about.type] || 'gateway', sev = a.severity === 'error' ? 'error' : 'warn';
+            // that it does not answer, or slowly, is said once: by its bridge, broker or
+            // installation. An alarm of its own (a value, a word it says) is nobody else's
+            if (about.type === 'device' && folded.has(about.id) && /^(dev|lat):/.test(a.key)) return;
+            add(sev, tab, 'list:' + a.key, a.source || about.id || a.key, { alarm: a }, {
+                kind: { devices: 'device', automation: 'rule', outputs: 'output' }[tab] || (about.type === 'bridge' ? 'bridge' : 'gateway'),
+                onset: a.raised || undefined, open: { method: 'navigateTo', args: ['alarms'] } });
+            mark(tab, sev);
+        });
+
         // ── order and "since" ──
         memo.first = memo.first || {};
         const seenNow = new Set();
         issues.forEach(i => {
             seenNow.add(i.key);
             if (memo.first[i.key] == null) memo.first[i.key] = now;
+            if (i.onset && i.since == null) i.since = Math.max(0, Math.round(now - i.onset));
             if (i.since == null) { i.since = Math.max(0, Math.round(now - memo.first[i.key])); i.seen = true; }
         });
         Object.keys(memo.first).forEach(k => { if (!seenNow.has(k)) delete memo.first[k]; });
@@ -409,7 +455,8 @@
         return {
             standby, role: roleInfo, issues,
             // without the fleet's answer "all is well" cannot be said
-            alarmsKnown: standby || (!!snap.fleet && !snap.fleetFailed), alarmsFailed: !!snap.fleetFailed, pills, devices, installations, rules, bridges,
+            alarmsKnown: standby || (!!snap.fleet && !snap.fleetFailed && !snap.alarmListState),
+            alarmsFailed: !!snap.fleetFailed || snap.alarmListState === 'failed', pills, devices, installations, rules, bridges,
             errors: issues.filter(i => i.sev === 'error').length,
             warnings: issues.filter(i => i.sev === 'warn').length,
         };

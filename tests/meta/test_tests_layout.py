@@ -84,7 +84,7 @@ def test_no_conftest_in_a_folder_without_init():
     assert not bad, f"conftest.py in a folder without __init__.py: {bad}"
 
 
-def test_every_export_rule_for_a_test_matches_a_file():
+def _exporter():
     rules = ROOT / "tools" / "release" / "public-paths.txt"
     exporter = ROOT / "tools" / "release" / "export_public.py"
     if not (rules.exists() and exporter.exists()):
@@ -93,6 +93,23 @@ def test_every_export_rule_for_a_test_matches_a_file():
     mod = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = mod  # @dataclass looks its module up
     spec.loader.exec_module(mod)
+    return mod, rules
+
+
+def test_every_page_the_readme_links_is_exported():
+    """A page no rule allows is frozen in the public repo as first published."""
+    mod, path = _exporter()
+    rules = mod.Rules.load(path)
+    links = {m for name in ("README.md", "README.ro.md")
+             for m in re.findall(r"\]\(((?!https?:)[^)#\s]+)", (ROOT / name).read_text(encoding="utf-8"))}
+    files = {p for p in links if (ROOT / p).is_file()}
+    assert "docs/architecture.md" in files
+    kept = sorted(p for p in files if not rules.allowed(p, {}) and p not in rules.maps.values())
+    assert not kept, f"linked from the README, not in tools/release/public-paths.txt: {kept}"
+
+
+def test_every_export_rule_for_a_test_matches_a_file():
+    mod, rules = _exporter()
     files = [p.relative_to(ROOT).as_posix() for p in TESTS.rglob("*") if p.is_file()]
     dead = []
     for line in rules.read_text().splitlines():

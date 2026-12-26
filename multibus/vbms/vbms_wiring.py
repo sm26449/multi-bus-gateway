@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Union
 
+from multibus.core.expressions import newest_of
 from multibus.vbms.vbms_manager import VbmsManager
 
 logger = logging.getLogger(__name__)
@@ -42,16 +43,13 @@ def make_read_value(registry: Any, *, default_stale_s: float = _DEFAULT_STALE_S,
         store = registry.store_for(device_id)
         if not store:
             return None
-        for info in list(store.values()):          # snapshot vs concurrent poller writes
-            if not isinstance(info, dict) or info.get("name") != field:
-                continue
-            value, mono = info.get("value"), info.get("mono")
-            if value is None or mono is None:       # fail closed: no measurement time = not fresh
-                return None
-            iv = info.get("interval")
-            bound = _GROUP_STALE_MULT * float(iv) if iv else default_stale_s
-            return value if (clock() - mono) <= bound else None
-        return None
+        info = newest_of(store, field) or {}
+        value, mono = info.get("value"), info.get("mono")
+        if value is None or mono is None:       # fail closed: no measurement time = not fresh
+            return None
+        iv = info.get("interval")
+        bound = _GROUP_STALE_MULT * float(iv) if iv else default_stale_s
+        return value if (clock() - mono) <= bound else None
     return read_value
 
 
@@ -91,11 +89,26 @@ class VbmsCommandBridge:
     """
 
     def __init__(self, manager: VbmsManager, publisher_of: Callable[[], Any], *,
-                 topic_pattern: str = "mbg/devices/{device}"):
+                 topic_pattern: str = "mbg/devices/{device}",
+                 refused: Optional[Callable[[], Optional[str]]] = None):
         self._manager = manager
         self._publisher_of = publisher_of
         self._topic_pattern = topic_pattern
+        self._refused = refused
+        self._said: Optional[str] = None
         self._registered: set = set()
+
+    def _take(self, instance_id: str, field: str, payload: Any) -> None:
+        """One command off the broker, under the gates of every other write that arrives over MQTT:
+        an armed instance puts it on the inverter's bus (AUD-VBMS-1)."""
+        why = self._refused() if self._refused is not None else None
+        if why:
+            if why != self._said:
+                logger.warning("virtual BMS %s: command %s over MQTT ignored: %s", instance_id, field, why)
+            self._said = why
+            return
+        self._said = None
+        self._manager.command(instance_id, field, payload)
 
     def sync(self) -> List[str]:
         pub = self._publisher_of()
@@ -110,7 +123,7 @@ class VbmsCommandBridge:
         for topic, (instance_id, field) in self._manager.command_topics(self._topic_pattern).items():
             pub.register_command(
                 topic,
-                lambda payload, i=instance_id, f=field: self._manager.command(i, f, payload))
+                lambda payload, i=instance_id, f=field: self._take(i, f, payload))
             self._registered.add(topic)
         return sorted(self._registered)
 
@@ -329,6 +342,7 @@ class VbmsStatePublisher:
                 "min_packs": st["min_packs"], "data_state": st["data_state"],
                 "transmitting": st["transmitting"], "last_error": st["last_error"],
                 "limits_missing": st["limits_missing"],
+                "temps_missing": st["temps_missing"],
             }, retain=True, heartbeat=self._heartbeat)
         return sent
 

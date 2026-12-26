@@ -213,6 +213,10 @@ try {
   check('Check names a wrong value in the JSON', /state_class must be one of/.test(await page.textContent('#advJsonResult')),
     await page.textContent('#advJsonResult'));
   await page.fill('#advJson', json.replace('"version": "1.1.0"', '"version": "1.2.0"'));
+  // typed and not applied: a tab change applies it (it used to be dropped)
+  await tab('notes');
+  await tab('json');
+  check('JSON left unapplied is kept by a tab change', /"version": "1\.2\.0"/.test(await page.inputValue('#advJson')));
   await page.click(`${adv} [data-action="_advJsonApply"]`);
   await page.waitForTimeout(400);
 

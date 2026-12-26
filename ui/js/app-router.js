@@ -12,7 +12,8 @@
 //   #/devices/<id>[/<tab>]
 //   #/installations/<id>
 //   #/templates?q=…&vendor=…&view=list
-//   #/<page>                  (dashboard, monitor, rules, settings…)
+//   #/config[/<tab>]  #/status/<tab>
+//   #/<page>                  (dashboard, monitor, rules…)
 //
 // The pages keep their own functions (navigateTo, openDeviceDetail…): this
 // only follows them, and calls them when the address changes. One user step
@@ -22,8 +23,8 @@
 
 Object.assign(JanitzaMonitor.prototype, {
 
-    _ROUTE_PAGES: ['dashboard', 'monitor', 'history', 'energy', 'pq', 'devices', 'templates', 'vmeters',
-                   'vbms', 'rules', 'status', 'diagnostics', 'config'],
+    _ROUTE_PAGES: ['dashboard', 'monitor', 'history', 'energy', 'alarms', 'devices', 'templates', 'vmeters',
+                   'vbms', 'points', 'rules', 'status', 'diagnostics', 'config'],
 
     // the page scrolls inside .content (#mainContent, overflow-y:auto), NOT the
     // window — so a return-to-list/overview must save and restore THAT element's
@@ -31,6 +32,21 @@ Object.assign(JanitzaMonitor.prototype, {
     _scrollEl() { return document.getElementById('mainContent') || document.scrollingElement || document.documentElement; },
     _scrollTop() { try { return this._scrollEl().scrollTop || 0; } catch (e) { return 0; } },
     _scrollTo(y) { try { this._scrollEl().scrollTop = y || 0; } catch (e) { /* */ } },
+
+    // a new place opens at its top — unless its opener already took the user
+    // to something in it (a rule, a bridge, a section: that holds the focus)
+    _routeTop() {
+        const a = document.activeElement, page = document.querySelector('.page.active');
+        if (a && page && a !== page && page.contains(a) && a.getClientRects().length) return;
+        this._scrollTo(0);
+    },
+
+    // what a click changed, brought into view: `bar` (its tabs) goes to the top
+    // when less than a third of the page below it shows
+    _reveal(bar) {
+        const box = this._scrollEl().getBoundingClientRect(), r = bar && bar.getBoundingClientRect();
+        if (r && r.height && r.bottom > box.top + box.height * 2 / 3) this._scrollTo(this._scrollTop() + r.top - box.top - 8);
+    },
 
     _routeParse(hash) {
         const h = String(hash || '').replace(/^#/, '');
@@ -68,7 +84,39 @@ Object.assign(JanitzaMonitor.prototype, {
             const did = this._dashDeviceId();
             if (did) return `#/dashboard/${encodeURIComponent(did)}`;
         }
+        if (page === 'config' && this._cfgTab && this._cfgTab !== 'mqtt') return `#/config/${encodeURIComponent(this._cfgTab)}`;
+        if (page === 'status' && this._st?.tab) return `#/status/${encodeURIComponent(this._st.tab)}`;
         return `#/${page}`;
+    },
+
+    // the tab an address names on Settings or Status; one that is not there
+    // (or not for this account) is said, and the first one is shown
+    _routeTab(page, tab) {
+        const buttons = page === 'config' ? '#configSubtabs [data-cfgtab]' : '#stTabs .st-tab';
+        const tabs = [...document.querySelectorAll(buttons)].filter(b => !b.hidden && getComputedStyle(b).display !== 'none')
+            .map(b => b.dataset.cfgtab || b.id.replace(/^stTab-/, ''));
+        if (tab && !tabs.includes(tab)) {
+            this.showToast('info', this.t('route.noTab', 'No such tab'), this.t('route.noPageTab', 'This page has no "{tab}" tab.', { tab }));
+            tab = '';
+        }
+        if (page === 'config') { if ((tab || 'mqtt') !== this._cfgTab) this.switchConfigTab(tab || 'mqtt'); }
+        else if (tab) this.statusTab(tab);
+    },
+
+    // a dialog belongs to the page it was opened on: it closes with it, and
+    // asks first when it holds something that is not saved
+    async _routeCloseDialogs() {
+        const top = () => [...document.querySelectorAll('.modal.active')]
+            .sort((a, b) => (+b.style.zIndex || 0) - (+a.style.zIndex || 0))[0];
+        for (let m = top(), n = 0; m && n < 10; m = top(), n++) {
+            if (this._modalDirty(m) && !await this._confirmDiscard()) return false;
+            m._returnFocus = null;
+            const x = m.querySelector('.modal-close');
+            if (x && !x.disabled) { x._discardOk = true; x.click(); x._discardOk = false; } else this.closeModal(m.id);
+            await Promise.resolve();
+            if (m.classList.contains('active')) return false;      // busy: it stays, and so does the page
+        }
+        return true;
     },
 
     // record the view: a new history entry for a new place (the entry left
@@ -90,7 +138,7 @@ Object.assign(JanitzaMonitor.prototype, {
         } catch (e) { return; }
         this._routeLast = h;
         this._routeLeave = null;
-        if (push) this._routeAnnounce();
+        if (push) { this._routeTop(); this._routeAnnounce(); }
     },
 
     _routeReplace() {
@@ -183,26 +231,31 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // the address changed (Back, Forward, a typed or opened link): go there
     async _routeApply({ initial = false } = {}) {
-        const r = this._routeParse(location.hash);
-        if (!r || location.hash === this._routeLast) return;
+        if (!this._routeParse(location.hash) || location.hash === this._routeLast) return;
         // the Edit device dialog holds unsaved edits: asked first (Back, a
         // link, a typed address); "Keep editing" puts the address back
         // — or a full editor holds staged edits, or an editor of the page
         // typed ones (one leave guard: _ddvLeave, review of L3.11b M1)
-        if (this._ddvLeave && (this._devEdit?.open || (this._ddvFullDirty && this._ddvFullDirty())
-                               || (this._ddvEditing && this._ddvEditDirty && this._ddvEditDirty()))) {
+        const editing = () => this._ddvLeave && (this._devEdit?.open || (this._ddvFullDirty && this._ddvFullDirty())
+                               || (this._ddvEditing && this._ddvEditDirty && this._ddvEditDirty()));
+        if (editing() || (!initial && document.querySelector('.modal.active'))) {
             // one question per move (a hash change fires popstate and hashchange)
             if (this._routeAsking) return;
-            const was = this._routeLast, going = location.hash;
+            const was = this._routeLast;
             this._routeAsking = true;
             let leave;
-            try { leave = await this._ddvLeave(); } finally { this._routeAsking = false; }
+            try { leave = (!editing() || await this._ddvLeave()) && (initial || await this._routeCloseDialogs()); }
+            finally { this._routeAsking = false; }
             if (!leave) {
-                if (location.hash === going && was) { try { history.pushState(null, '', was); } catch (e) { /* */ } }
+                if (was && location.hash !== was) { try { history.pushState(null, '', was); } catch (e) { /* */ } }
                 return;
             }
-            if (location.hash !== going) return;      // moved on meanwhile
+            if (location.hash === was) return;        // gone back meanwhile
         }
+        const r = this._routeParse(location.hash);    // where it is now, not where the question was asked
+        if (!r) return;
+        const place = hash => (this._routeParse(hash)?.parts || []).slice(0, 2).join('/');
+        const moved = place(this._routeLast) !== place(location.hash);
         this._routeLast = location.hash;
         const [first, id, tab] = r.parts;
         const state = history.state || {};
@@ -270,7 +323,12 @@ Object.assign(JanitzaMonitor.prototype, {
                 }
             } else if (this._ROUTE_PAGES.includes(first)) {
                 this.navigateTo(first, { _fromRoute: true });
-            }
+                if ((first === 'config' || first === 'status') && this.currentPage === first) this._routeTab(first, id);
+            } else if (first) {
+                // the address is put right below, and says what is on screen
+                this.showToast('info', this.t('route.noPage', 'No such page'),
+                    this.t('route.noPageMsg', 'The address names a page that is not here: "{page}".', { page: first }));
+            } else this.navigateTo('dashboard', { _fromRoute: true });
         } catch (e) {
             console.error('route', location.hash, e);
         } finally {
@@ -281,6 +339,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const h = this._routeNow();
         if (h !== location.hash) { try { history.replaceState(history.state, '', h); } catch (e) { /* */ } }
         this._routeLast = h;
+        if (moved && !initial && restore?.scrollY == null) this._routeTop();
         this._routeAnnounce({ focus: !initial });
         // back on a list/overview: where it was scrolled (in .content, not the
         // window), and the row it was left from — so the operator keeps their place.
@@ -360,7 +419,10 @@ Object.assign(JanitzaMonitor.prototype, {
     follow('openDeviceDetail', true);
     follow('closeDeviceDetail', true);
     follow('openEndpointDetail', true);
+    follow('closeEndpointDetail', true);
     follow('_switchDeviceTab', false);
+    follow('switchConfigTab', false);
+    follow('statusTab', false);
     // the dashboard's device drill-in and the return to the overview are each a
     // user step → one history entry, so Back/Forward walk them (app-fleet.js)
     follow('openFleetDevice', true);

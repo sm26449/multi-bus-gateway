@@ -53,7 +53,7 @@ before running.** The `*_model_test.mjs` files are logic/DOM-model checks (no br
 | Attributes & templates | `attributes_e2e`, `template_advanced`, `template_notes`, `canonical_unit` | `safety` / `types` | `#/templates` |
 | OPC UA / FUXA | `opcua_e2e`, `opcua_output`, `fuxa_ui_check` | `safety` | see script header |
 | Power Quality | `pq_e2e` | PQ-capable template | device Outputs card |
-| Nav / a11y / shell | `ux13_nav`, `humanize_keys`, `dialogs`, `pickers`, `csp_smoke`, `ui_sweep`, `findability` | `safety` | — |
+| Nav / a11y / shell | `layout` (every page at 390–1920 px, ro/en; the demo gateway), `ux13_nav`, `humanize_keys`, `dialogs`, `pickers`, `csp_smoke`, `ui_sweep`, `findability` | `safety` | — |
 | QA conformance | `qa_397_conformance`, `qa_397_sweep`, `ui_g_findings`, `broken_fixes` | `qa` | — |
 
 Routes listed are the ones confirmed in the router/scripts; where a cell says "see script
@@ -515,6 +515,13 @@ around a save: off a gateway's bus, Test after leaving a bridge and on an
 edited bridged device, arrow keys on the segments, Back in Add Device with a
 typed address, the components lock, a local tap, a meter-only and an HTTP
 device saved untouched.
+
+## The Measurements page after the final audit
+
+`node tools/e2e/final_audit_model_test.mjs` runs the page's own scripts in a
+sandbox, no browser: a map that did not load is not the previous device's, an
+old failure does not mark a newer calculated list, Edit offers the poll groups
+of the row's own device.
 
 ## The guide's UI gaps (UI-G1..G4)
 

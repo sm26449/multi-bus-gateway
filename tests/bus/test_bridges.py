@@ -44,6 +44,29 @@ def test_a_converter_declares_its_buses_and_errors_are_words():
         {"id": "ws", "type": "rtu_transparent", "host": "192.0.2.60"}))
 
 
+def test_the_line_settings_of_a_bus_are_text():
+    """REL-2: an object was stored and the card showed "[object Object]"."""
+    def errs(serial):
+        return validate_bridge({"id": "ws", "type": "rtu_transparent", "host": "192.0.2.60",
+                                "ports": [{"port": 4196, "serial": serial}]})
+    for fine in ("9600 8N1", "", None, 9600):
+        assert errs(fine) == [], fine
+    for bad in ({"baud": 9600}, {}, [9600, "8N1"]):
+        assert errs(bad) == ["ports[0].serial: text such as 9600 8N1"], bad
+
+
+@needs_tc
+def test_an_object_as_line_settings_is_refused_by_the_api(tmp_path):
+    cfg, client = make_app(tmp_path)
+    body = {"id": "ws", "name": "Panel", "type": "rtu_transparent", "host": "192.0.2.60",
+            "ports": [{"port": 4196, "serial": {"baud": 9600}}]}
+    assert client.post("/api/bridges", json=body).status_code == 422 and not cfg.bridges
+    good = {**body, "ports": [{"port": 4196, "serial": "9600 8N1"}]}
+    assert client.post("/api/bridges", json=good).status_code == 200
+    assert client.put("/api/bridges/ws", json=body).status_code == 422
+    assert cfg.get_raw_bridge("ws")["ports"][0]["serial"] == "9600 8N1"
+
+
 @needs_tc
 def test_several_slaves_on_one_bus_and_devices_follow_their_bridge(tmp_path):
     cfg, client = make_app(tmp_path)

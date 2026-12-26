@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -230,10 +231,22 @@ class AuthState:
             self.lockout_s = max(1, int(ui_config.lockout_minutes or 5)) * 60
 
     # ── lockout ────────────────────────────────────────────────────────────
+    @staticmethod
+    def _peer(ip: str) -> str:
+        """Who is counted: an IPv4 address, or the /64 of an IPv6 one (a client has the whole /64
+        to change its address in)."""
+        try:
+            a = ipaddress.ip_address(str(ip).split('%')[0])
+        except ValueError:
+            return ip
+        if a.version == 6 and a.ipv4_mapped is None:
+            return str(ipaddress.ip_network(f"{a}/64", strict=False))
+        return ip
+
     def is_locked(self, ip: str) -> Optional[int]:
         """Seconds remaining if this IP is locked out, else None."""
         with self._lock:
-            until = self._locked_until.get(ip, 0)
+            until = self._locked_until.get(self._peer(ip), 0)
         rem = until - time.time()
         return int(rem) if rem > 0 else None
 
@@ -247,20 +260,33 @@ class AuthState:
     def record_failure(self, ip: str) -> None:
         """Count one failed login from ``ip`` (any flow); the
         ``lockout_threshold``-th within ``lockout_minutes`` locks the IP."""
-        now = time.time()
         with self._lock:
-            fails = [t for t in self._fails.get(ip, []) if now - t < self.lockout_s]
-            fails.append(now)
-            self._fails[ip] = fails
-            if len(fails) >= self.lockout_threshold:
-                self._locked_until[ip] = now + self.lockout_s
-                self._fails[ip] = []
+            self._count_locked(self._peer(ip), time.time())
+
+    def _count_locked(self, peer: str, now: float) -> None:
+        """One more failure of ``peer``. Caller holds _lock."""
+        fails = [t for t in self._fails.get(peer, []) if now - t < self.lockout_s]
+        fails.append(now)
+        self._fails[peer] = fails
+        if len(fails) >= self.lockout_threshold:
+            self._locked_until[peer] = now + self.lockout_s
+            self._fails[peer] = []
+
+    def _admit(self, ip: str) -> None:
+        """Refuse a locked peer, or count this attempt: one step under the lock, so no two
+        attempts pass on the same place."""
+        now, peer = time.time(), self._peer(ip)
+        with self._lock:
+            rem = int(self._locked_until.get(peer, 0) - now)
+            if rem > 0:
+                raise PermissionError(rem)
+            self._count_locked(peer, now)
 
     def clear_failures(self, ip: str) -> None:
         """A login from ``ip`` succeeded: its failure streak and lock end."""
         with self._lock:
-            self._fails.pop(ip, None)
-            self._locked_until.pop(ip, None)
+            self._fails.pop(self._peer(ip), None)
+            self._locked_until.pop(self._peer(ip), None)
 
     # ── login / sessions ─────────────────────────────────────────────────────
     def authenticate(self, username: str, password: str) -> Optional[str]:
@@ -285,10 +311,11 @@ class AuthState:
     def login(self, ip: str, username: str, password: str) -> Tuple[Optional[str], Optional[str]]:
         """Attempt login. Returns (token, role) on success, (None, None) on
         bad credentials. Raises PermissionError with seconds if locked out."""
-        self.ensure_not_locked(ip)
+        # counted before the slow check: guesses sent side by side all used to pass the limit
+        # while the first was still being hashed (AUD-SEC-6). The right password clears the count.
+        self._admit(ip)
         role = self.authenticate(username, password)
         if role is None:
-            self.record_failure(ip)
             return None, None
         self.clear_failures(ip)
         token = secrets.token_urlsafe(32)
@@ -344,6 +371,7 @@ class AuthState:
         token = secrets.token_urlsafe(32)
         with self._lock:
             self._sessions[_token_key(token)] = (role, time.time() + SESSION_TTL_S, username, time.time())
+            self._prune_locked()
             self._save_sessions_locked()
         return token
 

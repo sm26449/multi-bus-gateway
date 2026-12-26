@@ -22,6 +22,8 @@ from tests.devices.test_devices_api import needs_tc
 
 
 class _Client(SimpleNamespace):
+    connected = True
+
     def get_stats(self):
         return {"connected": True, "poll_rate": 4.22, "successful_reads": 100,
                 "failed_reads": 2, "last_latency_ms": 6, "staleness_age_s": 0.2}
@@ -186,3 +188,30 @@ def test_metrics_allowlist_via_security_api(tmp_path):
     assert r.status_code == 200
     assert r.json()["metrics_allowlist"] == ["172.20.0.0/16"]
     assert client.get("/api/config/security").json()["metrics_allowlist"] == ["172.20.0.0/16"]
+
+
+@needs_tc
+def test_a_device_is_up_by_its_state_not_by_its_open_connection(tmp_path, monkeypatch):
+    """It stayed 1 through a 15-minute silence: the socket was open."""
+    from multibus.outputs.alerting import sun_sleep
+    health = {"status": "down", "last_success_ts": 1.0}
+    monkeypatch.setattr(_Client, "data_health", lambda self, *a: health)
+    client = make(tmp_path)
+    up = 'gateway_device_up{device="umg512"} '
+    assert up + "0" in client.get("/metrics").text
+    # as the pages say it: asleep with the sun is not down
+    monkeypatch.setattr(sun_sleep, "sleeps_with_sun", lambda *a: True)
+    monkeypatch.setattr(sun_sleep, "quiet_is_sleep", lambda *a: True)
+    assert up + "1" in client.get("/metrics").text
+    health["status"] = "degraded"
+    monkeypatch.undo()
+    monkeypatch.setattr(_Client, "data_health", lambda self, *a: health)
+    assert up + "1" in client.get("/metrics").text
+
+
+@needs_tc
+def test_the_gateways_own_memory_and_cpu_time(tmp_path):
+    body = make(tmp_path).get("/metrics").text
+    got = {ln.split()[0]: float(ln.split()[1]) for ln in body.splitlines() if ln.startswith("process_")}
+    assert got["process_resident_memory_bytes"] > 10_000_000 and got["process_cpu_seconds_total"] > 0
+    assert "# TYPE process_cpu_seconds_total counter" in body

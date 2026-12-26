@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* F20 (ADR-0041 L2): the restore/import confirm dialog discloses what the bundle
  * would re-enable. app._f20DisclosureText turns the server's would_unlock counts into
  * a plain line (+ the OV-suspension note); the lock select defaults to the safe
@@ -25,6 +27,28 @@ try {
 
   const fld = await page.evaluate(() => app._f20LockField());
   check('the lock option defaults to the safe "lock all writes"', fld.initial === 'lock' && fld.options[0].value === 'lock');
+
+  // the real buttons: the dialog opens with that line in it, and the next question still opens
+  const opens = async (start, what) => {
+    await page.evaluate(start);
+    await page.waitForFunction(() => app._dlg && document.getElementById('appDialogTitle').textContent, null, { timeout: 8000 }).catch(() => {});
+    const seen = await page.evaluate(() => ({ open: !!app._dlg, details: document.getElementById('appDialogDetails').textContent }));
+    check(`${what}: the dialog opens and says what it re-enables`, seen.open && seen.details.length > 5, seen);
+    await page.evaluate(() => app._dlg && document.getElementById('appDialogCancel').click());
+    await page.waitForFunction(() => !app._dlg);
+  };
+  const sid = await page.evaluate(async () => {
+    await fetch('/api/config/snapshots', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"note":"e2e"}' });
+    const l = await (await fetch('/api/config/snapshots')).json();
+    return (l.snapshots || l)[0].id;
+  });
+  await opens(`void app.restoreSnapshot(${JSON.stringify(sid)})`, 'snapshot restore');
+  await opens(`void app.askValues({ title: 'x', message: 'y', details: 'one text', fields: [] })`, 'a text for details');
+  const again = await page.evaluate(() => {
+    const p = app.confirmAction({ title: 'a', message: 'b', details: { toString() { throw new Error('bad'); } } });
+    return p.then(() => 'answered', () => 'failed').then(r => [r, !!app._dlg]);
+  });
+  check('a dialog that cannot be drawn does not block the next one', again[0] === 'failed' && again[1] === false, again);
 
   await ctx.close();
 } catch (e) { check('ran', false, String(e).slice(0, 200)); }

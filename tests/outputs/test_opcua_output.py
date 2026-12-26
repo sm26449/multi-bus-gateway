@@ -131,3 +131,19 @@ def test_the_server_is_fed_the_configured_devices_with_their_choice(tmp_path):
     assert items["pv-u1"][7] == {"power_active_total"}
     assert items["old-meter"][7] is None                                # every value
     assert isinstance(items["umg512"][6], list)                         # what it declares
+
+
+@needs_tc
+def test_a_key_left_out_stays_as_it_is(tmp_path):
+    """API-P0-: switching the output off forgot which values were chosen."""
+    cfg, client = make_app(tmp_path, extra_yaml=GROUPS_YAML)
+    for dev in ("chosen-meter", "pv-u1"):
+        url, chosen = f"/api/devices/{dev}/opcua-output", list(cfg.get_device(dev).opcua_fields)
+        assert chosen
+        r = client.post(url, json={"enabled": False})
+        assert r.status_code == 200 and r.json()["opcua_enabled"] is False, r.text
+        assert r.json()["opcua_fields"] == chosen
+        r = client.post(url, json={"fields": ["frequency"]})
+        assert r.json()["opcua_enabled"] is False and r.json()["opcua_fields"] == ["frequency"]
+        r = client.post(url, json={"enabled": True, "fields": []})          # said: every value
+        assert r.json()["opcua_enabled"] is True and r.json()["opcua_fields"] == []

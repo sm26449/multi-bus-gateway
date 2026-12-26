@@ -64,13 +64,6 @@ Object.assign(JanitzaMonitor.prototype, {
             const row = e.target.closest('.fleet-row');
             if (row && row.dataset.id) this.openFleetDevice(row.dataset.id);
         });
-        // the pin is a span inside the row's <button> (nested buttons are
-        // invalid HTML) — give it its own keyboard activation
-        if (view) view.addEventListener('keydown', (e) => {
-            if (e.key !== 'Enter' && e.key !== ' ') return;
-            const pin = e.target.closest && e.target.closest('.fleet-pin');
-            if (pin) { e.preventDefault(); e.stopPropagation(); this._toggleOverviewPin(pin.dataset.pin); }
-        });
     },
 
     // show/hide the two dashboard faces; the widget toolbar belongs to the
@@ -85,6 +78,9 @@ Object.assign(JanitzaMonitor.prototype, {
         set('fleetControls', !fleet);
         set('fleetView', !fleet);
         set('siteStrip', !fleet);      // renderSiteStrip re-hides it when empty
+        // the banner of ONE device belongs to that device's face: drawn before
+        // the fleet had answered, it stayed alone under the whole list
+        if (fleet) document.getElementById('devStaleBadge')?.remove();
         set('dashboardGrid', fleet);
         set('deviceSections', fleet);
         set('deviceSwitcherWrap', fleet);
@@ -186,6 +182,16 @@ Object.assign(JanitzaMonitor.prototype, {
         this.renderFleet();
     },
 
+    // the device view drawn again from nothing (another language)
+    redrawDashDevice() {
+        const grid = document.getElementById('dashboardGrid');
+        if (grid) grid.innerHTML = '';
+        this._sectionsKey = '';
+        this.updateDashboard();
+        this.renderDashDeviceChips();
+        this.renderOverview();
+    },
+
     // live values for pins on a CUSTOM metric (the default metric rides in
     // the fleet hero payload; a chosen address needs the device's own store)
     async _refreshPinValues() {
@@ -195,18 +201,19 @@ Object.assign(JanitzaMonitor.prototype, {
         this._pinValues = this._pinValues || {};
         await Promise.all(devs.map(async id => {
             try {
-                const d = await (await fetch('/api/values?device=' + encodeURIComponent(id))).json();
+                const d = await this._getJson('/api/values?device=' + encodeURIComponent(id));
                 const vals = {};
                 Object.entries(d.values || {}).forEach(([a, v]) => { vals[a] = v?.value; });
                 this._pinValues[id] = vals;
-            } catch (e) { /* keep last */ }
+                (this._pinOld = this._pinOld || {})[id] = false;
+            } catch (e) { (this._pinOld = this._pinOld || {})[id] = true; /* keep last, marked */ }
         }));
     },
 
     _powerText(w) {
         if (typeof w !== 'number' || !isFinite(w)) return null;
         const fmt = this.formatValueWithUnit(w, 'W');
-        return { v: this._fmtNum(fmt.value, fmt.decimals), u: fmt.unit };
+        return { v: this._fmtNum(fmt.value, fmt.decimals, fmt.keep), u: fmt.unit };
     },
 
     renderSiteStrip() {
@@ -224,19 +231,22 @@ Object.assign(JanitzaMonitor.prototype, {
             let pw = null;
             if (c && typeof c.value === 'number') {
                 const fmt = this.formatValueWithUnit(c.value, c.unit || '');
-                pw = { v: this._fmtNum(fmt.value, fmt.decimals), u: fmt.unit };
+                pw = { v: this._fmtNum(fmt.value, fmt.decimals, fmt.keep), u: fmt.unit };
             } else if (c && c.value != null) {
                 pw = { v: this._esc(String(c.value)), u: '' };
             } else {
                 pw = this._powerText(p.power_active_total);
             }
-            const ok = (p.units_total || 0) > 0 && (p.units_online + (p.units_asleep || 0)) === p.units_total;
+            // the page's one count, as in the list below
+            const units = (data.devices || []).filter(d => d.endpoint_id === p.id);
+            const n = DeviceState.count(units, { standby: document.body.classList.contains('role-standby') });
+            const ok = n.total > 0 && n.online === n.total;
             cards.push(`
-                <button type="button" class="site-card" data-endpoint="${this._esc(p.id)}">
+                <div class="site-card-wrap" data-key="ep:${this._esc(p.id)}"><button type="button" class="site-card" data-endpoint="${this._esc(p.id)}">
                     <div class="site-card-label"><i aria-hidden="true" class="bi bi-diagram-3"></i> ${this._esc(p.name)}</div>
                     <div class="site-card-value" ${c && c.hint ? `title="${this._esc(c.label)} · ${this._esc(c.hint)}"` : ''}>${pw ? `${pw.v}<span class="site-card-unit">${this._esc(pw.u)}</span>` : '--'}</div>
-                    <div class="site-card-sub ${ok ? '' : 'site-card-warn'}">${p.units_online}/${p.units_total} ${this._esc(this.t('fleet.online', 'online'))}</div>
-                </button>`);
+                    <div class="site-card-sub ${ok ? '' : 'site-card-warn'}">${this._onlineHtml(units)}</div>
+                </button></div>`);
         });
         const byId = {};
         (data.devices || []).forEach(d => { byId[d.id] = d; });
@@ -255,19 +265,24 @@ Object.assign(JanitzaMonitor.prototype, {
                 metricLabel = this._fleetMetricLabel(m) || d.health || '';
             }
             const disp = this._displayValue(value, { unit });
+            const st = DeviceState.of(d);               // the row's own state and words (ADR-0054)
+            const held = this._heldOf(d);
+            const old = held || (pin.address != null && (this._pinOld || {})[pin.id]);
+            const oldTxt = old ? `<div class="site-card-sub ${st === 'asleep' ? '' : 'site-card-warn'}">${this._esc(held ? held.text : this.t('fleet.lastKnown', 'last known'))}</div>` : '';
             cards.push(`
-                <button type="button" class="site-card" data-device="${this._esc(pin.id)}">
+                <div class="site-card-wrap" data-key="pin:${this._esc(pin.id)}"><button type="button" class="site-card" data-device="${this._esc(pin.id)}">
                     <div class="site-card-label">${this._esc(pin.title || d.name || d.id)}</div>
-                    <div class="site-card-value">${this._esc(disp.text)}<span class="site-card-unit">${this._esc(disp.unit)}</span></div>
+                    <div class="site-card-value ${old ? 'held-value' : ''}">${this._esc(disp.text)}<span class="site-card-unit">${this._esc(disp.unit)}</span></div>
                     <div class="site-card-sub">${this._esc(pin.title ? (d.name || d.id) : metricLabel)}</div>
-                    <span class="site-card-edit" role="button" tabindex="0" data-edit="${this._esc(pin.id)}"
-                          title="${this._esc(this.t('fleet.editCard', 'Customize card'))}">
-                        <i aria-hidden="true" class="bi bi-pencil"></i>
-                    </span>
-                </button>`);
+                    ${oldTxt}
+                </button>
+                <button type="button" class="site-card-edit" data-edit="${this._esc(pin.id)}"
+                        ${this._ib(this.t('fleet.editCard', 'Customize card'), pin.title || d.name || d.id)}>
+                    <i aria-hidden="true" class="bi bi-pencil"></i>
+                </button></div>`);
         });
         strip.hidden = cards.length === 0;
-        strip.innerHTML = cards.join('');
+        this._morph(strip, cards.join(''));      // in place: a focused card keeps the focus
         if (!strip._siteWired) {
             strip._siteWired = true;
             strip.addEventListener('click', (e) => {
@@ -277,11 +292,6 @@ Object.assign(JanitzaMonitor.prototype, {
                 if (!c) return;
                 if (c.dataset.device) this.openFleetDevice(c.dataset.device);
                 else if (c.dataset.endpoint && this.openEndpointDetail) this.openEndpointDetail(c.dataset.endpoint);
-            });
-            strip.addEventListener('keydown', (e) => {
-                if (e.key !== 'Enter' && e.key !== ' ') return;
-                const edit = e.target.closest && e.target.closest('.site-card-edit');
-                if (edit) { e.preventDefault(); e.stopPropagation(); this.openSiteCardModal(edit.dataset.edit); }
             });
         }
     },
@@ -297,11 +307,15 @@ Object.assign(JanitzaMonitor.prototype, {
         if (title) title.textContent = (dev && (dev.name || dev.id)) || id;
         // the device's full register list feeds the metric picker (for an
         // endpoint unit this is the union across its sources)
-        let regs = [];
+        let regs = [], why = '';
         try {
-            const d = await (await fetch('/api/registers/selected?device=' + encodeURIComponent(id))).json();
-            regs = d.registers || [];
-        } catch (e) { /* empty picker, save disabled below */ }
+            regs = (await this._getJson('/api/registers/selected?device=' + encodeURIComponent(id))).registers || [];
+            if (!regs.length) why = this.t('fleet.cardNoMetrics', 'This device has no selected measurements, so the card keeps what it shows.');
+        } catch (e) { why = `${this.t('fleet.cardLoadFailed', 'The measurements could not be loaded, so nothing can be saved')}: ${this._loadWhy(e)}`; }
+        // without the list a Save would put the card back on its default metric
+        const say = document.getElementById('siteCardWhy');
+        if (say) { say.textContent = why; say.hidden = !why; }
+        ['siteCardSave', 'siteCardMetric'].forEach(x => { const el = document.getElementById(x); if (el) el.disabled = !regs.length; });
         this._siteCardRegs = regs;
         this._siteCardEditId = id;
         const sel = document.getElementById('siteCardMetric');
@@ -387,25 +401,43 @@ Object.assign(JanitzaMonitor.prototype, {
         return (DeviceState.alarmsCount(d, { standby }) && d.alarms) || {};
     },
 
+    // what a value alarm is about, as the Alarms page says it: the measurement, its value, its limit
+    _alarmSaid(a) {
+        const num = v => { const n = Number(v); return v === '' || v == null || !isFinite(n) ? String(v ?? '') : this._fmtNum(n, Math.abs(n) < 10 ? 2 : 1); };
+        const u = a.unit ? ' ' + a.unit : '', label = a.label === a.field ? this._humanizeKey(a.label) : a.label, what = this._labelWord(label, a.field);
+        const p = { what, value: num(a.value) + u, limit: num(a.limit) + u };
+        return a.side === 'above' ? this.t('alarms.aboveLimit', '{what} = {value}, above the limit of {limit}', p)
+            : a.side === 'below' ? this.t('alarms.belowLimit', '{what} = {value}, below the limit of {limit}', p) : this._alarmWords(label, p.value, a.field);
+    },
+    // an alarm word of a device; "Warning" after its name adds nothing
+    _alarmWords(label, value, field) {
+        const what = this._labelWord(label, field);
+        return /^(warning|alarm)$/i.test(String(value).trim()) ? what : `${what}: ${this._valueWord(value)}`;
+    },
+    _alarmsSaid(list, max = 2) {
+        return (list || []).slice(0, max).map(a => this._alarmSaid(a)).join(' · ') + ((list || []).length > max ? ` · +${list.length - max}` : '');
+    },
+
     // a device's value alarms, said apart from its communication state
     _fleetAlarmChips(d) {
         const al = this._fleetAlarms(d), out = [];
-        if (al.danger > 0) out.push(`<span class="state-chip st-lv-critical fleet-alarm" title="${this._esc(this.t('fleet.dangerAlarms', 'Danger thresholds exceeded'))}"><i class="bi bi-bell-fill" aria-hidden="true"></i>${this._esc(this.tn('fleet.attnDanger', al.danger, '{n} alarm'))}</span>`);
-        if (al.warning > 0) out.push(`<span class="state-chip st-lv-warning fleet-alarm" title="${this._esc(this.t('fleet.warningAlarms', 'Warning thresholds exceeded'))}"><i class="bi bi-bell" aria-hidden="true"></i>${this._esc(this.tn('fleet.attnWarning', al.warning, '{n} warning'))}</span>`);
+        const said = sev => this._alarmsSaid((al.active || []).filter(a => a.severity === sev), 9);
+        if (al.danger > 0) out.push(`<span class="state-chip st-lv-critical fleet-alarm" title="${this._esc(said('danger') || this.t('fleet.dangerAlarms', 'Danger thresholds exceeded'))}"><i class="bi bi-bell-fill" aria-hidden="true"></i>${this._esc(this.tn('fleet.attnDanger', al.danger, '{n} alarm'))}</span>`);
+        if (al.warning > 0) out.push(`<span class="state-chip st-lv-warning fleet-alarm" title="${this._esc(said('warning') || this.t('fleet.warningAlarms', 'Warning thresholds exceeded'))}"><i class="bi bi-bell" aria-hidden="true"></i>${this._esc(this.tn('fleet.attnWarning', al.warning, '{n} warning'))}</span>`);
         return out.join('');
     },
 
-    _fleetAge(s) {
-        if (s == null || !isFinite(s)) return '';
-        if (s < 90) return Math.round(s) + 's';
-        if (s < 5400) return Math.round(s / 60) + 'm';
-        return (s / 3600).toFixed(1) + 'h';
+    // how long, beside a state: "Not responding for 53 min"
+    _fleetForHtml(s) {
+        const age = this._span(s);
+        return age ? ` <span class="fleet-age">${this._esc(this.t('fleet.forAge', 'for {age}', { age }))}</span>` : '';
     },
 
     // a fleet metric's label: what a device's meters give it goes by the
     // words its own page uses (the full label, which meter, is the tooltip)
     _fleetMetricLabel(m) {
-        return (m && m.meters && this._meterValueWord(m.name)) || (m && m.label) || '';
+        const said = (m && m.meters && this._meterValueWord(m.name)) || (m && m.label) || '';
+        return this._labelWord(said && said === m.name ? this._humanizeKey(said) : said, m && m.name);    // a bare name is no label
     },
 
     _fleetRow(d) {
@@ -413,11 +445,12 @@ Object.assign(JanitzaMonitor.prototype, {
         const sev = (rank <= 1) ? 'sev-danger' : (rank < 50 ? 'sev-warning' : '');
         const h = d.health || 'idle';
         const st = DeviceState.of(d);
-        // UX-03: when acquisition has stopped (No answer / stale) the hero numbers
+        // UX-03: when acquisition has stopped (No answer / stale / asleep) the hero numbers
         // are the LAST-KNOWN readings, not a current measurement. Label them locally
         // and de-emphasise them (not colour alone), so a stale value is not mistaken
         // for a fresh one. The age is carried by the fleet-health flag below.
-        const lastKnown = (st === 'down' || st === 'stale') && d.staleness_age_s != null && (d.hero || []).length > 0;
+        const held = this._heldOf(d);
+        const lastKnown = !!held && (d.hero || []).some(m => m.value != null);
         const lkWord = this.t('fleet.lastKnown', 'last known');
         const metrics = (d.hero || []).map(m => {
             const disp = this._displayValue(m.value, { unit: m.unit });
@@ -434,25 +467,26 @@ Object.assign(JanitzaMonitor.prototype, {
         if (al.danger) flags.push(`<span class="fleet-badge fb-danger" title="${this._esc(this.t('fleet.dangerAlarms', 'Danger thresholds exceeded'))}">${al.danger}</span>`);
         if (al.warning) flags.push(`<span class="fleet-badge fb-warning" title="${this._esc(this.t('fleet.warningAlarms', 'Warning thresholds exceeded'))}">${al.warning}</span>`);
         if (st !== 'ok') {
-            const age = st === 'down' || st === 'stale' ? this._fleetAge(d.staleness_age_s) : '';
+            // asleep is no fault to count the time of: it says how old its values are
+            const age = st === 'down' || st === 'stale' ? this._fleetForHtml(d.staleness_age_s)
+                : ['asleep', 'reconnecting'].includes(st) && lastKnown ? ` <span class="fleet-age">${this._esc(held.last)}</span>` : '';
             // the same state the device pages show (ADR-0054)
-            flags.push(`<span class="fleet-health">${this._verdictChip(d, st)}${age ? ' <span class="fleet-age">' + this._esc(age) + '</span>' : ''}</span>`);
+            flags.push(`<span class="fleet-health">${this._verdictChip(d, st)}${age}</span>`);
         }
-        const pinned = this._overviewPins().includes(d.id);
-        return `<button type="button" class="fleet-row ${sev}" data-id="${this._esc(d.id)}" data-key="row:${this._esc(d.id)}"
+        const pinned = this._overviewPins().some(p => p.id === d.id);
+        return `<div class="fleet-row-wrap" data-key="row:${this._esc(d.id)}"><button type="button" class="fleet-row ${sev}" data-id="${this._esc(d.id)}"
                         ${d.enabled === false ? 'data-disabled="1"' : ''}>
             ${DeviceState.dot(st, this.t.bind(this), { decorative: st !== 'ok' })}
-            <span class="fleet-name" title="${this._esc(d.id)}">${this._esc(d.name || d.id)}</span>
+            <span class="fleet-name" title="${this._esc(d.name && d.name !== d.id ? `${d.name} · ${d.id}` : d.id)}">${this._esc(d.name || d.id)}</span>
             <span class="fleet-metrics${lastKnown ? ' fleet-metrics--last-known' : ''}">${lastKnown ? `<i class="bi bi-clock-history fleet-lk-icon" aria-hidden="true" title="${this._esc(lkWord)}"></i>` : ''}${metrics}</span>
             <span class="fleet-flags">${flags.join('')}</span>
-            <span class="fleet-pin ${pinned ? 'active' : ''}" role="button" tabindex="0"
-                  data-pin="${this._esc(d.id)}" aria-pressed="${pinned}"
-                  title="${this._esc(pinned ? this.t('fleet.unpinOverview', 'Unpin from overview')
-                                            : this.t('fleet.pinOverview', 'Pin to overview'))}">
-                <i aria-hidden="true" class="bi ${pinned ? 'bi-pin-fill' : 'bi-pin'}"></i>
-            </span>
             <i class="bi bi-chevron-right" aria-hidden="true"></i>
-        </button>`;
+        </button>
+        <button type="button" class="fleet-pin ${pinned ? 'active' : ''}" data-pin="${this._esc(d.id)}"
+                ${this._ib(pinned ? this.t('fleet.unpinOverview', 'Unpin from overview')
+                                  : this.t('fleet.pinOverview', 'Pin to overview'), d.name || d.id)}>
+            <i aria-hidden="true" class="bi ${pinned ? 'bi-pin-fill' : 'bi-pin'}"></i>
+        </button></div>`;
     },
 
     renderFleet() {
@@ -512,11 +546,13 @@ Object.assign(JanitzaMonitor.prototype, {
                     const st = DeviceState.of(d);
                     const lv = DeviceState.level(st);
                     const comm = lv === 'critical' || lv === 'warning' ? this._verdictChip(d, st) : '';
-                    const age = st === 'down' || st === 'stale' ? this._fleetAge(d.staleness_age_s) : '';
+                    const held = st === 'reconnecting' ? this._heldOf(d) : null;
+                    const age = st === 'down' || st === 'stale' ? this._fleetForHtml(d.staleness_age_s)
+                        : held ? ` <span class="fleet-age">${this._esc(held.last)}</span>` : '';
                     const rowLv = this._fleetRank(d) <= 1 ? 'critical' : 'warning';
                     return `<button type="button" class="fleet-attn-item st-lv-${rowLv}" data-id="${this._esc(d.id)}">
                         <span class="fleet-attn-name">${this._esc(d.name || d.id)}</span>
-                        <span class="fleet-attn-what">${comm}${this._fleetAlarmChips(d)}${age ? `<span class="fleet-age">${this._esc(age)}</span>` : ''}</span>
+                        <span class="fleet-attn-what">${comm}${age} ${this._fleetAlarmChips(d)}${(this._fleetAlarms(d).active || []).length ? ` <span class="fleet-attn-why">${this._esc(this._alarmsSaid(d.alarms.active))}</span>` : ''}${comm && d.health_reason ? ` <span class="fleet-attn-why">${this._esc(DeviceState.why(d, this.t.bind(this)))}</span>` : ''}</span>
                         <i class="bi bi-chevron-right" aria-hidden="true"></i></button>`;
                 }).join('');
                 const more = attn.length > 6 ? `<div class="fleet-attn-more field-hint">${this.tn('fleet.attnMore', attn.length - 6, '+{n} more below')}</div>` : '';
@@ -534,11 +570,10 @@ Object.assign(JanitzaMonitor.prototype, {
             return { pid, units, rank: this._fleetRank(units[0]) };
         }).sort((a, b) => a.rank - b.rank);
         groups.forEach(g => {
-            const ok = g.units.filter(d => ['ok', 'asleep'].includes(DeviceState.of(d))).length;
             html += `<div class="fleet-group" data-key="grp:${this._esc(g.pid)}">
                 <div class="fleet-group-head"><i aria-hidden="true" class="bi bi-diagram-3"></i>
                     ${this._esc(epName[g.pid] || g.pid)}
-                    <span class="fleet-group-count">${ok}/${g.units.length} ${this._esc(this.t('fleet.online', 'online'))}</span>
+                    <span class="fleet-group-count">${this._onlineHtml((this.fleetData.devices || []).filter(d => d.endpoint_id === g.pid))}</span>
                 </div>
                 <div class="fleet-rows">${g.units.map(d => this._fleetRow(d)).join('')}</div>
             </div>`;

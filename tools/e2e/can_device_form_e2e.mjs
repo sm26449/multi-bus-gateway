@@ -159,7 +159,7 @@ try {
   if (dev?.enabled !== false) {
     const stats = await row.locator('.device-row-stats').innerText();
     check('the list row shows the CAN counters', /0 frames · 0 unknown \(0 ids\) · 0 decode errors/.test(stats)
-      && /No such device/.test(stats), stats);
+      && /No such device|does not exist or is down/.test(stats), stats);
     await shot(page, 'device-list');
   }
 

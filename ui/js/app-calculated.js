@@ -11,19 +11,21 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async _initCalculated(deviceId) {
         // the full editor's other part shown and back: what it staged is kept
-        if (this._calc && this._calc.dirty && this._calc.deviceId === deviceId && this._calcStaged()) { this._calcRender(); return; }
+        if (this._calc && (this._calc.dirty || this._calc.editing) && this._calc.deviceId === deviceId && this._calcStaged()) { this._calcRender(); return; }
         this._calc = { deviceId, items: [], fields: [], presets: [], userTemplates: [],
                        functions: [], operators: [], editing: null, fieldFilter: '' };
         const host = document.querySelector('#deviceDetailView [data-dpanel="calculated"]');
         if (host) host.innerHTML = `<div class="calc-loading">${this.t('common.loading', 'Loading…')}</div>`;
+        const mine = this._calc;
         try {
             const [calc, regs, presets, fns, tpls] = await Promise.all([
-                fetch(`/api/devices/${encodeURIComponent(deviceId)}/calculated`).then(r => r.json()),
-                fetch(`/api/registers/selected?device=${encodeURIComponent(deviceId)}`).then(r => r.json()),
-                fetch('/api/calculated/presets').then(r => r.json()),
-                fetch('/api/calculated/functions').then(r => r.json()),
-                fetch('/api/calculated/templates').then(r => r.json()),
+                this._getJson(`/api/devices/${encodeURIComponent(deviceId)}/calculated`),
+                this._getJson(`/api/registers/selected?device=${encodeURIComponent(deviceId)}`),
+                this._getJson('/api/calculated/presets'),
+                this._getJson('/api/calculated/functions'),
+                this._getJson('/api/calculated/templates'),
             ]);
+            if (this._calc !== mine) return;                 // another device was opened meanwhile
             this._calc.items = calc.calculated || [];
             this._calc.userTemplates = tpls.templates || [];
             this._calc.fields = (regs.registers || []).map(r => ({
@@ -33,7 +35,14 @@ Object.assign(JanitzaMonitor.prototype, {
             this._calc.presets = presets.presets || [];
             this._calc.functions = fns.functions || [];
             this._calc.operators = fns.operators || [];
-        } catch (e) { console.error(e); }
+        } catch (e) {
+            // a list that did not load is not an empty one: saving over it erased every formula (AUD-UI-11)
+            if (this._calc !== mine) return;                 // an older load, of this device or another
+            mine.failed = true;
+            if (host) host.innerHTML = this._loadFailed(this.t('calc.title', 'Calculated measurements'), e,
+                `<button type="button" class="btn btn-ghost btn-sm" ${this._act('_initCalculated', [deviceId])}>${this._esc(this.t('common.retry', 'Try again'))}</button>`);
+            return;
+        }
         this._calcRender();
     },
 
@@ -50,7 +59,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _calcRender() {
         const host = document.querySelector('#deviceDetailView [data-dpanel="calculated"]');
-        if (!host) return;
+        if (!host || this._calc.failed) return;
         const t = this.t.bind(this);
         const builtinOpts = this._calc.presets.map(p =>
             `<option value="${this._esc(p.id)}">${this._esc(p.label)}</option>`).join('');
@@ -198,6 +207,14 @@ Object.assign(JanitzaMonitor.prototype, {
                 <div class="form-group" style="max-width:90px"><label class="form-label" for="calcDec">${t('calc.decimals', 'Decimals')}</label>
                     <input id="calcDec" class="input" type="number" min="0" max="6" value="${d.decimals ?? ''}"></div>
             </div>
+            <fieldset class="form-row" style="border:0;padding:0;margin:0;align-items:flex-end;">
+                <legend class="form-label">${this._esc(t('calc.publish', 'Where it goes'))}</legend>
+                <div class="form-group"><label class="checkbox-label"><input type="checkbox" id="calcMqtt" ${d.mqtt === false ? '' : 'checked'} ${this._act('_calcDraftFlag', ['mqtt'], {el: true, on: 'change'})}> <span>${this._esc(t('calc.toMqtt', 'Publish on MQTT'))}</span></label>
+                    <label class="checkbox-label"><input type="checkbox" id="calcInflux" ${d.influxdb === false ? '' : 'checked'} ${this._act('_calcDraftFlag', ['influxdb'], {el: true, on: 'change'})}> <span>${this._esc(t('calc.toInflux', 'Write to InfluxDB (history)'))}</span></label></div>
+                <div class="form-group"><label class="form-label" for="calcTopic">${this._esc(t('calc.topic', 'MQTT topic (optional)'))}</label>
+                    <input id="calcTopic" class="input" value="${this._esc(d.topic || '')}" placeholder="${this._esc(d.name || '')}" ${d.mqtt === false ? 'disabled' : ''} ${this._act('_calcDraftSet', ['topic'], {value: true, on: 'input'})}>
+                    <div class="field-hint">${this._esc(t('calc.topicHint', "Under the device's own topic, e.g. status/text. Empty: the name."))}</div></div>
+            </fieldset>
             ${bind}
             <div class="form-group">
                 <label class="form-label" for="calcExpr">${t('calc.expr', 'Expression')}</label>
@@ -217,7 +234,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <span class="save-feedback" id="calcFeedback"></span>
                 <button data-admin class="btn btn-ghost btn-sm" data-action="calcSaveAsTemplate" title="${t('calc.saveAsPresetHint', 'Save this formula as a reusable preset')}"><i aria-hidden="true" class="bi bi-bookmark-plus"></i> ${t('calc.saveAsPreset', 'Save as preset')}</button>
                 <button class="btn btn-ghost btn-sm" data-action="calcCancel">${t('common.cancel', 'Cancel')}</button>
-                <button data-admin class="btn btn-primary btn-sm" data-action="calcSave"><i aria-hidden="true" class="bi bi-check-lg"></i> ${t('common.save', 'Save')}</button>
+                <button data-admin class="btn btn-primary btn-sm" data-action="calcSave"><i aria-hidden="true" class="bi bi-check-lg"></i> ${this._calcStaged() ? t('calc.toList', 'Add to the list') : t('common.save', 'Save')}</button>
             </div>
         </div>`;
     },
@@ -254,6 +271,14 @@ Object.assign(JanitzaMonitor.prototype, {
             else if (!cf && ed.autoUnit) { ed.draft.unit = ''; ed.autoUnit = false; }
             if (unitEl) unitEl.value = ed.draft.unit || '';
         }
+    },
+
+    // published unless switched off: only the "no" is stored
+    _calcDraftFlag(field, el) {
+        const d = this._calc.editing?.draft;
+        if (!d) return;
+        if (el.checked) delete d[field]; else d[field] = false;
+        if (field === 'mqtt') document.getElementById('calcTopic').disabled = !el.checked;
     },
 
     _calcFieldFilter(value) {
@@ -384,6 +409,13 @@ Object.assign(JanitzaMonitor.prototype, {
         this.calcPreview();
     },
 
+    // a preset's input with no measurement chosen yet: said in words, never
+    // tried as a formula
+    _calcUnbound(expr) {
+        const left = String(expr || '').match(/\{\w+\}/g);
+        return left ? this.t('calc.unbound', 'Choose a measurement for {inputs}.', { inputs: [...new Set(left)].join(', ') }) : '';
+    },
+
     calcPreview() {
         clearTimeout(this._calc._pvT);
         this._calc._pvT = setTimeout(async () => {
@@ -391,6 +423,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const box = document.getElementById('calcPreview');
             if (!box) return;
             if (!expr) { box.textContent = ''; box.className = 'calc-preview'; return; }
+            if (this._calcUnbound(expr)) { box.textContent = this._calcUnbound(expr); box.className = 'calc-preview'; return; }
             try {
                 const r = await window.DeviceStore.devWrite(this._calc.deviceId, 'POST',
                     `/api/devices/${encodeURIComponent(this._calc.deviceId)}/calculated/test`, { expr });
@@ -419,7 +452,7 @@ Object.assign(JanitzaMonitor.prototype, {
     // the staged list, written by the editor's Save: '' or why it was not
     async _calcSaveStaged() {
         const calc = this._calc;
-        if (!calc || !calc.dirty) return '';
+        if (!calc || !calc.dirty || calc.failed) return '';
         const r = await window.DeviceStore.devWrite(calc.deviceId, 'POST',
             `/api/devices/${encodeURIComponent(calc.deviceId)}/calculated`, { calculated: calc.items });
         const d = await r.json().catch(() => ({}));
@@ -430,29 +463,63 @@ Object.assign(JanitzaMonitor.prototype, {
         return '';
     },
 
+    // the formula being typed, taken by the editor's one Save (M7): '' when
+    // there is none or it joined the list, else what it still needs
+    async _calcTakeDraft() {
+        const calc = this._calc;
+        if (!calc || !calc.editing || !this._calcStaged()) return '';
+        await this.calcSave();
+        if (!calc.editing) return '';
+        const why = document.getElementById('calcFeedback')?.textContent || '';
+        const at = !document.getElementById('calcName')?.value.trim() ? 'calcName' : 'calcExpr';
+        const el = (at === 'calcExpr' && [...document.querySelectorAll('.calc-bind select')].find(s => !s.value)) || document.getElementById(at);
+        el?.scrollIntoView({ block: 'center' });
+        el?.focus({ preventScroll: true });
+        return this.t('calc.draftOpen', 'A calculated measurement is still open: {why} Complete it, or cancel it.', { why });
+    },
+
+    // the draft differs from what the list has (a blank one from nothing)
+    _calcDraftDirty() {
+        const ed = this._calc && this._calc.editing;
+        if (!ed) return false;
+        const was = ed.index == null ? { name: '', label: '', unit: '', expr: '' } : this._calc.items[ed.index] || {};
+        return ed.preset != null || Object.keys({ ...was, ...ed.draft }).some(k => !['poll_group', 'decimals'].includes(k)
+            && String(was[k] ?? '') !== String(ed.draft[k] ?? ''));
+    },
+
     async calcSave() {
         const d = this._calc.editing.draft;
-        d.expr = (document.getElementById('calcExpr')?.value || '').trim();
-        d.name = (document.getElementById('calcName')?.value || '').trim();
-        d.label = (document.getElementById('calcLabel')?.value || '').trim();
-        d.unit = (document.getElementById('calcUnit')?.value || '').trim();
-        d.poll_group = document.getElementById('calcPoll')?.value || 'normal';
-        const dec = document.getElementById('calcDec')?.value;
+        d.expr = (document.getElementById('calcExpr')?.value ?? d.expr ?? '').trim();
+        d.name = (document.getElementById('calcName')?.value ?? d.name ?? '').trim();
+        d.label = (document.getElementById('calcLabel')?.value ?? d.label ?? '').trim();
+        d.unit = (document.getElementById('calcUnit')?.value ?? d.unit ?? '').trim();
+        d.poll_group = document.getElementById('calcPoll')?.value || d.poll_group || 'normal';
+        const dec = document.getElementById('calcDec')?.value ?? d.decimals;
         d.decimals = (dec === '' || dec == null) ? null : parseInt(dec);
+        d.topic = String(d.topic || '').trim();
+        if (!d.topic) delete d.topic;
         const items = this._calc.items.slice();
         if (this._calc.editing.index == null) items.push(d); else items[this._calc.editing.index] = d;
         const fb = document.getElementById('calcFeedback');
         // the full-screen Measurements editor stages it: written by its one Save
         if (this._calcStaged()) {
             if (!d.name || !d.expr) {
-                if (fb) { fb.textContent = this.t('calc.needNameExpr', 'A name and a formula, both.'); fb.className = 'save-feedback err'; }
+                if (fb) { fb.textContent = this.t('calc.needBoth', 'It needs a name and a formula.'); fb.className = 'save-feedback err'; }
                 return;
             }
+            if (this._calcUnbound(d.expr)) {
+                if (fb) { fb.textContent = this._calcUnbound(d.expr); fb.className = 'save-feedback err'; }
+                return;
+            }
+            // opened and left as it was: nothing to write
+            const said = list => JSON.stringify(list.map(x => Object.entries({ poll_group: 'normal', ...x })
+                .filter(([, v]) => v !== null && v !== '' && v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1))));
+            const same = said(items) === said(this._calc.items);
             this._calc.items = items;
             this._calc.editing = null;
-            this._calc.dirty = true;
+            if (!same) this._calc.dirty = true;
             this._calcRender();
-            this._regStage();
+            if (!same) this._regStage({ selection: false });
             return;
         }
         try {
@@ -486,7 +553,7 @@ Object.assign(JanitzaMonitor.prototype, {
             this._calc.items = items;
             this._calc.dirty = true;
             this._calcRender();
-            this._regStage();
+            this._regStage({ selection: false });
             return;
         }
         try {

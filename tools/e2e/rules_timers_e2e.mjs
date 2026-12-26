@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* Rules with time, in the editor: a condition on the clock alone (never
  * stale), the timers folded under their own heading, saved and brought back,
  * the card's Today column counting what shadow would have started, and the

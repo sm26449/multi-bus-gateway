@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* The rule editor's two views (ADR-0051): Form and YAML (advanced), one save
  * path. An armed rule edited as YAML keeps its mode and every key it holds;
  * Check is the save's own dry run plus the live preview; a YAML that would

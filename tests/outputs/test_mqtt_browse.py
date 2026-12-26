@@ -39,6 +39,7 @@ def _fake_paho(messages, connect_rc=None, connect_raises=None):
     """A stand-in for paho.mqtt.client: loop_start fires on_connect, subscribe
     delivers the canned messages."""
     mod = types.ModuleType("paho.mqtt.client")
+    mod.said = {}
 
     class CallbackAPIVersion:
         VERSION2 = 2
@@ -47,9 +48,13 @@ def _fake_paho(messages, connect_rc=None, connect_raises=None):
         def __init__(self, *a, **k):
             self.on_connect = self.on_message = None
         def username_pw_set(self, u, p):
-            pass
-        def tls_set(self):
-            pass
+            mod.said["login"] = (u, p)
+        def tls_set(self, ca_certs=None):
+            mod.said["ca"] = ca_certs
+            if ca_certs == "/nowhere/ca.pem":
+                raise FileNotFoundError(2, "No such file", ca_certs)
+        def tls_insecure_set(self, on):
+            mod.said["insecure"] = on
         def connect(self, broker, port, keepalive=15):
             if connect_raises:
                 raise connect_raises
@@ -78,6 +83,7 @@ def paho(monkeypatch):
         import paho.mqtt as pm
         monkeypatch.setattr(pm, "client", mod, raising=False)
         monkeypatch.setitem(sys.modules, "paho.mqtt.client", mod)
+        return mod
     return install
 
 
@@ -125,6 +131,69 @@ def test_api_browse_lan_guard(tmp_path):
     client = TestClient(app, raise_server_exceptions=False)
     assert client.post("/api/discover/mqtt/browse", json={"broker": "8.8.8.8"}).status_code == 422
     assert client.post("/api/discover/mqtt/browse", json={}).status_code == 422
+
+
+def test_browse_can_accept_a_certificate_nobody_signed(paho):
+    """Browse reaches what Test reaches (a Victron GX), and only when told to."""
+    mod = paho([])
+    assert discovery.mqtt_browse("192.168.1.10", tls=True, duration_s=1.0)["ok"]
+    assert mod.said == {"ca": None}
+    assert discovery.mqtt_browse("192.168.1.10", tls=True, tls_insecure=True, duration_s=1.0)["ok"]
+    assert mod.said["insecure"] is True
+    out = discovery.mqtt_browse("192.168.1.10", tls=True, tls_ca="/nowhere/ca.pem", duration_s=1.0)
+    assert out["ok"] is False and "/nowhere" not in out["error"]
+
+
+@pytest.fixture
+def browse(tmp_path, monkeypatch):
+    """POST /api/discover/mqtt/browse beside a saved MQTT device: what the
+    broker would be asked with."""
+    asked = []
+
+    def fake(broker, port, username, password, tls, topic_filter, duration, max_topics,
+             tls_insecure=False, tls_ca=""):
+        asked.append({"broker": broker, "port": port, "username": username, "password": password,
+                      "tls": tls, "tls_insecure": tls_insecure, "tls_ca": tls_ca})
+        return {"ok": True, "topics": [], "count": 0, "truncated": False}
+
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    from multibus.api import create_api
+    from multibus.commissioning import discovery as real
+    from tests.devices.test_devices import write_config
+    monkeypatch.setattr(real, "mqtt_browse", fake)
+    cfg = write_config(tmp_path)
+    cfg.upsert_raw_device({"id": "gx", "template": "wr_test", "enabled": False, "connection": {
+        "protocol": "mqtt", "broker": "192.168.1.20", "port": 8883, "topic": "N/#", "username": "u",
+        "password": "stored-pw", "tls": True, "tls_ca": "/data/ca.pem"}})  # leak-check: ok — a made-up password
+    cfg.upsert_raw_device({"id": "web", "template": "wr_test", "enabled": False, "connection": {
+        "protocol": "http", "url": "http://192.168.1.20/x", "password": "http-pw"}})  # leak-check: ok — made up
+    link = SimpleNamespace(publish_callback=None)
+    app, _ = create_api(cfg, link, None, None, devices=[(d, link) for d in cfg.devices])
+    client = TestClient(app, raise_server_exceptions=False)
+
+    def ask(**body):
+        r = client.post("/api/discover/mqtt/browse", json=body)
+        assert r.status_code == 200, r.text
+        assert "stored-pw" not in r.text
+        return asked[-1]
+    return ask
+
+
+def test_api_browse_uses_the_stored_password_of_the_device_edited(browse):
+    got = browse(broker="192.168.1.20", port=8883, username="u", password="", tls=True, tls_insecure=True, device_id="gx")
+    assert got["password"] == "stored-pw" and got["tls_ca"] == "/data/ca.pem" and got["tls_insecure"] is True
+    assert browse(broker="192.168.1.20", port=8883, username="u", password="******", device_id="gx")["password"] == "stored-pw"
+    assert browse(broker="192.168.1.20", port=8883, username="u", password="typed", device_id="gx")["password"] == "typed"
+
+
+def test_api_browse_never_sends_a_stored_password_to_another_host(browse):
+    for body in ({"broker": "192.168.1.66", "device_id": "gx"}, {"broker": "192.168.1.66", "password": "******", "device_id": "gx"},
+                 {"broker": "192.168.1.20", "port": 1884, "device_id": "gx"},      # another port, another listener
+                 {"broker": "192.168.1.20"}, {"broker": "192.168.1.20", "device_id": "nope"},
+                 {"broker": "192.168.1.20", "device_id": "web"}):
+        got = browse(username="u", **body)
+        assert got["password"] == "" and got["tls_ca"] == "", body
 
 
 # ── mqtt_sample + /payload-sample (json_path picker) ────────────────────────

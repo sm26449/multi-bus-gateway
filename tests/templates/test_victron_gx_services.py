@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """A Victron GX's batteries (monitor or BMS) and temperature sensors: the
 components of its template, each read from the GX's MQTT by instance. The payloads are what a GX with a
 SmartShunt, a Seplos BMS on VE.Can and RuuviTags sent (the portal id is not

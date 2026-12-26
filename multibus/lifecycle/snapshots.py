@@ -47,14 +47,17 @@ from typing import Dict, List, Optional
 
 # the field names a sanitized export drops and a merge-import refills (shared with
 # the export route and the save merge; canonical in core.redact, ADR-0056)
+from multibus.core import storage
 from multibus.core.redact import SECRET_FIELDS, is_redaction_of as _is_redaction_of, redact_url, same_address  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
 BUNDLE_EXTRAS = ("calculated_templates.json",
                  "rules.yaml", "sequences.yaml", "passkeys.json",
-                 "mqtt_discovery.json",
+                 "mqtt_discovery.json", "canonical_fields_user.json",
                  "attributes.yaml")               # beside the classic backup set
+ACTING_FILES = ("rules.yaml", "sequences.yaml", "virtual_meters.yaml")      # they write, or are served
+RESTORE_JOURNAL = ".restore-journal"
 _INDEX = "index.json"
 _LKG_ZIP = "lkg.zip"
 _LKG_META = "lkg.json"
@@ -410,9 +413,10 @@ def strip_attribute_locations(raw: bytes) -> bytes:
 
 
 def write_bundle_files(zf: zipfile.ZipFile, *, cfg_dir: Path, user_tpl_dir: Path,
-                       registers_path_for, replace_config: bool) -> Dict:
+                       registers_path_for, replace_config: bool, before_swap=None) -> Dict:
     """Write a bundle's files into the config dir (shared by backup import and
-    snapshot restore). Paths are mapped through ``registers_path_for`` so the
+    snapshot restore). ``before_swap`` runs once every file is staged and none
+    is in place. Paths are mapped through ``registers_path_for`` so the
     PRIMARY device's registers land in its real legacy-root file, not a dead
     copy under devices/. ``replace_config`` False deep-merges config.yaml over
     the live one (sanitized backups must not wipe secrets); True writes it
@@ -431,12 +435,15 @@ def write_bundle_files(zf: zipfile.ZipFile, *, cfg_dir: Path, user_tpl_dir: Path
     # to its prior content (or removed if the file was new), so a mid-apply failure
     # never leaves a half-written bundle on disk.
     _staged = []   # (tmp: Path, final: Path, prior: bytes | None)
+    _made = []     # every tmp opened, also one that was not finished
+    journal = Path(cfg_dir) / RESTORE_JOURNAL
 
     def _atomic(path: Path, data) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         binary = isinstance(data, (bytes, bytearray))
         # its own suffix: a save's ``.tmp`` of the same file is never truncated (A5-08)
         tmp = path.with_suffix(path.suffix + ".bundle-tmp")
+        _made.append(tmp)
         # 0600: restored files land in the private config dir and some
         # (config.yaml, passkeys.json) carry secrets — a restore must not
         # downgrade them to world-readable.
@@ -450,10 +457,14 @@ def write_bundle_files(zf: zipfile.ZipFile, *, cfg_dir: Path, user_tpl_dir: Path
     def _commit() -> None:
         done = []   # (final, prior) swapped so far — for rollback
         try:
+            # a power cut between two swaps: the next start completes them
+            _write_bytes_0600(journal, json.dumps([[str(t.absolute()), str(f.absolute())]
+                                                   for t, f, _p in _staged]).encode("utf-8"))
             for tmp, final, prior in _staged:
                 os.replace(tmp, final)
                 done.append((final, prior))
-        except BaseException:
+            journal.unlink(missing_ok=True)
+        except BaseException as err:
             for final, prior in reversed(done):          # undo the swaps that landed
                 try:
                     if prior is None:
@@ -461,17 +472,48 @@ def write_bundle_files(zf: zipfile.ZipFile, *, cfg_dir: Path, user_tpl_dir: Path
                     else:
                         final.write_bytes(prior)
                 except OSError:
-                    pass
+                    err.bundle_partly_applied = True     # read by _apply_guarded
             for tmp, _f, _p in _staged:                  # drop any leftover .tmp
                 try:
                     tmp.unlink(missing_ok=True)
                 except OSError:
                     pass
+            journal.unlink(missing_ok=True)
             raise
 
     summary = {"config": False, "device_registers": 0, "templates": 0,
                "virtual_meters": False, "extras": 0}
+    try:
+        _stage_all(zf, names, cfg_dir=cfg_dir, user_tpl_dir=user_tpl_dir, registers_path_for=registers_path_for,
+                   replace_config=replace_config, summary=summary, _atomic=_atomic, _yaml=_yaml)
+        if before_swap is not None:
+            before_swap()
+    except BaseException:
+        # a full disk, a bad file: nothing was swapped in, nothing stays behind (secrets are in there)
+        for tmp in _made:
+            tmp.unlink(missing_ok=True)
+        raise
+    if replace_config:
+        # what acts and is not in this restore point is left as it is, and said: removing it would
+        # take a protection away without a word (AUD-CFG-7)
+        summary["kept"] = [n for n in ACTING_FILES if n not in names and (cfg_dir / n).exists()]
+        if summary["kept"]:
+            logger.warning("restore: %s not in this restore point — the one here stays in use", ', '.join(summary["kept"]))
+    _commit()   # swap every staged file in, all-or-nothing (REFAC-TXN-1)
+    return summary
+
+
+def _stage_all(zf, names, *, cfg_dir, user_tpl_dir, registers_path_for, replace_config, summary, _atomic, _yaml) -> None:
+    """Write every file of a bundle beside its final place."""
     cfg_path = cfg_dir / "config.yaml"
+    if not replace_config:
+        # an import adds rules and sequences and arms none (ADR-0077); read here, under the guard
+        from multibus.lifecycle.bundle_stores import CONTROL_NAMES, ControlPlan
+        plan = ControlPlan(zf, cfg_dir)
+        for n, text in plan.files.items():
+            _atomic(cfg_dir / n, text)
+        summary.update(plan.said())
+        names = [n for n in names if n not in CONTROL_NAMES]
     for n in names:
         if n == "config.yaml":
             incoming = _yaml.safe_load(zf.read(n)) or {}
@@ -553,6 +595,20 @@ def write_bundle_files(zf: zipfile.ZipFile, *, cfg_dir: Path, user_tpl_dir: Path
             if n == "passkeys.json" and not replace_config:
                 summary.setdefault("skipped", []).append("passkeys.json (merge-import)")
                 continue
+            if n == "passkeys.json":
+                from multibus.passkeys import restored_registry
+                live_p = cfg_dir / n
+                _atomic(live_p, restored_registry(live_p.read_bytes() if live_p.exists() else None, zf.read(n)))
+                summary["extras"] += 1
+                continue
+            if n == "canonical_fields_user.json":
+                # like attributes: the backup's fields join the ones here
+                from multibus.catalog.canonical_fields import merge_user_fields
+                live_p = cfg_dir / n
+                _atomic(live_p, merge_user_fields(live_p.read_bytes() if live_p.exists() else None, zf.read(n),
+                                                  incoming_wins=replace_config))
+                summary["extras"] += 1
+                continue
             if n == "attributes.yaml":
                 # under the store's own lock: never interleaved with a change
                 from multibus.core.config_store import lock_for
@@ -563,11 +619,51 @@ def write_bundle_files(zf: zipfile.ZipFile, *, cfg_dir: Path, user_tpl_dir: Path
                     _atomic(live_p, data)
                 summary["extras"] += 1
                 continue
+            if n == "mqtt_discovery.json" and not replace_config:
+                from multibus.lifecycle.bundle_stores import merge_mqtt_finder
+                live_p = cfg_dir / n
+                _atomic(live_p, merge_mqtt_finder(live_p.read_bytes() if live_p.exists() else None, zf.read(n)))
+                summary["extras"] += 1
+                continue
             _atomic(cfg_dir / n, zf.read(n))
             summary["extras"] += 1
-    _commit()   # swap every staged file in, all-or-nothing (REFAC-TXN-1)
-    return summary
 
+
+def finish_interrupted_restore(cfg_dir: Path) -> bool:
+    """At start: a restore that power cut between two files is completed: every file was already
+    written and flushed beside its place, and the journal says which (AUD-CFG-8)."""
+    cfg_dir = Path(cfg_dir)
+    journal = cfg_dir / RESTORE_JOURNAL
+    try:
+        pairs = [(Path(tmp), Path(final)) for tmp, final in json.loads(journal.read_text(encoding="utf-8"))]
+    except FileNotFoundError:
+        _drop_staged(cfg_dir)
+        return False
+    except (OSError, ValueError, TypeError) as e:
+        logger.error("a restore was interrupted before it began (%s); nothing of it was applied", e)
+        _drop_staged(cfg_dir, journal)
+        return False
+    try:
+        for tmp, final in pairs:
+            if tmp.exists():
+                os.replace(tmp, final)
+        journal.unlink(missing_ok=True)
+    except OSError as e:
+        # a disk that takes no writes now: the gateway still starts, and the next start tries again
+        logger.critical("a restore interrupted by a stop could not be completed (%s): files of two "
+                        "configurations may be mixed", e)
+        return False
+    logger.warning("a restore interrupted by a stop was completed (%d files)", len(pairs))
+    return True
+
+
+def _drop_staged(cfg_dir: Path, *also: Path) -> None:
+    """What a restore cut while it was still staging left behind: copies of files with secrets."""
+    try:
+        for p in (*cfg_dir.rglob("*.bundle-tmp"), *also):
+            p.unlink(missing_ok=True)
+    except OSError as e:
+        logger.warning("a leftover of an interrupted restore could not be removed: %s", e)
 
 
 def _write_bytes_0600(path: Path, data: bytes) -> None:
@@ -619,7 +715,7 @@ class PreopSnapshotFailed(Exception):
         self.pre_label = pre_label
         self.cause = cause
         super().__init__(f"could not take the pre-op snapshot '{pre_label}' "
-                         f"({type(cause).__name__}: {cause}); nothing was applied")
+                         f"({storage.said(cause)}); nothing was applied")
 
 
 def _attr(o, k, default=None):
@@ -638,8 +734,8 @@ def write_lock_disclosure(devices, rules=None, *, is_restore):
       installation units (``endpoint_id``). Virtual meters are read-only, not here.
     - ``bindings``: enabled command bindings on those UNLOCKED write paths (a binding
       on a locked device cannot fire, so counting it would over-warn).
-    - ``rules``: armed+enabled rules — **restore only** (``rules.yaml`` is not in the
-      export/import bundle, so an import can never re-arm; R is then 0).
+    - ``rules``: armed+enabled rules — **restore only** (an import brings its rules in
+      shadow, ADR-0077, so it can never re-arm; R is then 0).
 
     ``nothing`` is true when every count is zero — a reassuring "nothing is unlocked".
     Pure: takes already-parsed devices (DeviceConfig or dicts) and rule objects."""
@@ -666,14 +762,24 @@ def write_lock_disclosure(devices, rules=None, *, is_restore):
             'bindings': bindings, 'rules': armed, 'total': total, 'nothing': total == 0}
 
 
-def bundle_write_disclosure(bundle_bytes: bytes, *, is_restore: bool):
+def may_mark_good(config, clients) -> bool:
+    """Whether what is on disk now has proven itself: the file itself was read (a gateway running on
+    its ``.good`` copy would store the BROKEN file as the last known good), and a device answered."""
+    if getattr(config, '_load_failed', False):
+        return False
+    clients = [c for c in clients if c is not None]
+    return not clients or any(getattr(getattr(c, 'connection', None), 'successful_reads', 0) > 0 for c in clients)
+
+
+def bundle_write_disclosure(bundle_bytes: bytes, *, is_restore: bool, live_dir=None):
     """F20 (ADR-0041 L2): the write-lock disclosure for a bundle WITHOUT applying it
     — for the dry-run and the confirm dialog. Loads a throwaway Config from the
     bundle's files (so endpoint units and components are expanded exactly as a real
     load would) and, for a restore, reads the armed rules from the bundle's
-    ``rules.yaml`` (an import bundle carries none → R is 0). Returns the same shape as
-    ``write_lock_disclosure``. The caller handles a malformed bundle (it would also
-    fail validation on apply)."""
+    ``rules.yaml`` (an import arms none → R is 0). Returns the same shape as
+    ``write_lock_disclosure``. ``live_dir``: where the running rules are — a restore point without
+    a ``rules.yaml`` leaves them in use, so they are counted. The caller handles a malformed bundle
+    (it would also fail validation on apply)."""
     import tempfile
     from multibus.core.config import Config
     with tempfile.TemporaryDirectory() as td:
@@ -691,6 +797,8 @@ def bundle_write_disclosure(bundle_bytes: bytes, *, is_restore: bool):
         rules = None
         if is_restore:
             rp = tdp / 'rules.yaml'
+            if not rp.exists() and live_dir is not None:
+                rp = Path(live_dir) / 'rules.yaml'
             if rp.exists():
                 try:
                     rules = (yaml.safe_load(rp.read_text()) or {}).get('rules') or []
@@ -770,20 +878,25 @@ def _apply_guarded(zf, *, cfg_dir, user_tpl_dir, registers_path_for, replace_con
     # ValueError here means nothing was written → the route's 422 is correct.
     marker = Path(cfg_dir) / ".lock-writes-pending"
     had_marker = marker.exists()          # left by an earlier attempt whose bundle is on disk
-    if lock_writes and lock_writes_fn is not None:
-        marker.write_text(f"{pre_label}\n", encoding="utf-8")     # BEFORE the bundle lands
-    else:
-        marker.unlink(missing_ok=True)
+    lock = lock_writes and lock_writes_fn is not None
+
+    def _mark() -> None:
+        # flushed to disk BEFORE the first file lands, and not earlier: a stop or a full disk
+        # while the files are only staged must not lock an installation nothing was applied to
+        _write_bytes_0600(marker, f"{pre_label}\n".encode("utf-8"))
     try:
         summary = write_bundle_files(zf, cfg_dir=cfg_dir, user_tpl_dir=user_tpl_dir,
                                      registers_path_for=registers_path_for,
-                                     replace_config=replace_config)
-    except ValueError:
-        # nothing of THIS bundle was written, so its own marker goes — but one an earlier
-        # attempt left stays: that attempt's unlocked bundle is still the file on disk
-        if not had_marker:
+                                     replace_config=replace_config, before_swap=_mark if lock else None)
+    except Exception as e:
+        # nothing of THIS bundle was written (a refusal, or a full disk while staging), so its own
+        # marker goes — but one an earlier attempt left stays: that attempt's unlocked bundle is
+        # still the file on disk. One that could not be undone keeps the lock too.
+        if not had_marker and not getattr(e, 'bundle_partly_applied', False):
             marker.unlink(missing_ok=True)
         raise
+    if not lock:                          # the operator's own choice, once the bundle is the file
+        marker.unlink(missing_ok=True)
     # past this point the files ARE on disk; a reload failure is a half-applied
     # config, not a rejection — surface it as a 500 that names the pre-op snapshot
     # (H1 / REFAC-S6-1), never as the 422 a validation failure gets.
@@ -1065,16 +1178,26 @@ def boot_seatbelt(config_path: str, load_config) -> object:
     """Load the config; on a parse/validation failure restore the LKG bundle
     and retry ONCE. Called from main.py before anything else spins up, so an
     unattended box survives a bad manual edit or a torn write."""
-    cfg_path = Path(config_path)
+    import yaml as _yaml
+    _restorable = (_yaml.YAMLError, ValueError, TypeError, KeyError, AttributeError)
+    cfg_path, cfg = Path(config_path), None
+    finish_interrupted_restore(cfg_path.parent)
     try:
-        return load_config()
+        cfg = load_config()
+        # the loader reports a broken file and goes on (on its .good copy, else on defaults: no
+        # login, no devices). Defaults are what the last known good is for (AUD-CFG-3).
+        err = getattr(cfg, '_load_error', None)
+        if (getattr(cfg, '_load_failed', False) is True and err is not None
+                and not getattr(cfg, '_healed_from_snapshot', False)
+                and isinstance(err, _restorable) and not isinstance(err, OSError)
+                and (cfg_path.parent / "snapshots" / _LKG_ZIP).exists()):
+            raise err
+        return cfg
     except Exception as boot_err:  # noqa: BLE001
         # Only a config that cannot be PARSED or VALIDATED is the LKG's
         # business. A bug, an import error, a read-only volume or a full
         # disk must not roll credentials, passkeys and months of settings
         # back to the snapshot (F-26, 3.83.0) — re-raise those.
-        import yaml as _yaml
-        _restorable = (_yaml.YAMLError, ValueError, TypeError, KeyError, AttributeError)
         if not isinstance(boot_err, _restorable) or isinstance(boot_err, (OSError, ImportError)):
             logger.critical("config failed to load with %s — NOT a broken file, the LKG "
                             "seatbelt does not apply: %s", type(boot_err).__name__, boot_err)
@@ -1083,6 +1206,14 @@ def boot_seatbelt(config_path: str, load_config) -> object:
         if not lkg.exists():
             raise
         logger.critical(f"config failed to load ({boot_err}) — restoring last known good")
+        # what is there now, as it is, for whoever repairs it by hand
+        for name in ("config.yaml", *ACTING_FILES):
+            live = cfg_path.parent / name
+            try:
+                if live.exists():
+                    _write_bytes_0600(live.with_suffix(".yaml.before-lkg"), live.read_bytes())
+            except OSError as e:
+                logger.error("%s could not be set aside: %s", name, e)
         try:
             with zipfile.ZipFile(lkg) as zf:
                 # devices/<id>/ paths inside the bundle mirror the on-disk layout
@@ -1099,6 +1230,8 @@ def boot_seatbelt(config_path: str, load_config) -> object:
                     replace_config=True)
         except Exception:  # noqa: BLE001
             logger.exception("LKG restore failed")
+            if cfg is not None:           # the loader came up without the file, saves blocked: not a restart loop
+                return cfg
             raise boot_err
         cfg = load_config()
         logger.critical("config restored from last known good — review recent changes")
@@ -1120,8 +1253,11 @@ def _mask(path: str, value):
     from multibus.core.audit import _is_url_key, redact_obj
     from multibus.core.redact import _is_secret_key, redact_url
     leaf = path.rsplit(".", 1)[-1].split("[")[0]
-    if _is_secret_key(leaf):
+    # a webhook body holds credentials under any name (AUD-SEC-2)
+    if _is_secret_key(leaf) or 'webhook_body' in path.split('.'):
         return "***"
+    if isinstance(value, dict) and value.get('webhook_body'):
+        value = {**value, 'webhook_body': "***"}
     # coordinates are identity: the diff is viewer-readable
     from multibus.catalog.attribute_catalog import COORD_FIELDS, mask_coordinates
     if leaf in ('latitude_deg', 'longitude_deg') and isinstance(value, (int, float)):

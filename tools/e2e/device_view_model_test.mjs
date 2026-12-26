@@ -287,7 +287,6 @@ check('components: Components… only when the template declares some',
       !ids(admin).includes('components') && ids(act(rtu, 'admin', { holdsComponents: true })).includes('components'));
 check('duplicate: offered once it exists', ids(act(rtu, 'admin', { can: { duplicate: true } })).includes('duplicate')
       && !ids(act(rtu, 'admin', { can: { duplicate: false } })).includes('duplicate'));
-check('export: not offered before it exists', !ids(admin).includes('export'));
 // L3-UX-2: Edit bus line… lives in the menu, never as a dead button in the view
 check('bus line: a serial device here has Edit bus line…', ids(admin).includes('bus-line') && !off(admin, 'bus-line'));
 check('bus line: a network device has none', !ids(act(http, 'admin')).includes('bus-line') && !ids(act(primary, 'admin')).includes('bus-line'));

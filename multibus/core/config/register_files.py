@@ -62,6 +62,37 @@ class RegisterFilesMixin:
         logger.info("device %s%s: saved %d selected registers", device_id,
                     f" source {source_id}" if source_id else "", len(registers))
 
+    def rewrite_device_registers(self, device_id: str, change) -> Optional[bytes]:
+        """``change(document) -> document`` on a device's register file, read and
+        written under one lock. Returns what the file held (None: no file), for
+        ``put_back_device_registers`` when the rest of the edit cannot be stored."""
+        path = self.device_registers_path(device_id)
+        with self._file_lock:
+            self._guard_apply()               # under the lock: a bundle apply on another thread (A5-08)
+            before = path.read_bytes() if path.exists() else None
+            data = change(json.loads(before.decode('utf-8')) if before else {})
+            validate_register_identity(data.get('registers') or [])
+            self._write_register_bytes(path, json.dumps(data, indent=2, ensure_ascii=False).encode('utf-8'))
+        return before
+
+    def put_back_device_registers(self, device_id: str, before: Optional[bytes]) -> None:
+        path = self.device_registers_path(device_id)
+        with self._file_lock:
+            if before is None:
+                path.unlink(missing_ok=True)
+            else:
+                self._write_register_bytes(path, before)
+
+    @staticmethod
+    def _write_register_bytes(path: Path, data: bytes) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(path.suffix + '.tmp')
+        with open_like(tmp, path) as f:
+            f.write(data.decode('utf-8'))
+            f.flush()
+            os.fsync(f.fileno())               # durable before the rename
+        os.replace(tmp, path)
+
     def device_registers_path(self, device_id: str) -> Path:
         """Where a device's selected-registers file lives. Device #1 keeps the
         legacy path (unchanged installs); others get config/devices/<id>/.

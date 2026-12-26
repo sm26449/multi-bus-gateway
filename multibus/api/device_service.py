@@ -11,6 +11,7 @@ DeviceValidator/EndpointService). NOTE: ~1.4k lines — to be split by sub-respo
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import dataclasses
 import json
@@ -21,7 +22,9 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from fastapi import HTTPException
 
+from multibus.core import storage
 from multibus.core.config import ConfigSaveBlocked, SERIAL_PROTOCOLS, VIRTUAL_MAP_SERIAL, heartbeat_seconds
+from multibus.core.config.util import validate_register_identity
 from multibus.payload import flag
 from multibus.transports.driver import DeviceDriver
 from multibus.devices.device_validation import _is_serial_path, _serial_host_error
@@ -170,6 +173,98 @@ class DeviceService:
             device_seed.py so the boot path (endpoint units) uses the same logic."""
             from multibus.devices.device_seed import autoselect_template_registers
             autoselect_template_registers(config, template_registry, dev_cfg)
+
+        def _model_change(dev_cfg, raw: Dict) -> Optional[Dict[str, Any]]:
+            """What giving this device the template of ``raw`` does to what it
+            reads (devices/model_change.py), or None when its model stays. The
+            commands the new model does not have are switched off in ``raw``,
+            so the one config write that stores the model stores that too."""
+            tid = str(raw.get('template') or '')
+            if tid == (dev_cfg.template or ''):
+                return None
+            from multibus.devices.model_change import change_model, commands_of_model
+            old, new = (template_registry.get(t) if t else None for t in (dev_cfg.template, tid))
+
+            def _is(t, i):
+                return {'id': i or '', 'name': getattr(t, 'name', '') or i or '', 'version': getattr(t, 'version', '') or ''}
+            binds, off, on = commands_of_model(raw.get('commands'), new, old)
+            for b in binds if isinstance(binds, list) else []:
+                # its safe value was chosen for the old model: one the new command refuses
+                # would only be found out when the dead-man fires
+                errs: List[str] = []
+                if isinstance(b, dict) and b.get('name') in on:
+                    validate_commands([b], errs, tpl=new, warnings=[])
+                if errs:
+                    b['enabled'] = False
+                    on.remove(b['name'])
+                    off.append(b['name'])
+            if off:
+                raw['commands'] = binds
+            answer = {'from': _is(old, dev_cfg.template), 'to': _is(new, tid),
+                      'commands_off': sorted(off), 'commands_kept': sorted(on)}
+            if new is None:                  # no model: it keeps reading its own list
+                return {**answer, '_change': None}
+            defaults = {n: {'interval': g.interval} for n, g in config.poll_groups.items()}
+
+            def change(data):
+                return change_model(data, old, new, defaults)
+            try:
+                with open(config.device_registers_path(dev_cfg.id), encoding='utf-8') as f:
+                    data = json.load(f)
+            except (FileNotFoundError, ValueError):
+                data = {}
+            after, said = change(data)
+            try:
+                validate_register_identity(after['registers'])
+            except ValueError as e:
+                raise HTTPException(status_code=422, detail={"errors": [f"model.template: {e}"]})
+            answer.update({k: v for k, v in said.items() if k != 'lost'})
+            answer['used_by'], answer['used_by_unknown'] = [], None
+            from multibus.lifecycle.dependents import Unreadable, value_users
+            try:
+                answer['used_by'] = value_users(_dep_sources(), dev_cfg.id, said['lost'], off,
+                                                own_calculated=after.get('calculated') or [])
+            except Unreadable as e:          # told, never taken for "nothing uses them"
+                answer['used_by_unknown'] = str(e)
+            answer['_change'] = lambda d: change(d)[0]
+            return answer
+
+        @contextlib.contextmanager
+        def _model_stored(device_id: str, model: Optional[Dict[str, Any]]):
+            """Around the config write: the new model's selection is stored first,
+            and what was there comes back when the entry cannot be stored."""
+            if not (model and model['_change']):
+                yield
+                return
+            try:
+                before = config.rewrite_device_registers(device_id, model['_change'])
+            except ValueError as e:
+                raise HTTPException(status_code=422, detail={"errors": [f"model.template: {e} — nothing was saved"]})
+            except OSError as e:
+                raise HTTPException(status_code=503, detail={"errors": [
+                    f"model.template: the register file could not be written "
+                    f"({storage.said(e, config.config_path.parent)}) — nothing was saved"]})
+            try:
+                yield
+            except BaseException:
+                config.put_back_device_registers(device_id, before)
+                raise
+
+        def _model_said(model: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+            return {'model': {k: v for k, v in model.items() if k != '_change'}} if model else {}
+
+        def _drop_store(device_id: str) -> None:
+            store = registry.store_for(device_id)
+            if store is not None:
+                store.clear()
+
+        def _forget_old_values(device_id: str, topics_before: Set[str]) -> None:
+            """After the new client is built: what the old model's map read is not
+            a value of the new one, live or retained on the broker."""
+            now = config.get_device(device_id)
+            gone = topics_before - _device_value_topics(now) if now is not None else set()
+            if gone:
+                _clear_device_values(gone)
 
         def _ensure_device_bucket(dev_cfg):
             """Auto-create the device's InfluxDB bucket (off-thread) so its history/
@@ -396,7 +491,7 @@ class DeviceService:
             cmds = raw.get('commands') if isinstance(raw.get('commands'), list) else []
             # a binding with no name is said by its place (review n4)
             on = [str(c.get('name') or f"#{i + 1}") for i, c in enumerate(cmds)
-                  if isinstance(c, dict) and c.get('enabled')]
+                  if isinstance(c, dict) and c.get('enabled', True)]
             if on:
                 out['commands'] = on
             # its components come back write-locked too (review M1, ADR-0025)
@@ -596,7 +691,7 @@ class DeviceService:
                 raise                             # 409: a restore/import runs (A5-08)
             except Exception as e:  # noqa: BLE001 — put back in memory by apply_primary
                 logger.warning("primary: config not written (%s)", e)
-                det: Dict[str, Any] = {"errors": [f"the configuration could not be written ({type(e).__name__}) — "
+                det: Dict[str, Any] = {"errors": [f"the configuration could not be written ({storage.said(e, config.config_path.parent)}) — "
                                                   + ("only the poll intervals were saved" if pg_saved
                                                      else "nothing was saved")]}
                 if pg_saved:
@@ -697,6 +792,7 @@ class DeviceService:
             # nothing it runs on changed (a rename, an explicit default written
             # down): the config is saved and the running device keeps going —
             # a cosmetic save must never punch a hole in acquisition
+            _model = _model_change(dev_cfg, raw)
             _old_sig = _built_sig(config.preview_devices(device=_prev_raw))
             _quiet = (not _stalled and _old_sig is not None
                       and _old_sig == _built_sig(config.preview_devices(device=raw)))
@@ -704,14 +800,16 @@ class DeviceService:
                 if not config.preview_devices(device=raw):
                     raise HTTPException(status_code=422, detail={"errors": [
                         f"device {device_id!r} could not be built from the given data"]})
-                return {"status": "valid", "would": "update" if _quiet else "update_restart"}
+                return {"status": "valid", "would": "update" if _quiet else "update_restart", **_model_said(_model)}
             # off, on another wire or another map: its leases are returned to safe
             # first, on the wire they were taken on (ADR-0062)
             _family = [dev_cfg] + config.component_devices(device_id)
             _ends = ending(_family, config.preview_devices(device=raw) + _family[1:])
+            _topics = _device_value_topics(dev_cfg) if _model else set()
             with _safe.leaving(_ends, f"saving '{device_id}'", force) as _left:
                 try:
-                    new_cfg = config.upsert_raw_device(raw)
+                    with _model_stored(device_id, _model):
+                        new_cfg = config.upsert_raw_device(raw)
                 except ValueError as e:
                     raise HTTPException(status_code=422, detail={"errors": [str(e)]})
                 if _quiet:
@@ -721,7 +819,9 @@ class DeviceService:
                     return {"status": "updated", "restarted": False,
                             "device": _device_entry(new_cfg, registry.find(device_id)[2])}
                 client_start.retire(client)
-                _autoselect_template_registers(new_cfg)   # first-time template assignment
+                if _model:
+                    _drop_store(device_id)
+                _autoselect_template_registers(new_cfg)   # a device that had no selection
                 _ensure_device_bucket(new_cfg)            # influx just enabled / bucket changed
                 new_client = _start_device_client(new_cfg)
                 # re-resolve by id: a concurrent delete may have shifted the index
@@ -729,9 +829,12 @@ class DeviceService:
                 _apply_rest_push(new_cfg)                  # restart pusher with new config
                 # its components read through its connection: they follow it
                 _restart_devices([d.id for d in config.component_devices(device_id)])
+                if _model:
+                    _forget_old_values(device_id, _topics)
                 _sync_device_discovery()
                 logger.info(f"device {device_id}: updated")
-                return _left.tell({"status": "updated", "device": _device_entry(new_cfg, new_client)})
+                return _left.tell({"status": "updated", "device": _device_entry(new_cfg, new_client),
+                                   **_model_said(_model)})
 
         def _patch_locks(dev_cfg) -> List[Dict[str, Any]]:
             """The dry run's ``locks``: the device's edit locks exactly as
@@ -803,9 +906,9 @@ class DeviceService:
             pol, plan = secs.get('polling') or {}, {}
             if 'outputs' in secs:
                 plan, oerr = _dp.outputs_plan(_dp.primary_outputs(secs['outputs']),
-                                              old_rest_headers=dev_cfg.rest_push.get('headers') or {},
+                                              old_rest_push=dev_cfg.rest_push or {},
                                               mask=_REST_HDR_MASK, flag=flag, heartbeat_ok=heartbeat_seconds,
-                                              opcua_block=_opcua_block)
+                                              opcua_block=lambda b: _opcua_block(b, dev_cfg))
                 errors += oerr
             pg_clean: Dict = {}
             if 'poll_groups' in pol:
@@ -857,8 +960,8 @@ class DeviceService:
                 except Exception as e:  # noqa: BLE001 — a corrupt file, a full disk: said, nothing stored
                     logger.warning("primary: poll intervals not written (%s) — the edit is not saved", e)
                     raise HTTPException(status_code=422 if isinstance(e, ValueError) else 503, detail={
-                        "errors": [f"polling.poll_groups: the register file could not be written ({type(e).__name__}: "
-                                   f"{e}) — nothing was saved"],
+                        "errors": [f"polling.poll_groups: the register file could not be written "
+                                   f"({storage.said(e, config.config_path.parent)}) — nothing was saved"],
                         "fields": {"polling.poll_groups": "could not be written"}})
             if entry_changes:
                 try:
@@ -967,19 +1070,19 @@ class DeviceService:
                 if isinstance(target, DeviceDriver):
                     target.reload_registers()
 
-        def _vmeter_sources() -> Dict[str, Set[str]]:
-            """Virtual-meter template id -> the device ids it reads: the
-            instance's own source device and every `<device>.<register>` in its
-            rows — live, sum and failover (`combined`) alike. Each candidate id
-            is every prefix of a reference up to one of its dots; the caller
-            keeps those that are devices. A template that cannot be read raises
-            (deleting a device it may read is then refused, not allowed)."""
+        def _vmeter_refs() -> Dict[str, List[Tuple[str, Set[str]]]]:
+            """Virtual-meter template id -> per instance (its own source device,
+            every reference in its rows: live, sum and failover (`combined`)
+            alike). A template that cannot be read raises (deleting a device it
+            may read is then refused, not allowed)."""
             from multibus.lifecycle.dependents import Unreadable
             from multibus.outputs.virtual_meter import load_template as _lt
             mgr = getattr(app.state, "vmeter_manager", None)
-            out: Dict[str, Set[str]] = {}
+            out: Dict[str, List[Tuple[str, Set[str]]]] = {}
             if mgr is None:
                 return out
+            # an instance that names no device reads the primary (USEDBY-VM-1)
+            primary = next((d.id for d in config.devices if getattr(d, 'primary', False)), '')
 
             def strings(x):
                 if isinstance(x, str):
@@ -996,17 +1099,26 @@ class DeviceService:
                 raise Unreadable(f"the virtual meters' configuration could not be read ({e})")
             for i in instances:
                 tid = str(i.get("template") or "")
-                names = out.setdefault(tid, set())
-                if i.get("device"):
-                    names.add(str(i["device"]))
                 try:
-                    t = _lt(str(mgr.templates_dir / f"{tid}.yaml"))
+                    t = _lt(str(mgr.template_file(tid) or mgr.templates_dir / f"{tid}.yaml"))
                 except Exception as e:  # noqa: BLE001
                     raise Unreadable(f"virtual meter template {tid!r} could not be read ({e})")
-                for r in t.registers:
-                    if r.source_kind in ("const", "const_str"):
-                        continue
-                    for ref in strings(r.source):
+                refs = {ref for r in t.registers if r.source_kind not in ("const", "const_str")
+                        for ref in strings(r.source)}
+                out.setdefault(tid, []).append((str(i.get("device") or primary), refs))
+            return out
+
+        def _vmeter_sources() -> Dict[str, Set[str]]:
+            """The same as device ids: the instance's device and each candidate id
+            of a `<device>.<register>` — every prefix up to one of its dots; the
+            caller keeps those that are devices."""
+            out: Dict[str, Set[str]] = {}
+            for tid, uses in _vmeter_refs().items():
+                names = out.setdefault(tid, set())
+                for inst, refs in uses:
+                    if inst:
+                        names.add(inst)
+                    for ref in refs:
                         j = ref.find('.')
                         while j > 0:
                             names.add(ref[:j])
@@ -1104,6 +1216,18 @@ class DeviceService:
                 except FileNotFoundError:
                     return []
 
+            def _vbms():
+                mgr = getattr(app.state, 'vbms_manager', None)
+                live = getattr(mgr, 'instances', None) or {}
+                out = []
+                for v in getattr(config, 'virtual_bms', None) or []:
+                    if not isinstance(v, dict) or not v.get('id'):
+                        continue
+                    inst = live.get(v['id'])
+                    out.append({**v, 'armed': bool(inst is not None and inst.armed),
+                                'fields': list((inst.field_map if inst is not None else v.get('field_map') or {}).values())})
+                return out
+
             def _unreadable():
                 out = []
                 if rt is not None and getattr(rt.store, 'load_error', None):
@@ -1113,8 +1237,8 @@ class DeviceService:
                     out.append(f"sequences.yaml could not be read ({store.load_error})")
                 return out
             return Sources(config=config, rules=_rules, sequences=_sequences,
-                           vmeter_sources=_vmeter_sources, templates=template_registry.all,
-                           attributes=_attributes, calculated=_calculated, unreadable=_unreadable)
+                           vmeter_sources=_vmeter_sources, vmeter_refs=_vmeter_refs, templates=template_registry.all,
+                           attributes=_attributes, vbms=_vbms, calculated=_calculated, unreadable=_unreadable)
 
         def _dependents(kind: str, oid: str) -> Dict:
             """The answer, or 503 when a source of references cannot be read —
@@ -1396,6 +1520,11 @@ class DeviceService:
         self.drop_echoed_defaults = _drop_echoed_defaults
         self.autoselect_template_registers = _autoselect_template_registers
         self.ensure_device_bucket = _ensure_device_bucket
+        self.model_change = _model_change
+        self.model_stored = _model_stored
+        self.model_said = _model_said
+        self.drop_store = _drop_store
+        self.forget_old_values = _forget_old_values
         self.errors_detail = _errors_detail
         self.field_errors = _field_errors
         self.serialized_mutation = _serialized_mutation

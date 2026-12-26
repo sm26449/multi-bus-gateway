@@ -22,6 +22,17 @@ Object.assign(JanitzaMonitor.prototype, {
         return known.includes(r) ? this.t(`rules.result.${r}`, r) : r;
     },
 
+    // what a rule decided, in words; one the page does not know stays as the API says it
+    _ruleAct(a) {
+        const known = ['idle', 'hold', 'shadow', 'yield', 'sweep', 'run', 'stale'];
+        return known.includes(a) ? this.t(`rules.act_${a}`, a) : a;
+    },
+
+    _ruleWhy(reason) {
+        return String(reason || '').replace('read-back already matches, nothing to send',
+            () => this.t('rules.why.matches', 'the device already holds it, nothing to send'));
+    },
+
     async renderRulesPage() {
         const el = document.getElementById('rulesContent');
         if (!el) return;
@@ -43,16 +54,23 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!el) return;
         const t = (k, d) => this.t(k, d);
         let rules;
-        try { rules = (await (await fetch('/api/rules')).json()).rules || []; }
-        catch (e) { if (!quiet) el.innerHTML = `<p style="color:var(--danger,#c0392b);">${this._esc(e.message)}</p>`; return; }
-        this._rules = rules;
-        const open = new Set([...el.querySelectorAll('[data-rule-decisions]:not([hidden])')].map(x => x.dataset.ruleDecisions));
-        if (!rules.length) {
-            el.innerHTML = this._emptyState({ icon: 'bi-sliders2', title: t('rules.noneTitle', 'No rules yet'),
-                body: t('rules.noneBody', 'A rule watches live values and asks a device for what it wants — an over-voltage limit, a restore when the grid is gone. A new rule starts in shadow: it decides and says so, but writes nothing until you arm it.') });
+        try { rules = (await this._getJson('/api/rules')).rules || []; }
+        catch (e) {
+            if (this._rules && el.children.length && !el.querySelector(':scope > [role="alert"]')) this._markOld(el, e);
+            else this._morph(el, this._loadFailed(t('rules.loadFailed', 'The rules could not be loaded'), e,
+                `<button type="button" class="btn btn-ghost btn-sm" ${this._act('_loadRules', [])}>${t('common.retry', 'Try again')}</button>`));
             return;
         }
-        el.innerHTML = rules.map(r => this._ruleCardHtml(r, open.has(r.id))).join('');
+        this._rules = rules;
+        el.querySelector(':scope > .load-old')?.remove();
+        const open = new Set([...el.querySelectorAll('[data-rule-decisions]:not([hidden])')].map(x => x.dataset.ruleDecisions));
+        if (!rules.length) {
+            this._morph(el, this._emptyState({ icon: 'bi-sliders2', title: t('rules.noneTitle', 'No rules yet'),
+                body: t('rules.noneBody', 'A rule watches live values and asks a device for what it wants — an over-voltage limit, a restore when the grid is gone. A new rule starts in shadow: it decides and says so, but writes nothing until you arm it.') }));
+            return;
+        }
+        // only what changed is touched: an open menu, the focus and a selection survive the refresh
+        this._morph(el, rules.map(r => this._ruleCardHtml(r, open.has(r.id))).join(''));
         for (const id of open) this._loadRuleDecisions(id);
         // a rule opened from the Status page keeps its highlight across a redraw
         if (this._applyPendingFocus) this._applyPendingFocus();
@@ -162,6 +180,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const last = lv.last;
         const tm = r.timing || {};
         const inSev = this._ruleInputsSev(r);
+        const lit = !!this._pendingFocus?.done && this._pendingFocus.sel === `[data-rule="${CSS.escape(String(r.id))}"]`;
         // UX-02: an armed badge is a configured MODE, not proof that protection is
         // operating. When a rule that reads device values is armed but has no current
         // input — it cannot run, its device is absent, or its signal is null (e.g. the
@@ -179,7 +198,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <td>${this._esc(u.state || '')}</td>
                 <td>${this._esc(this._fmtWant(u.want))}</td>
                 ${counting ? `<td title="${t('rules.todayHint', 'Run time and starts today (local time); in shadow, what it would have done')}">${this._esc(today(u))}</td>` : ''}
-                <td>${u.actual != null ? `${u.actual}${u.actual_age_s != null ? ` <span class="field-hint">(${this.t('rules.readAgo', 'read {s} s ago', { s: Math.round(u.actual_age_s) })})</span>` : ''}` : '—'}</td>
+                <td>${u.actual != null ? `${u.actual}${u.actual_age_s != null ? ` <span class="field-hint">(${this.t('rules.readAgo', 'read {ago}', { ago: this._ago(u.actual_age_s) })})</span>` : ''}` : '—'}</td>
                 <td>${u.clamp ? `≤ ${u.clamp.max}${u.clamp.expires_at ? ` ${t('rules.until', 'until')} ${new Date(u.clamp.expires_at * 1000).toLocaleTimeString(this._loc())}` : ''}` : ''}
                     ${paused ? `<span class="sink-pill warn">${t('rules.paused', 'paused')} ${t('rules.until', 'until')} ${new Date(u.paused_until * 1000).toLocaleTimeString(this._loc())}</span>` : ''}
                     ${u.failures ? `<span class="sink-pill bad">${u.failures} ${t('rules.failures', 'failures')}</span>` : ''}
@@ -187,18 +206,17 @@ Object.assign(JanitzaMonitor.prototype, {
                     ${u.forced && u.forced.until * 1000 > Date.now() ? `<span class="sink-pill warn">${t('rules.forcedPill', 'forced')} ${this._esc(this._fmtWant(u.forced.params))} ${t('rules.until', 'until')} ${new Date(u.forced.until * 1000).toLocaleTimeString(this._loc())}</span>` : ''}</td></tr>`;
         }).join('');
         return `
-        <div class="settings-card" data-rule="${this._esc(r.id)}">
-            <div class="settings-card-header" style="flex-wrap:wrap;gap:8px;">
-                <h3 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                    <span class="status-dot" style="--dot:${this._ruleStateDot(r)}" aria-hidden="true"></span>
-                    ${this._esc(r.label || r.id)} <span class="dev-chip">${this._esc(r.id)}</span>
+        <div class="settings-card${lit ? ' st-highlight' : ''}" data-key="${this._esc(r.id)}" data-rule="${this._esc(r.id)}"${lit ? ' tabindex="-1"' : ''}>
+            <div class="settings-card-header card-head">
+                <h3>
+                    <span class="card-name"><span class="status-dot" style="--dot:${this._ruleStateDot(r)}" aria-hidden="true"></span><span>${this._esc(r.label || r.id)}</span></span> <span class="dev-chip">${this._esc(r.id)}</span>
                     <span class="sink-pill ${armed ? (inputUnavailable ? 'warn' : 'ok') : 'warn'}"${inputUnavailable ? ` title="${this._esc(t('rules.armedNoInput.tip', 'The rule is armed, but it has no current input value right now (the source may be asleep or unreachable), so it cannot act until a reading returns.'))}"` : ''}>${armed ? (inputUnavailable ? t('rules.armedNoInput', 'Armed · input unavailable') : t('rules.armed', 'Armed')) : t('rules.shadow', 'Shadow')}</span>
                     ${r.layer || r.priority != null ? `<span class="dev-chip" title="${t('rules.layerHint', 'Several rules may drive one target: the higher priority wins it')}">${this._esc(t('rules.layer_' + (r.layer || 'schedule'), r.layer || 'schedule'))}${r.priority != null ? ` · ${r.priority}` : ''}</span>` : ''}
                     ${r.enabled ? '' : `<span class="sink-pill off">${t('devices.disabled', 'disabled')}</span>`}
                     ${lv.error ? `<span class="sink-pill bad" title="${this._esc(lv.error)}">${t('rules.cannotRun', 'cannot run')}</span>` : ''}
                     ${inSev ? `<span class="sink-pill ${inSev}" data-rule-inputs title="${this._esc((r.inputs || []).map(p => this._ruleInputText(p)).join('\n'))}">${t('rules.inputsUnknown', 'inputs unknown')}</span>` : ''}
                 </h3>
-                <div class="header-actions" style="display:flex;gap:6px;flex-wrap:wrap;">
+                <div class="header-actions">
                     <!-- UX-07: the frequent READ-ONLY action leads and is prominent; the
                          consequential overrides (clamp/pause/force) move into one explicit
                          control menu; edit and delete stay secondary icons. -->
@@ -206,9 +224,9 @@ Object.assign(JanitzaMonitor.prototype, {
                     <button data-admin class="btn btn-sm ${armed ? 'btn-secondary' : 'btn-primary'}" ${this._act('setRuleMode', [r.id, armed ? 'shadow' : 'armed'])} ${lv.error && !armed ? 'disabled' : ''}>
                         <i aria-hidden="true" class="bi ${armed ? 'bi-eye' : 'bi-shield-check'}"></i> ${armed ? t('rules.toShadow', 'To shadow') : t('rules.arm', 'Arm…')}</button>
                     <button data-admin class="btn btn-ghost btn-sm" ${this._act('setRuleEnabled', [r.id, !r.enabled])} title="${r.enabled ? t('rules.disableHint', 'Stop the rule: it decides nothing until enabled again') : t('rules.enableHint', 'Let the rule decide again')}"><i aria-hidden="true" class="bi ${r.enabled ? 'bi-toggle-on' : 'bi-toggle-off'}"></i> ${r.enabled ? t('rules.disable', 'Disable') : t('rules.enable', 'Enable')}</button>
-                    ${(() => { const mid = 'ruleOv-' + String(r.id).replace(/[^\w-]/g, '_'); return `<div class="mbg-menu-wrap">
-                        <button data-admin type="button" class="btn btn-ghost btn-sm" aria-haspopup="menu" aria-expanded="false" aria-controls="${mid}" ${this._act('_menuToggle', [], { el: true })} title="${t('rules.overridesHint', 'Manual overrides: clamp, pause or force this rule')}"><i aria-hidden="true" class="bi bi-sliders"></i> ${t('rules.overrides', 'Overrides')} <i aria-hidden="true" class="bi bi-chevron-down"></i></button>
-                        <div class="mbg-menu" role="menu" id="${mid}" hidden>
+                    ${(() => { const mid = 'ruleOv-' + String(r.id).replace(/[^\w-]/g, '_'), shown = document.getElementById(mid)?.hidden === false; return `<div class="mbg-menu-wrap">
+                        <button data-admin type="button" class="btn btn-ghost btn-sm" aria-haspopup="menu" aria-expanded="${shown}" aria-controls="${mid}" ${this._act('_menuToggle', [], { el: true })} title="${t('rules.overridesHint', 'Manual overrides: clamp, pause or force this rule')}"><i aria-hidden="true" class="bi bi-sliders"></i> ${t('rules.overrides', 'Overrides')} <i aria-hidden="true" class="bi bi-chevron-down"></i></button>
+                        <div class="mbg-menu" role="menu" id="${mid}"${shown ? '' : ' hidden'}>
                             <button role="menuitem" data-admin type="button" ${this._act('openRuleClamp', [r.id])}><i aria-hidden="true" class="bi bi-arrow-down-square"></i> ${t('rules.clamp', 'Clamp…')}</button>
                             <button role="menuitem" data-admin type="button" ${this._act('openRuleOverride', [r.id])}><i aria-hidden="true" class="bi bi-pause-circle"></i> ${t('rules.override', 'Pause…')}</button>
                             <button role="menuitem" data-admin type="button" ${this._act('openRuleForce', [r.id])}><i aria-hidden="true" class="bi bi-lightning-charge"></i> ${t('rules.force', 'Force…')}</button>
@@ -235,10 +253,10 @@ Object.assign(JanitzaMonitor.prototype, {
                     <th>${t('rules.unit', 'Unit')}</th><th>${t('rules.state', 'State')}</th><th title="${this._esc(this._tipWant())}">${t('rules.want', 'Want')} <i aria-hidden="true" class="bi bi-info-circle"></i></th>${counting ? `<th>${t('rules.today', 'Today')}</th>` : ''}<th title="${this._esc(this._tipActual())}">${t('rules.actual', 'Actual')} <i aria-hidden="true" class="bi bi-info-circle"></i></th><th></th></tr></thead>
                     <tbody>${unitsHtml}</tbody></table></div>` : ''}
                 <div style="margin-top:8px;font-size:12.5px;">
-                    ${last ? `<b>${t('rules.lastDecision', 'Last decision')}</b>: ${this._esc(last.action)} — ${this._esc(last.reason || '')} <span class="field-hint">${new Date(last.ts * 1000).toLocaleTimeString(this._loc())}${last.result ? ` · ${this._esc(this._ruleResult(last.result))}` : ''}</span>`
+                    ${last ? `<b>${t('rules.lastDecision', 'Last decision')}</b>: ${this._esc(this._ruleAct(last.action))} — ${this._esc(this._ruleWhy(last.reason))} <span class="field-hint">${new Date(last.ts * 1000).toLocaleTimeString(this._loc())}${last.result ? ` · ${this._esc(this._ruleResult(last.result))}` : ''}</span>`
                            : `<span class="field-hint">${t('rules.noDecision', 'No decision yet.')}</span>`}
                 </div>
-                <div data-rule-decisions="${this._esc(r.id)}" ${decisionsOpen ? '' : 'hidden'} style="margin-top:10px;"></div>
+                <div data-rule-decisions="${this._esc(r.id)}" ${decisionsOpen ? '' : 'hidden'} style="margin-top:10px;">${(this._ruleDecs || {})[r.id] || ''}</div>
             </div>
         </div>`;
     },
@@ -255,20 +273,31 @@ Object.assign(JanitzaMonitor.prototype, {
         const box = document.querySelector(`[data-rule-decisions="${CSS.escape(id)}"]`);
         if (!box) return;
         const sigUnit = ((this._rules || []).find(x => x.id === id) || {}).signal_unit || '';
-        let rows = [];
-        try { rows = (await (await fetch(`/api/rules/${encodeURIComponent(id)}/decisions?limit=50`)).json()).decisions || []; } catch (e) { return; }
-        box.innerHTML = rows.length ? `<div class="table-wrap"><table class="table"><thead><tr>
+        // kept, so that a redraw of the cards draws the same list (_ruleCardHtml)
+        const show = html => {
+            this._ruleDecs = { ...(this._ruleDecs || {}), [id]: html };
+            const now = document.querySelector(`[data-rule-decisions="${CSS.escape(id)}"]`);
+            if (now) { now._stHtml = null; this._morph(now, html); }
+        };
+        let rows;
+        try { rows = (await this._getJson(`/api/rules/${encodeURIComponent(id)}/decisions?limit=50`)).decisions || []; }
+        catch (e) {
+            show(this._loadFailed(t('rules.decisionsFailed', 'The decisions could not be loaded'), e,
+                `<button type="button" class="btn btn-ghost btn-sm" ${this._act('_loadRuleDecisions', [id])}>${t('common.retry', 'Try again')}</button>`));
+            return;
+        }
+        show(rows.length ? `<div class="table-wrap"><table class="table"><thead><tr>
             <th>${t('rules.h.when', 'When')}</th><th>${t('rules.unit', 'Unit')}</th><th>${t('rules.signal', 'Signal')}${sigUnit ? ` <span class="field-hint">(${this._esc(sigUnit)})</span>` : ''}</th><th>${t('rules.state', 'State')}</th>
             <th title="${this._esc(this._tipWant())}">${t('rules.want', 'Want')}</th><th title="${this._esc(this._tipActual())}">${t('rules.actual', 'Actual')}</th><th>${t('rules.h.decision', 'Decision')}</th></tr></thead><tbody>
-            ${rows.map(d => `<tr><td>${new Date(d.ts * 1000).toLocaleTimeString(this._loc())}</td><td><code>${this._esc(d.device)}</code></td>
+            ${rows.map(d => `<tr data-key="${this._esc(`${d.ts}:${d.device}`)}"><td>${new Date(d.ts * 1000).toLocaleTimeString(this._loc())}</td><td><code>${this._esc(d.device)}</code></td>
                 <td>${d.signal == null ? '—' : this._esc(this._fmtSig(d.signal))}</td>
-                <td>${this._esc(d.state)}</td><td>${this._esc(this._fmtWant(d.want))}</td><td>${d.actual == null ? '—' : d.actual}</td>
-                <td><b>${this._esc(d.action)}</b> — ${this._esc(d.reason || '')}${d.result ? ` · ${this._esc(this._ruleResult(d.result))}${d.result_reason ? ` (${this._esc(d.result_reason)})` : ''}` : ''}</td></tr>`).join('')}
-            </tbody></table></div>` : `<div class="field-hint">${t('rules.noDecision', 'No decision yet.')}</div>`;
+                <td>${this._esc(d.state ?? '')}</td><td>${this._esc(this._fmtWant(d.want))}</td><td>${d.actual == null ? '—' : d.actual}</td>
+                <td><b>${this._esc(this._ruleAct(d.action))}</b> — ${this._esc(this._ruleWhy(d.reason))}${d.result ? ` · ${this._esc(this._ruleResult(d.result))}${d.result_reason ? ` (${this._esc(d.result_reason)})` : ''}` : ''}</td></tr>`).join('')}
+            </tbody></table></div>` : `<div class="field-hint">${t('rules.noDecision', 'No decision yet.')}</div>`);
     },
 
-    async _ruleOp(url, body, method = 'POST') {
-        const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    async _ruleOp(url, body, method = 'POST', headers = {}) {
+        const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: body ? JSON.stringify(body) : undefined });
         const d = await r.json().catch(() => ({}));
         if (!r.ok) {
             const e = new Error((d.detail?.errors || [d.detail || d.reason || r.statusText || `HTTP ${r.status}`]).join(' · '));
@@ -277,6 +306,18 @@ Object.assign(JanitzaMonitor.prototype, {
             throw e;
         }
         return d;
+    },
+
+    // the same, for what makes a rule write: with writes off the refusal carries
+    // the prerequisite, offered in the guided dialog (ADR-0046), then sent once
+    // more. null: declined, and already said
+    async _ruleArmOp(url, body, method = 'POST', headers = {}) {
+        try { return await this._ruleOp(url, body, method, headers); }
+        catch (e) {
+            const need = e.detail?.prerequisites;
+            if (!need) throw e;
+            return await this._resolvePrerequisites(need) ? this._ruleOp(url, body, method, headers) : null;
+        }
     },
 
     // what leaving armed does to the target: the safe values go out now,
@@ -289,16 +330,71 @@ Object.assign(JanitzaMonitor.prototype, {
             : t('rules.disarmSafe', '{target} is sent its safe values now: {safe}.', { target: this._ruleTargetText(r), safe });
     },
 
+    // what a rule writes and when, in full: read before it is armed
+    _ruleDoes(r) {
+        const t = (k, d, p) => this.t(k, d, p);
+        const sig = `${t('rules.signal', 'Signal')}: ${r.signal || '—'}`;
+        if (r.kind === 'schedule') return this._scheduleLine(r);
+        if (r.kind === 'trim') return `${sig}\n${this._trimLine(r)}`;
+        if (r.kind === 'steps') {
+            return `${sig}\n${(r.steps || []).map(s => `${s.label} ≥ ${s.at} → ${s.value}`).join('\n')}\n${
+                t('rules.releaseLine', 'normal under')} ${r.release_below} → ${this._fmtWant(r.normal)}`;
+        }
+        return [t('rules.does.when', 'When {when}: {value}', { when: r.when || '—', value: this._fmtWant(r.then?.params) }),
+                t('rules.does.else', 'Otherwise: {value}', { value: r.else ? this._fmtWant(r.else.params) : t('rules.nothing', 'nothing') })].join('\n');
+    },
+
+    // the command a rule drives, as its device or group offers it; null: not known here
+    async _ruleCommandOf(r) {
+        const tg = r.target || {};
+        try {
+            const from = tg.device ? await this._getJson(`/api/devices/${encodeURIComponent(tg.device)}/commands`)
+                : ((await this._getJson(`/api/endpoints/${encodeURIComponent(tg.endpoint)}`)).groups || []).find(g => g.id === tg.group);
+            return (from?.commands || []).find(c => c.name === tg.command) || null;
+        } catch (e) { return null; }
+    },
+
+    // the device's own timer in everything the rule may ask for: its seconds, each once
+    _ruleTimers(r, cmd) {
+        const asked = r.kind === 'steps' ? [{}, r.normal] : r.kind === 'condition' ? [r.then?.params, r.else?.params]
+            : r.kind === 'schedule' ? (r.schedule || []).map(e => e.params || {}) : [{}];
+        return [...new Set(asked.filter(Boolean).map(w => Number({ ...r.params, ...w }.revert_s ?? cmd.params.revert_s.default ?? 0)))];
+    },
+
+    // what holds when the signal is lost and when the gateway stops, from the
+    // rule's and the command's own parameters, and whether a read-back was seen
+    _ruleIfLost(r, cmd) {
+        const t = (k, d, p) => this.t(k, d, p), out = [];
+        if (r.kind !== 'schedule' || r.when) {
+            const safe = this._fmtWant(r.safe_params || {}) || '—', p = { s: r.stale_after_s, safe, value: r.on_stale };
+            out.push(r.on_stale === 'safe' ? t('rules.lost.safe', 'Signal lost for {s} s: it asks for the safe values ({safe}).', p)
+                : this._ruleIsNum(r.on_stale) ? t('rules.lost.value', 'Signal lost for {s} s: it asks for {value}.', p)
+                    : t('rules.lost.hold', 'Signal lost for {s} s: it keeps asking for its last value.', p));
+        }
+        const timers = cmd?.params?.revert_s ? this._ruleTimers(r, cmd) : [], n = Math.max(0, ...timers);
+        out.push(!cmd ? t('rules.dead.unknown', 'Gateway stopped: not known what the device does; the command could not be read.')
+            : n > 0 && timers.length === 1 ? t('rules.dead.timer', 'Gateway stopped: the device\'s own timer is set to end the value {n} s after the last write.', { n })
+                : n > 0 ? t('rules.dead.mixed', 'Gateway stopped: the device\'s own timer depends on the value asked for: {list} s after the last write (0 = no timer, the value stays).', { list: timers.join(' / ') })
+                    : timers.length ? t('rules.dead.off', 'Gateway stopped: the device\'s own timer is off (revert_s 0), so the last value stays until something else writes it.')
+                        : cmd.refresh_s ? t('rules.dead.refresh', 'Gateway stopped: the value is no longer written again every {n} s; the device drops it in its own time.', { n: cmd.refresh_s })
+                            : t('rules.dead.none', 'Gateway stopped: the command sets no timer in the device, so the last value stays until something else writes it.'));
+        const units = Object.entries(r.live?.units || {}), blind = units.filter(([, u]) => u.actual == null).map(([d]) => d);
+        if (!units.length || blind.length) out.push(t('rules.noReadback', 'No read-back seen yet ({units}): nothing shows that the device takes the value.',
+            { units: blind.join(', ') || this._ruleTargetText(r) }));
+        return out.join('\n');
+    },
+
     async setRuleMode(id, mode) {
         const t = (k, d, p) => this.t(k, d, p);
         const r = (this._rules || []).find(x => x.id === id);
         if (!r) return;
         const title = `${r.label || r.id}`;
+        const lost = mode === 'armed' ? this._ruleIfLost(r, await this._ruleCommandOf(r)) : '';
         if (mode === 'armed' && !await this.confirmAction({
             title: t('rules.armTitle', 'Arm {name}', { name: title }),
-            message: r.enabled === false
+            message: (r.enabled === false
                 ? t('rules.armDisabledConfirm', 'It is disabled: it writes to {target} once enabled.', { target: this._ruleTargetText(r) })
-                : t('rules.armConfirm', 'It will write to {target}.', { target: this._ruleTargetText(r) }),
+                : t('rules.armConfirm', 'It will write to {target}.', { target: this._ruleTargetText(r) })) + '\n' + this._ruleDoes(r) + '\n\n' + lost,
             confirmLabel: t('rules.armGo', 'Arm'),
         })) return;
         if (mode !== 'armed' && r.mode === 'armed' && r.enabled !== false && !await this.confirmAction({
@@ -309,7 +405,8 @@ Object.assign(JanitzaMonitor.prototype, {
         if (this._ruleBusy) return;                    // one change at a time: a second click is not a second request
         this._ruleBusy = true;
         try {
-            const d = await this._ruleOp(`/api/rules/${encodeURIComponent(id)}/mode`, { mode });
+            const d = await this._ruleArmOp(`/api/rules/${encodeURIComponent(id)}/mode`, { mode });
+            if (!d) return;
             this._toastReleasing(r, d.releasing, d.release_warning);
         } catch (e) { this._opError(t('nav.rules', 'Rules'), e); }
         finally { this._ruleBusy = false; }
@@ -334,7 +431,8 @@ Object.assign(JanitzaMonitor.prototype, {
         if (this._ruleBusy) return;
         this._ruleBusy = true;
         try {
-            const d = await this._ruleOp(`/api/rules/${encodeURIComponent(id)}/enable`, { enabled });
+            const d = await this._ruleArmOp(`/api/rules/${encodeURIComponent(id)}/enable`, { enabled });
+            if (!d) return;
             this._toastReleasing(r, d.releasing, d.release_warning);
         } catch (e) {
             this.showToast('error', this.t('nav.rules', 'Rules'), e.message);
@@ -346,7 +444,7 @@ Object.assign(JanitzaMonitor.prototype, {
     // which units — and what could not be sent back (`release_warning`)
     _toastReleasing(r, units, warning = '') {
         if (units && units.length) this.showToast('info', r.label || r.id, this.t('rules.releasing',
-            'Returning {units} to their safe values in the background; the Events page says when each is done.',
+            'Returning {units} to their safe values in the background; Status → Events says when each is done.',
             { units: units.join(', ') }), 8000);
         if (warning) this.showToast('warning', `${r.label || r.id} — ${this.t('rules.releaseWarnTitle', 'not returned to safe')}`,
             String(warning), 15000);
@@ -418,20 +516,21 @@ Object.assign(JanitzaMonitor.prototype, {
     async _ruleTargets() {
         // every unit that offers an enabled command, and every group whose units do
         let devices = [];
-        try { devices = (await this._fetchDevices(true)) || []; } catch (e) {}
+        this._ruleTargetsErr = null;                    // a list not read is not an empty one
+        try { devices = (await this._fetchDevices(true)) || []; } catch (e) { this._ruleTargetsErr = e; }
         const units = devices.filter(d => (d.commands || []).length).map(d => ({ key: `d:${d.id}`, label: `${d.name || d.id} (${d.id})`, commands: d.commands, target: { device: d.id } }));
         const groups = [];
         try {
-            const eps = (await (await fetch('/api/endpoints')).json()).endpoints || [];
+            const eps = (await this._getJson('/api/endpoints')).endpoints || [];
             for (const p of eps) {
                 let detail = null;
-                try { detail = await (await fetch(`/api/endpoints/${encodeURIComponent(p.id)}`)).json(); } catch (e) {}
+                try { detail = await this._getJson(`/api/endpoints/${encodeURIComponent(p.id)}`); } catch (e) { this._ruleTargetsErr = e; }
                 for (const g of (detail?.groups || [])) {
                     const cmds = (g.commands || []).filter(c => c.enabled && !c.alias).map(c => c.name);
                     if (cmds.length) groups.push({ key: `g:${p.id}/${g.id}`, label: `${p.name || p.id} / ${g.id} (${g.total_units} ${this.t('rules.units', 'units')})`, commands: cmds, target: { endpoint: p.id, group: g.id } });
                 }
             }
-        } catch (e) {}
+        } catch (e) { this._ruleTargetsErr = e; }
         return [...groups, ...units];
     },
 
@@ -447,13 +546,17 @@ Object.assign(JanitzaMonitor.prototype, {
         const raw = r ? (r.raw || r) : (fromPreset ? fromPreset.rule : null);
         // what the form starts from: the stored rule, or the preset's — the
         // keys the form does not show come from it
-        this._ruleEdit = { id: r ? r.id : '', targets: await this._ruleTargets(),
+        this._ruleEdit = { id: r ? r.id : '', etag: (r && r.etag) || null, targets: await this._ruleTargets(),
                            base: raw ? JSON.parse(JSON.stringify(raw)) : {}, view: 'form' };
         // the rule's own target is listed even when nothing offers its command
         // now (kept and said) — before the "nothing offers a command" check
         this._ruleEnsureTarget(raw?.target || {});
         const saveBtn = document.querySelector('#ruleModal [data-rule-save]');
         if (saveBtn) saveBtn.style.display = '';            // .btn's display beats [hidden]
+        if (this._ruleTargetsErr) {
+            this.showToast('warning', t('rules.targetsFailed', 'Some targets could not be loaded'), this._loadWhy(this._ruleTargetsErr));
+            if (!this._ruleEdit.targets.length) return;
+        }
         if (!this._ruleEdit.targets.length) {
             // nothing here offers a command: a rule could not be saved, so the
             // form is not shown — only what to do about it
@@ -693,10 +796,11 @@ Object.assign(JanitzaMonitor.prototype, {
                 <div class="form-group"><label class="form-label" for="rlMinInt">${t('rules.minInterval', 'Min. between commands (s)')}</label><input id="rlMinInt" class="input" type="number" min="0" value="${this._esc(tm.min_interval_s ?? 30)}"></div>
                 <div class="form-group"><label class="form-label" for="rlReassert">${t('rules.reassert', 'Re-command after drift (s)')}</label><input id="rlReassert" class="input" type="number" min="0" value="${this._esc(tm.reassert_s ?? 120)}"><div class="field-hint">${t('rules.reassertHint', '0 = never')}</div></div>
             </div>
-            <details class="form-group" ${['for_s', 'min_on_s', 'min_off_s', 'max_on_s', 'max_starts_per_h'].some(k => tm[k]) ? 'open' : ''}>
+            <details class="form-group" ${tm.off_for_s != null || ['for_s', 'min_on_s', 'min_off_s', 'max_on_s', 'max_starts_per_h'].some(k => tm[k]) ? 'open' : ''}>
                 <summary class="form-label" style="cursor:pointer;">${t('rules.timers', 'Timers: wait, minimum run and stop, maximum run, starts per hour')}</summary>
                 <div class="form-row" style="margin-top:8px;">
                     <div class="form-group"><label class="form-label" for="rlForS">${t('rules.forS', 'Wait before acting (s)')}</label><input id="rlForS" class="input" type="number" min="0" value="${this._esc(tm.for_s ?? 0)}"><div class="field-hint">${t('rules.forSHint', 'A change must be wanted this long, e.g. 300 = "for 5 minutes".')}</div></div>
+                    <div class="form-group" data-rl-notrim ${kind === 'trim' ? 'hidden' : ''}><label class="form-label" for="rlOffForS">${t('rules.offForS', 'Wait before switching off (s)')}</label><input id="rlOffForS" class="input" type="number" min="0" value="${this._esc(kind !== 'trim' ? (tm.off_for_s ?? '') : '')}" placeholder="${t('rules.offForSPh', 'empty = the same')}"><div class="field-hint">${t('rules.offForSHint', '0 = at once, while switching on still waits.')}</div></div>
                     <div class="form-group"><label class="form-label" for="rlMinOn">${t('rules.minOn', 'Minimum run (s)')}</label><input id="rlMinOn" class="input" type="number" min="0" value="${this._esc(tm.min_on_s ?? 0)}"></div>
                     <div class="form-group"><label class="form-label" for="rlMinOff">${t('rules.minOff', 'Minimum stop (s)')}</label><input id="rlMinOff" class="input" type="number" min="0" value="${this._esc(tm.min_off_s ?? 0)}"></div>
                     <div class="form-group"><label class="form-label" for="rlMaxOn">${t('rules.maxOn', 'Maximum run (s)')}</label><input id="rlMaxOn" class="input" type="number" min="0" value="${this._esc(tm.max_on_s ?? 0)}"><div class="field-hint">${t('rules.maxOnHint', 'Then it stops and rests for the minimum stop.')}</div></div>
@@ -743,6 +847,10 @@ Object.assign(JanitzaMonitor.prototype, {
                 el._rlFormula = true;
                 el.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
                 el.addEventListener('input', fit);
+                // drawn hidden (another kind of rule, a closed part) it has no
+                // height yet: measured again when it shows or changes width
+                let w = el.clientWidth;
+                new ResizeObserver(() => { if (el.clientWidth !== w) { w = el.clientWidth; if (w) fit(); } }).observe(el);
             }
             fit();
         });
@@ -1156,7 +1264,7 @@ Object.assign(JanitzaMonitor.prototype, {
                       'off_value', 'signal', 'signal_unit', 'steps', 'release_below', 'normal', 'when', 'release',
                       'then', 'else', 'schedule', 'above', 'below', 'step', 'gain', 'min', 'max', 'start',
                       'resume_on_boot', 'step_down_margin'],
-    _RULE_TIMING_KEYS: ['every_s', 'debounce', 'min_interval_s', 'reassert_s', 'for_s', 'min_on_s', 'min_off_s',
+    _RULE_TIMING_KEYS: ['every_s', 'debounce', 'min_interval_s', 'reassert_s', 'for_s', 'off_for_s', 'min_on_s', 'min_off_s',
                         'max_on_s', 'max_starts_per_h', 'boot_wait_s', 'urgent_retries', 'step_down_hold_s'],
     // what belongs to one kind alone (signal_valid is shared by steps and trim)
     _RULE_KIND_KEYS: { steps: ['signal_valid'], trim: ['signal_valid'], schedule: [], condition: [] },
@@ -1229,15 +1337,17 @@ Object.assign(JanitzaMonitor.prototype, {
         if (oldT.param && oldT.command === command) target.param = oldT.param;
         else if (!sameKey || oldT.command !== command) delete target.param;
 
+        // an empty field takes the default; a 0 is what was typed, and the server says why not
+        const num = (id, dflt) => { const s = String(v(id) ?? '').trim(); return s === '' ? dflt : this._ruleNum(s, lbl(id), errors); };
         const out = {
             ...raw,
             id: (this._ruleEdit?.id || v('rlId') || '').trim().toLowerCase(),
             label: v('rlLabel') || '', kind, target,
             params: this._ruleKv(v('rlParams'), lbl('rlParams'), errors),
-            stale_after_s: Number(v('rlStale')) || 60,
+            stale_after_s: num('rlStale', 60),
             on_stale: v('rlOnStale') === 'value' ? this._ruleNum(v('rlStaleValue'), lbl('rlOnStale'), errors) : v('rlOnStale'),
             on_disable: v('rlOnDisable'),
-            timing: { ...timing, every_s: Number(v('rlEvery')) || 2, debounce: Number(v('rlDebounce')) || 3,
+            timing: { ...timing, every_s: num('rlEvery', 2), debounce: num('rlDebounce', 3),
                       min_interval_s: Number(v('rlMinInt')) || 0, reassert_s: Number(v('rlReassert')) || 0 },
         };
         if (v('rlLayer') && v('rlLayer') !== 'schedule') out.layer = v('rlLayer');
@@ -1246,6 +1356,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const n = Number(v(id));
             if (n > 0) out.timing[k] = n;
         }
+        if (kind !== 'trim' && (v('rlOffForS') || '').trim() !== '') out.timing.off_for_s = this._ruleNum(v('rlOffForS'), lbl('rlOffForS'), errors);
         if (kind !== 'trim' && (v('rlOff') || '').trim() !== '') out.off_value = this._ruleNum(v('rlOff'), lbl('rlOff'), errors);
         if (kind === 'steps') {
             out.signal = v('rlSignal');
@@ -1410,9 +1521,12 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         let d;
         try {
-            if (this._ruleEdit?.id) d = await this._ruleOp(`/api/rules/${encodeURIComponent(this._ruleEdit.id)}`, body, 'PUT');
-            else d = await this._ruleOp('/api/rules', body);
+            if (this._ruleEdit?.id) d = await this._ruleArmOp(`/api/rules/${encodeURIComponent(this._ruleEdit.id)}`, body, 'PUT',
+                                                                       this._ruleEdit.etag ? { 'If-Match': this._ruleEdit.etag } : {});
+            else d = await this._ruleArmOp('/api/rules', body);
+            if (!d) return;
         } catch (e) {
+            if (e.status === 412) { await this._ruleConflict(e.detail || {}); return; }
             this._ruleFeedbackErrors(Array.isArray(e.detail?.errors) ? e.detail.errors : [e.message]);
             this._ruleTuneErrors(e.detail?.fields);
             return;
@@ -1423,7 +1537,9 @@ Object.assign(JanitzaMonitor.prototype, {
             this.showToast('warning', this.t('rules.savedWarnTitle', 'Saved — please check'), d.warnings.join('\n'));
         this._loadRules();
         const ins = d.rule?.inputs || [];
+        this._ruleEdit.etag = null;                 // the stored version is this save's own now
         if (ins.length) {
+            await this._ruleFreshTag(d.rule?.id);
             // saved, but it reads what is not here: it can only be stale —
             // said, and the editor stays open to fix it
             if (d.rule?.id && !this._ruleEdit.id) {
@@ -1440,14 +1556,32 @@ Object.assign(JanitzaMonitor.prototype, {
         this.closeModal('ruleModal');
     },
 
+    // the editor stays open after a save: the next one names the version stored now
+    async _ruleFreshTag(id) {
+        const ed = this._ruleEdit;
+        try { const r = await fetch(`/api/rules/${encodeURIComponent(id)}`); if (r.ok) ed.etag = r.headers.get('ETag'); }
+        catch (e) { /* no tag: the next save is not compared */ }
+    },
+
+    // someone else saved, armed or disarmed it meanwhile (412)
+    async _ruleConflict(d) {
+        const id = this._ruleEdit.id, held = this._ruleEdit.base;
+        document.getElementById('ruleFeedback').textContent = '';
+        await this._loadRules(true);               // the armed question is asked of the rule as it is now
+        this._editConflict(document.getElementById('ruleModalBody'), {
+            title: this.t('conflict.rule', 'This rule was changed elsewhere since you opened it.'),
+            held, current: d.current?.raw || d.current || {},     // the rule as written, not its live state
+            reload: () => this.openRuleModal(id),
+            overwrite: () => { this._ruleEdit.etag = d.etag; return this.saveRule(); },
+        });
+    },
+
     // ── import: preview what would happen to each rule, then apply ────────
     openRulesImport() {
         const t = (k, d) => this.t(k, d);
         this._rulesImportText = '';
         document.getElementById('rulesImportText').value = '';
         document.getElementById('rulesImportReplace').checked = false;
-        document.getElementById('rulesImportResult').innerHTML = '';
-        document.getElementById('rulesImportApply').disabled = true;
         const file = document.getElementById('rulesImportFile');
         if (file && !file._wired) {
             file._wired = true;
@@ -1456,7 +1590,21 @@ Object.assign(JanitzaMonitor.prototype, {
                 if (f) { document.getElementById('rulesImportText').value = await f.text(); this.rulesImportPreview(); }
             });
         }
+        for (const [id, ev] of [['rulesImportText', 'input'], ['rulesImportReplace', 'change']]) {
+            const e = document.getElementById(id);
+            if (!e._wired) { e._wired = true; e.addEventListener(ev, () => this._rulesImportStale()); }
+        }
+        this._rulesImportStale();
         this.openModal('rulesImportModal');
+    },
+
+    // Import applies what was checked: text or a choice changed since needs a new check
+    _rulesImportStale() {
+        this._rulesImportSeq = (this._rulesImportSeq || 0) + 1;       // a check still on its way is of the old text
+        document.getElementById('rulesImportResult').innerHTML = '';
+        const apply = document.getElementById('rulesImportApply');
+        apply.disabled = true;
+        apply.textContent = this.t('common.import', 'Import');
     },
 
     async _rulesImportPost(apply) {
@@ -1478,12 +1626,16 @@ Object.assign(JanitzaMonitor.prototype, {
             box.innerHTML = `<p class="field-hint">${this._esc(t('rules.import.empty', 'Paste the YAML or open a file first.'))}</p>`;
             return;
         }
+        this._rulesImportStale();
+        const seq = this._rulesImportSeq;
         try {
             const d = await this._rulesImportPost(false);
+            if (seq !== this._rulesImportSeq) return;
             box.innerHTML = this._rulesImportTable(d);
             apply.disabled = !d.ok;
             apply.textContent = this.tn('rules.import.applyN', d.ok, 'Import {n} rules in shadow');
         } catch (e) {
+            if (seq !== this._rulesImportSeq) return;
             box.innerHTML = `<div class="field-error">${this._esc(String(e.message || e))}</div>`;
             apply.disabled = true;
         }

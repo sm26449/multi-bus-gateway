@@ -54,6 +54,13 @@ def build(ctx) -> APIRouter:
         """Apply configuration changes by reconnecting all services."""
 
         results = {"modbus": False, "mqtt": False, "influxdb": False}
+        reasons = {}
+
+        def influx_takes_a_write():
+            why = _pub.influx.write_check()
+            if why:
+                reasons["influxdb"] = why
+            return why is None
 
         try:
             # Reconnect Modbus
@@ -73,9 +80,9 @@ def build(ctx) -> APIRouter:
             # Handle MQTT - create if needed
             if config.mqtt.enabled:
                 if _pub.mqtt:
-                    _pub.mqtt.update_config(config.mqtt)
+                    done = _pub.mqtt.update_config(config.mqtt)     # reconnects when it must
                     _pub.mqtt.update_registers(config.selected_registers)
-                    results["mqtt"] = _pub.mqtt.reconnect()
+                    results["mqtt"] = done or _pub.mqtt.reconnect()
                 else:
                     # Create new MQTT publisher (MQTT was off at boot / just
                     # enabled) and re-wire it into the virtual-meter manager so
@@ -123,6 +130,7 @@ def build(ctx) -> APIRouter:
             elif _pub.mqtt:
                 # Disable MQTT
                 _pub.mqtt.disconnect()
+                _pub.mqtt.config.enabled = False          # its own copy: switched off is not a fault
                 results["mqtt"] = True
 
             # Handle InfluxDB - create if needed
@@ -130,7 +138,8 @@ def build(ctx) -> APIRouter:
                 if _pub.influx:
                     _pub.influx.update_config(config.influxdb)
                     _pub.influx.update_registers(config.selected_registers)
-                    results["influxdb"] = _pub.influx.reconnect()
+                    _pub.influx.reconnect()
+                    results["influxdb"] = influx_takes_a_write()
                 else:
                     # Create new InfluxDB publisher
                     _pub.influx = InfluxDBPublisher(
@@ -145,8 +154,8 @@ def build(ctx) -> APIRouter:
                     _rt = getattr(app.state, "rules_runtime", None)
                     if _rt is not None:
                         _rt.influx = _pub.influx
-                    results["influxdb"] = _pub.influx.connected
-                    logger.info(f"InfluxDB publisher created, connected: {_pub.influx.connected}")
+                    results["influxdb"] = influx_takes_a_write()
+                    logger.info(f"InfluxDB publisher created, takes a write: {results['influxdb']}")
             elif _pub.influx:
                 # Disable InfluxDB
                 _pub.influx.close()
@@ -165,6 +174,7 @@ def build(ctx) -> APIRouter:
             return {
                 "status": "ok",
                 "results": results,
+                "reasons": reasons,
                 "message": "Configuration applied"
             }
         except ConfigSaveBlocked:

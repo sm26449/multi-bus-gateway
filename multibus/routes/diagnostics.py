@@ -28,7 +28,7 @@ import struct
 from typing import Dict, List
 
 from fastapi import APIRouter, Body, HTTPException, Query
-from ..payload import flag
+from ..payload import flag, number
 
 from multibus.transports.modbus.bus_trace import trace
 from multibus.transports.driver import PreviewSnapshot
@@ -102,12 +102,12 @@ def build(ctx) -> APIRouter:
         dev_id = str(payload.get("device") or "")
         try:
             addr = int(payload.get("address"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise HTTPException(status_code=400, detail="address must be an integer")
         if not 0 <= addr <= 0xFFFF:
             raise HTTPException(status_code=400, detail="address out of range (0..65535)")
         rtype = str(payload.get("register_type", "holding")).lower()
-        count = max(1, min(8, int(payload.get("count") or 2)))
+        count = max(1, min(8, number(payload, "count", 2, whole=True)))
 
         client = next((c for d, c in ctx.registry if d.id == dev_id), None)
         if client is None:
@@ -123,7 +123,7 @@ def build(ctx) -> APIRouter:
         own = int(getattr(conn.config, "unit_id", 1))
         try:
             unit = int(payload.get("unit_id") if payload.get("unit_id") not in (None, "") else own)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise HTTPException(status_code=400, detail="unit_id must be an integer")
         if not 0 <= unit <= 255:
             raise HTTPException(status_code=400, detail="unit_id out of range (0..255)")
@@ -142,18 +142,29 @@ def build(ctx) -> APIRouter:
             if temp is not None:
                 temp.disconnect()          # releases the claim, keeps the shared socket
 
+    def _failed(conn, base: Dict) -> Dict:
+        """Why THIS read gave nothing: ``kind`` exception (the device answered,
+        with ``exception`` = its code) | timeout | connection | other. Never the
+        bus's last error, which may be another poller's."""
+        kind = conn.last_read_error() if hasattr(conn, "last_read_error") else None
+        if kind and kind.startswith("exception_"):
+            code = int(kind[len("exception_"):])
+            return {**base, "ok": False, "error": f"the device answered with Modbus exception {code}",
+                    "kind": "exception", "exception": code}
+        return {**base, "ok": False, "error": "no response", "kind": kind or "other"}
+
     def _probe_read(conn, base: Dict, addr: int, count: int, rtype: str) -> Dict:
         if rtype in ("coil", "discrete"):
             bits = conn.read_bits(addr, count, rtype)
             if bits is None:
-                return {**base, "ok": False, "error": "no response"}
+                return _failed(conn, base)
             return {**base, "ok": True, "bits": bits}
         if rtype not in ("holding", "input"):
             raise HTTPException(status_code=400,
                                 detail="register_type must be holding|input|coil|discrete")
         words = conn.read_registers(addr, count, rtype)
         if words is None:
-            return {**base, "ok": False, "error": "no response"}
+            return _failed(conn, base)
         raw = b"".join(struct.pack(">H", w) for w in words)
         return {**base, "ok": True,
                 "hex": [f"{w:04x}" for w in words],

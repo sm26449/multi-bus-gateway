@@ -36,7 +36,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 const signal = again && opts && opts.limitMs ? AbortSignal.timeout(opts.limitMs) : opts && opts.signal;
                 return orig(input, { ...opts, headers: h, signal });
             };
-            return send(localStorage.getItem(KEY)).then(async (res) => {
+            return send(this._stLoad(KEY, '') || this._apiKeyHeld).then(async (res) => {
                 if (res.status === 403) this._roleRefused(res);
                 if (res.status !== 401) return res;
                 // A 401 with login ENABLED and no live session is a DEAD
@@ -46,7 +46,8 @@ Object.assign(JanitzaMonitor.prototype, {
                 if (!(await this._verifySession())) return res;
                 const k = await this._askApiKey();
                 if (!k) return res;
-                localStorage.setItem(KEY, k);
+                this._apiKeyHeld = k;                 // where nothing can be stored: until the page closes
+                this._stSave(KEY, k);
                 return send(k, true);
             });
         };
@@ -116,6 +117,13 @@ Object.assign(JanitzaMonitor.prototype, {
                     ? this.t('auth.viewerRefused', 'This account can only look. Ask an administrator.')
                     : this.t('auth.operatorRefused', 'This account runs live actions, not configuration. Ask an administrator.'));
         }).catch(() => {});
+    },
+
+    _paintLogout() {
+        const lb = document.getElementById('logoutBtn');
+        if (!lb) return;
+        lb.classList.toggle('visible', !!this._authEnabled);
+        if (this._role === 'viewer') lb.title = this.t('auth.viewerLogout', 'Viewer (read-only): log out');
     },
 
     async _checkAuth() {
@@ -215,6 +223,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <button class="btn btn-primary" type="submit" id="loginBtn">${this.t('login.submit', 'Sign in')}</button>
                 <button class="btn btn-secondary" type="button" id="passkeyBtn" style="display:none;margin-top:8px;">
                     <i class="bi bi-fingerprint" aria-hidden="true"></i> ${this.t('login.passkey', 'Sign in with passkey')}</button>
+                <p class="field-hint">${this._esc(this.t('login.firstStart', 'First start? The user is admin; the generated password is in the gateway\'s log (docker logs).'))}</p>
               </form>`;
             document.body.appendChild(ov);
             document.getElementById('loginForm').addEventListener('submit', (e) => {
@@ -230,6 +239,12 @@ Object.assign(JanitzaMonitor.prototype, {
             }
         }
         if (message) document.getElementById('loginError').textContent = message;
+        if (ov.style.display !== 'flex') {
+            // the page behind takes no focus and is not read out: Tab stays in the form (CX-A11Y-01)
+            this._loginFrom = document.activeElement;
+            this._loginInert = [...document.body.children].filter(x => x !== ov && !x.inert);
+            this._loginInert.forEach(x => { x.inert = true; });
+        }
         ov.style.display = 'flex';
         // move focus into the dialog (autofocus only fires on initial parse)
         setTimeout(() => document.getElementById('loginUser')?.focus(), 0);
@@ -254,14 +269,19 @@ Object.assign(JanitzaMonitor.prototype, {
                 return;
             }
             if (!r.ok) {
-                err.textContent = this.t('login.invalid', 'Invalid username or password.');
+                // only 401 is about the name or the password
+                err.textContent = r.status === 401 ? this.t('login.invalid', 'Invalid username or password.')
+                    : r.status === 403 ? this.t('login.refused', 'The gateway refuses this computer or account: {why}', { why: this._respError(r, await r.json().catch(() => ({}))) })
+                    : this.t('login.failed', 'The gateway could not check the sign-in ({why}). Try again.', { why: `HTTP ${r.status}` });
                 return;
             }
             // success → hide overlay and run the normal init
             document.getElementById('loginOverlay').style.display = 'none';
+            (this._loginInert || []).forEach(x => { x.inert = false; });
+            if (this._loginFrom && this._loginFrom.isConnected) this._loginFrom.focus();
             location.reload();
         } catch (e) {
-            err.textContent = e.message;
+            err.textContent = this._errMsg(e);
         } finally {
             btn.disabled = false;
         }
@@ -269,12 +289,19 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async logout() {
         try {
-            const r = await fetch('/api/auth/logout', { method: 'POST' });
-            const said = r.ok ? await r.json() : null;
+            const r = await this._fetchT('/api/auth/logout', { method: 'POST' }, 15000);
+            if (!r.ok) throw new Error(this._respError(r, await r.json().catch(() => ({}))));
+            const said = await r.json().catch(() => null);
             if (said && said.warning) await this.confirmAction({
                 title: this.t('login.logout', 'Log out'), confirmLabel: 'OK',
                 message: this.t('auth.revokeUnsaved', 'The session is ended, but this could not be written to disk: a restart before it can be written would bring it back. Check the disk.') });
-        } catch (e) {}
+        } catch (e) {
+            // the cookie is the server's to end: say that the session is still open
+            this.showToast('error', this.t('login.logoutFailed', 'Not logged out'),
+                this.t('login.logoutFailedBody', '{why}. The session is still open: try again before you leave this computer.', { why: this._loadWhy(e) }));
+            return;
+        }
+        this._apiKeyHeld = '';
         try { localStorage.removeItem('mbg-api-key'); } catch (e) {}   // the key leaves with the session
         location.reload();
     }
@@ -324,16 +351,23 @@ Object.assign(JanitzaMonitor.prototype, {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
             });
-            if (!r1.ok) throw new Error(this.t('login.passkeyFailed', 'Passkey sign-in failed'));
+            if (!r1.ok) throw new Error(r1.status < 500 ? this.t('login.passkeyFailed', 'Passkey sign-in failed')
+                : this.t('login.failed', 'The gateway could not check the sign-in ({why}). Try again.', { why: `HTTP ${r1.status}` }));
             window.location.reload();
         } catch (e) {
             if (err) err.textContent = (e.name === 'NotAllowedError')
                 ? this.t('login.passkeyCancelled', 'Passkey prompt cancelled.')
-                : String(e.message || e);
+                : this._errMsg(e);
         }
     },
 
     async passkeyRegister() {
+        // before a name is asked for something this page cannot do
+        if (!this._passkeysUsable()) {
+            this.showToast('error', this.t('passkeys.addTitle', 'Add a passkey'), this.t('passkeys.insecure',
+                'Passkeys need a secure context — open the UI via localhost or an HTTPS hostname (not a plain-HTTP IP).'));
+            return;
+        }
         const v = await this.askValues({
             title: this.t('passkeys.addTitle', 'Add a passkey'),
             confirmLabel: this.t('common.next', 'Next'),
@@ -343,10 +377,6 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!v) return;
         const label = v.label || '';
         try {
-            if (!this._passkeysUsable()) {
-                throw new Error(this.t('passkeys.insecure',
-                    'Passkeys need a secure context — open the UI via localhost or an HTTPS hostname (not a plain-HTTP IP).'));
-            }
             const r0 = await fetch('/api/auth/passkey/register/begin', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ label }),
@@ -403,7 +433,7 @@ Object.assign(JanitzaMonitor.prototype, {
             body.innerHTML = rows.map(p => `<tr>
                 <td>${this._esc(p.label)}</td>
                 <td>${this._esc(p.user)} <span class="badge badge-secondary">${this._esc(p.role)}</span></td>
-                <td class="mono" style="font-size:11.5px;">${this._esc(p.rp_id)}</td>
+                <td class="mono" style="font-size:12px;">${this._esc(p.rp_id)}</td>
                 <td style="white-space:nowrap;">${this._esc(new Date(p.created * 1000).toLocaleDateString(this._loc()))}</td>
                 <td style="text-align:right;"><button data-live class="btn btn-ghost btn-sm"
                     ${this._act('deletePasskey', [p.id])} ${this._ib(this.t('common.delete', 'Delete'), p.label)}>

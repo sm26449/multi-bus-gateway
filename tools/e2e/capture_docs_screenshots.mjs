@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* Regenerate the documentation screenshots (docs/img/guide/*.png and
  * docs/img/vm-logs.png) from a running gateway, so they never drift from
  * the interface: same viewport, light theme, English, admin logged in.

@@ -1,5 +1,75 @@
 # Changelog
 
+## 3.105.1
+
+History that lasts, an alarm list, and a full audit of the gateway with its findings fixed. It gathers 3.103.0 to
+3.105.1; **anyone on 3.99.0 to 3.102.1 should update: Restore did not work in those versions.**
+
+**Upgrade notes:**
+- **Limits raise alerts now.** A measurement over its limit was red on the page and silent. Look at the limits of your devices
+  first: a wrong one speaks from the first minute.
+- **CSV and YAML maps:** a column named multiplier, gain or factor now multiplies; it divided, like `scale`. Maps imported before
+  are not changed: compare the values of those made from such a column with the device's display.
+- **InfluxDB:** new buckets keep every point for 365 days (`influxdb.raw_days`; it was 90). Existing buckets are not changed. Beside each
+  one the gateway makes `<bucket>_5m`, one row every five minutes, kept for ever; `influxdb.archive: false` turns it off. The first
+  fill takes hours to days, at low priority. The token must be allowed to create buckets.
+- **Your own compose file:** `DOCKER_INFLUXDB_INIT_RETENTION` is 365d in ours; it only acts on a new database.
+- **`serial_port`** takes device paths only; a `socket://` or `rfc2217://` address is refused. Use a serial bridge or Modbus TCP.
+- **Virtual BMS commands over MQTT** need `mqtt.allow_write_entities`, `security.allow_writes` and a broker with a login.
+- **Scripts:** `/api/query` refuses an unknown table or data type (422); `/api/events` gives a repeated event once, with `count`;
+  a write that was sent and not answered says `maybe_applied`; a total is absent while one of its members was never read;
+  a save of PQ, REST push or OPC UA output keeps what it does not name; `/api/history` averages over time.
+- **`/metrics`:** `gateway_device_up` and `gateway_device_health` follow the device's state, not its socket.
+
+**New**
+- **feat(history):** every point for a year, then one row every five minutes (mean over time, lowest, highest, last). Settings →
+  InfluxDB shows how long each bucket keeps its points and changes it; shorter only once the archive is complete.
+  Ranges of 90 days, a year and three years.
+- **feat(alarms):** an alarm list (Analysis → Alarms): what is wrong now and what happened that nobody has acknowledged, with
+  Acknowledge, notes and history. `GET /api/alarms`, `POST /api/alarms/ack`.
+- **feat(points):** the point list of the whole installation: source, address, name on every output, value and quality; as CSV,
+  and as an acceptance report to print and sign. A doubtful or held value is never called good.
+- **feat(templates):** Waveshare 8-relay boards (also with 8 inputs), go-e Charger and ABB Terra AC. From the makers' documents, not
+  yet checked on devices.
+- **feat(rules):** `timing.off_for_s`: a separate wait before switching off. The question before a rule is armed says what holds when the
+  signal or the gateway is lost.
+- **feat(devices):** another model on a device brings its own measurements at once, and the review names what stays and goes. A device
+  that does not answer says why and what to check.
+- **feat(backup):** the backup holds the rules and the sequences. After an import every rule is in shadow.
+- **feat(status):** a full or read-only disk is said, and a save answers in words.
+- **feat(ui):** Ctrl+K finds devices, measurements, rules and settings from every page; a bus scan can be stopped; a deleted
+  installation can be brought back; two people changing one rule or template are told.
+
+**Fixed**
+- **fix(ui):** Restore works again; every question after it was taken as "cancelled" until the page was reloaded.
+- **fix(alerts):** a limit raises an alert; the broker and InfluxDB alarms say why.
+- **fix(ui):** a command starts with nothing chosen and shows the present state; a value that is not the present one is grey with its
+  age, also while a device sleeps or reconnects. "Restore full power" of the Fronius SunSpec inverter asks first. Status lists every active alarm with its start.
+- **fix(energy):** net energy is drawn on both sides of zero, a day without data is a gap; a month is the sum of the steps between
+  its readings, so a replaced or reset counter no longer gives negative use.
+- **fix(history):** the mean is over time, not over points.
+- **fix(calculated):** a value read two ways is always the newest one; a consumption could stop until a restart.
+- **fix(installations):** the lifetime energy of a site is the sum of its inverters' own counters; it fell when an inverter slept.
+- **fix(control):** a write without an answer counts as possibly applied and keeps its time limit; switching writes off also stops
+  what is queued; a time limit no longer overrides a safety rule; a rule's release is tried again until it works, also
+  after a restart.
+- **fix(rules):** a limit that is written but not enabled on the device is no longer taken for "already holds it"; a device that stopped
+  by itself waits like any other start; a formula that starts reading a text field is refused at save.
+- **fix(commands):** a command on a coil is checked by reading that coil.
+- **fix(vbms):** a missing battery temperature is never sent as 0 °C; arming uses the profile as it is saved.
+- **fix(acquisition):** a listen-only port opens with RTS and DTR low; a device is "ok" only when its values arrive.
+- **fix(outputs):** a total of energy counters is whole or absent; nothing of a deleted meter stays on MQTT; one bad line no longer
+  blocks a recovered InfluxDB batch; an OPC UA value the device no longer has turns Uncertain, then bad.
+- **fix(devices):** a port that is not a whole number is refused; it became 502.
+- **fix(diagnostics):** the register probe says the exception a device answered with; it said "no response".
+- **fix(events):** the event log keeps a month; it kept hours.
+- **fix(config):** `"false"` in quotes is off; a broken file comes back from its good copy; a restore cut by a power failure is
+  completed at the next start.
+- **fix(security):** a viewer no longer sees alert secrets or starts connections; the sign-in lockout holds under parallel attempts.
+- **fix(health):** `/health` says `degraded` or `down` when devices are down. The HTTP code is as before.
+- **docs:** the commands for install, update, rollback, backup and recovery were run and corrected. New pages in English and
+  Romanian: what each alarm means, a full disk, replacing a device, handing over.
+
 ## 3.102.1
 
 The dashboard opens on energy, and a long audit of the gateway is worked in: what it shows,

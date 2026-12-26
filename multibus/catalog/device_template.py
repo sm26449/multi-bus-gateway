@@ -37,7 +37,7 @@ import math
 import logging
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -1034,6 +1034,31 @@ def _setup_errors(t: Dict[str, Any]) -> List[str]:
     return out
 
 
+# what another tool, or a reader of a datasheet, calls something a row has here
+_KEY_MEANT = {'sentinel': 'nan', 'sentinels': 'nan', 'na': 'nan', 'invalid': 'nan', 'type': 'data_type',
+              'factor': 'scale', 'multiplier': 'scale', 'gain': 'scale', 'min': 'valid_min', 'max': 'valid_max',
+              'function_code': 'register_type', 'group': 'poll_group', 'map': 'enum', 'values': 'enum'}
+
+
+def _unknown_key_errors(regs: List[Any], calcs: List[Any]) -> List[str]:
+    """A key nothing reads is a mistake its author should hear of: ``sentinels`` for ``nan``
+    was dropped at save and the filter was never there (CX-TPL-05). A key that starts with an
+    underscore is a remark."""
+    from difflib import get_close_matches
+    out: List[str] = []
+    for what, rows, cls, more in (('registers', regs, TemplateRegister, {'fc'}),
+                                  ('calculated', calcs, TemplateCalculated, set())):
+        known = {f.name for f in fields(cls)} | more
+        for i, row in enumerate(rows):
+            for k in (row if isinstance(row, dict) else ()):
+                if k in known or str(k).startswith('_'):
+                    continue
+                near = _KEY_MEANT.get(str(k).lower()) or next(iter(get_close_matches(str(k), known, 1)), None)
+                hint = f" — did you mean {near!r}?" if near in known else ""
+                out.append(f"{what}[{i}] ({row.get('name', '?')}): unknown key {str(k)[:40]!r}{hint}")
+    return out
+
+
 def extra_errors(data: Dict[str, Any]) -> List[str]:
     """The checks a SAVE enforces beyond the original schema: what a row may
     carry, categories, commands checked against the map."""
@@ -1043,7 +1068,7 @@ def extra_errors(data: Dict[str, Any]) -> List[str]:
     from .template_facts import protocol_hint_errors
     # protocol.line / http.path / master_hint (ADR-0031 §5): a file on disk
     # that gets one wrong still loads, a save asks for it to be fixed
-    return (_register_extra_errors(regs, calcs) + _category_errors(t) + _command_errors(t) + _channel_errors(t)
+    return (_unknown_key_errors(regs, calcs) + _register_extra_errors(regs, calcs) + _category_errors(t) + _command_errors(t) + _channel_errors(t)
             + _kind_errors(t) + protocol_hint_errors(t.get('protocol')))
 
 

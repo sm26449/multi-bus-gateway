@@ -151,12 +151,14 @@ Object.assign(JanitzaMonitor.prototype, {
     // patterns, its id, the InfluxDB heartbeat (defaults said, never hidden)
     async _adLoadSettings(ad) {
         const get = async url => { try { const r = await fetch(url); return r.ok ? await r.json() : null; } catch (e) { return null; } };
-        const [idn, ix] = await Promise.all([get('/api/config/identity'), get('/api/config/influxdb')]);
+        const [idn, ix, mq] = await Promise.all([get('/api/config/identity'), get('/api/config/influxdb'), get('/api/config/mqtt')]);
         ad.cfg = {
             topicPattern: (idn || {}).default_topic_pattern || this.config?.mqtt?.default_topic_pattern || 'mbg/devices/{device}',
             bucketPattern: (idn || {}).default_bucket_pattern || '{device}',
             gatewayId: (idn || {}).gateway_id || '',
             heartbeat: (ix || {}).heartbeat_interval ?? null,
+            // which services deliver at all; one that could not be read is not called off
+            svc: { mqtt: mq?.enabled !== false, influx: ix?.enabled !== false, ha: mq?.enabled !== false && mq?.ha_discovery_enabled !== false },
         };
     },
 
@@ -273,7 +275,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (step === 'connection') return this._adConnHtml();
         if (step === 'check') return `<div class="ad-check" id="adCheck"></div>`;
         if (step === 'save') return s.path === 'measured' ? this._adSaveHtml() : this._adSaveFullHtml();
-        return this._adLaterHtml(step);
+        return '';
     },
 
     _adWireStep(step, host) {
@@ -637,6 +639,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const use = el.closest('[data-ad-use]');
         if (use) return this._adUseFound(use.dataset.adUse);
         if (el.closest('#adCheckAgain')) return this._adCheckStart(true);
+        if (el.closest('#adChkConfirmOpen')) return this._adCheckStart(true, null, true);
         if (el.closest('#adCheckModel')) return this._adChangeModel();
         const sug = el.closest('[data-pv-use]');
         if (sug) return this._adUseSuggested(sug.dataset.pvUse);
@@ -944,7 +947,7 @@ Object.assign(JanitzaMonitor.prototype, {
     // ── Step 3: Check (a read preview, app-preview.js) ───────────────────
     // adopted: the line of the device that holds the bus, taken by the run
     // before this one (said in the answer)
-    async _adCheckStart(force, adopted = null) {
+    async _adCheckStart(force, adopted = null, confirm = false) {
         const ad = this._ad, s = ad.s, M = window.AddDevModel;
         const t = (k, d, p) => this.t(k, d, p);
         const conn = this._adConnection();
@@ -954,7 +957,6 @@ Object.assign(JanitzaMonitor.prototype, {
             if (s.check.state === 'running' && !ad.pvRun) this._adCheckFollow(s.check);
             return;
         }
-        const confirm = !!document.getElementById('adChkConfirmOpen')?.checked;
         // the run before this one is stopped, and its job cancelled first
         // (one preview per bus: a second would be refused while it runs)
         if (ad.pvRun) { const old = ad.pvRun; ad.pvRun = null; old.stop = true; await this._pvCancel(old.job); }
@@ -966,6 +968,13 @@ Object.assign(JanitzaMonitor.prototype, {
             this._adCheckDraw();
             this._adFooter();
             return;
+        }
+        // the bus is read by a device this page knows: its line and timeout are
+        // taken before asking, not after a refusal (REL-6)
+        const known = adopted ? null : M.knownLine(conn, this._devices);
+        if (known) {
+            this._adAdoptLine(known.line, known.holder);
+            return this._adCheckStart(true, known, confirm);
         }
         this._adCheckDraw();
         this._adFooter();
@@ -1124,7 +1133,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!host.querySelector('#adCheckAgain')) host.innerHTML = tools + '<div id="adChkBody" aria-live="off"></div>';
         const bodyHost = host.querySelector('#adChkBody');
         if (c.state === 'refused' && c.refusal) {
-            body = this._pvRefusalHtml(c.refusal, 'adChk', { confirmed: c.confirmOpen });
+            body = this._pvRefusalHtml(c.refusal, 'adChk');
         } else if (c.view) {
             body = this._pvHtml(c.view, { px: 'adChk', onUse: true, extra: v => this._adSetupTruthHtml(tpl) + this._adCompsHtml(v, tpl) });
         } else if (c.state === 'skipped') {
@@ -1221,7 +1230,16 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     // ── Step 4: Name & save ──────────────────────────────────────────────
+    // …and a name of its own: the same model and unit on another address
     _adDefaultName() {
+        const name = this._adModelName();
+        const taken = new Set([...(this._devices || []).map(d => d.name), this._ad.lastCreated?.name].map(n => String(n || '').toLowerCase()));
+        let out = name;
+        for (let n = 2; name && taken.has(out.toLowerCase()); n++) out = `${name} (${n})`;
+        return out;
+    },
+
+    _adModelName() {
         const s = this._ad.s, tpl = this._adTpl();
         const base = (tpl && (tpl.name || tpl.id)) || '';
         const M = s.conn && s.conn.M;
@@ -1231,15 +1249,15 @@ Object.assign(JanitzaMonitor.prototype, {
             : `${base} · ${this.t(M.mode === 'seplos_v2' ? 'adddev.packWord' : 'adddev.unitWord', M.mode === 'seplos_v2' ? 'pack' : 'unit')} ${unit}`;
     },
 
-    // the id a new device is proposed: from the name typed, else short —
-    // the model and its address ("sdm630-3"), never cut where it differs
+    // the id a new device is proposed: from the name typed, else the
+    // template's id and its address ("eastron-sdm630-3"), never cut where it differs
     _adDefaultId() {
         const s = this._ad.s, M = window.AddDevModel, tpl = this._adTpl() || {};
         const taken = (this._devices || []).map(d => d.id);
         if (s.nameTouched && String(s.name || '').trim()) return M.uniqueId(M.idFromName(s.name), taken);
         const Mx = s.conn && s.conn.M;
         const unit = Mx && ['tcp', 'rtu', 'rtu-tcp', 'rtu_tap', 'seplos_v2'].includes(Mx.mode) ? Mx.unit_id : null;
-        const base = M.idFromName(tpl.model || tpl.name || tpl.id || s.name).slice(0, 24).replace(/-+$/, '');
+        const base = M.idFromName(tpl.id || tpl.name || s.name).slice(0, 24).replace(/-+$/, '');
         return M.uniqueId(M.idFromName(unit === null || unit === undefined ? base : `${base} ${unit}`) || 'device', taken);
     },
 
@@ -1269,7 +1287,7 @@ Object.assign(JanitzaMonitor.prototype, {
             ${opts.hint ? `<div class="field-hint" id="adI-${k}-hint">${this._esc(opts.hint)}</div>` : ''}</div>`;
         const plateOpen = Object.keys(pf).length > 0 || ['manufacturer', 'model', 'serial_number', 'firmware', 'installed_on'].some(k => String(id[k] || '').trim());
         const recCats = this._adRecommended(typeId);
-        const o = s.out;
+        const o = s.out, goes = this._adOutWords();
         const prefixPh = this._adPattern(ad.cfg?.topicPattern, s.id || 'device-id');
         const bucketPh = this._adPattern(ad.cfg?.bucketPattern, s.id || 'device-id');
         const hb = ad.cfg?.heartbeat;
@@ -1313,12 +1331,12 @@ Object.assign(JanitzaMonitor.prototype, {
                 ${recCats.map(c => this._adRecHtml(c)).join('')}</details>` : ''}
             <fieldset class="cf-fieldset ad-outs" id="adOuts"><legend class="wiz-eyebrow">${this._esc(t('adddev.outs', 'Outputs'))}</legend>
                 <div class="ad-out-chips">
-                    <details class="ad-out" id="adOutMqtt"><summary><span class="ad-out-st ${o.mqtt ? 'is-on' : ''}" id="adOutMqttSt">MQTT · ${this._esc(o.mqtt ? (o.prefix || prefixPh) : t('adddev.off', 'off'))}</span></summary>
+                    <details class="ad-out" id="adOutMqtt"><summary><span class="ad-out-st ${goes.mqtt.on ? 'is-on' : ''}" id="adOutMqttSt">MQTT · ${this._esc(goes.mqtt.text)}</span></summary>
                         <label class="checkbox-label"><input type="checkbox" id="adOutMqttOn" ${o.mqtt ? 'checked' : ''}> <span>${this._esc(t('adddev.out.mqttOn', 'Publish its values on MQTT'))}</span></label>
                         <div class="form-group"><label class="form-label" for="adOutPrefix">${t('devices.wizard.topicPrefix', 'MQTT topic prefix')}</label>
                             <input type="text" id="adOutPrefix" class="input" spellcheck="false" value="${this._esc(o.prefix)}" placeholder="${this._esc(prefixPh)}" aria-describedby="adOutPrefixHint">
                             <div class="field-hint" id="adOutPrefixHint">${this._esc(t('adddev.out.prefixHint', 'Empty: the gateway\'s pattern (Settings → MQTT). Fixed after creation.'))}</div></div></details>
-                    <details class="ad-out" id="adOutInflux"><summary><span class="ad-out-st ${o.influx ? 'is-on' : ''}" id="adOutInfluxSt">InfluxDB · ${this._esc(o.influx ? (o.bucket || bucketPh) : t('adddev.off', 'off'))}</span></summary>
+                    <details class="ad-out" id="adOutInflux"><summary><span class="ad-out-st ${goes.influx.on ? 'is-on' : ''}" id="adOutInfluxSt">InfluxDB · ${this._esc(goes.influx.text)}</span></summary>
                         <label class="checkbox-label"><input type="checkbox" id="adOutInfluxOn" ${o.influx ? 'checked' : ''}> <span>${this._esc(t('adddev.out.influxOn', 'Write its values to InfluxDB'))}</span></label>
                         <div class="form-row">
                             <div class="form-group"><label class="form-label" for="adOutBucket">${t('devices.wizard.bucket', 'InfluxDB bucket')}</label>
@@ -1326,9 +1344,9 @@ Object.assign(JanitzaMonitor.prototype, {
                             <div class="form-group"><label class="form-label" for="adOutTag">${t('devices.wizard.deviceTag', 'Influx device tag')}</label>
                                 <input type="text" id="adOutTag" class="input" spellcheck="false" value="${this._esc(o.tag)}" placeholder="${this._esc(s.id || 'id')}"></div>
                         </div>
-                        <div class="field-hint">${this._esc(t('adddev.out.influxHint', 'A missing bucket is created (90 days). Heartbeat — an unchanged value written again every: gateway {s}.',
+                        <div class="field-hint">${this._esc(t('adddev.out.influxHint', 'A missing bucket is created (kept as Settings → InfluxDB says). Heartbeat — an unchanged value written again every: gateway {s}.',
                             { s: hb === null || hb === undefined ? '—' : (+hb ? `${hb} s` : t('adddev.off', 'off')) }))}</div></details>
-                    <details class="ad-out" id="adOutHa"><summary><span class="ad-out-st ${o.mqtt && o.ha ? 'is-on' : ''}" id="adOutHaSt">Home Assistant · ${this._esc(o.mqtt && o.ha ? t('adddev.on', 'on') : t('adddev.off', 'off'))}</span></summary>
+                    <details class="ad-out" id="adOutHa"><summary><span class="ad-out-st ${goes.ha.on ? 'is-on' : ''}" id="adOutHaSt">Home Assistant · ${this._esc(goes.ha.text)}</span></summary>
                         <label class="checkbox-label"><input type="checkbox" id="adOutHaOn" ${o.ha ? 'checked' : ''} ${o.mqtt ? '' : 'aria-disabled="true"'} aria-describedby="adOutHaWhy">
                             <span>${this._esc(t('devices.wizard.haDiscovery', 'Publish Home Assistant MQTT discovery for this device'))}</span></label>
                         <div class="field-hint" id="adOutHaWhy">${this._esc(o.mqtt ? '' : t('adddev.out.haNeedsMqtt', 'Home Assistant reads it over MQTT: turn MQTT on first.'))}</div></details>
@@ -1466,14 +1484,24 @@ Object.assign(JanitzaMonitor.prototype, {
         this._adDrySoon();
     },
 
+    // each output of the new device in words, as it will really be
+    _adOutWords() {
+        const ad = this._ad, o = ad.s.out, did = ad.s.id || 'device-id', t = (k, d, p) => this.t(k, d, p);
+        return window.AddDevModel.outWords(o, ad.cfg?.svc, {
+            mqtt: o.prefix || this._adPattern(ad.cfg?.topicPattern, did),
+            influx: o.bucket || this._adPattern(ad.cfg?.bucketPattern, did),
+            ha: ad.cfg?.svc?.ha === false ? '' : t('adddev.on', 'on') }, t);
+    },
+
     _adOutsDraw() {
         const ad = this._ad, s = ad.s, o = s.out, t = (k, d, p) => this.t(k, d, p);
         const g = id => document.getElementById(id);
         const did = s.id || 'device-id';
-        const set = (id, on, text) => { const e = g(id); if (e) { e.textContent = text; e.classList.toggle('is-on', !!on); } };
-        set('adOutMqttSt', o.mqtt, `MQTT · ${o.mqtt ? (o.prefix || this._adPattern(ad.cfg?.topicPattern, did)) : t('adddev.off', 'off')}`);
-        set('adOutInfluxSt', o.influx, `InfluxDB · ${o.influx ? (o.bucket || this._adPattern(ad.cfg?.bucketPattern, did)) : t('adddev.off', 'off')}`);
-        set('adOutHaSt', o.mqtt && o.ha, `Home Assistant · ${o.mqtt && o.ha ? t('adddev.on', 'on') : t('adddev.off', 'off')}`);
+        const set = (id, name, x) => { const e = g(id); if (e) { e.textContent = `${name} · ${x.text}`; e.classList.toggle('is-on', x.on); } };
+        const goes = this._adOutWords();
+        set('adOutMqttSt', 'MQTT', goes.mqtt);
+        set('adOutInfluxSt', 'InfluxDB', goes.influx);
+        set('adOutHaSt', 'Home Assistant', goes.ha);
         const ha = g('adOutHaOn');
         if (ha) {
             if (o.mqtt) ha.removeAttribute('aria-disabled'); else ha.setAttribute('aria-disabled', 'true');
@@ -1540,7 +1568,7 @@ Object.assign(JanitzaMonitor.prototype, {
             if (say) say.textContent = '';
             this._placeFieldErrors(document.getElementById('adSaveForm'), {}, () => null, { focus: false });
             ad.shell.showErrors([]);
-            if (body) body.innerHTML = this._adReviewHtml(res.entry || {});
+            if (body) body.innerHTML = this._adSameHtml(res.same_address) + this._adReviewHtml(res.entry || {});
             this._adFooter();
             return;
         }
@@ -1567,12 +1595,20 @@ Object.assign(JanitzaMonitor.prototype, {
         this._adFooter();
     },
 
+    // another device reads this very unit already: allowed, never unsaid
+    _adSameHtml(ids) {
+        if (!(ids || []).length) return '';
+        const names = ids.map(id => { const d = (this._devices || []).find(x => x.id === id); return d?.name && d.name !== id ? `${d.name} (${id})` : id; });
+        return `<p class="field-hint" id="adSameAddress" role="note"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(this.t('adddev.sameAddress',
+            'The same address and unit is read already by {names}. Both can read it, but each asks on its own: check that it is not the same device added twice.', { names: names.join(', ') }))}</p>`;
+    },
+
     _adReviewHtml(entry) {
         const ad = this._ad, t = (k, d, p) => this.t(k, d, p);
         const tpl = this._adTpl() || {};
         // the type as the list will file it: the one chosen, else the model's
         const shown = Object.assign({}, entry, { type: this._kindLabel(entry.type || tpl.device_kind || tpl.kind || 'other') });
-        const groups = window.AddDevModel.reviewStrip(shown, t, { mqtt: ad.s.out.mqtt, influx: ad.s.out.influx, ha: ad.s.out.ha });
+        const groups = window.AddDevModel.reviewStrip(shown, t, { mqtt: ad.s.out.mqtt, influx: ad.s.out.influx, ha: ad.s.out.ha, svc: ad.cfg?.svc });
         return `<dl class="ad-strip">${groups.map(g => `<div class="ad-strip-g" data-layer="${this._esc(g.id)}">
             <dt>${this._esc(g.label)} <button type="button" class="btn btn-ghost btn-sm ad-change" data-ad-goto="${this._esc(g.step)}"
                 aria-label="${this._esc(t('adddev.changeOf', 'Change: {what}', { what: g.label }))}">${this._esc(t('adddev.change', 'Change'))}</button></dt>
@@ -1700,8 +1736,10 @@ Object.assign(JanitzaMonitor.prototype, {
                           components: (res.components || []).length };
         this._fetchDevices(true).catch(() => null);
         if (this.renderDevicesList) this.renderDevicesList().catch?.(() => {});
-        this.showToast('success', t('devices.created', 'Device created'),
-            `${payload.name} → MQTT ${dev.mqtt_topic_prefix || payload.mqtt.topic_prefix || this._adPattern(ad.cfg?.topicPattern, payload.id)}/…`);
+        const topic = `${dev.mqtt_topic_prefix || payload.mqtt.topic_prefix || this._adPattern(ad.cfg?.topicPattern, payload.id)}/…`;
+        this.showToast('success', t('devices.created', 'Device created'), !s.out.mqtt ? payload.name
+            : ad.cfg?.svc?.mqtt === false ? t('adddev.out.reserved', '{name}: MQTT is off in Settings, nothing is published. Topic {topic} is reserved.', { name: payload.name, topic })
+            : `${payload.name} → MQTT ${topic}`);
         if (another) {
             ad.lastCreated = created;
             return this._adAnother(true);
@@ -1718,15 +1756,16 @@ Object.assign(JanitzaMonitor.prototype, {
             .map(u => +u.unit);
         const unitful = created.unit !== undefined && created.unit !== null;
         const next = unitful ? M.nextFreeUnit([...used, +created.unit], Number.isInteger(tpl.default_unit_id) ? tpl.default_unit_id : +created.unit) : null;
-        const state = [t('adddev.res.created', 'Created'), created.enabled ? t('adddev.res.reading', 'reading') : t('adddev.res.off', 'not reading (off)'),
-                       t('adddev.res.locked', 'write-locked')].join(' · ');
+        const line = how => [t('adddev.res.created', 'Created'), how, t('adddev.res.locked', 'write-locked')].join(' · ')
+            + (created.components ? ` · ${this.tn('adddev.res.comps', created.components, 'with {n} part(s)')}` : '');
+        const state = line(created.enabled ? t('adddev.res.waiting', 'waiting for its first answer') : t('adddev.res.off', 'not reading (off)'));
         ad.result = { line: `${created.name} — ${state}`, created, next };
         ad.shell.setSteps(this._adSteps());
         const host = ad.shell.panel('save');
         host.dataset.adKey = 'result';
-        host.innerHTML = `<div class="ad-result" id="adResult">
-            <p class="ad-result-h"><i aria-hidden="true" class="bi bi-check-circle"></i> <b>${this._esc(created.name)}</b> <code>${this._esc(created.id)}</code></p>
-            <p class="ad-result-st" id="adResultState">${this._esc(state)}${created.components ? ` · ${this._esc(this.tn('adddev.res.comps', created.components, 'with {n} part(s)'))}` : ''}</p>
+        host.innerHTML = `<div class="ad-result ad-result-wait" id="adResult">
+            <p class="ad-result-h"><i aria-hidden="true" class="bi bi-${created.enabled ? 'hourglass-split' : 'dash-circle'}"></i> <b>${this._esc(created.name)}</b> <code>${this._esc(created.id)}</code></p>
+            <p class="ad-result-st" id="adResultState" role="status">${this._esc(state)}</p>
             <div class="ad-result-acts">
                 <button type="button" class="btn btn-primary btn-sm" id="adResOpen"><i aria-hidden="true" class="bi bi-box-arrow-up-right"></i> ${this._esc(t('adddev.res.open', 'Open it'))}</button>
                 <button type="button" class="btn btn-secondary btn-sm" id="adResAnother"><i aria-hidden="true" class="bi bi-plus-square"></i> ${this._esc(next !== null
@@ -1738,6 +1777,35 @@ Object.assign(JanitzaMonitor.prototype, {
         ad.shell.say(ad.result.line);
         document.getElementById('adResOpen')?.focus();
         setTimeout(() => { if (this._ad === ad && ad.result) document.getElementById('adResOpen')?.focus(); }, 30);
+        if (created.enabled) this._adResultFollow(ad, line);
+    },
+
+    // is it read? What the gateway says of it, until its first value or while
+    // the panel stands: "reading" is said when a value came, never before
+    async _adResultFollow(ad, line) {
+        const t = (k, d, p) => this.t(k, d, p), res = ad.result;
+        for (let i = 0; i < 60; i++) {
+            await new Promise(done => setTimeout(done, 1500));
+            const box = document.getElementById('adResult');
+            if (this._ad !== ad || !ad.open || ad.result !== res || !box) return;
+            let e;
+            try { const j = await this._getJson(`/api/devices/${encodeURIComponent(res.created.id)}`); e = j.device || j; }
+            catch (err) { continue; }
+            if (this._ad !== ad || ad.result !== res || !box.isConnected) return;
+            const st = DeviceState.of(e), lv = DeviceState.level(st);
+            // ok before any value only means that nothing was asked yet
+            const none = st === 'idle' || (st === 'ok' && e.staleness_age_s == null);
+            if (none) continue;
+            const why = DeviceState.why(e, t);
+            const text = line(st === 'ok' ? t('adddev.res.reading', 'reading') : `${DeviceState.word(st, t)}${why ? `: ${why}` : ''}`);
+            const el = document.getElementById('adResultState');
+            if (el.textContent !== text) el.textContent = text;
+            box.className = `ad-result${lv === 'ok' ? '' : ' ad-result-' + (lv === 'neutral' ? 'wait' : 'bad')}`;
+            box.querySelector('.ad-result-h .bi').className = `bi ${DeviceState.icon(st)}`;
+            res.line = `${res.created.name} — ${text}`;
+            ad.shell.setSummary(res.line);
+            if (st === 'ok') return;
+        }
     },
 
     async _adResultOpen() {
@@ -1785,16 +1853,6 @@ Object.assign(JanitzaMonitor.prototype, {
             if (r.ok) attrs = (await r.json()).attributes || {};
         } catch (e) { attrs = {}; }
         return this.openAddDevice({ state: M.fromEntry(entry, attrs, CM) });
-    },
-
-    // ── the steps of "many of the same" (L3.7) ───────────────────────────
-    _adLaterHtml(step) {
-        const s = this._ad.s, t = (k, d, p) => this.t(k, d, p);
-        const first = window.AddDevModel.stepsOf(s.path)[0] === step && s.path !== 'model';
-        return `${first ? `<p class="ad-back-link"><button type="button" class="btn btn-ghost btn-sm" data-ad-way="model">
-                <i aria-hidden="true" class="bi bi-arrow-left"></i> ${t('adddev.backToModels', 'Choose a model instead')}</button></p>` : ''}
-            <div class="ad-later"><p>${this._esc(t('adddev.later.many', 'Scanning one bus and adding several units in one go comes with the bus scan.'))}</p>
-            <p class="field-hint">${this._esc(t('adddev.later.manyNow', 'Until then: add the first unit, then "Create and add another like this" — the next free address each time.'))}</p></div>`;
     },
 
     // ── the measured path ────────────────────────────────────────────────

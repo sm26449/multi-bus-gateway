@@ -162,7 +162,7 @@ Object.assign(JanitzaMonitor.prototype, {
             <div class="form-group"><label class="form-label" for="pwRoot">${t('plant.wizard.root', 'Publishes under')}</label>
                 <input id="pwRoot" class="input" value="${this._esc(d.root)}" placeholder="pv">
                 <div class="field-hint"><code>${this._esc(d.root || 'pv')}/inverters/1/…</code> · <code>${this._esc(d.root || 'pv')}/site/…</code></div></div>
-            <div class="form-group" style="align-self:flex-end;">
+            <div class="form-group row-btn">
                 <button class="btn btn-secondary btn-sm" data-action="plantWizProbe" id="pwProbeBtn">
                     <i aria-hidden="true" class="bi bi-activity"></i> ${t('plant.wizard.probe', 'Test')}</button></div>
         </div>
@@ -299,7 +299,7 @@ Object.assign(JanitzaMonitor.prototype, {
         this._pwSeedGroups();
         const found = d.groups.filter(g => g.found), manual = d.groups.filter(g => !g.found);
         const foundHtml = found.length ? `
-            <div style="color:var(--text-secondary);font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px;">${t('plant.wizard.found', 'Found on the datalogger')}</div>
+            <div style="color:var(--text-secondary);font-size:12px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px;">${t('plant.wizard.found', 'Found on the datalogger')}</div>
             ${found.map(g => { const i = d.groups.indexOf(g), pre = this.ROLE_PRESETS[g.role];
                 return `<label style="display:flex;align-items:flex-start;gap:10px;padding:8px 0;border-bottom:1px solid var(--border-light,#2a3038);">
                     <input type="checkbox" data-g="${i}" data-f="on" ${g.on ? 'checked' : ''} style="margin-top:3px;">
@@ -355,7 +355,10 @@ Object.assign(JanitzaMonitor.prototype, {
     // its own default and the datalogger refreshes only every ~2.5 s, so a
     // faster default would only load a web server the inverters share
     _pwHttpEvery(g) {
-        return g.httpEvery || (g.role === 'meter' ? 5 : 2);
+        if (g.httpEvery || g.role === 'meter') return g.httpEvery || 5;
+        // the proposal keeps the whole installation within what the
+        // datalogger sustains: 2 s, or the first slower step that fits
+        return [2, 3, 5, 10, 15, 30].find(s => this._pwLoad(s).http <= 120) || 60;
     },
 
     // What this installation alone asks of the datalogger per minute. The
@@ -363,13 +366,14 @@ Object.assign(JanitzaMonitor.prototype, {
     // Modbus collapses above ~26 transactions/min (20 s per unit is the only
     // error-free rate seen); the Solar API answers from a cache in ~54 ms, but
     // 150/min more on top of production degraded it, so ~120/min is the cap.
-    _pwLoad() {
+    // proposed: the interval of the groups the user set none for
+    _pwLoad(proposed) {
         const d = this._plantWiz.data, ways = this._pwWays();
         let http = 0, modbus = 0;
         d.groups.filter(g => g.on !== false).forEach(g => {
             const units = g.role === 'site' || g.role === 'meter' ? 1 : (this._parseUnitList(g.units) || []).length;
             const viaHttp = ways.http && (g.role !== 'meter' || !ways.modbus);
-            if (viaHttp) http += units * (60 / (parseFloat(this._pwHttpEvery(g)) || 2)
+            if (viaHttp) http += units * (60 / (parseFloat(g.httpEvery || (proposed && g.role !== 'meter' ? proposed : this._pwHttpEvery(g))) || 2)
                 + (g.role === 'meter' ? 0 : 60 / (parseFloat(g.energyEvery) || 30)));
             if (ways.modbus && g.role !== 'site')
                 modbus += units * (60 / (parseFloat(g.modbusEvery) || 20) + 60 / (parseFloat(g.slowEvery) || 120));
@@ -444,7 +448,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <td style="padding:4px 12px 4px 0;"><b>${t('plant.role.' + g.role, pre.label)}</b> <span class="dev-chip">${this._esc(g.id)}</span></td>
                 <td style="padding:4px 12px 4px 0;">${units.length} ${units.length === 1 ? t('endpoints.unit', 'unit') : t('endpoints.units', 'units')} (${units.join(', ')})</td>
                 <td style="padding:4px 12px 4px 0;">${this._esc(srcs)}</td>
-                <td style="padding:4px 0;"><code style="font-size:11px;">${this._esc(topic)}/…</code>${totals ? `<br><span style="color:var(--text-secondary);font-size:11px;">${t('endpoints.totalsTopic', 'Totals')} <code style="font-size:11px;">${this._esc(totals)}/…</code></span>` : ''}</td>
+                <td style="padding:4px 0;"><code style="font-size:12px;">${this._esc(topic)}/…</code>${totals ? `<br><span style="color:var(--text-secondary);font-size:12px;">${t('endpoints.totalsTopic', 'Totals')} <code style="font-size:12px;">${this._esc(totals)}/…</code></span>` : ''}</td>
             </tr>`;
         }).join('');
         const devs = body.groups.flatMap(g => (g.units || []).map(u => typeof u === 'object' ? u.id : `${d.id}-u${u}`));
@@ -452,7 +456,7 @@ Object.assign(JanitzaMonitor.prototype, {
         <p class="field-hint" style="margin:0 0 14px;">${t('plant.wizard.reviewIntro',
             'What will be created. Every unit becomes its own device with its own history, read exactly as shown.')}</p>
         <div style="overflow-x:auto;"><table style="width:100%;font-size:13px;">
-          <tr style="color:var(--text-secondary);font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;">
+          <tr style="color:var(--text-secondary);font-size:12px;text-transform:uppercase;letter-spacing:.4px;">
             <td>${t('endpoints.group', 'Group')}</td><td>${t('endpoints.unitsTitle', 'Units')}</td>
             <td>${t('endpoints.readVia', 'Read via')}</td><td>${t('endpoints.publishesTo', 'Publishes to')}</td></tr>
           ${rows}
@@ -661,6 +665,8 @@ Object.assign(JanitzaMonitor.prototype, {
             this.showToast('success', this.t('plant.wizard.created', 'Installation created'), d.name || d.id);
             await this.renderDevicesList?.();
             this.openEndpointDetail?.(d.id);
+        } catch (e) {
+            fb.textContent = this._loadWhy(e);       // the wizard stays open with what was typed
         } finally {
             btn.disabled = false;
         }

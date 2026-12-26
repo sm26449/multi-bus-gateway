@@ -90,7 +90,7 @@ Object.assign(JanitzaMonitor.prototype, {
             gateway: this._gwWrites ? { writes: this._gwWrites.enabled, credential: this._gwWrites.credential } : undefined,
             usedBy, tplUpdate,
             holdsComponents: M.holdsComponents(e, tpl),     // one rule, page and list
-            can: { duplicate: true, export: false },       // export not built yet: hidden, never shown disabled
+            can: { duplicate: true },
             kindLabel: this._kindLabel ? (k => this._kindLabel(k || 'other')) : null,
             bridgeLineApi: this._bridges ? (id => {
                 const br = (this._bridges || []).find(b => b.id === id);
@@ -146,6 +146,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!menu) return;
         const on = menu.contains(document.activeElement) ? document.activeElement.dataset.ddvAct : '';
         menu.innerHTML = this._devMenuItemsHtml(e, where);
+        if (!menu.hidden) this._menuPlace(menu);             // other words, another height
         if (on && !menu.hidden) menu.querySelector(`[data-ddv-act="${CSS.escape(on)}"]`)?.focus();
     },
 
@@ -189,7 +190,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const M = window.DeviceViewModel;
         if (ctx.tplUpdate === undefined && e.template && ['device', 'meter-only'].includes(M.kindOf(e))) {
             asks.push(fetch(`/api/devices/${encodeURIComponent(e.id)}/template-changes`)
-                .then(r => (r.ok ? r.json() : {})).then(p => { own.tplUpdate = !!p.pending; })
+                .then(r => (r.ok ? r.json() : {})).then(p => { own.tplUpdate = !!p.pending || !!(p.reading || []).length; })
                 .catch(() => { own.tplUpdate = false; }));
         }
         if (!asks.length) return;
@@ -435,7 +436,7 @@ Object.assign(JanitzaMonitor.prototype, {
     // the full editor holds staged edits not saved
     _ddvFullDirty() {
         if (!this._ddvEditing || !document.getElementById('deviceDetailView')?.classList.contains('ddv-full')) return false;
-        if (this._ddvFullEditor === 'measurements') return !!this._regDirty || !!(this._calc && this._calc.dirty);
+        if (this._ddvFullEditor === 'measurements') return !!this._regDirty || !!(this._calc && (this._calc.dirty || this._calcDraftDirty()));
         if (this._ddvFullEditor === 'commands') return this._cmdDirty();
         return false;
     },
@@ -446,6 +447,11 @@ Object.assign(JanitzaMonitor.prototype, {
         const fb = document.getElementById('ddvEditFeedback');
         if (!btn || btn.dataset.busy) return;
         const t = (k, d, p) => this.t(k, d, p);
+        const open = this._ddvFullEditor === 'measurements' ? await this._calcTakeDraft() : '';
+        if (open) {
+            if (fb) { fb.textContent = open; fb.className = 'save-feedback err'; }
+            return;
+        }
         if (!this._ddvFullDirty()) {
             if (fb) { fb.textContent = t('devices.nothingToSave', 'Nothing to save — nothing was sent.'); fb.className = 'save-feedback ok'; }
             return;
@@ -675,7 +681,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     ${sec.id === 'meters' ? '<div class="setup-gives"></div>' : ''}
                     ${sec.id === 'polling' ? '<div class="setup-pg" aria-live="off"></div>' : ''}
                     ${(sec.locks || []).length ? `<div class="setup-locks"><h4>${this._esc(t('ddv.setup.locks', 'Fixed, and why'))}</h4>
-                        <ul>${sec.locks.map(l => `<li data-lock="${this._esc(l.code)}"><code>${this._esc(l.field)}</code> — ${this._esc(this._lockText(l))}</li>`).join('')}</ul></div>` : ''}
+                        <ul>${sec.locks.map(l => `<li data-lock="${this._esc(l.code)}"><b>${this._esc(this._lockField(l.field))}</b> — ${this._esc(this._lockText(l))}</li>`).join('')}</ul></div>` : ''}
                     ${sec.note ? `<p class="field-hint"><i aria-hidden="true" class="bi bi-diagram-3"></i> ${this._esc(sec.note)}</p>` : ''}
                     ${sec.id === 'identity' ? '<div class="setup-attr"></div>' : ''}
                 </div>
@@ -773,12 +779,9 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!(this._view?.type === 'device' && this._devDetail?.id === id) && !await this.openDeviceDetail(id)) return;
         if (this._ddvEditDirty() && !await this._confirmDiscard()) return;
         const s = this._devDetail;
-        const r = await window.DeviceStore.devWrite(s.id, 'PUT', `/api/devices/${encodeURIComponent(s.id)}`, this._ddvPayload(s.id, s.orig));
-        const res = await r.json().catch(() => ({}));
-        if (!r.ok) {
-            if (r.status !== 412) this.showToast('error', this.t('devices.reconnect', 'Reconnect'), this._respError(r, res));
-            return;
-        }
+        const { ok, d: res } = await this._send(this.t('devices.reconnect', 'Reconnect'),
+            () => window.DeviceStore.devWrite(s.id, 'PUT', `/api/devices/${encodeURIComponent(s.id)}`, this._ddvPayload(s.id, s.orig)));
+        if (!ok) return;
         this.showToast('success', this.t('devices.reconnect', 'Reconnect'),
                        res.restarted === false ? this.t('devices.savedKept', 'Saved — kept running') : this.t('devices.savedRestarted', 'Saved — restarted'));
         await this._ddvRedraw(s.id);
@@ -802,13 +805,9 @@ Object.assign(JanitzaMonitor.prototype, {
             });
             if (!ok) return;
         }
-        const r = await window.DeviceStore.devWrite(id, 'POST', `/api/devices/${encodeURIComponent(id)}/write-lock`, { locked: !!lock });
-        const res = await r.json().catch(() => ({}));
-        if (!r.ok) {
-            if (r.status === 412) return;              // the store's banner says it
-            this.showToast('error', t('devices.writeLock.title', 'Write protection'), this._respError(r, res));
-            return;
-        }
+        const { ok: done } = await this._send(t('devices.writeLock.title', 'Write protection'),
+            () => window.DeviceStore.devWrite(id, 'POST', `/api/devices/${encodeURIComponent(id)}/write-lock`, { locked: !!lock }));
+        if (!done) return;
         this.showToast('success', t('devices.writeLock.title', 'Write protection'),
                        lock ? t('devices.writeLock.nowLocked', 'Device locked — writes refused')
                             : t('devices.writeLock.nowUnlocked', 'Device unlocked — writes allowed (master switch permitting)'));

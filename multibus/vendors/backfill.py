@@ -287,11 +287,23 @@ def backfill_times(start_utc: float, end_utc: float, dry: bool, verbose: bool,
                 wapi.write(bucket=INFLUX_BUCKET, record=p)
                 written.append(float(utc))
         if wapi:
+            _tell_archive(wapi, written)
             wapi.close()
     finally:
         if client:
             client.close()
     return written
+
+
+def _tell_archive(wapi, written: list[float]) -> None:
+    """A window filled long after the fact: the 5-minute archive has to go back to it (ADR-0078)."""
+    from multibus.outputs import history_archive as ha
+    if not written or min(written) > time.time() - ha.LAG_S:
+        return
+    try:
+        wapi.write(bucket=INFLUX_BUCKET + ha.SUFFIX, record=ha.late_line(min(written), time.time()))
+    except Exception as e:  # noqa: BLE001 — no archive (404), or it cannot be written: the points are in
+        print(f"  the 5-minute archive was not told: {e}")
 
 
 def _heal_holes(now: float, tail_age: float, dry: bool, verbose: bool) -> int:

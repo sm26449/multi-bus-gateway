@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* Sequences on the Rules page: written as YAML (a missing device refused in
  * words), the card with its steps in words, a dry run that writes nothing, a
  * run whose command fails (the drive's host refuses) and is undone, a run

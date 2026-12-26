@@ -44,6 +44,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from multibus.core.why import said
 from multibus.paths import BRIDGE_TYPES_DIR
 
 logger = logging.getLogger(__name__)
@@ -120,7 +121,7 @@ def api_post(b: Dict[str, Any], key: str, what: str, fields: Dict[str, Any],
         raise BridgeApiError(e.code if e.code in (400, 401, 404, 422) else 502,
                              e.read().decode(errors="replace")[:300])
     except Exception as e:  # noqa: BLE001
-        raise BridgeApiError(502, f"bridge unreachable: {e}")
+        raise BridgeApiError(502, said(e, b.get("host")))
 
 
 def validate_bridge(raw: Dict[str, Any], types: Dict[str, Dict] = None) -> List[str]:
@@ -158,6 +159,8 @@ def validate_bridge(raw: Dict[str, Any], types: Dict[str, Dict] = None) -> List[
         if n in seen:
             errs.append(f"ports[{i}]: port {n} listed twice")
         seen.add(n)
+        if isinstance(p.get("serial"), (dict, list)):
+            errs.append(f"ports[{i}].serial: text such as 9600 8N1")
     if t is not None and t.get("discovery") == "manual" and not ports:
         errs.append(f"ports: a {t['name']} has its buses declared — add at least one "
                     f"(the converter's TCP port, usually {t.get('default_port')})")

@@ -27,7 +27,8 @@ from typing import Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
-from ._shared import device_influx
+from multibus.devices import history_buckets
+from ._shared import device_influx, influx_failed
 
 
 def build(ctx) -> APIRouter:
@@ -66,6 +67,7 @@ def build(ctx) -> APIRouter:
         store = registry.store_for(dev_cfg.id) or {}
         values: Dict[str, Dict] = {}
         newest_mono = None                             # step-immune freshness
+        newest_ts = None                               # when this device's newest value was read
         for address, item in list(store.items()):     # snapshot vs concurrent poller writes
             name = item.get('name') or f"addr_{address}"
             ts = item.get('timestamp')
@@ -77,7 +79,9 @@ def build(ctx) -> APIRouter:
                 'ts': ts,
             }
             if mono is not None and (newest_mono is None or mono > newest_mono):
-                newest_mono = mono
+                newest_mono, newest_ts = mono, ts
+            elif newest_mono is None:                  # no value here has an age
+                newest_ts = max(newest_ts or '', ts or '') or None
         # Stale if the freshest value is older than the device's stale bound
         # (default 30s). No values yet → stale.
         stale = True                               # no fresh sample yet → stale (fail closed)
@@ -89,7 +93,7 @@ def build(ctx) -> APIRouter:
         return {
             'device': dev_cfg.id,
             'name': dev_cfg.name,
-            'ts': last_update['timestamp'],   # display (wall); freshness uses mono
+            'ts': newest_ts,          # its own (display, wall); freshness uses mono
             'stale': stale,
             'values': values,
         }
@@ -188,7 +192,7 @@ def build(ctx) -> APIRouter:
                         influxdb_publisher
                         and getattr(influxdb_publisher.config, "enabled", False))}
         if dev is not None and not dev.primary:
-            regs_src, _g = config.load_device_registers(dev)
+            regs_src = config.unit_registers(dev)         # over every source it is read through
         else:
             regs_src = getattr(config, "selected_registers", [])
         regs = [{"name": x.name, "label": getattr(x, "label", "") or x.name,
@@ -200,7 +204,7 @@ def build(ctx) -> APIRouter:
         # picker as well, grouped as 'calculated'.
         calc_did = dev.id if dev is not None else config.primary_id
         for c in config.load_calculated(calc_did):
-            if c.get('name'):
+            if c.get('name') and c.get('influxdb', True):      # one kept off InfluxDB has no history
                 regs.append({"name": c['name'], "label": c.get('label') or c['name'],
                              "unit": c.get('unit', ''), "calculated": True})
         influxdb_publisher = ctx.influxdb_publisher
@@ -226,15 +230,17 @@ def build(ctx) -> APIRouter:
             bucket, device_tag = device_influx(config, device)
         except ValueError as e:
             raise HTTPException(status_code=404, detail=str(e))
+        # how long a value of this device stands with nothing after it (ADR-0078)
+        dev_cfg = config.get_device(device or config.primary_id) if (device or config.primary_id) else None
+        is_endpoint = bool(device) and dev_cfg is None
+        hold = (history_buckets.device_hold(config, dev_cfg) if dev_cfg is not None
+                else history_buckets.endpoint_hold(config, config.get_raw_endpoint(device) or {}))
         # off the event loop: a slow/hung InfluxDB must not stall the whole API
-        is_endpoint = bool(device) and config.get_device(device) is None
         res = await asyncio.to_thread(influxdb_publisher.query_history,
                                       name, start, stop, every, fn, measurement,
-                                      bucket, device_tag, is_endpoint, group)
+                                      bucket, device_tag, is_endpoint, group, hold)
         if "error" in res:
-            err = res["error"]
-            code = 503 if ("disabled" in err or "unavailable" in err) else 400
-            raise HTTPException(status_code=code, detail=err)
+            raise influx_failed(res)
         return res
 
     return r

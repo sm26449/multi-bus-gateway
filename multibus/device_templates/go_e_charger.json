@@ -1,0 +1,465 @@
+{
+ "device_template": {
+  "schema_version": 1,
+  "id": "go_e_charger",
+  "kind": "charger",
+  "name": "go-e Charger (Modbus TCP)",
+  "vendor": "go-e",
+  "model": "go-e Charger Gemini / HOMEfix / HOME+ (Modbus TCP API v2)",
+  "version": "0.1.0",
+  "author": "",
+  "description": "go-e wallbox on its own Modbus TCP: car state, error, voltages, currents, power, session and total energy; charge at a current or pause in one command (charge_at, the one for rules). Switch Modbus on in the app first (Internet, Advanced settings). No command is enabled until you enable it on the device.",
+  "source_document": "go-eCharger-API-v2, its Modbus document (goecharger on GitHub, read 2026-12-25). Not checked on a charger.",
+  "protocol": {
+   "transports": [
+    "tcp"
+   ],
+   "byte_order": "big",
+   "default_unit_id": 1
+  },
+  "poll_groups": {
+   "fast": {
+    "interval": 5,
+    "description": "state, power, currents, set point"
+   },
+   "slow": {
+    "interval": 30,
+    "description": "voltages, energy, cable"
+   }
+  },
+  "categories": {
+   "status": {
+    "label": "Status",
+    "order": 1
+   },
+   "measure": {
+    "label": "Measurements",
+    "order": 2
+   },
+   "controls": {
+    "label": "Controls",
+    "order": 3
+   },
+   "settings": {
+    "label": "Settings",
+    "order": 4
+   }
+  },
+  "canonical": false,
+  "registers": [
+   {
+    "address": 100,
+    "name": "car_state",
+    "label": "Charger state code",
+    "data_type": "uint16",
+    "register_type": "input",
+    "category": "status",
+    "poll_group": "fast",
+    "description": "30101 CAR_STATE: 0 unknown, 1 no car, 2 charging, 3 waiting for the car, 4 finished",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 107,
+    "name": "error_code",
+    "label": "Error",
+    "data_type": "uint16",
+    "register_type": "input",
+    "category": "status",
+    "poll_group": "fast",
+    "enum": {
+     "0": "None",
+     "1": "Residual current",
+     "3": "Phase fault",
+     "8": "No ground",
+     "10": "Internal error"
+    },
+    "description": "30108 ERROR. The document names 1, 3, 8 and 10",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 101,
+    "name": "cable_current_max",
+    "label": "Cable rating",
+    "data_type": "uint16",
+    "register_type": "input",
+    "category": "status",
+    "poll_group": "slow",
+    "unit": "A",
+    "description": "30102 PP_CABLE: 13 to 32 A, 0 = no cable",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 108,
+    "name": "voltage_l1_n",
+    "label": "Voltage L1",
+    "data_type": "uint32",
+    "register_type": "input",
+    "category": "measure",
+    "poll_group": "slow",
+    "unit": "V",
+    "description": "30109",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 110,
+    "name": "voltage_l2_n",
+    "label": "Voltage L2",
+    "data_type": "uint32",
+    "register_type": "input",
+    "category": "measure",
+    "poll_group": "slow",
+    "unit": "V",
+    "description": "30111",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 112,
+    "name": "voltage_l3_n",
+    "label": "Voltage L3",
+    "data_type": "uint32",
+    "register_type": "input",
+    "category": "measure",
+    "poll_group": "slow",
+    "unit": "V",
+    "description": "30113",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 114,
+    "name": "current_l1",
+    "label": "Current L1",
+    "data_type": "uint32",
+    "register_type": "input",
+    "category": "measure",
+    "poll_group": "fast",
+    "unit": "A",
+    "scale": 10,
+    "description": "30115, 0.1 A",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 116,
+    "name": "current_l2",
+    "label": "Current L2",
+    "data_type": "uint32",
+    "register_type": "input",
+    "category": "measure",
+    "poll_group": "fast",
+    "unit": "A",
+    "scale": 10,
+    "description": "30117, 0.1 A",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 118,
+    "name": "current_l3",
+    "label": "Current L3",
+    "data_type": "uint32",
+    "register_type": "input",
+    "category": "measure",
+    "poll_group": "fast",
+    "unit": "A",
+    "scale": 10,
+    "description": "30119, 0.1 A",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 120,
+    "name": "ev_power",
+    "label": "Charging power",
+    "data_type": "uint32",
+    "register_type": "input",
+    "category": "measure",
+    "poll_group": "fast",
+    "unit": "W",
+    "scale": 100,
+    "description": "30121 POWER_TOTAL, 0.01 W in API v2. The v1 document says 0.01 kW: if the power reads a thousand times too small, change the scale to 0.1",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 132,
+    "name": "ev_energy_session",
+    "label": "Energy of this session",
+    "data_type": "uint32",
+    "register_type": "input",
+    "category": "measure",
+    "poll_group": "slow",
+    "unit": "Wh",
+    "scale": 360,
+    "description": "ENERGY_CHARGE, in 10 Ws",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 128,
+    "name": "ev_energy_total",
+    "label": "Energy in total",
+    "data_type": "uint32",
+    "register_type": "input",
+    "category": "measure",
+    "poll_group": "slow",
+    "unit": "Wh",
+    "scale": 0.01,
+    "description": "30129 ENERGY_TOTAL, 0.1 kWh",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 299,
+    "name": "ev_current_limit",
+    "label": "Charging current set",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "controls",
+    "poll_group": "fast",
+    "unit": "A",
+    "writable": true,
+    "write_min": 6,
+    "write_max": 32,
+    "description": "40300 AMPERE_VOLATILE: not kept over a restart, so it may be written often. The register next to it (40301) is stored in flash and is left out on purpose",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 337,
+    "name": "force_state",
+    "label": "Charging release",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "controls",
+    "poll_group": "fast",
+    "writable": true,
+    "write_allowed": [
+     0,
+     1,
+     2
+    ],
+    "enum": {
+     "0": "Neutral (the charger decides)",
+     "1": "Off",
+     "2": "On"
+    },
+    "description": "40338 FORCE_STATE, firmware 55.6 and newer",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 332,
+    "name": "phase_switch_mode",
+    "label": "Phase switching",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "settings",
+    "poll_group": "slow",
+    "enum": {
+     "0": "Automatic",
+     "1": "One phase",
+     "2": "Three phases"
+    },
+    "description": "40333, firmware 55.5 and newer; read only here"
+   },
+   {
+    "address": 211,
+    "name": "installation_current_max",
+    "label": "Highest current allowed",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "category": "settings",
+    "poll_group": "slow",
+    "unit": "A",
+    "description": "40212 AMPERE_MAX; read only here",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   }
+  ],
+  "calculated": [
+   {
+    "name": "ev_status",
+    "label": "Charger state",
+    "category": "status",
+    "poll_group": "fast",
+    "expr": "car_state",
+    "enum": {
+     "0": "Unknown or defective",
+     "1": "Ready, no car",
+     "2": "Charging",
+     "3": "Waiting for the car",
+     "4": "Finished, car connected"
+    }
+   },
+   {
+    "name": "ev_connected",
+    "label": "Car connected",
+    "category": "status",
+    "poll_group": "fast",
+    "expr": "1 if car_state >= 2 else 0"
+   }
+  ],
+  "commands": {
+   "charge_at": {
+    "label": "Charge at a current (0 = pause)",
+    "params": {
+     "value": {
+      "label": "Current (under 6 A = pause)",
+      "unit": "A",
+      "min": 0,
+      "max": 32,
+      "required": true
+     }
+    },
+    "on": "${value} >= 6",
+    "writes": [
+     {
+      "register": "ev_current_limit",
+      "value": {
+       "if": "${value} < 6",
+       "then": 6,
+       "else": "${value}"
+      }
+     },
+     {
+      "register": "force_state",
+      "value": {
+       "if": "${value} < 6",
+       "then": 1,
+       "else": 0
+      }
+     }
+    ],
+    "settle_s": 2,
+    "verify": [
+     {
+      "read": "force_state",
+      "expect": {
+       "if": "${value} < 6",
+       "then": 1,
+       "else": 0
+      }
+     },
+     {
+      "read": "ev_current_limit",
+      "expect": {
+       "if": "${value} < 6",
+       "then": 6,
+       "else": "${value}"
+      },
+      "tolerance": 0.5
+     }
+    ],
+    "safe": {
+     "value": 0
+    },
+    "readback_group": "fast",
+    "confirm": true,
+    "channel": "charging"
+   }
+  },
+  "channels": {
+   "charging": {
+    "label": "Charging (start, pause, current)",
+    "combine": "priority",
+    "min_off_s": 60,
+    "max_starts_per_h": 12
+   }
+  },
+  "display": {
+   "icon": "ev-station",
+   "glance": [
+    "ev_status",
+    "ev_power",
+    "ev_energy_session",
+    "ev_current_limit"
+   ],
+   "hero": [
+    "ev_power",
+    "ev_status"
+   ],
+   "alarms": [
+    {
+     "field": "error_code",
+     "severity": "danger"
+    }
+   ]
+  },
+  "notes": [
+   {
+    "level": "warning",
+    "text": "Written from the maker's document, not yet checked on a device: compare the first readings with the device, and try each command once by hand before a rule uses it."
+   },
+   {
+    "level": "warning",
+    "text": "The charger keeps the last current when the gateway goes away. The house fuse must be protected by the charger's own limit (Highest current allowed), not by a rule.",
+    "fields": [
+     "installation_current_max"
+    ]
+   },
+   {
+    "level": "info",
+    "text": "charge_at sets whole amperes, 6 to 32; anything under 6 pauses. Released means neutral: the charger then follows its own mode in the app. It needs firmware 55.6 or newer.",
+    "fields": [
+     "force_state",
+     "ev_current_limit"
+    ]
+   },
+   {
+    "level": "info",
+    "text": "Firmware 60.3 swapped the byte order; 60.4 repaired it."
+   }
+  ]
+ }
+}

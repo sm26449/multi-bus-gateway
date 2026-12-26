@@ -12,13 +12,13 @@ Object.assign(JanitzaMonitor.prototype, {
     initDiagnosticsPage() {
         this._diagRows = this._diagRows || [];       // newest first, capped
         this._diagLastSeq = this._diagLastSeq || 0;
-        this._diagPaused = false;
+        this._diagPaused = !!this._diagPaused;       // the page drawn again (a language change) stays paused
         this._diagFilter = this._diagFilter || '';
         this._diagWired = this._diagWired || this._wireDiagControls();
         this._probeWired = this._probeWired || this._wireProbe();
         this._ssWired = this._ssWired || this._wireSunspec();
         this._loadDiagDevices();
-        this._pollBusTrace(true);
+        if (this._diagPaused) this._renderDiagTable(); else this._pollBusTrace(true);
         this._stopDiagPoll();
         this._diagTimer = setInterval(() => {
             if (this.currentPage === 'diagnostics' && !document.hidden && !this._diagPaused) {
@@ -45,19 +45,34 @@ Object.assign(JanitzaMonitor.prototype, {
             this._renderDiagTable();
         });
         // expand/collapse hex detail (delegated — rows are re-rendered)
-        document.getElementById('diagTableBody')?.addEventListener('click', (e) => {
+        const body = document.getElementById('diagTableBody');
+        const toggle = (tr) => {
+            const seq = Number(tr.dataset.seq);
+            this._diagOpen = this._diagOpen === seq ? null : seq;
+            this._diagShowOpen();
+        };
+        body?.addEventListener('click', (e) => {
             const tr = e.target.closest('tr[data-seq]');
-            if (!tr) return;
-            const open = tr.nextElementSibling?.classList.contains('diag-detail');
-            document.querySelectorAll('#diagTableBody .diag-detail').forEach(d => d.remove());
-            document.querySelectorAll('#diagTableBody tr.expanded').forEach(d => d.classList.remove('expanded'));
-            if (open) return;
-            const row = this._diagRows.find(r => r.seq === Number(tr.dataset.seq));
-            if (!row) return;
-            tr.classList.add('expanded');
-            tr.insertAdjacentHTML('afterend', this._diagDetailHtml(row));
+            if (tr) toggle(tr);
+        });
+        body?.addEventListener('keydown', (e) => {
+            const tr = e.target.closest('tr[data-seq]');
+            if (!tr || (e.key !== 'Enter' && e.key !== ' ')) return;
+            e.preventDefault();
+            toggle(tr);
         });
         return true;
+    },
+
+    _diagShowOpen() {
+        document.querySelectorAll('#diagTableBody .diag-detail').forEach(d => d.remove());
+        document.querySelectorAll('#diagTableBody tr[data-seq]').forEach(tr => {
+            const on = Number(tr.dataset.seq) === this._diagOpen;
+            tr.classList.toggle('expanded', on);
+            tr.setAttribute('aria-expanded', String(on));
+            const row = on && this._diagRows.find(r => r.seq === this._diagOpen);
+            if (row) tr.insertAdjacentHTML('afterend', this._diagDetailHtml(row));
+        });
     },
 
     async _loadDiagDevices() {
@@ -148,9 +163,30 @@ Object.assign(JanitzaMonitor.prototype, {
         }
     },
 
+    // an exception is an answer: the device is reached, the request is what it refuses
+    _probeFailText(d) {
+        if (d.kind === 'exception') {
+            const what = {
+                1: this.t('probe.exc.1', 'illegal function: it does not serve this table. Read another one (Holding, Input, Coil, Discrete).'),
+                2: this.t('probe.exc.2', 'illegal data address. Check the table (Holding or Input), the start address (manuals often count from 1, the protocol from 0) and the length.'),
+                3: this.t('probe.exc.3', 'illegal data value. Check how many registers are read at once.'),
+                4: this.t('probe.exc.4', 'the device failed to carry out the request. Look at its own fault state, then read again.'),
+                5: this.t('probe.exc.5', 'accepted, but still being worked on. Read again in a few seconds.'),
+                6: this.t('probe.exc.6', 'the device is busy. Read again in a few seconds.'),
+                10: this.t('probe.exc.10', 'the gateway in between has no path to this unit. Check the unit ID and the gateway’s settings.'),
+                11: this.t('probe.exc.11', 'the gateway in between answered, the unit behind it did not. Check the unit ID, the RS-485 wiring and the line settings.'),
+            }[d.exception] || this.t('probe.exc.other', 'look this code up in the device’s manual.');
+            const code = String(d.exception).padStart(2, '0');
+            return this.t('probe.exception', 'It answered with exception {code}: {what}', { code, what });
+        }
+        if (d.kind === 'timeout') return this.t('probe.noResponse', 'No response within the timeout. Check the unit ID, the wiring and the line settings.');
+        if (d.kind === 'connection') return this.t('probe.noLink', 'The connection could not be opened or was closed. Check the address, the port and whether the device is powered.');
+        return this.t('probe.noAnswer', 'The read ended without a valid answer. The bus monitor above shows the frames while it captures.');
+    },
+
     _probeResultHtml(d) {
         if (!d.ok) {
-            return `<div class="diag-exc"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(this.t('probe.noResponse', 'No response — check the bus monitor above for the frame (exception code, timeout).'))}</div>`;
+            return `<div class="diag-exc" role="alert"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(this._probeFailText(d))}</div>`;
         }
         if (d.bits) {
             const bits = d.bits.map((b, i) =>
@@ -215,17 +251,34 @@ Object.assign(JanitzaMonitor.prototype, {
                     t('probe.builtinMsg', '{tpl} is built in and read-only: on Templates, Duplicate it, set the order there, and point the device at the copy.', { tpl: tid }));
                 return;
             }
+            if (((tpl.protocol || {}).byte_order || 'big') === order) {
+                this.showToast('info', t('probe.applyFail', 'Could not change the template'), t('probe.same', '{tpl} already uses this order.', { tpl: tid }));
+                return;
+            }
+            const reads = d => [d.template, ...(d.sources || []).map(sx => sx.template)]
+                .some(x => x === tid || String(x || '').startsWith(tid + ':'));
+            const waits = d => t('probe.primaryWaits', '{name}: the primary device reads the old way until the gateway is restarted.', { name: d.name || d.id });
+            const users = devs.filter(reads);
+            if (!await this.confirmAction({
+                title: t('probe.confirmTitle', 'Change the word order of {tpl} to {order}?', { tpl: tid, order: { big: 'ABCD', little: 'CDAB', badc: 'BADC', dcba: 'DCBA' }[order] }),
+                message: t('probe.confirmText', 'The order belongs to the template, so every device that reads with it changes. The running ones restart, and their values pause for a few seconds.'),
+                details: users.map(d => (d.primary ? waits(d) : d.name || d.id)),
+                confirmLabel: t('probe.confirmGo', 'Change and restart'), danger: true,
+            })) return;
             delete tpl.builtin;
             tpl.protocol = { ...(tpl.protocol || {}), byte_order: order };
+            const tag = r.headers.get('ETag');
             const s = await fetch('/api/device-templates', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                method: 'POST', headers: { 'Content-Type': 'application/json', ...(tag ? { 'If-Match': tag } : {}) },
                 body: JSON.stringify({ device_template: tpl }) });
             const res = await s.json();
+            if (s.status === 412) throw new Error(t('conflict.template', 'This template was changed elsewhere since you opened it.'));
             if (!s.ok) throw new Error((res.detail?.errors || [s.statusText]).slice(0, 3).join(' · '));
-            this.showToast('success', t('probe.applied', 'Word order saved on {tpl}', { tpl: tid }),
-                (res.restarted || []).length
+            const primary = users.filter(d => (res.needs_gateway_restart || []).includes(d.id));
+            this.showToast(primary.length ? 'warning' : 'success', t('probe.applied', 'Word order saved on {tpl}', { tpl: tid }),
+                [(res.restarted || []).length
                     ? t('devtpl.restarted', 'how it is read changed — restarted {list}', { list: res.restarted.join(', ') })
-                    : t('probe.noRestart', 'No running device needed a restart.'));
+                    : primary.length ? '' : t('probe.noRestart', 'No running device needed a restart.'), ...primary.map(waits)].filter(Boolean).join(' · '));
         } catch (e) {
             this.showToast('error', t('probe.applyFail', 'Could not change the template'), String(e.message || e));
         }
@@ -249,11 +302,15 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async _clearBusTrace() {
         try {
-            await fetch('/api/bus-trace/config', {
+            const r = await fetch('/api/bus-trace/config', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ clear: true }),
             });
-        } catch (_) { /* clear locally regardless */ }
+            if (!r.ok) throw new Error(this._respError(r, await r.json().catch(() => ({}))));
+        } catch (e) {
+            this.showToast('error', this.t('diag.clearFailed', 'The captured frames were not cleared'), this._errMsg(e));
+            return;                                   // they are still in the gateway: the view keeps them
+        }
         this._diagRows = [];
         this._diagLastSeq = 0;
         this._renderDiagTable();
@@ -317,13 +374,14 @@ Object.assign(JanitzaMonitor.prototype, {
                 this.t('diag.empty', 'No transactions captured. Start the capture and the polled traffic appears here — each retry as its own frame.'))}</span></td></tr>`;
             return;
         }
+        const focused = document.activeElement?.closest?.('#diagTableBody tr[data-seq]')?.dataset.seq;
         body.innerHTML = rows.map(r => {
             const t = new Date(r.ts * 1000);
             const hh = t.toTimeString().slice(0, 8) + '.' + String(t.getMilliseconds()).padStart(3, '0');
             const req = r.addr != null
                 ? `${r.addr}${r.count != null ? ' ×' + r.count : ''}${r.value != null ? ' = ' + r.value : ''}`
                 : '—';
-            return `<tr data-seq="${r.seq}" title="${this._esc(this.t('diag.rowTip', 'Click for the raw frames'))}">
+            return `<tr data-seq="${r.seq}" tabindex="0" aria-expanded="false" title="${this._esc(this.t('diag.rowTip', 'Click for the raw frames'))}">
                 <td class="mono">${hh}</td>
                 <td>${this._esc(r.device)}</td>
                 <td class="mono">${r.unit ?? '—'}</td>
@@ -334,6 +392,8 @@ Object.assign(JanitzaMonitor.prototype, {
                 <td class="mono diag-proto">${r.proto}</td>
             </tr>`;
         }).join('');
+        if (this._diagOpen != null) this._diagShowOpen();
+        if (focused) body.querySelector(`tr[data-seq="${focused}"]`)?.focus({ preventScroll: true });
     },
 
     _diagHexFmt(hex, proto, isTx) {

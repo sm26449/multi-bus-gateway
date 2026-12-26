@@ -26,7 +26,12 @@ line number so the UI can flag them; unusable rows are skipped, not fatal.
 
 import csv
 import io
-from typing import Dict, List
+import re
+from decimal import Decimal
+from typing import Any, Dict, Iterable, List, Optional, Tuple
+
+from multibus.codec.register_parser import DATA_TYPE_ALIASES
+from multibus.codec.value_decode import apply_corrections
 
 # canonical field -> accepted header aliases (normalized: lowercase, no separators)
 _COLUMNS = {
@@ -35,7 +40,6 @@ _COLUMNS = {
     'label':      ('label', 'description', 'desc', 'parameter', 'measurement', 'title', 'quantity'),
     'unit':       ('unit', 'units', 'uom'),
     'data_type':  ('datatype', 'type', 'format', 'dtype'),
-    'scale':      ('scale', 'factor', 'multiplier', 'gain'),
     'category':   ('category', 'group', 'cat'),
     'poll_group': ('pollgroup', 'poll', 'rate'),
     'access':     ('access', 'rw', 'readwrite', 'mode'),
@@ -43,25 +47,75 @@ _COLUMNS = {
     'register_type': ('registertype', 'regtype', 'rtype', 'fc', 'table', 'block'),
 }
 
-_INPUT_REGISTER_ALIASES = {'input', 'inputregister', 'inputregisters', 'ir', 'fc4', '4'}
-
-_DATA_TYPE_ALIASES = {
-    'float': 'float', 'float32': 'float', 'real': 'float', 'real32': 'float', 'ieee754': 'float', 'f32': 'float',
-    'double': 'double', 'float64': 'double', 'real64': 'double', 'f64': 'double',
-    'int16': 'int16', 's16': 'int16', 'short': 'int16', 'int': 'int16', 'sint': 'int16',
-    'uint16': 'uint16', 'u16': 'uint16', 'word': 'uint16', 'ushort': 'uint16', 'uint': 'uint16',
-    'int32': 'int32', 's32': 'int32', 'long': 'int32', 'dint': 'int32', 'long32': 'int32',
-    'uint32': 'uint32', 'u32': 'uint32', 'dword': 'uint32', 'udint': 'uint32', 'ulong': 'uint32',
-    'int64': 'int64', 's64': 'int64', 'long64': 'int64', 'lint': 'int64',
-    'uint64': 'uint64', 'u64': 'uint64', 'ulint': 'uint64',
-    'string': 'string', 'str': 'string', 'char': 'string', 'ascii': 'string',
-    # signed-magnitude (3.17.0): sign bit + magnitude, decoded by RegisterParser
-    'sm16': 'sm16', 'sm32': 'sm32', 'signmagnitude16': 'sm16', 'signmagnitude32': 'sm32',
+# A template stores one divisor (engineering = raw ÷ scale). A column says by its
+# name which way its number goes; one whose name does not say it is refused.
+_FACTOR_OPS = {
+    **dict.fromkeys(('scale', 'divisor', 'divider', 'divideby'), 'divide'),
+    **dict.fromkeys(('multiplier', 'multiplicator', 'multiply', 'multiplyby', 'mult', 'factor', 'gain'), 'multiply'),
+    **dict.fromkeys(('scalefactor', 'scalingfactor', 'scaling', 'ratio', 'coefficient', 'coeff'), ''),
 }
+_NO_FACTOR = {'', '-', '–', '—', 'n/a', 'na', 'none'}
+_NUMBER = re.compile(r'[+-]?(\d+([.,]\d*)?|[.,]\d+)([eE][+-]?\d{1,3})?')
+_THOUSANDS = re.compile(r'[+-]?[1-9]\d{0,2},\d{3}')      # 1,000: a thousand, or one with three decimals?
+EXAMPLE_RAW = 1000
 
+_INPUT_REGISTER_ALIASES = {'input', 'inputregister', 'inputregisters', 'ir', 'fc4', '4'}
 
 def _norm(h: str) -> str:
     return (h or '').strip().lower().replace(' ', '').replace('_', '').replace('-', '').replace('.', '')
+
+
+def factor_fields(headers: Iterable[Any]) -> List[Tuple[Any, str]]:
+    """The headers that give a factor → [(header, 'divide' | 'multiply' | '')]."""
+    return [(h, _FACTOR_OPS[_norm(str(h))]) for h in headers if _norm(str(h)) in _FACTOR_OPS]
+
+
+def _factor(header: str, op: str, text: str) -> Decimal:
+    said = f"{header} {text!r}"
+    if not _NUMBER.fullmatch(text):
+        raise ValueError(f"{said} is not a number")
+    if _THOUSANDS.fullmatch(text):
+        raise ValueError(f"{said} can be read as {text.replace(',', '')} or as {text.replace(',', '.')}: "
+                         "write it without a comma")
+    f = Decimal(text.replace(',', '.'))
+    if f == 0:
+        raise ValueError(f"{said} is zero")
+    if f != 1 and not op:
+        raise ValueError(f"the column {header!r} does not say whether to multiply or to divide: rename it to "
+                         "'multiplier' (value = raw × multiplier) or 'scale' (value = raw ÷ scale)")
+    return f
+
+
+def read_factor(given: Iterable[Tuple[Any, str, Any]]) -> Tuple[Optional[float], Optional[Dict[str, Any]]]:
+    """The divisor a row's factor fields ``(header, op, value)`` ask for, and
+    how it was understood: ``{column, op, factor}``. (None, None) without one;
+    ValueError names what cannot be taken."""
+    found = [(str(h).strip(), op, _factor(str(h).strip(), op, str(v).strip())) for h, op, v in given
+             if v is not None and str(v).strip().lower() not in _NO_FACTOR]
+    if not found:
+        return None, None
+    told = [x for x in found if x[2] != 1]              # a 1 beside another factor changes nothing
+    if len(told) > 1:
+        raise ValueError(' and '.join(f"{h!r} ({f})" for h, _op, f in told) + " both give a factor: keep one")
+    header, op, f = (told or [x for x in found if x[1]] or found)[0]
+    scale = float(1 / f if op == 'multiply' else f)      # Decimal: 1 / 0.00001 stays 100000
+    if not 0 < abs(scale) < float('inf'):
+        raise ValueError(f"{header} {str(f)!r} is out of range")
+    return scale, {'column': header, 'op': op or 'divide', 'factor': float(f)}
+
+
+def scaling_examples(rows: Iterable[Tuple[Dict, Optional[Dict[str, Any]]]]) -> List[Dict[str, Any]]:
+    """One worked example per factor column, on a row of the map, worked out by
+    the decoder that will read it: the first row the factor changes."""
+    best: Dict[str, Dict[str, Any]] = {}
+    for reg, how in rows:
+        if not how or str(reg.get('data_type', '')).startswith('string') or reg.get('enum') or reg.get('bits'):
+            continue
+        seen = best.get(how['column'])
+        if seen is None or (seen['factor'] == 1 and how['factor'] != 1):
+            best[how['column']] = {**how, 'name': reg['name'], 'unit': reg.get('unit', ''), 'raw': EXAMPLE_RAW,
+                                   'value': apply_corrections(EXAMPLE_RAW, {'scale': reg.get('scale', 1.0)})}
+    return list(best.values())
 
 
 def _parse_addr(s: str) -> int:
@@ -76,8 +130,10 @@ def parse_csv(text: str, *, default_data_type: str = 'float',
               default_poll_group: str = '') -> Dict:
     """Parse CSV register-map text.
 
-    Returns ``{registers, errors, warnings, columns}``. ``errors`` are fatal
-    (header can't be understood); ``warnings`` are per-row skips/coercions.
+    Returns ``{registers, errors, warnings, refused, scaling, columns}``. ``errors``
+    are fatal (header can't be understood); ``warnings`` are per-row
+    skips/coercions, ``refused`` those of them whose factor was not taken;
+    ``scaling`` says how each factor column was understood, with an example.
     """
     text = (text or '').replace('\r\n', '\n').replace('\r', '\n').lstrip('﻿')
     sample = text[:4000]
@@ -100,7 +156,10 @@ def parse_csv(text: str, *, default_data_type: str = 'float',
     errors: List[str] = []
     if 'address' not in colmap and 'json_path' not in colmap:
         errors.append("no 'address' (or 'json_path') column — header seen: " + ', '.join(header))
-    if 'name' not in colmap:
+    # a vendor's table often has only a "Parameter" / "Description" column: the
+    # names are made from it ("Phase 1 current" → phase_1_current)
+    from_label = 'name' not in colmap and 'label' in colmap
+    if 'name' not in colmap and not from_label:
         errors.append("no 'name' column — header seen: " + ', '.join(header))
     if errors:
         return {'registers': [], 'errors': errors, 'warnings': [], 'columns': list(colmap)}
@@ -109,11 +168,17 @@ def parse_csv(text: str, *, default_data_type: str = 'float',
         i = colmap.get(canon)
         return (row[i].strip() if i is not None and i < len(row) else '')
 
+    factors = [(i, h, op) for i, h in enumerate(header) for _h, op in factor_fields([h])]
     registers: List[Dict] = []
+    understood: List[Tuple[Dict, Optional[Dict[str, Any]]]] = []
     warnings: List[str] = []
+    refused: List[str] = []
     seen = set()
+    if from_label:
+        warnings.append(f"no 'name' column — the names are made from '{header[colmap['label']].strip()}'")
     for ln, row in enumerate(rows[1:], start=2):
-        name = cell(row, 'name')
+        name = (re.sub(r'[^a-z0-9]+', '_', cell(row, 'label').lower()).strip('_') if from_label
+                else cell(row, 'name'))
         if not name:
             warnings.append(f"line {ln}: no name — skipped")
             continue
@@ -145,21 +210,20 @@ def parse_csv(text: str, *, default_data_type: str = 'float',
         if not dts:
             rec['data_type'] = default_data_type
         else:
-            dt = _DATA_TYPE_ALIASES.get(dts)
+            dt = DATA_TYPE_ALIASES.get(dts)
             if dt is None:
                 warnings.append(f"line {ln} ({name}): unknown type {cell(row, 'data_type')!r} → {default_data_type}")
                 dt = default_data_type
             rec['data_type'] = dt
 
-        sc = cell(row, 'scale')
-        if sc:
-            try:
-                f = float(sc.replace(',', '.'))
-                if f == 0:
-                    raise ValueError
-                rec['scale'] = f
-            except ValueError:
-                warnings.append(f"line {ln} ({name}): bad scale {sc!r} → 1")
+        try:
+            scale, how = read_factor((h, op, row[i] if i < len(row) else '') for i, h, op in factors)
+        except ValueError as e:
+            refused.append(f"line {ln} ({name}): {e} — skipped")
+            warnings.append(refused[-1])
+            continue
+        if scale is not None:
+            rec['scale'] = scale
 
         for f in ('label', 'unit', 'category', 'poll_group', 'json_path'):
             v = cell(row, f)
@@ -179,6 +243,7 @@ def parse_csv(text: str, *, default_data_type: str = 'float',
                 rec['register_type'] = nrt
 
         registers.append(rec)
+        understood.append((rec, how))
 
     # HTTP-only rows (json_path, no address) get the next free synthetic address
     used = {r['address'] for r in registers if r.get('address') is not None}
@@ -191,7 +256,10 @@ def parse_csv(text: str, *, default_data_type: str = 'float',
             used.add(nxt)
 
     warnings.extend(one_based_hint([r.get('address') for r in registers if r.get('json_path') is None]))
-    return {'registers': registers, 'errors': [], 'warnings': warnings, 'columns': list(colmap)}
+    columns = list(dict.fromkeys([*colmap, *({'divide': 'scale', 'multiply': 'multiplier'}.get(op, h.strip())
+                                      for _i, h, op in factors)]))
+    return {'registers': registers, 'errors': [], 'warnings': warnings, 'refused': refused,
+            'scaling': scaling_examples(understood), 'columns': columns}
 
 
 def one_based_hint(addresses) -> List[str]:

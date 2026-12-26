@@ -81,6 +81,7 @@ is never stale: the clock has no age.
 | Field | What it does |
 |---|---|
 | `for_s` | a change must be wanted this long, besides `debounce` samples: "over 55 °C **for 5 minutes**" |
+| `off_for_s` | the same wait for a change to the off value, when it should differ: `for_s: 600, off_for_s: 0` starts after ten minutes and stops at once. Letting go (`else: null`, "no opinion") counts as off. Absent = `for_s`. `debounce` still counts, and `min_on_s` still holds |
 | `min_on_s` | once started, the target runs at least this long |
 | `min_off_s` | once stopped, it stays off at least this long |
 | `max_on_s` | after this long on, it stops and rests `min_off_s`, whatever the signal says |

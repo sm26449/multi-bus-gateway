@@ -23,6 +23,7 @@ from types import SimpleNamespace
 
 from multibus.rtu_tap import (RtuFramer, RtuTapClient, TapReader, crc16,
                               frame_crc_ok)
+from tests.serial_fakes import opened_late  # noqa: E402
 
 
 def _fake_port(monkeypatch, cls):
@@ -34,7 +35,7 @@ def _fake_port(monkeypatch, cls):
         if not str(kw.get('port')).startswith('/dev/null-tap'):
             raise serial.SerialException(f"{kw.get('port')}: not this test's port")
         return cls(**kw)
-    monkeypatch.setattr(serial, 'Serial', make)
+    monkeypatch.setattr(serial, 'Serial', opened_late(make))
 
 
 def adu(body: bytes) -> bytes:
@@ -164,11 +165,14 @@ def test_write_observations_fc6_deduped_echo_and_fc16():
     c.publish_callback = lambda g, data: got.update(data)
     w6 = adu(bytes([2, 6, 0, 50, 0x01, 0x2C]))        # write 300 @50
     r._on_frame(w6, now=0.0)
+    assert 50 not in got                              # asked is not taken: the slave may refuse it
     r._on_frame(w6, now=0.01)                         # the slave's echo
     assert got[50]['value'] == 300
     assert r.writes_seen == 1                         # echo deduped
     body = bytes([2, 16, 0, 60, 0, 2, 4, 0, 7, 0, 8])
     r._on_frame(adu(body), now=1.0)
+    assert 60 not in got
+    r._on_frame(adu(body[:6]), now=1.02)              # the slave confirms: unit, function, start, count
     assert got[60]['value'] == 7 and got[61]['value'] == 8
 
 

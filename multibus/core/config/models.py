@@ -239,7 +239,7 @@ class MQTTConfig:
     enabled: bool = True
     # default = the bundled compose broker, so a fresh deploy publishes from
     # the first boot with zero configuration; bare-metal/external setups
-    # override from the UI (Config -> MQTT) or MQTT_BROKER
+    # override from the UI (System -> Settings -> MQTT) or MQTT_BROKER
     broker: str = "mosquitto"
     port: int = 1883
     username: str = ""
@@ -352,6 +352,21 @@ def _device_heartbeat(raw, did: str) -> Optional[int]:
     return v
 
 
+INFLUX_RAW_DAYS = 365
+
+
+def raw_days_ok(value) -> bool:
+    """0 (for ever) or 30..3650 whole days."""
+    return isinstance(value, int) and not isinstance(value, bool) and (value == 0 or 30 <= value <= 3650)
+
+
+def _raw_days_setting(raw) -> int:
+    if raw_days_ok(raw):
+        return raw
+    logger.warning(f"influxdb.raw_days {raw!r} is not 0 or 30..3650 whole days: {INFLUX_RAW_DAYS} runs until it is set")
+    return INFLUX_RAW_DAYS
+
+
 def _heartbeat_setting(raw) -> int:
     """influxdb.heartbeat_interval as the file has it: whole seconds,
     0..86400. Anything else is reported and runs as the starting value."""
@@ -397,6 +412,10 @@ class InfluxDBConfig:
     # Persist the buffer to disk so it survives a restart during an outage
     # (RAM-only otherwise). Snapshot file under the config dir.
     buffer_persist: bool = True
+    # ADR-0078: how many days a bucket the gateway makes keeps every point (0 = for ever), and
+    # whether older history stays as one row every 5 minutes in `<bucket>_5m`
+    raw_days: int = INFLUX_RAW_DAYS
+    archive: bool = True
 
 
 @dataclass

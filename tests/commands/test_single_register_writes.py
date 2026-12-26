@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """protocol.single_register_writes: a device that knows no FC16 (the Delta
 VFD-EL answers only FC3, FC6 and FC8) gets every holding write as one FC6 per
 word, in order, through every path that writes (commands, setup, raw)."""

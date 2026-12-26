@@ -263,7 +263,7 @@ def _query_app(regs):
     fake = SimpleNamespace(
         registers=regs,
         read_register=lambda addr, dt, rt: {1: 65535, 2: 2305, 3: 4}.get(addr),
-        read_registers_batch=lambda rs: {r["address"]: {1: 65535, 2: 2305, 3: 4}.get(r["address"]) for r in rs},
+        read_registers_batch=lambda rs, failed=None: {r["address"]: {1: 65535, 2: 2305, 3: 4}.get(r["address"]) for r in rs},
     )
     # temp-anchored Config: create_api derives runtime paths (audit/events/…)
     # from config_path.parent — a bare Config() would write into ./config

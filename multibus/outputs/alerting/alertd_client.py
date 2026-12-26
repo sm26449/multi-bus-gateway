@@ -65,7 +65,7 @@ def type_for(key):
     if pre("thr:"):
         return ("mbg_threshold", "rule")
     # ── events → fired ────────────────────────────────────────────────────
-    if pre("dropped-"):
+    if pre("dropped-", "archive:"):
         return ("mbg_influx_dropped", "fire")
     if k == "influx-auth":                       # before the generic influx sink prefix
         return ("mbg_influx_auth", "fire")

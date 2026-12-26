@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* Safety of the installation page: the three ways it could lie or destroy.
  *
  *   1. Edit → Save on a grouped installation must keep every group and every
@@ -102,7 +104,7 @@ try {
   const spare = after.units.find(u => u.group_id === 'spare');
   check('the empty unit reports idle over the API', spare && spare.health === 'idle', spare && spare.health);
   const row = page.locator(`[data-group="spare"] [data-group-units] tr[data-unit="${spare.device_id}"]`);
-  check('the empty unit says "idle" in its row', /idle/.test(await row.innerText()));
+  check('the empty unit says there is nothing to read in its row', /nothing to read/i.test(await row.innerText()), await row.innerText());
   check('the empty unit is not counted online',
         /0\/1/.test(await page.locator('[data-group="spare"]').innerText()));
   check('no page errors', errs.length === 0, errs.slice(0, 3).join(' | '));

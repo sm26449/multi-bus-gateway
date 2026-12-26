@@ -26,6 +26,13 @@ def test_allow_write_entities_met():
     assert prereq.allow_write_entities(_cfg(entities=True)).met is True
 
 
+def test_allow_write_entities_fix_goes_where_the_switch_is_stored():
+    """/api/config/security does not know the key and answers 200: the dialog said
+    "on" and nothing had changed."""
+    assert prereq.allow_write_entities(_cfg()).fix == {
+        "method": "POST", "url": "/api/config/mqtt", "body": {"allow_write_entities": True}}
+
+
 def test_unmet_and_detail_build_the_409_payload():
     missing = prereq.unmet([prereq.allow_writes(_cfg(writes=False))])
     assert [p.id for p in missing] == ["allow_writes"]

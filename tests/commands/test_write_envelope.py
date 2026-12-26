@@ -413,7 +413,7 @@ def test_raw_write_refuses_a_register_a_command_owns(tmp_path):
     cfg, app, client = _app(tmp_path, {'pv-u1': inv})
     r = client.post("/api/devices/pv-u1/write", json={"address": 40232, "value": 60})
     assert r.status_code == 422, r.text
-    assert "commands/power_limit" in str(r.json())
+    assert "through the command power_limit" in str(r.json()) and "/api/" not in str(r.json())
     assert inv.writes == []                      # nothing reached the device
     r = client.post("/api/devices/pv-u1/write", json={"address": 40232, "value": 60, "lease_ms": 5000})
     assert r.status_code == 422 and inv.writes == []

@@ -1,0 +1,597 @@
+{
+ "device_template": {
+  "schema_version": 1,
+  "id": "waveshare_relay_8ch",
+  "kind": "other",
+  "name": "Waveshare Modbus relay, 8 channels",
+  "vendor": "Waveshare",
+  "model": "Modbus RTU Relay 8-ch / Modbus POE ETH Relay",
+  "version": "0.1.0",
+  "author": "",
+  "description": "Eight relays over Modbus: state (FC01), a command per relay with check after write, and all off. No command is enabled until you enable it on the device.",
+  "source_document": "Waveshare wiki, Modbus RTU Relay, protocol V2/V3, and Modbus POE ETH Relay (read 2026-12-25). Not checked on a board.",
+  "protocol": {
+   "transports": [
+    "rtu",
+    "tcp"
+   ],
+   "byte_order": "big",
+   "default_unit_id": 1,
+   "max_registers_per_read": 8,
+   "line": {
+    "baudrate": 9600,
+    "parity": "N",
+    "stopbits": 1
+   }
+  },
+  "poll_groups": {
+   "fast": {
+    "interval": 2,
+    "description": "relays"
+   },
+   "settings": {
+    "interval": 300,
+    "description": "version"
+   }
+  },
+  "categories": {
+   "outputs": {
+    "label": "Relays",
+    "order": 1
+   },
+   "settings": {
+    "label": "Board",
+    "order": 3
+   }
+  },
+  "canonical": false,
+  "display": {
+   "icon": "toggles",
+   "glance": [
+    "relay_1",
+    "relay_2",
+    "relay_3",
+    "relay_4"
+   ]
+  },
+  "registers": [
+   {
+    "address": 0,
+    "name": "relay_1",
+    "label": "Relay 1",
+    "data_type": "uint16",
+    "register_type": "coil",
+    "category": "outputs",
+    "poll_group": "fast",
+    "writable": true,
+    "write_allowed": [
+     0,
+     1
+    ],
+    "enum": {
+     "0": "Off",
+     "1": "On"
+    },
+    "description": "FC01 / FC05, coil 0x0000",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 1,
+    "name": "relay_2",
+    "label": "Relay 2",
+    "data_type": "uint16",
+    "register_type": "coil",
+    "category": "outputs",
+    "poll_group": "fast",
+    "writable": true,
+    "write_allowed": [
+     0,
+     1
+    ],
+    "enum": {
+     "0": "Off",
+     "1": "On"
+    },
+    "description": "FC01 / FC05, coil 0x0001",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 2,
+    "name": "relay_3",
+    "label": "Relay 3",
+    "data_type": "uint16",
+    "register_type": "coil",
+    "category": "outputs",
+    "poll_group": "fast",
+    "writable": true,
+    "write_allowed": [
+     0,
+     1
+    ],
+    "enum": {
+     "0": "Off",
+     "1": "On"
+    },
+    "description": "FC01 / FC05, coil 0x0002",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 3,
+    "name": "relay_4",
+    "label": "Relay 4",
+    "data_type": "uint16",
+    "register_type": "coil",
+    "category": "outputs",
+    "poll_group": "fast",
+    "writable": true,
+    "write_allowed": [
+     0,
+     1
+    ],
+    "enum": {
+     "0": "Off",
+     "1": "On"
+    },
+    "description": "FC01 / FC05, coil 0x0003",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 4,
+    "name": "relay_5",
+    "label": "Relay 5",
+    "data_type": "uint16",
+    "register_type": "coil",
+    "category": "outputs",
+    "poll_group": "fast",
+    "writable": true,
+    "write_allowed": [
+     0,
+     1
+    ],
+    "enum": {
+     "0": "Off",
+     "1": "On"
+    },
+    "description": "FC01 / FC05, coil 0x0004",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 5,
+    "name": "relay_6",
+    "label": "Relay 6",
+    "data_type": "uint16",
+    "register_type": "coil",
+    "category": "outputs",
+    "poll_group": "fast",
+    "writable": true,
+    "write_allowed": [
+     0,
+     1
+    ],
+    "enum": {
+     "0": "Off",
+     "1": "On"
+    },
+    "description": "FC01 / FC05, coil 0x0005",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 6,
+    "name": "relay_7",
+    "label": "Relay 7",
+    "data_type": "uint16",
+    "register_type": "coil",
+    "category": "outputs",
+    "poll_group": "fast",
+    "writable": true,
+    "write_allowed": [
+     0,
+     1
+    ],
+    "enum": {
+     "0": "Off",
+     "1": "On"
+    },
+    "description": "FC01 / FC05, coil 0x0006",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 7,
+    "name": "relay_8",
+    "label": "Relay 8",
+    "data_type": "uint16",
+    "register_type": "coil",
+    "category": "outputs",
+    "poll_group": "fast",
+    "writable": true,
+    "write_allowed": [
+     0,
+     1
+    ],
+    "enum": {
+     "0": "Off",
+     "1": "On"
+    },
+    "description": "FC01 / FC05, coil 0x0007",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 32768,
+    "name": "firmware_version",
+    "label": "Firmware version",
+    "data_type": "uint16",
+    "register_type": "holding",
+    "scale": 100,
+    "category": "settings",
+    "poll_group": "settings",
+    "description": "0x8000, hundredths: 100 = V1.00. The oldest 8-channel firmware (V1) keeps it at 0x2000 and does not answer here",
+    "defaults": {
+     "ui": {
+      "show_on_dashboard": true
+     }
+    }
+   },
+   {
+    "address": 255,
+    "name": "all_relays",
+    "label": "All relays (write only)",
+    "data_type": "uint16",
+    "register_type": "coil",
+    "category": "settings",
+    "poll_group": "settings",
+    "writable": true,
+    "write_allowed": [
+     0
+    ],
+    "access": "WR",
+    "description": "FC05 to coil 0x00FF switches every relay. Written only by the all_off command; leave it unselected, it is not read."
+   }
+  ],
+  "commands": {
+   "relay_1": {
+    "label": "Relay 1 on / off",
+    "params": {
+     "value": {
+      "label": "0 off, 1 on",
+      "allowed": [
+       0,
+       1
+      ],
+      "required": true
+     }
+    },
+    "on": "${value} != 0",
+    "writes": [
+     {
+      "register": "relay_1",
+      "value": "${value}"
+     }
+    ],
+    "verify": [
+     {
+      "read": "relay_1",
+      "expect": "${value}"
+     }
+    ],
+    "safe": {
+     "value": 0
+    },
+    "readback_group": "fast",
+    "confirm": true
+   },
+   "relay_2": {
+    "label": "Relay 2 on / off",
+    "params": {
+     "value": {
+      "label": "0 off, 1 on",
+      "allowed": [
+       0,
+       1
+      ],
+      "required": true
+     }
+    },
+    "on": "${value} != 0",
+    "writes": [
+     {
+      "register": "relay_2",
+      "value": "${value}"
+     }
+    ],
+    "verify": [
+     {
+      "read": "relay_2",
+      "expect": "${value}"
+     }
+    ],
+    "safe": {
+     "value": 0
+    },
+    "readback_group": "fast",
+    "confirm": true
+   },
+   "relay_3": {
+    "label": "Relay 3 on / off",
+    "params": {
+     "value": {
+      "label": "0 off, 1 on",
+      "allowed": [
+       0,
+       1
+      ],
+      "required": true
+     }
+    },
+    "on": "${value} != 0",
+    "writes": [
+     {
+      "register": "relay_3",
+      "value": "${value}"
+     }
+    ],
+    "verify": [
+     {
+      "read": "relay_3",
+      "expect": "${value}"
+     }
+    ],
+    "safe": {
+     "value": 0
+    },
+    "readback_group": "fast",
+    "confirm": true
+   },
+   "relay_4": {
+    "label": "Relay 4 on / off",
+    "params": {
+     "value": {
+      "label": "0 off, 1 on",
+      "allowed": [
+       0,
+       1
+      ],
+      "required": true
+     }
+    },
+    "on": "${value} != 0",
+    "writes": [
+     {
+      "register": "relay_4",
+      "value": "${value}"
+     }
+    ],
+    "verify": [
+     {
+      "read": "relay_4",
+      "expect": "${value}"
+     }
+    ],
+    "safe": {
+     "value": 0
+    },
+    "readback_group": "fast",
+    "confirm": true
+   },
+   "relay_5": {
+    "label": "Relay 5 on / off",
+    "params": {
+     "value": {
+      "label": "0 off, 1 on",
+      "allowed": [
+       0,
+       1
+      ],
+      "required": true
+     }
+    },
+    "on": "${value} != 0",
+    "writes": [
+     {
+      "register": "relay_5",
+      "value": "${value}"
+     }
+    ],
+    "verify": [
+     {
+      "read": "relay_5",
+      "expect": "${value}"
+     }
+    ],
+    "safe": {
+     "value": 0
+    },
+    "readback_group": "fast",
+    "confirm": true
+   },
+   "relay_6": {
+    "label": "Relay 6 on / off",
+    "params": {
+     "value": {
+      "label": "0 off, 1 on",
+      "allowed": [
+       0,
+       1
+      ],
+      "required": true
+     }
+    },
+    "on": "${value} != 0",
+    "writes": [
+     {
+      "register": "relay_6",
+      "value": "${value}"
+     }
+    ],
+    "verify": [
+     {
+      "read": "relay_6",
+      "expect": "${value}"
+     }
+    ],
+    "safe": {
+     "value": 0
+    },
+    "readback_group": "fast",
+    "confirm": true
+   },
+   "relay_7": {
+    "label": "Relay 7 on / off",
+    "params": {
+     "value": {
+      "label": "0 off, 1 on",
+      "allowed": [
+       0,
+       1
+      ],
+      "required": true
+     }
+    },
+    "on": "${value} != 0",
+    "writes": [
+     {
+      "register": "relay_7",
+      "value": "${value}"
+     }
+    ],
+    "verify": [
+     {
+      "read": "relay_7",
+      "expect": "${value}"
+     }
+    ],
+    "safe": {
+     "value": 0
+    },
+    "readback_group": "fast",
+    "confirm": true
+   },
+   "relay_8": {
+    "label": "Relay 8 on / off",
+    "params": {
+     "value": {
+      "label": "0 off, 1 on",
+      "allowed": [
+       0,
+       1
+      ],
+      "required": true
+     }
+    },
+    "on": "${value} != 0",
+    "writes": [
+     {
+      "register": "relay_8",
+      "value": "${value}"
+     }
+    ],
+    "verify": [
+     {
+      "read": "relay_8",
+      "expect": "${value}"
+     }
+    ],
+    "safe": {
+     "value": 0
+    },
+    "readback_group": "fast",
+    "confirm": true
+   },
+   "all_off": {
+    "label": "All relays off",
+    "params": {},
+    "writes": [
+     {
+      "register": "all_relays",
+      "value": 0
+     }
+    ],
+    "verify": [
+     {
+      "read": "relay_1",
+      "expect": 0
+     },
+     {
+      "read": "relay_2",
+      "expect": 0
+     },
+     {
+      "read": "relay_3",
+      "expect": 0
+     },
+     {
+      "read": "relay_4",
+      "expect": 0
+     },
+     {
+      "read": "relay_5",
+      "expect": 0
+     },
+     {
+      "read": "relay_6",
+      "expect": 0
+     },
+     {
+      "read": "relay_7",
+      "expect": 0
+     },
+     {
+      "read": "relay_8",
+      "expect": 0
+     }
+    ],
+    "readback_group": "fast",
+    "confirm": true
+   }
+  },
+  "notes": [
+   {
+    "level": "warning",
+    "text": "Written from the maker's document, not yet checked on a device: compare the first readings with the device, and try each command once by hand before a rule uses it."
+   },
+   {
+    "level": "warning",
+    "text": "A relay keeps its state when the gateway, the network or the bus goes away: the board has no time-out of its own. Do not switch anything that must stop by itself without a separate protection."
+   },
+   {
+    "level": "info",
+    "text": "Default line: 9600 baud, 8 data bits, no parity, 1 stop bit, address 1. The address and speed registers are left out on purpose: writing address 0 is a broadcast and changes every board on the bus."
+   },
+   {
+    "level": "info",
+    "text": "The Ethernet version (Modbus POE ETH Relay) answers the same coils: choose \"Modbus TCP protocol\" on it (port 502) and the \"Multi-host non-storage type\" gateway mode; the default one repeats queries by itself and can stop the board from answering."
+   }
+  ]
+ }
+}

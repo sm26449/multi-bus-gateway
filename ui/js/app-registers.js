@@ -6,9 +6,14 @@
 Object.assign(JanitzaMonitor.prototype, {
 
     async loadAllRegisters() {
+        const qs = this._regDeviceQS();
         try {
-            const response = await fetch('/api/registers/all' + this._regDeviceQS());
-            this.allRegisters = await response.json();
+            const response = await fetch('/api/registers/all' + qs);
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const catalog = await response.json();
+            if (qs !== this._regDeviceQS()) return;       // another device was chosen meanwhile
+            this.allRegisters = catalog;
+            this._allRegQs = qs;
 
             // Populate category filter (reset first — device switches re-run this)
             const filter = document.getElementById('categoryFilter');
@@ -24,6 +29,9 @@ Object.assign(JanitzaMonitor.prototype, {
 
         } catch (error) {
             console.error('Failed to load all registers:', error);
+            if (qs !== this._regDeviceQS()) return;
+            if (this._allRegQs !== qs) this.allRegisters = {};      // another device's map is not this one's
+            this.showToast('error', this.t('registers.mapLoadFailed', 'The list of available measurements could not be loaded'), this._loadWhy(error));
         }
     },
 
@@ -39,8 +47,12 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // opts.staged: the full editor says a 412 itself (its edits re-applied)
     async _selSave(rev, qs, rows, opts = {}) {
-        const headers = { 'Content-Type': 'application/json' };
-        if (rev && rev.qs === qs && rev.tag) headers['If-Match'] = rev.tag;
+        // rows without their own tag are not known to be THIS device's: a failed or late load left
+        // them here, and a save replaces the whole selection (AUD-UI-1)
+        if (!rev || rev.qs !== qs || !rev.tag) {
+            throw new Error(this.t('registers.selNotLoaded', 'The measurement selection of this device is not loaded, so nothing was saved. Reload the page.'));
+        }
+        const headers = { 'Content-Type': 'application/json', 'If-Match': rev.tag };
         const r = await fetch('/api/registers/selected' + qs, { method: 'POST', headers, body: JSON.stringify(rows) });
         if (r.ok && rev) Object.assign(rev, this._selRev(qs, r));
         else if (r.status === 412 && !opts.staged) {
@@ -51,10 +63,17 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     async loadSelectedRegisters() {
+        const qs = this._regDeviceQS();
+        if (this._regSel && this._regSel.qs !== qs) {     // the rows here are another device's
+            this._regSel = null;
+            this.selectedRegisters = [];
+        }
         try {
-            const response = await fetch('/api/registers/selected' + this._regDeviceQS());
-            const rev = this._selRev(this._regDeviceQS(), response);
+            const response = await fetch('/api/registers/selected' + qs);
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const rev = this._selRev(qs, response);
             const data = await response.json();
+            if (qs !== this._regDeviceQS()) return;       // the last device chosen wins
             this.selectedRegisters = data.registers || [];
             this._regSel = rev;                    // the tag of these rows
             // what was read, as read: a full editor's staged edits are its
@@ -77,14 +96,18 @@ Object.assign(JanitzaMonitor.prototype, {
             // otherwise the dashboard keeps its device's list untouched.
             const regDev = this._regDevice === undefined ? this._defaultDeviceId() : this._regDevice;
             if (regDev === this._dashDeviceId()) {
-                this.dashRegisters = this.selectedRegisters;
-                // the same rows: the same tag when read the same way
-                this._dashSel = rev.qs === this._dashQS() ? { ...rev } : null;
+                if (rev.qs === this._dashQS()) {
+                    this.dashRegisters = this.selectedRegisters;
+                    this._dashSel = { ...rev };             // the same rows, the same tag
+                } else {
+                    await this._refreshDashRegisters();     // one source's rows are not the device's
+                }
                 this.updateDashboard();
             }
 
         } catch (error) {
             console.error('Failed to load selected registers:', error);
+            this.showToast('error', this.t('registers.selLoadFailed', 'The measurement selection could not be loaded'), this._loadWhy(error));
         }
     },
 
@@ -121,9 +144,10 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!v || v.value == null) return '<span style="color:var(--text-tertiary,#8a94a0);">—</span>';
         const num = typeof v.value === 'number'
             ? (Number.isInteger(v.value) ? String(v.value) : Number(v.value.toFixed(3)).toString())
-            : this._esc(String(v.value));
+            : this._esc(this._valueWord(v.value));
         const age = v.ts ? Math.max(0, Math.round(Date.now() / 1000 - v.ts)) : null;
-        return `${num} <span style="color:var(--text-secondary);">${this._esc(v.unit || '')}</span>${age != null ? ` <span class="reg-age">${age} s</span>` : ''}`;
+        const held = this._heldDev(this._regDeviceIdOrNull() || this._primaryDeviceId());
+        return `<span class="${held ? 'held-value' : ''}">${num}</span> <span style="color:var(--text-secondary);">${this._esc(v.unit || '')}</span>${age != null ? ` <span class="reg-age">${this._esc(age < 60 ? `${age} s` : this._span(age))}</span>` : ''}`;
     },
 
     // template-derived rows are unticked, never deleted; custom ones may go
@@ -180,12 +204,13 @@ Object.assign(JanitzaMonitor.prototype, {
             const tr = document.createElement('tr');
             tr.dataset.address = this._rk(reg);
             if (isConfigured) tr.classList.add('configured');
-            const label = reg.description || reg.name;
+            // the name it has in "Selected"
+            const label = configuredReg?.label || reg.label || reg.description || reg.name;
             const queryBtnHtml = (http || mqttIn) ? '' :
                 `<button class="btn-action query" data-address="${this._rk(reg)}" title="${this.t('registers.queryNow', 'Query now')}" aria-label="${this.t('registers.queryNow', 'Query now')}">&#128269;</button>`;
             tr.innerHTML = `
-                <td class="reg-tick"><input type="checkbox" ${isConfigured ? 'checked' : ''}
-                        aria-label="${this.t('registers.readCol', 'Read')}: ${this._esc(label)}"></td>
+                <td class="reg-tick"><label><input type="checkbox" ${isConfigured ? 'checked' : ''}
+                        aria-label="${this.t('registers.readCol', 'Read')}: ${this._esc(label)}"></label></td>
                 <td class="description-cell">
                     <div class="reg-description">${this._esc(label)}</div>
                     <span class="reg-name-mono">${this._esc(reg.name)}</span>
@@ -246,8 +271,9 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     flattenRegisters() {
-        // Cache key based on allRegisters object reference
-        const cacheKey = JSON.stringify(Object.keys(this.allRegisters.measurements || {}));
+        // the map itself is the key: two maps with the same categories are two maps (AUD-UI-8)
+        const cacheKey = this.allRegisters;
+        if (!cacheKey) return [];
 
         if (this._flattenedRegistersCache && this._flattenedRegistersCacheKey === cacheKey) {
             return this._flattenedRegistersCache;
@@ -291,7 +317,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const prevBtn = document.createElement('a');
         prevBtn.className = 'page-link';
         prevBtn.href = '#';
-        prevBtn.textContent = 'Prev';
+        prevBtn.textContent = this.t('common.prev', 'Previous');
         prevBtn.addEventListener('click', (e) => {
             e.preventDefault();
             if (this.registerSearchPage > 1) {
@@ -325,7 +351,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const nextBtn = document.createElement('a');
         nextBtn.className = 'page-link';
         nextBtn.href = '#';
-        nextBtn.textContent = 'Next';
+        nextBtn.textContent = this.t('common.next', 'Next');
         nextBtn.addEventListener('click', (e) => {
             e.preventDefault();
             if (this.registerSearchPage < totalPages) {
@@ -365,11 +391,8 @@ Object.assign(JanitzaMonitor.prototype, {
                 })
             });
 
-            if (!response.ok) {
-                throw new Error('Query failed');
-            }
-
-            const data = await response.json();
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(this._respError(response, data));
             const displayValue = typeof data.value === 'number'
                 ? data.value.toFixed(4)
                 : data.value;
@@ -388,7 +411,7 @@ Object.assign(JanitzaMonitor.prototype, {
             }
 
         } catch (error) {
-            this.showToast('error', this.t('toast.queryFailed', 'Query Failed'), `${this.t('toast.couldNotRead', 'Could not read measurement')} ${reg.address}`);
+            this.showToast('error', this.t('toast.queryFailed', 'Query Failed'), `${this.t('toast.couldNotRead', 'Could not read measurement')} ${reg.address}: ${this._errMsg(error)}`);
         }
     },
 
@@ -405,6 +428,11 @@ Object.assign(JanitzaMonitor.prototype, {
         } else if (cat.includes('power') || cat.includes('voltage') || cat.includes('current')) {
             pollGroup = 'realtime';
         }
+        // a map that says how often its rows are read is followed: a guessed group the device does
+        // not have is a row nobody reads (AUD-UI-10)
+        const groups = new Set([...(this.selectedRegisters || []), ...this.flattenRegisters()].map(r => r.poll_group)
+            .concat(Object.keys(this.pollGroups || {})).filter(Boolean));
+        if (reg.poll_group && ((groups.size > 1 && reg.poll_group !== 'normal') || !groups.has(pollGroup))) pollGroup = reg.poll_group;
 
         // 2. Generate clean label from description
         const label = desc;
@@ -470,17 +498,20 @@ Object.assign(JanitzaMonitor.prototype, {
         const defaults = this.generateRegisterDefaults(reg);
 
         // Create register config with smart defaults
+        // (how it is read — scale, offset, scale factor, states — the server takes from the map: a
+        // default sent from here would stand in its place, AUD-UI-9)
         const newReg = {
             address: reg.address,
+            ...(reg.key != null ? { key: reg.key } : {}),
+            register_type: reg.register_type || 'holding',
             name: reg.name,
             description: reg.description || '',
             label: defaults.label,
             unit: reg.unit || '',
             data_type: reg.data_type || 'float',
             poll_group: defaults.pollGroup,
-            json_path: reg.json_path || '',    // HTTP/JSON devices poll by path
-            topic: reg.topic || '',            // MQTT input: subscribe topic
-            scale: reg.scale || 1,             // Modbus SunSpec/ratio scaling
+            ...(reg.json_path ? { json_path: reg.json_path } : {}),    // HTTP/JSON devices poll by path
+            ...(reg.topic ? { topic: reg.topic } : {}),                // MQTT input: subscribe topic
             mqtt_enabled: true,
             mqtt_topic: defaults.mqttTopic,
             influxdb_enabled: true,
@@ -496,7 +527,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
         this.selectedRegisters.push(newReg);
         this.saveSelectedRegistersQuiet();
-        this.showToast('success', this.t('toast.added', 'Added'), `${defaults.label} · ${defaults.pollGroup}`);
+        if (!this._regStagedNow()) this.showToast('success', this.t('toast.added', 'Added'), `${defaults.label} · ${defaults.pollGroup}`);
         this._afterSelectionChange();
     },
 
@@ -512,7 +543,8 @@ Object.assign(JanitzaMonitor.prototype, {
         if (reg) {
             this.selectedRegisters = this.selectedRegisters.filter(r => this._rk(r) !== key);
             this.saveSelectedRegistersQuiet();
-            this.showToast('info', this.t('toast.removed', 'Removed'), `${reg.name} ${this.t('toast.fromConfig', 'removed from configuration')}`);
+            // staged: the row leaves the list and "Not saved" says the rest
+            if (!this._regStagedNow()) this.showToast('info', this.t('toast.removed', 'Removed'), `${reg.name} ${this.t('toast.fromConfig', 'removed from configuration')}`);
             this._afterSelectionChange();
         }
     },
@@ -525,9 +557,10 @@ Object.assign(JanitzaMonitor.prototype, {
                   && String(this._regDevice || this._defaultDeviceId()) === String(s.id));
     },
 
-    // a staged change: kept, said on the edit bar
-    _regStage() {
-        this._regDirty = true;
+    // a staged change: kept, said on the edit bar (selection: false — a
+    // calculated value changed, the selection did not)
+    _regStage({ selection = true } = {}) {
+        if (selection) this._regDirty = true;
         const fb = document.getElementById('ddvEditFeedback');
         if (fb) { fb.textContent = this.t('ddv.full.staged', 'Not saved yet — Save writes it.'); fb.className = 'save-feedback'; }
     },
@@ -800,7 +833,7 @@ Object.assign(JanitzaMonitor.prototype, {
         document.getElementById('addInfoBox').style.display = 'none';
         document.getElementById('addCustomFields').style.display = '';
         // clear editable identity
-        ['addAddressInput', 'addNameInput', 'addUnitInput', 'addCategoryInput', 'addDescInput', 'addJsonPathInput', 'addScaleInput', 'addTopicInput']
+        ['addAddressInput', 'addNameInput', 'addUnitInput', 'addCategoryInput', 'addDescInput', 'addJsonPathInput', 'addScaleInput', 'addOffsetInput', 'addTopicInput', 'addGaugeMin', 'addGaugeMax']
             .forEach(id => { const e = document.getElementById(id); if (e) e.value = ''; });
         // reset canonical guidance for a fresh custom register
         const _ch = document.getElementById('canonicalNameHint');
@@ -824,10 +857,13 @@ Object.assign(JanitzaMonitor.prototype, {
         if (rtGroup) rtGroup.style.display = byPath ? 'none' : '';   // Modbus only (FC3/FC4)
         if (topicGroup) topicGroup.style.display = mqtt ? '' : 'none';
         const rt = document.getElementById('addRegType'); if (rt) rt.value = 'holding';
+        this._addRegTypeSync();
+        document.getElementById('addGaugeColor').value = '#3b82f6';
         // sensible routing defaults
         document.getElementById('addLabel').value = '';
-        document.getElementById('addPollGroup').value = 'normal';
+        this._fillPollGroups('addPollGroup', 'normal');
         document.getElementById('addWidget').value = 'value';
+        this.toggleGaugeOptions('add', 'value');
         document.getElementById('addMqttEnabled').checked = true;
         document.getElementById('addMqttTopic').value = '';
         document.getElementById('addInfluxEnabled').checked = true;
@@ -837,6 +873,14 @@ Object.assign(JanitzaMonitor.prototype, {
         this.openModal('addRegisterModal');
         setTimeout(() => document.getElementById(
             mqtt ? 'addTopicInput' : http ? 'addJsonPathInput' : 'addAddressInput').focus(), 100);
+    },
+
+    // a bit has no data type, scale or offset
+    _addRegTypeSync() {
+        const bit = ['coil', 'discrete'].includes(document.getElementById('addRegType').value);
+        const type = document.getElementById('addDataTypeInput');
+        if (bit) type.value = 'bool'; else if (type.value === 'bool') type.value = 'float';
+        for (const id of ['addDataTypeInput', 'addScaleInput', 'addOffsetInput']) document.getElementById(id).disabled = bit;
     },
 
     openAddModal(reg) {
@@ -876,6 +920,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const modal = document.getElementById('addRegisterModal');
         modal.dataset.description = reg.description || '';
         modal.dataset.jsonPath = reg.json_path || '';
+        modal.dataset.topic = reg.topic || '';
         modal.dataset.scale = reg.scale != null ? String(reg.scale) : '1';
         modal.dataset.regType = reg.register_type || 'holding';
         modal.dataset.can = JSON.stringify(this._canFieldsOf(reg));
@@ -884,17 +929,19 @@ Object.assign(JanitzaMonitor.prototype, {
         // address is just an internal key, so show the json_path instead.
         const _isHttp = this._regDeviceIsHttp();
         const _keyLabel = document.getElementById('addInfoKeyLabel');
-        if (_keyLabel) _keyLabel.textContent = _isHttp ? this.t('registers.custom.jsonPath', 'JSON path') + ':' : 'Address:';
+        if (_keyLabel) _keyLabel.textContent = _isHttp ? this.t('registers.custom.jsonPath', 'JSON path') + ':' : this.t('lbl.address', 'Address') + ':';
         document.getElementById('addAddressDisplay').textContent =
             _isHttp ? (reg.json_path || '—') : reg.address;
         document.getElementById('addNameDisplay').textContent = reg.description || reg.name;
 
         // Set defaults from smart generation
         document.getElementById('addLabel').value = defaults.label;
-        document.getElementById('addPollGroup').value = defaults.pollGroup;
+        this._fillPollGroups('addPollGroup', defaults.pollGroup);
 
         // Set MQTT defaults
         document.getElementById('addWidget').value = 'value';
+        this.toggleGaugeOptions('add', 'value');
+        ['addGaugeMin', 'addGaugeMax'].forEach(id => { document.getElementById(id).value = ''; });
         document.getElementById('addMqttEnabled').checked = true;
         document.getElementById('addMqttTopic').value = defaults.mqttTopic;
 
@@ -918,6 +965,7 @@ Object.assign(JanitzaMonitor.prototype, {
         // Reset the form
         document.getElementById('queryAddress').value = '';
         document.getElementById('queryDataType').value = 'float';
+        document.getElementById('queryRegType').value = '';
         document.getElementById('queryResultContainer').style.display = 'none';
         document.getElementById('queryResult').innerHTML = '';
         this.openModal('queryModal');
@@ -1008,9 +1056,13 @@ Object.assign(JanitzaMonitor.prototype, {
             topic: (modal.dataset.mode === 'custom'
                 ? (document.getElementById('addTopicInput')?.value.trim() || '')
                 : (modal.dataset.topic || '')),
-            scale: (modal.dataset.mode === 'custom'
-                ? (parseFloat(document.getElementById('addScaleInput')?.value) || 1)
-                : (parseFloat(modal.dataset.scale) || 1)),
+            // one from the map is read as the map says: the server fills it (AUD-UI-9)
+            ...(modal.dataset.mode === 'custom'
+                ? { scale: parseFloat((document.getElementById('addScaleInput')?.value || '').replace(',', '.')) || 1,
+                    offset: parseFloat((document.getElementById('addOffsetInput')?.value || '').replace(',', '.')) || 0,
+                    // the section it is filed under: `category` alone is only what the gateway answers
+                    ...(document.getElementById('addCategory').value
+                        ? { section: document.getElementById('addCategory').value, category: document.getElementById('addCategory').value } : {}) } : {}),
             register_type: (modal.dataset.mode === 'custom'
                 ? (document.getElementById('addRegType')?.value || 'holding')
                 : (modal.dataset.regType || 'holding')),
@@ -1060,7 +1112,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const address = parseInt(document.getElementById('queryAddress').value);
         const dataType = document.getElementById('queryDataType').value;
 
-        if (!address) {
+        if (!Number.isInteger(address) || address < 0) {      // 0 is an address too
             this.showToast('warning', this.t('toast.missingAddress', 'Missing Address'), this.t('toast.enterAddress', 'Please enter an address'));
             return;
         }
@@ -1074,22 +1126,23 @@ Object.assign(JanitzaMonitor.prototype, {
 
         // Look up register info from our database
         const allRegs = this.flattenRegisters();
-        const regInfo = allRegs.find(r => r.address === address);
-        const isConfigured = this.selectedRegisters.some(r => r.address === address);
+        // one address may exist in two tables (holding, input): the one of the chosen type first
+        const table = (r) => r?.register_type || 'holding';
+        const chosen = document.getElementById('queryRegType').value;
+        const here = allRegs.filter(r => r.address === address && (!chosen || table(r) === chosen));
+        const regInfo = here.find(r => r.data_type === dataType) || here[0];
+        const isConfigured = this.selectedRegisters.some(r => r.address === address && table(r) === (regInfo ? table(regInfo) : chosen || 'holding'));
 
         try {
             const response = await fetch('/api/query/register', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ address, data_type: dataType, scale: regInfo?.scale,
+                body: JSON.stringify({ address, data_type: dataType, scale: regInfo?.scale, register_type: chosen || table(regInfo),
                     ...(this._regDeviceIdOrNull() ? { device_id: this._regDeviceIdOrNull() } : {}) })
             });
 
-            if (!response.ok) {
-                throw new Error('Query failed');
-            }
-
-            const data = await response.json();
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(this._respError(response, data));
 
             const displayValue = typeof data.value === 'number' ?
                 data.value.toFixed(4) : data.value;
@@ -1133,11 +1186,11 @@ Object.assign(JanitzaMonitor.prototype, {
                     <div class="result-actions">
                         ${isConfigured
                             ? `<span class="badge configured"><i aria-hidden="true" class="bi bi-check-circle"></i> ${this._esc(this.t('registers.monitored', 'Monitored'))}</span>`
-                            : `<button class="btn btn-primary btn-sm" id="queryConfigureBtn">
-                                <i aria-hidden="true" class="bi bi-plus-circle"></i> Add to Monitoring
+                            : `<button data-admin class="btn btn-primary btn-sm" id="queryConfigureBtn">
+                                <i aria-hidden="true" class="bi bi-plus-circle"></i> ${this._esc(this.t('registers.addToMonitoring', 'Add to the readings…'))}
                                </button>
                                <button data-admin class="btn btn-ghost btn-sm" id="queryQuickAddBtn">
-                                <i aria-hidden="true" class="bi bi-lightning"></i> Quick Add
+                                <i aria-hidden="true" class="bi bi-lightning"></i> ${this._esc(this.t('registers.quickAdd', 'Quick add'))}
                                </button>`
                         }
                     </div>
@@ -1158,7 +1211,7 @@ Object.assign(JanitzaMonitor.prototype, {
                             <span class="detail-value">${(data.ts ? new Date(data.ts * 1000) : new Date(data.timestamp)).toLocaleString(this._loc())}</span>
                         </div>
                         <div class="result-note">
-                            <i aria-hidden="true" class="bi bi-info-circle"></i> This address is not in the known measurements database.
+                            <i aria-hidden="true" class="bi bi-info-circle"></i> ${this._esc(this.t('registers.notInMap', 'This address is not in the map of this device.'))}
                         </div>
                     </div>
                 `;
@@ -1180,7 +1233,7 @@ Object.assign(JanitzaMonitor.prototype, {
             }
 
         } catch (error) {
-            resultDiv.innerHTML = `<div class="result-error"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> Error: ${this._esc(error.message)}</div>`;
+            resultDiv.innerHTML = `<div class="result-error"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(this.t('common.error', 'Error'))}: ${this._esc(this._errMsg(error))}</div>`;
         }
     },
 
@@ -1248,9 +1301,9 @@ Object.assign(JanitzaMonitor.prototype, {
             }
             const custom = !this._regInCatalog(reg);
             tr.innerHTML = `
-                <td class="reg-tick"><input type="checkbox" checked aria-label="${t('registers.readCol', 'Read')}: ${this._esc(reg.label || reg.name)}"></td>
+                <td class="reg-tick"><label><input type="checkbox" checked aria-label="${t('registers.readCol', 'Read')}: ${this._esc(reg.label || reg.name)}"></label></td>
                 <td class="label-cell">
-                    <span class="reg-label">${this._esc(reg.label || reg.description || reg.name)}</span>
+                    <span class="reg-label">${this._esc(this._labelWord(reg.label || reg.description || reg.name, reg.name))}</span>
                     <span class="reg-name">${this._esc(reg.name)}</span>
                 </td>
                 <td>${this._regWhere(reg)}</td>
@@ -1272,16 +1325,43 @@ Object.assign(JanitzaMonitor.prototype, {
         this._startRegLive();
     },
 
-    editRegister(reg) {
+    // The poll groups a row may have here: the usual three, those of this map, and always its own —
+    // a group the list did not know was saved as none (AUD-UI-7).
+    _fillPollGroups(id, value, dash = false) {
+        const sel = document.getElementById(id);
+        const known = ['realtime', 'normal', 'slow'];
+        // of the row's own device only: another one's group is a group nobody reads here
+        const rows = dash ? this._dashRegs() : [...(this.selectedRegisters || []), ...this.flattenRegisters()];
+        for (const g of [...rows.map(r => r.poll_group), ...(dash ? [] : Object.keys(this.pollGroups || {})), value]) if (g && !known.includes(g)) known.push(g);
+        sel.replaceChildren(...known.map(g => {
+            const o = document.createElement('option');
+            o.value = g;
+            o.textContent = ['realtime', 'normal', 'slow'].includes(g) ? this.t('pg.' + g, g) : g;
+            return o;
+        }));
+        sel.value = value || 'normal';
+    },
+
+    // dash: the row belongs to the dashboard's device, not to the one open in Measurements
+    editRegister(reg, { dash = false } = {}) {
+        this._editFromDash = dash;
         document.getElementById('editAddress').value = this._rk(reg);    // identity, not the shown address
         document.getElementById('editLabel').value = reg.label;
-        document.getElementById('editPollGroup').value = reg.poll_group;
+        this._fillPollGroups('editPollGroup', reg.poll_group, dash);
         document.getElementById('editWidget').value = reg.ui_widget;
         document.getElementById('editMqttEnabled').checked = reg.mqtt_enabled;
         document.getElementById('editMqttTopic').value = reg.mqtt_topic;
         document.getElementById('editInfluxEnabled').checked = reg.influxdb_enabled;
         document.getElementById('editInfluxMeasurement').value = reg.influxdb_measurement;
         document.getElementById('editInfluxTags').value = JSON.stringify(reg.influxdb_tags || {});
+
+        // how it is read: a bit has neither scale nor offset
+        const bit = ['coil', 'discrete'].includes(reg.register_type);
+        document.getElementById('editReadInfo').innerHTML = this._regWhere(reg);
+        document.getElementById('editScale').value = reg.scale ?? 1;
+        document.getElementById('editOffset').value = reg.offset ?? 0;
+        document.getElementById('editScale').disabled = document.getElementById('editOffset').disabled = bit;
+        document.getElementById('editUnit').value = reg.unit || '';
 
         // Gauge options
         document.getElementById('editGaugeMin').value = reg.ui_config?.min ?? '';
@@ -1310,11 +1390,30 @@ Object.assign(JanitzaMonitor.prototype, {
     saveRegisterEdit() {
         const key = parseInt(document.getElementById('editAddress').value);
         const fromDash = !!this._editFromDash;
-        this._editFromDash = false;
-        const reg = (fromDash ? this._dashRegs() : this.selectedRegisters)
-            .find(r => this._rk(r) === key);
+        // a typo is said, as the Add dialog does; it does not erase the tags (AUD-UI-5)
+        let influxTags;
+        try {
+            influxTags = JSON.parse(document.getElementById('editInfluxTags').value || '{}');
+            if (!influxTags || typeof influxTags !== 'object' || Array.isArray(influxTags)) throw new Error('not an object');
+        } catch (e) {
+            this.showToast('error', this.t('toast.invalidJson', 'Invalid JSON'), this.t('toast.influxTagsJson', 'InfluxDB tags must be valid JSON'));
+            return;
+        }
+        const num = id => { const e = document.getElementById(id); return e.value.trim() === '' ? NaN : Number(e.value); };
+        const scale = num('editScale'), offset = num('editOffset');
+        const bit = document.getElementById('editScale').disabled;
+        if (!bit && (!Number.isFinite(scale) || scale === 0 || !Number.isFinite(offset))) {
+            this.showToast('error', this.t('registers.badScale', 'Invalid scale'),
+                this.t('registers.badScaleMsg', 'The scale is a number other than 0; the offset is a number.'));
+            return;
+        }
+        // the dashboard's card changes only once the gateway has taken it: a copy until then
+        const rows = fromDash ? this._dashCopy() : this.selectedRegisters;
+        const reg = rows.find(r => this._rk(r) === key);
 
         if (reg) {
+            if (!bit) { reg.scale = scale; reg.offset = offset; }
+            reg.unit = document.getElementById('editUnit').value.trim();
             reg.label = document.getElementById('editLabel').value;
             reg.poll_group = document.getElementById('editPollGroup').value;
             reg.ui_widget = document.getElementById('editWidget').value;
@@ -1323,29 +1422,37 @@ Object.assign(JanitzaMonitor.prototype, {
             reg.influxdb_enabled = document.getElementById('editInfluxEnabled').checked;
             reg.influxdb_measurement = document.getElementById('editInfluxMeasurement').value;
 
-            try {
-                reg.influxdb_tags = JSON.parse(document.getElementById('editInfluxTags').value || '{}');
-            } catch (e) {
-                reg.influxdb_tags = {};
-            }
+            reg.influxdb_tags = influxTags;
 
             // Save gauge options
+            const plain = !reg.ui_config && reg.ui_widget !== 'gauge';
             if (!reg.ui_config) reg.ui_config = {};
             const gaugeMin = document.getElementById('editGaugeMin').value;
             const gaugeMax = document.getElementById('editGaugeMax').value;
             reg.ui_config.min = gaugeMin !== '' ? parseFloat(gaugeMin) : undefined;
             reg.ui_config.max = gaugeMax !== '' ? parseFloat(gaugeMax) : undefined;
-            reg.ui_config.color = document.getElementById('editGaugeColor').value;
+            if (reg.ui_widget === 'gauge' || reg.ui_config.color) reg.ui_config.color = document.getElementById('editGaugeColor').value;
+            if (plain) delete reg.ui_config;
 
-            // Save thresholds
-            reg.thresholds = this.readThresholdsFromForm('edit');
+            // thresholds only when they were changed here: the usual limits offered are not stored by a new label
+            const thr = this.readThresholdsFromForm('edit');
+            if (this._thrTouched || JSON.stringify(thr) !== this._thrShown) reg.thresholds = thr;
+        } else {
+            this.showToast('error', this.t('toast.saveFailed', 'Save Failed'), this.t('registers.rowGone', 'This measurement is no longer selected on the device. Nothing was saved.'));
+            return;
         }
 
-        this.closeModal();
         if (fromDash) {
-            this.updateDashboard();
-            this._saveDashRegisters();
+            if (this._dashEditBusy) return;
+            this._dashEditBusy = true;
+            this._saveDashRegisters(rows).then(() => {
+                this.closeModal('registerModal');
+                this.updateDashboard(true);
+                this.showToast('success', this.t('toast.configSaved', 'Configuration Saved'), reg.label);
+            }, e => this.showToast('error', this.t('toast.saveFailed', 'Save Failed'), this._errMsg(e)))
+                .finally(() => { this._dashEditBusy = false; });
         } else {
+            this.closeModal('registerModal');
             this.renderSelectedRegistersList();
             this.updateDashboard();
             this.saveSelectedRegisters();
@@ -1385,7 +1492,7 @@ Object.assign(JanitzaMonitor.prototype, {
         } catch (error) {
             this.showToast('error', this.t('toast.saveFailed', 'Save Failed'), error.message);
         } finally {
-            this.setButtonLoading(btn, false, 'Save');
+            this.setButtonLoading(btn, false);
         }
     },
 
@@ -1443,7 +1550,7 @@ Object.assign(JanitzaMonitor.prototype, {
         // schedule, so without this the operator switches source and keeps
         // looking at the previous source's map — the most misleading thing this
         // screen could do, since ticking a box then edits the wrong one.
-        this.currentRegPage = 1;
+        this.registerSearchPage = 1;
         try { this.renderRegistersTable?.(); } catch (e) { console.error(e); }
         try { this.renderSelectedRegistersList?.(); } catch (e) { console.error(e); }
     },
@@ -1451,25 +1558,10 @@ Object.assign(JanitzaMonitor.prototype, {
     // The currently-scoped device id for POST bodies (on-demand queries), or
     // null for the primary — so 'Query now' reads the RIGHT device's bus.
     _regDeviceIdOrNull() {
-        const id = this._regDevice;
+        // nothing chosen yet = the device the page opens on: the first one
+        // where there is no primary, which must be named (H4)
+        const id = this._regDevice || this._defaultDeviceId();
         return (id && id !== this._primaryDeviceId()) ? id : null;
-    },
-
-    _renderRegDeviceSelectors() {
-        const devices = this._devices || [];
-        ['regDeviceSel', 'cfgRegDeviceSel'].forEach(id => {
-            const sel = document.getElementById(id);
-            if (!sel) return;
-            if (devices.length <= 1) { sel.style.display = 'none'; return; }
-            sel.style.display = '';
-            const cur = this._regDevice || this._defaultDeviceId();
-            sel.innerHTML = devices.map(d =>
-                `<option value="${this._esc(d.id)}" ${d.id === cur ? 'selected' : ''}>${this._esc(d.name || d.id)}</option>`).join('');
-            if (!sel._wired) {
-                sel._wired = true;
-                sel.addEventListener('change', () => this.setRegDevice(sel.value));
-            }
-        });
     },
 
     async setRegDevice(id) {
@@ -1477,7 +1569,6 @@ Object.assign(JanitzaMonitor.prototype, {
         // a source id belongs to ONE device; carrying it across would ask for a
         // map that device has never heard of
         this._regSource = '';
-        this._renderRegDeviceSelectors();               // keep both selects in sync
         await this.loadAllRegisters();
         await this.loadSelectedRegisters();
         if (this.currentPage === 'registers') this.renderRegistersTable();
@@ -1569,8 +1660,11 @@ Object.assign(JanitzaMonitor.prototype, {
             const file = input.files[0];
             input.value = '';
             if (!file) return;
+            const text = await file.text();
+            // a YAML map has its own import, with a preview
+            if (/\.ya?ml$/i.test(file.name)) { await this.openCsvImport(false, 'yaml'); document.getElementById('csvText').value = text; return; }
             let data;
-            try { data = JSON.parse(await file.text()); }
+            try { data = JSON.parse(text); }
             catch (e) {
                 this.showToast('error', this.t('devtpl.uploadFail', 'Upload failed'),
                                this.t('devtpl.badJson', 'Not valid JSON: ') + e.message);
@@ -1622,6 +1716,7 @@ Object.assign(JanitzaMonitor.prototype, {
             await this._fetchDevices(true);
             await this.setRegDevice(deviceId);      // reload catalog + selected for this device
             this.renderRegistersTable();
+            return true;
         } catch (e) {
             this.showToast('error', this.t('devtpl.uploadFail', 'Upload failed'), e.message);
         }
@@ -1664,7 +1759,13 @@ Object.assign(JanitzaMonitor.prototype, {
         const raw = document.getElementById('writeValue').value.trim();
         const body = { register_type: rtype, address };
         if (rtype === 'coil') {
-            body.value = ['1', 'true', 'on'].includes(raw.toLowerCase()) ? 1 : 0;
+            const on = ['1', 'true', 'on'].includes(raw.toLowerCase());
+            if (!on && !['0', 'false', 'off'].includes(raw.toLowerCase())) {     // a typo is not OFF
+                this.showToast('error', this.t('write.badValue', 'Invalid value'),
+                               this.t('write.coilValue', 'A coil takes 1, true or on, or 0, false or off.'));
+                return;
+            }
+            body.value = on ? 1 : 0;
         } else {
             body.data_type = document.getElementById('writeDataType').value;
             body.scale = parseFloat(document.getElementById('writeScale').value) || 1;

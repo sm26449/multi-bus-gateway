@@ -73,6 +73,10 @@ cd multi-bus-gateway
 
 # 2) Creează fișierul de mediu — OBLIGATORIU: cele patru secrete ale stivei nu au valori implicite
 cp .env.example .env
+for v in MQTT_PASSWORD DOCKER_INFLUXDB_INIT_PASSWORD DOCKER_INFLUXDB_INIT_ADMIN_TOKEN GF_SECURITY_ADMIN_PASSWORD; do
+  sed -i "s|^# *$v=.*|$v=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')|" .env
+done
+#    secrete la întâmplare, scrise în .env: păstrează o copie a fișierului în altă parte
 
 # 3) Pornește stiva COMPLETĂ — gateway + broker MQTT (mosquitto) +
 #    InfluxDB + Grafana (MQTT Explorer doar cu --profile debug). Tot ce îi
@@ -85,10 +89,12 @@ docker compose logs multi-bus-gateway | grep -A3 'FIRST RUN'
 ```
 
 Din prima, fluxul merge cap-coadă: gateway-ul publică în brokerul inclus
-(brokerul lui implicit este `mosquitto`), **MQTT Explorer** pe `:4000` arată
-fiecare topic, iar InfluxDB se configurează singur la prima pornire
-(org/bucket `multibus`; schimbă parola și tokenul în `.env`, apoi activează
-ieșirea în Setări → InfluxDB și lipește tokenul — Grafana e pe `:3000`).
+(brokerul lui implicit este `mosquitto`), InfluxDB se configurează singur la prima
+pornire (org/bucket `multibus`), iar **MQTT Explorer** arată fiecare topic
+când îl pornești (`docker compose --profile debug up -d`, apoi
+`127.0.0.1:4000` pe host). Pentru istoric, activează ieșirea în Setări →
+InfluxDB și lipește tokenul, `DOCKER_INFLUXDB_INIT_ADMIN_TOKEN` din `.env`;
+Grafana e pe `:3000` (`GF_SECURITY_ADMIN_PASSWORD`).
 Vrei mai puțin? Pornește doar ce îți trebuie:
 `docker compose up -d multi-bus-gateway mosquitto`. Preferi mai târziu
 brokerul sau InfluxDB-ul tău? Îndreaptă gateway-ul spre ele din interfață —
@@ -155,8 +161,8 @@ pentru detalii.
 
 Deschide `http://<host>:8080`. Navigarea de sus e un singur rând:
 
-**Tablou de bord** · **Active ▾** (Dispozitive, Contoare virtuale, Virtual
-BMS *Experimental*) · **Configurare ▾** (Reguli, Șabloane) · **Sistem ▾**
+**Tablou de bord** · **Analiză ▾** (Energie, Istoric, Alarme) · **Active ▾** (Dispozitive, Contoare
+virtuale, Virtual BMS *Experimental*, Lista de puncte) · **Configurare ▾** (Reguli, Șabloane) · **Sistem ▾**
 (Diagnostic, Setări) · **Status**.
 
 Un grup deschide un mic meniu; butonul lui rămâne aprins cât timp una din
@@ -367,6 +373,11 @@ tablou e `#/dashboard/<dispozitiv>`. Paginile:
 - **Active → Virtual BMS** *(Experimental)* — agregă pack-uri de baterii
   într-un singur BMS logic, servit unui invertor prin CAN (vezi §11e). Încă
   nevalidat pe hardware: nu-l arma pe un invertor în funcțiune.
+- **Active → Lista de puncte** — toate măsurătorile instalației: de unde se citesc, cu ce nume ies (MQTT,
+  InfluxDB, OPC UA), valoarea și calitatea lor; ca CSV pentru un SCADA și ca **raport de recepție** de tipărit
+  și semnat. *OK* în raport înseamnă că punctul se citește, nu că valoarea e corectă: pentru asta e coloana
+  *Comparat*. *DE VERIFICAT* arată o valoare neplauzibilă (tip, scară sau ordine a octeților greșite); o valoare
+  al cărei dispozitiv nu răspunde acum este *NOK*, cu starea dispozitivului și vechimea valorii.
 - **Configurare → Reguli** — controlerul declarativ: câte un card pe
   regulă, cu starea, cerut → real, deciziile, Armează / În shadow (vezi
   §14c).
@@ -1490,7 +1501,10 @@ starea exact din acest motiv.
 ## 9. InfluxDB și Grafana
 
 Setări → **InfluxDB**: URL, token, org, bucket. Bucket-urile pe dispozitiv
-se creează automat, cu păstrare 90 de zile; măsurătoarea și tag-urile pe
+se creează automat și păstrează toate punctele **365 de zile** (*Păstrează
+toate punctele*); istoricul mai vechi rămâne ca un rând la 5 minute. Lista de
+sub setări arată fiecare bucket și le schimbă pe cele create mai demult; detalii în
+[operations.md](operations.md#the-history-and-the-other-volumes) (EN). Măsurătoarea și tag-urile pe
 registru se setează în fila Măsurători. Îndreaptă Grafana spre același
 bucket. Amândouă vin în stiva compose implicită — InfluxDB se configurează
 singur la prima pornire, iar Grafana ascultă pe `:3000` (vezi §2); aici e
@@ -1833,7 +1847,8 @@ măsurătorilor, API) sunt în [pq-recorder.md](pq-recorder.md).
 ## 11d. Server OPC UA — pentru SCADA și panouri HMI
 
 Setări → **OPC UA**: pornește-l, verifică portul (4840), Salvează și aplică.
-Fiecare dispozitiv și fiecare valoare apar ca
+Un dispozitiv nou **nu** e servit până nu îl pornești: ⋯ → **Ieșiri…** →
+**OPC UA**. Valorile lui apar apoi ca
 `Objects/MBG/Devices/<dispozitiv>/<valoare>`, doar în citire. Fiecare
 valoare are:
 - **calitatea** ei: Good; Uncertain când e veche; Uncertain-no-communication,
@@ -1890,9 +1905,13 @@ limita de tensiune la încărcare/descărcare, permisiunea de
 și permisiunile din `floor`, deci fără EMS invertorului i se spune că nu
 poate nici încărca, nici descărca. Un EMS comandă prin MQTT pe
 `mbg/devices/<id>/cmd/<câmp>` (baza urmează `mqtt.default_topic_pattern`;
-un mesaj reținut e ignorat), iar instanța publică ce trimite pe
+un mesaj reținut e ignorat; aceleași condiții ca la orice scriere prin MQTT:
+`security.allow_writes`, `mqtt.allow_write_entities` și un broker cu
+autentificare), iar instanța publică ce trimite pe
 `mbg/devices/<id>/<câmp>`, armată sau nu. Un câmp fără `bounds` finite nu
-poate fi comandat.
+poate fi comandat. Fără o temperatură măsurată de la baterii nu se trimite
+nimic ca valoare curentă: una lipsă s-ar citi 0 °C pe invertor
+(`temps_missing` în stare).
 
 **Armarea.** **Armează…** (întreabă înainte) cere, în ordinea verificării:
 
@@ -1937,6 +1956,15 @@ Cheile de configurare și intervalele lor: [config-reference.md](config-referenc
 endpoint-urile: [API.md](API.md#virtual-bms-experimental) (EN).
 
 ## 12. Alerte și notificări
+
+**Lista de alarme** (Analiză → Alarme) arată ce nu e în regulă acum și ce s-a întâmplat fără ca cineva să
+confirme, chiar dacă niciun canal de mai jos nu e configurat. *Confirmă* spune că ai văzut-o, cu numele tău și
+o notă opțională; nu oprește și nu repară nimic. O alarmă trece la istoric când s-a încheiat **și** a fost
+confirmată. Antetul paginii numără ce așteaptă. Lista rezistă la o repornire.
+
+**La o instalare nouă nu e anunțat nimeni**: trimiterea alertelor e oprită până
+o pornești în Setări → Alerte. Lista de alarme merge oricum. Ce înseamnă fiecare
+alarmă și ce e de făcut: [alarms.ro.md](alarms.ro.md).
 
 Gateway-ul **produce** evenimente de alertă; nu trimite el însuși SMS,
 mesaje de chat sau e-mail. Pentru notificări pe orice canal — SMS, Telegram,
@@ -2598,7 +2626,7 @@ La fiecare `every_s`, motorul calculează semnalul (vârsta lui e a celei mai
    **Timp și temporizări:** expresiile citesc și ceasul (`hour()`,
    `weekday()`, `between("10:00", "16:00")`, în `ui.timezone`) și contoarele
    regulilor (`run_today_h("id")`, `starts_today("id")`). Temporizările sunt
-   `for_s`, `min_on_s`, `min_off_s`, `max_on_s` (cu o pauză) și
+   `for_s`, `off_for_s` (aceeași așteptare, înainte de oprire), `min_on_s`, `min_off_s`, `max_on_s` (cu o pauză) și
    `max_starts_per_h`. Țin o pornire sau o oprire, niciodată calea sigură la
    învechire ([rules.md §1](rules.md#1-before-you-write-one)). `schedule`:
    ultima intrare `{days, at, value}` deja atinsă (până la o săptămână în
@@ -2739,6 +2767,9 @@ Setări → **Backup și restaurare**.
   anula o revenire*. Valorile secrete sunt mascate.
 - **Revenirea** — restaurarea înlocuiește pachetul exact cum e, după ce face
   un snapshot `pre-restore`, deci o revenire e și ea reversibilă.
+  Regulile, secvențele și contoarele virtuale pe care copia nu le are deloc
+  rămân cum sunt, iar rezultatul le numește. O restaurare întreruptă de o
+  pană de curent e dusă la capăt la următoarea pornire.
 - **O restaurare sau un import blochează implicit scrierile.** Înainte de
   aplicare, dialogul spune ce ar reactiva pachetul — dispozitive,
   componente și unități de instalație cu scrierile deblocate, legăturile de
@@ -2762,7 +2793,8 @@ Setări → **Backup și restaurare**.
   (`primary_device`) cere și ea un restart. `restart_required` din răspuns
   e `true` ori de câte ori configurația are vreun dispozitiv în afară de
   primar — un indicator prudent; restartul e necesar doar în cele două
-  cazuri de mai sus.
+  cazuri de mai sus și pentru un dispozitiv care rămâne, dar citește acum alte
+  registre (până atunci folosește lista veche).
 - **Centura de siguranță la pornire (last-known-good, LKG)** — după ~5
   minute de funcționare sănătoasă, pachetul e marcat LKG. Dacă
   `config.yaml` nu poate fi citit la pornire (o editare manuală greșită, o
@@ -2800,8 +2832,9 @@ Setări → **Backup și restaurare**.
 **Ce intră într-un backup/snapshot:** `config.yaml`, registrele selectate
 ale fiecărui dispozitiv, șabloanele de dispozitiv ale utilizatorului,
 `virtual_meters.yaml` + șabloanele contoarelor virtuale din
-`config/templates/`, presetările de registre calculate și regulile
-(`rules.yaml`). Registrul de passkeys (`passkeys.json`) intră **doar** în
+`config/templates/`, presetările de registre calculate, regulile căutării
+MQTT, regulile (`rules.yaml`) și secvențele (`sequences.yaml`). Într-un
+backup fiecare regulă e **în shadow**; un snapshot o păstrează cum e. Registrul de passkeys (`passkeys.json`) intră **doar** în
 backup-ul cu secrete (`include_secrets=true`) și în snapshot-uri — altfel o
 restaurare ar deschide autentificarea.
 
@@ -2809,6 +2842,16 @@ restaurare ar deschide autentificarea.
 - `audit.jsonl` / `events.jsonl` — istoric operațional, se rotesc singure;
   copiază-le de mână dacă îți trebuie pentru analiză.
 - `write_leases.json` — trecător prin design (lease-urile se refac singure).
+- `service_tokens.json` — tokenurile altor programe deschid acest gateway: după
+  o mutare fă altele noi.
+- `.env` (cele patru parole ale stivei) și istoricul din InfluxDB. Tabelul
+  întreg, cu comenzile: [operations.md](operations.md#what-to-back-up) (EN).
+
+**Ce face un import cu regulile și secvențele.** Le adaugă la cele de aici. O
+regulă sosește **în shadow**, orice ar fi fost: uită-te la previzualizare și
+armeaz-o. O regulă armată aici nu e înlocuită, una pe care salvarea ar refuza-o
+rămâne afară, iar pagina le numește pe amândouă. Un backup făcut de o versiune
+mai veche nu are reguli: pagina o spune, iar ale tale rămân.
 
 **Atenție:** snapshot-urile stau sub `config/snapshots/` în volumul de
 configurație — te apără de editări greșite, nu de pierderea volumului.
@@ -2817,21 +2860,27 @@ Păstrează și un ZIP exportat în altă parte.
 **Recuperarea după dezastru (host pierdut / volum pierdut), de la cap la
 coadă:**
 
-1. Pe hostul nou: `git clone … && cp .env.example .env && docker compose
-   up -d` — un gateway nou pornește cu acreditările primei rulări (scrise o
-   dată în jurnal).
+1. Pe hostul nou, instalează ca în [§2](#2-instalare-docker). Ai vechiul `.env`?
+   Copiază-l în loc să faci altul: parolele brokerului și ale bazei de date
+   rămân aceleași. Gateway-ul nou pornește cu acreditările primei rulări
+   (scrise o dată în jurnal).
 2. Autentifică-te, mergi în Setări → **Backup și restaurare** →
    **Restaurează backup**, încarcă ZIP-ul exportat (un export cu secrete
    restaurează și passkeys-urile și acreditările dispozitivelor; unul curățat
-   îți cere să reintroduci secretele).
+   îți cere să reintroduci secretele). Cu un `.env` nou, lipește tokenul nou
+   în Setări → InfluxDB.
 3. Importul aplică dintr-o dată configurația, dispozitivele, selecțiile de
-   registre, contoarele virtuale și presetările calculate, cu fiecare cale
+   registre, contoarele virtuale, presetările calculate, regulile și
+   secvențele, cu fiecare cale
    de scriere **blocată** (implicit): deblochează fiecare dispozitiv
    deliberat, după ce citește corect. Un dispozitiv pe care backup-ul l-a
    mutat pe altă conexiune refuză scrierile până la un restart — dacă ai
    dubii, repornește containerul (`docker compose restart multi-bus-gateway`)
    ca fiecare citire să pornească din definițiile restaurate.
-4. Verifică: `/health` arată contoarele, Status arată fiecare dispozitiv
+4. Citește previzualizarea fiecărei reguli și armeaz-o din nou; fă tokenuri noi
+   pentru celelalte programe. Pune istoricul înapoi dacă ai arhiva lui
+   ([operations.md](operations.md#the-history-and-the-other-volumes), EN).
+5. Verifică: `/health` spune `ok`, Status arată fiecare dispozitiv
    citind, iar ESS-ul/consumatorii tăi se reconectează singuri la porturile
    contoarelor virtuale.
 
@@ -3012,8 +3061,12 @@ pagina Status (admin), sau exportă CSV prin `GET /api/audit/export.csv`.
   `gateway_mqtt_connected/published_total`,
   `gateway_influx_connected/written_total/buffer_points/dropped_total`,
   `gateway_vmeter_up/requests_total/request_rate/errors_total/connections/quality`,
+  memoria și timpul de procesor ale gateway-ului
+  (`process_resident_memory_bytes`, `process_cpu_seconds_total`),
   iar contoarele unei magistrale ascultate, o dată pe magistrală, ca
-  `gateway_bus_*_total`. Exemplu de colectare:
+  `gateway_bus_*_total`. `gateway_device_up` este 1 cât timp dispozitivul
+  dă date (sau doarme odată cu soarele) și 0 când tace, chiar dacă
+  conexiunea e încă deschisă. Exemplu de colectare:
 
   ```yaml
   scrape_configs:
@@ -3022,11 +3075,11 @@ pagina Status (admin), sau exportă CSV prin `GET /api/audit/export.csv`.
   ```
 - **`/health`** — sonda containerului. Întoarce HTTP 503 **doar** când un
   contor virtual activat chiar nu merge (ceva ce un restart ar putea
-  repara); un contor sursă inaccesibil degradează starea din corp, dar rămâne
-  HTTP 200 — repornirea containerului nu îți repară cablajul, iar ceasul de
+  repara); un dispozitiv căzut face corpul să spună `degraded` (`down` când au
+  căzut toate), cu numărul lor în `devices`, dar rămâne HTTP 200 — repornirea containerului nu îți repară cablajul, iar ceasul de
   prospețime al contorului virtual protejează deja consumatorii.
-- **Jurnalul de evenimente** — inel salvat (`config/events.jsonl`, ultimele
-  300): eșecuri de citire, conectarea/deconectarea ieșirilor, ciclul de viață
+- **Jurnalul de evenimente** — inel salvat (`config/events.jsonl`, cel mult
+  30 000 de intrări sau 8 MB: peste o lună la un ritm normal): eșecuri de citire, conectarea/deconectarea ieșirilor, ciclul de viață
   al contoarelor virtuale, reveniri, alerte.
 
 ---

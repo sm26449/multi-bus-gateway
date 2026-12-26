@@ -21,8 +21,8 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async _meterRoles() {
         if (this._meterRolesData) return this._meterRolesData;
-        try { this._meterRolesData = await (await fetch('/api/meter-roles')).json(); }
-        catch (e) { this._meterRolesData = { roles: [], options: {}, meter_only_kinds: { first: [], more: [] } }; }
+        try { this._meterRolesData = await this._getJson('/api/meter-roles'); }
+        catch (e) { return { roles: [], options: {}, meter_only_kinds: { first: [], more: [] } }; }      // asked again next time
         return this._meterRolesData;
     },
 
@@ -382,7 +382,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const st = me.meters_status || {};
         const roles = (me.meters || []).map(l => l.role);
         const head = `<div class="settings-card-header"><h3><i aria-hidden="true" class="bi bi-activity"></i> ${t('meters.gives', 'What it gives')}</h3>
-            ${st.age_s != null ? `<span class="field-hint">${this._esc(t('meters.evaluatedAgo', 'evaluated {s} s ago', { s: st.age_s }))}</span>` : ''}</div>`;
+            ${st.age_s != null ? `<span class="field-hint">${this._esc(t('meters.evaluatedAgo', 'evaluated {ago}', { ago: this._ago(st.age_s) }))}</span>` : ''}</div>`;
         if (me.enabled === false) {
             return `${head}<div class="settings-card-body"><p class="field-hint">${t('meters.disabled', 'The device is disabled: nothing is computed for it.')}</p></div>`;
         }

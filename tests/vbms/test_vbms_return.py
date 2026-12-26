@@ -25,7 +25,7 @@ class _Clock:
 
 
 def _pack(store, dev, **extra):
-    store.update({(dev, "soc"): 80, (dev, "pack_voltage"): 53.0})
+    store.update({(dev, "soc"): 80, (dev, "pack_voltage"): 53.0, (dev, "temp_max"): 24, (dev, "temp_min"): 22})
     store.update({(dev, k): v for k, v in extra.items()})
 
 
@@ -74,7 +74,8 @@ def test_vbms3_the_return_from_silence_is_ramped_not_at_full_limits():
     m.tx_values(inst)
     t[0] += 3600                                         # an hour of silence
     assert m.tx_values(inst) is None
-    store.update({("seplos-adr1", "soc"): 80, ("seplos-adr1", "pack_voltage"): 53.0})
+    store.update({("seplos-adr1", "soc"): 80, ("seplos-adr1", "pack_voltage"): 53.0,
+                  ("seplos-adr1", "temp_max"): 24, ("seplos-adr1", "temp_min"): 22})
     assert m.tx_values(inst) is None                     # ONE fresh sample of ONE pack, an hour
     for _ in range(59):                                  # after the build: it is a RETURN, so it
         t[0] += 1                                        # serves return_after_s first
@@ -102,7 +103,7 @@ def test_with_per_pack_limits_the_bank_limit_is_what_the_admitted_packs_carry():
 
 def test_the_share_factor_and_the_weakest_live_reading_bound_the_bank():
     m, inst, store, clock = _three(pack_limits={CCL: 40}, field_map={
-        "soc": "soc", "pack_voltage": "voltage", "pack_ccl": "ccl"})
+        "soc": "soc", "pack_voltage": "voltage", "temp_max": "temp_max", "temp_min": "temp_min", "pack_ccl": "ccl"})
     _pack(store, "a", pack_ccl=40)
     _pack(store, "b", pack_ccl=10)                       # b's BMS allows only 10 A now
     _pack(store, "c", pack_ccl=40)
@@ -122,7 +123,7 @@ def test_derate_never_raises_a_limit_and_keeps_an_untouched_value():
 
 
 def test_alarm_bits_of_a_pack_that_is_not_admitted_are_still_sent():
-    m, inst, store, clock = _three(field_map={"soc": "soc", "pack_voltage": "voltage",
+    m, inst, store, clock = _three(field_map={"soc": "soc", "pack_voltage": "voltage", "temp_max": "temp_max", "temp_min": "temp_min",
                                               "alarms": "alarm_flags"})
     for dev in ("a", "b"):
         _pack(store, dev, alarms=0)
@@ -404,7 +405,7 @@ def test_a_null_inside_the_return_policy_is_refused(over):
 
 @pytest.mark.parametrize("bad", ["0x04", float("nan"), -1, 2.5, None.__class__])
 def test_a_garbage_alarm_flag_reads_as_alarm_and_never_silences_the_bank(bad):
-    m, inst, store, clock = _three(field_map={"soc": "soc", "pack_voltage": "voltage",
+    m, inst, store, clock = _three(field_map={"soc": "soc", "pack_voltage": "voltage", "temp_max": "temp_max", "temp_min": "temp_min",
                                               "alarms": "alarm_flags"})
     for dev in ("a", "b"):
         _pack(store, dev, alarms=0)
@@ -440,7 +441,7 @@ def test_one_mapped_pack_without_its_limit_blocks_the_bank_even_with_a_static_on
     assert derate({CCL: 100}, [{"ccl": 50}, {}], 2, {CCL: 60})[CCL] == 90       # not mapped: as before
 
 
-_MAP = {"soc": "soc", "pack_voltage": "voltage"}
+_MAP = {"soc": "soc", "pack_voltage": "voltage", "temp_max": "temp_max", "temp_min": "temp_min"}
 
 
 @pytest.mark.parametrize("order", [("user", "prot"), ("prot", "user")])

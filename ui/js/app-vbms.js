@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 // Multi-Bus Gateway — Virtual BMS page (ADR-0037).
 //
 // Lists the configured Virtual BMS instances and lets an operator ARM / DISARM each one.
@@ -23,10 +25,10 @@ Object.assign(JanitzaMonitor.prototype, {
             if (!r.ok) throw new Error(`HTTP ${r.status}`);
             data = await r.json();
         } catch (e) {
-            if (!quiet) el.innerHTML = this._emptyState({
+            if (!quiet) this._morph(el, this._emptyState({
                 icon: 'bi-exclamation-triangle', title: this.t('vbms.loadFail', 'Could not load the Virtual BMS list'),
-                body: this._esc(this._errMsg(e)),
-            });
+                body: this._errMsg(e),
+            }));
             // a quiet refresh that failed leaves the last cards on screen: say they are stale,
             // never a "transmitting" badge that nobody is checking any more — and keep polling,
             // one failed request must not end the refresh for good (WK7-UI-2)
@@ -37,14 +39,15 @@ Object.assign(JanitzaMonitor.prototype, {
         this._vbmsMarkStale(el, false);
         const ids = Object.keys(data || {}).sort();
         if (!ids.length) {
-            el.innerHTML = this._emptyState({
+            this._morph(el, this._emptyState({
                 icon: 'bi-battery-charging',
                 title: this.t('vbms.noneTitle', 'No Virtual BMS configured'),
-                body: this.t('vbms.noneBody', 'A Virtual BMS aggregates battery packs and speaks a battery CAN protocol to an inverter. It is set up in the gateway config (the virtual_bms block); its source packs are devices.'),
+                body: this.t('vbms.noneBody', 'A Virtual BMS aggregates battery packs and speaks a battery CAN protocol to an inverter. Its source packs are devices: add them first, then use “Add Virtual BMS”.'),
                 actionHtml: `<a class="btn btn-secondary btn-sm" href="#/devices"><i aria-hidden="true" class="bi bi-cpu"></i> ${this._esc(this.t('vbms.goDevices', 'Go to Devices'))}</a>`,
-            });
+            }));
         } else {
-            el.innerHTML = ids.map(id => this._vbmsCardHtml(id, data[id] || {})).join('');
+            // only what changed is touched: the focus and a selection survive the refresh
+            this._morph(el, ids.map(id => this._vbmsCardHtml(id, data[id] || {})).join(''));
             for (const id of [...(this._vbmsOpen || [])]) {
                 if (ids.includes(id)) this._vbmsFillPreview(id); else this._vbmsOpen.delete(id);
             }
@@ -62,6 +65,8 @@ Object.assign(JanitzaMonitor.prototype, {
         // the last cycle failed (the bus is down, a value does not fit): said before anything about
         // what it "sends" — the loop is alive, the frames are not going out
         if (s.running && s.last_error) return { dot: 'var(--danger,#c62828)', pill: 'bad', text: t('vbms.status.armedFailing', 'Armed · sending fails'), tip: s.last_error };
+        const cold = Object.entries(s.temps_missing || {});
+        if (s.running && s.data_state !== 'ok' && cold.length) return { dot: 'var(--warning,#b7791f)', pill: 'warn', text: t('vbms.status.armedNoTemp', 'Armed · a pack gives no temperature'), tip: t('vbms.status.armedNoTempTip', 'The frames carry the cell temperatures, and these packs do not give them, so they are left out: {packs}. Without them 0 °C would be sent.', { packs: cold.map(([d]) => d).join(', ') }) };
         const missing = Object.entries(s.limits_missing || {});
         if (s.running && s.data_state === 'ok' && missing.length) {
             const side = f => (f === 'charge_current_limit' ? t('vbms.sideCharge', 'charge') : t('vbms.sideDischarge', 'discharge'));
@@ -77,22 +82,54 @@ Object.assign(JanitzaMonitor.prototype, {
         return { dot: 'var(--warning,#b7791f)', pill: 'warn', text: t('vbms.status.armedIdle', 'Armed · not transmitting'), tip: s.last_error || t('vbms.status.armedIdleTip', 'Armed, but the transmitter is not running — the CAN interface is in listen-only. Take it out of listen-only on the host, then disarm and arm again.') };
     },
 
+    // one source pack: its name, and what keeps it out of the bank. A pack held for
+    // dropping out again and again stays out until somebody readmits it.
+    _vbmsPackHtml(id, pack, a) {
+        const t = (k, d, p) => this.t(k, d, p);
+        const chip = `<span class="dev-chip">${this._esc(pack)}</span>`;
+        const st = (a || {}).state;
+        if (st === 'held') return `${chip} <span class="sink-pill bad" title="${this._esc(t('vbms.pack.heldTip', 'It dropped out {n} times in a short time, so it is left out of the bank until it is readmitted.', { n: a.drops }))}">${this._esc(t('vbms.pack.held', 'held out: {n} drops', { n: a.drops }))}</span>
+            <button type="button" data-admin class="btn btn-secondary btn-sm" ${this._act('readmitVbmsPack', [id, pack])} aria-label="${this._esc(t('vbms.pack.readmitX', 'Readmit {pack}', { pack }))}"><i aria-hidden="true" class="bi bi-arrow-return-left"></i> ${this._esc(t('vbms.pack.readmit', 'Readmit…'))}</button>`;
+        if (st === 'out') return `${chip} <span class="sink-pill warn" title="${this._esc(t('vbms.pack.outTip', 'It gives no usable reading now, so the bank is counted without it.'))}">${this._esc(t('vbms.pack.out', 'out'))}</span>`;
+        if (st === 'returning') return `${chip} <span class="sink-pill warn" title="${this._esc(t('vbms.pack.returningTip', 'It reads again, and is counted once it has stayed good for the whole return time.'))}">${this._esc(a.return_in_s != null ? t('vbms.pack.returningIn', 'returns in {s} s', { s: Math.ceil(a.return_in_s) }) : t('vbms.pack.returning', 'returning'))}</span>`;
+        return chip;
+    },
+
+    async readmitVbmsPack(id, pack) {
+        const t = (k, d, p) => this.t(k, d, p);
+        if (this._vbmsBusy) return;
+        if (!await this.confirmAction({
+            title: t('vbms.pack.readmitTitle', 'Readmit {pack}?', { pack }),
+            message: t('vbms.pack.readmitMsg', 'It was left out of {name} because it kept dropping out. Check its wiring and readings first. It is counted again only after it has stayed good for the whole return time.', { name: id }),
+            confirmLabel: t('vbms.pack.readmitGo', 'Readmit'),
+            submit: async () => {
+                try {
+                    const r = await fetch(`/api/vbms/${encodeURIComponent(id)}/packs/${encodeURIComponent(pack)}/clear`, { method: 'POST' });
+                    return r.ok ? null : this._respError(r, await r.json().catch(() => ({})));
+                } catch (e) { return this._loadWhy(e); }
+            },
+        })) return;
+        this.showToast('success', t('vbms.pack.readmitted', '{pack} readmitted', { pack }));
+        this._loadVbms(true);
+    },
+
     _vbmsCardHtml(id, s) {
         const t = (k, d) => this.t(k, d);
         const st = this._vbmsState(s);
         const packs = (s.packs || []);
+        // an aggregation the user opened is drawn open, with what it last showed (VBMS-UI-1)
+        const pvOpen = !!this._vbmsOpen?.has(id);
         const packsHtml = packs.length
-            ? packs.map(p => `<span class="dev-chip">${this._esc(p)}</span>`).join(' ')
+            ? packs.map(p => this._vbmsPackHtml(id, p, (s.admission || {})[p])).join(' ')
             : `<span class="field-hint">${this._esc(t('vbms.packsNone', 'none'))}</span>`;
         return `
-        <div class="settings-card" data-vbms="${this._esc(id)}">
-            <div class="settings-card-header" style="flex-wrap:wrap;gap:8px;">
-                <h3 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                    <span class="status-dot" style="--dot:${st.dot}" aria-hidden="true"></span>
-                    ${this._esc(id)}
+        <div class="settings-card" data-key="${this._esc(id)}" data-vbms="${this._esc(id)}">
+            <div class="settings-card-header card-head">
+                <h3>
+                    <span class="card-name"><span class="status-dot" style="--dot:${st.dot}" aria-hidden="true"></span><span>${this._esc(id)}</span></span>
                     <span class="sink-pill ${st.pill}" title="${this._esc(st.tip)}">${this._esc(st.text)}</span>
                 </h3>
-                <div class="header-actions" style="display:flex;gap:6px;flex-wrap:wrap;">
+                <div class="header-actions">
                     ${s.not_built ? '' : s.armed
                         ? `<button data-admin class="btn btn-secondary btn-sm" ${this._act('setVbmsArmed', [id, false])}><i aria-hidden="true" class="bi bi-shield-slash"></i> ${this._esc(t('vbms.disarm', 'Disarm'))}</button>`
                         : `<button data-admin class="btn btn-primary btn-sm" ${this._act('setVbmsArmed', [id, true])}><i aria-hidden="true" class="bi bi-shield-check"></i> ${this._esc(t('vbms.arm', 'Arm…'))}</button>`}
@@ -107,8 +144,8 @@ Object.assign(JanitzaMonitor.prototype, {
                     <span class="field-hint" style="min-width:110px;">${this._esc(t('vbms.packs', 'Source packs'))}</span> ${packsHtml}</div>
                 ${s.not_built ? `<p style="margin:8px 0 0;">${this._esc(s.not_built)}</p><p class="field-hint">${this._esc(t('vbms.notBuiltFix', 'The edit form does not show every setting. If it is refused again, correct the virtual_bms block in config.yaml, or delete this one and create it again.'))}</p>` : ''}
                 <div style="margin-top:8px;"${s.not_built ? ' hidden' : ''}>
-                    <button class="btn btn-ghost btn-sm" data-vbms-pvbtn="${this._esc(id)}" aria-expanded="false" ${this._act('toggleVbmsPreview', [id])}><i aria-hidden="true" class="bi bi-table"></i> <span>${this._esc(t('vbms.showAgg', 'Show aggregation'))}</span></button>
-                    <div class="vbms-preview" data-vbms-pv="${this._esc(id)}" hidden style="margin-top:8px;"></div>
+                    <button class="btn btn-ghost btn-sm" data-vbms-pvbtn="${this._esc(id)}" aria-expanded="${pvOpen}" ${this._act('toggleVbmsPreview', [id])}><i aria-hidden="true" class="bi bi-table"></i> <span>${this._esc(pvOpen ? t('vbms.hideAgg', 'Hide aggregation') : t('vbms.showAgg', 'Show aggregation'))}</span></button>
+                    <div class="vbms-preview" data-vbms-pv="${this._esc(id)}"${pvOpen ? '' : ' hidden'} style="margin-top:8px;">${(pvOpen && (this._vbmsPvHtml || {})[id]) || ''}</div>
                 </div>
             </div>
         </div>`;
@@ -147,14 +184,15 @@ Object.assign(JanitzaMonitor.prototype, {
         el.hidden = false;
         this._vbmsPvButton(id, true);
         try {
-            const pv = await fetch(`/api/vbms/${encodeURIComponent(id)}/preview`).then(r => r.json());
+            const pv = await this._getJson(`/api/vbms/${encodeURIComponent(id)}/preview`);
             const now = this._vbmsPvEl(id);                 // the list may have been re-rendered meanwhile
             if (now && this._vbmsOpen && this._vbmsOpen.has(id)) {
-                now.innerHTML = this._vbmsPvHtml[id] = this._vbmsPreviewHtml(pv);
+                now._stHtml = null;                         // the cards' own redraw wrote in it too
+                this._morph(now, this._vbmsPvHtml[id] = this._vbmsPreviewHtml(pv));
             }
         } catch (e) {
             const now = this._vbmsPvEl(id);
-            if (now) now.innerHTML = `<p style="color:var(--danger,#c0392b);">${this._esc(this._errMsg(e))}</p>`;
+            if (now) now.innerHTML = this._vbmsPvHtml[id] = `<p role="alert" style="color:var(--danger,#c0392b);">${this._esc(this._loadWhy(e))}</p>`;
         }
     },
 
@@ -166,10 +204,14 @@ Object.assign(JanitzaMonitor.prototype, {
         const keys = [...new Set(packs.flatMap(p => Object.keys(p.values || {})))];
         // a pack contributes `voltage`; it is SENT as `pack_voltage` — look the sent value up
         // under the name the gateway says it is sent as, not under the pack's own key
-        const sent = k => (pv.sends || {})[(pv.sent_as || {})[k] || k];
+        // nothing goes out while it is not armed, or silent: what it WOULD send is
+        // said so, and with too few packs there is nothing it would send either
+        const silent = pv.data_state === 'silent', idle = pv.transmitting === false;
+        const sent = k => (silent ? null : (pv.sends || {})[(pv.sent_as || {})[k] || k]);
+        const ctl = k => (silent ? null : pv.control[k]);
         const head = `<tr><th style="text-align:left;">${this._esc(t('vbms.pvField', 'Field'))}</th>`
             + packs.map(p => `<th style="text-align:right;">${this._esc(p.id)}${p.eligible ? '' : ' ⚠'}</th>`).join('')
-            + `<th style="text-align:right;">${this._esc(t('vbms.pvSends', 'Sends'))}</th></tr>`;
+            + `<th style="text-align:right;">${this._esc(idle ? t('vbms.pvWould', 'Would send') : t('vbms.pvSends', 'Sends'))}</th></tr>`;
         const rows = keys.map(k => `<tr><td><code>${this._esc(k)}</code></td>`
             + packs.map(p => `<td style="text-align:right;">${p.values && p.values[k] != null ? this._esc(String(p.values[k])) : '—'}</td>`).join('')
             + `<td style="text-align:right;"><strong>${sent(k) != null ? this._esc(String(sent(k))) : '—'}</strong></td></tr>`).join('')
@@ -177,7 +219,7 @@ Object.assign(JanitzaMonitor.prototype, {
             // they are what the inverter obeys — shown, not left out
             + Object.keys(pv.control || {}).map(k => `<tr><td><code>${this._esc(k)}</code></td>`
                 + packs.map(() => '<td style="text-align:right;">·</td>').join('')
-                + `<td style="text-align:right;"><strong>${pv.control[k] != null ? this._esc(String(pv.control[k])) : '—'}</strong></td></tr>`).join('');
+                + `<td style="text-align:right;"><strong>${ctl(k) != null ? this._esc(String(ctl(k))) : '—'}</strong></td></tr>`).join('');
         const packNote = t('vbms.pvLive', '{live} of {total} packs live', { live: pv.packs_live, total: pv.packs_total });
         let cross = '';
         const xc = pv.inverter_check;
@@ -185,7 +227,8 @@ Object.assign(JanitzaMonitor.prototype, {
             const cell = (c, unit) => `${c.sent != null ? this._esc(String(c.sent)) : '—'}${unit} → ${c.received != null ? this._esc(String(c.received)) : '—'}${unit} ${c.received == null ? '' : (c.match ? '✓' : '⚠')}`;
             cross = `<p class="field-hint" style="margin-bottom:4px;">${this._esc(t('vbms.feeds', 'Feeds'))} <code>${this._esc(xc.inverter)}</code> — ${this._esc(t('vbms.pvSent', 'we send → it reads'))}: SOC ${cell(xc.soc, '%')} · V ${cell(xc.voltage, '')}</p>`;
         }
-        return cross + `<p class="field-hint">${this._esc(packNote)} · ${this._esc(t('vbms.pvFrames', 'frames'))}: ${this._esc((pv.frames || []).join(' '))}${pv.send_optional === false ? ` (${this._esc(t('vbms.pvCoreOnly', 'core only'))})` : ''}</p>
+        const quiet = silent ? t('vbms.pvSilent', 'Too few packs are live: it sends nothing.') : idle ? t('vbms.pvIdle', 'It is not transmitting now.') : '';
+        return cross + (quiet ? `<p class="field-hint" data-vbms-quiet><i aria-hidden="true" class="bi bi-info-circle"></i> ${this._esc(quiet)}</p>` : '') + `<p class="field-hint">${this._esc(packNote)} · ${this._esc(t('vbms.pvFrames', 'frames'))}: ${this._esc((pv.frames || []).join(' '))}${pv.send_optional === false ? ` (${this._esc(t('vbms.pvCoreOnly', 'core only'))})` : ''}</p>
             <table class="data-table" style="font-size:12.5px;"><thead>${head}</thead><tbody>${rows || `<tr><td colspan="99" class="field-hint">${this._esc(t('vbms.pvNoData', 'no live pack data'))}</td></tr>`}</tbody></table>`;
     },
 
@@ -264,13 +307,14 @@ Object.assign(JanitzaMonitor.prototype, {
         let ports, sources, profiles, inst = {};
         try {
             [ports, sources, profiles] = await Promise.all([
-                fetch(`/api/vbms/ports${id ? `?editing=${encodeURIComponent(id)}` : ''}`).then(r => r.json()).then(d => d.ports || []),
-                fetch('/api/vbms/sources').then(r => r.json()).then(d => d.sources || []),
-                fetch('/api/vbms/profiles').then(r => r.json()).then(d => d.profiles || []),
+                this._getJson(`/api/vbms/ports${id ? `?editing=${encodeURIComponent(id)}` : ''}`).then(d => d.ports || []),
+                this._getJson('/api/vbms/sources').then(d => d.sources || []),
+                this._getJson('/api/vbms/profiles').then(d => d.profiles || []),
             ]);
-            if (id) inst = await fetch(`/api/vbms/${encodeURIComponent(id)}`).then(r => r.json());
+            if (id) inst = await this._getJson(`/api/vbms/${encodeURIComponent(id)}`);
         } catch (e) {
-            body.innerHTML = `<p style="color:var(--danger,#c0392b);">${this._esc(this._errMsg(e))}</p>`;
+            body.innerHTML = this._loadFailed(t('vbms.formFailed', 'The form could not be loaded'), e,
+                `<button type="button" class="btn btn-ghost btn-sm" ${this._act('openVbmsModal', [id || ''])}>${this._esc(t('common.retry', 'Try again'))}</button>`);
             return;
         }
         body.innerHTML = this._vbmsFormHtml(inst, ports, sources, profiles);
@@ -285,7 +329,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const cvl = floor.charge_voltage_limit ?? 57.6;
         const dvl = floor.discharge_voltage_limit ?? 46.4;
         const chosenPacks = new Set(inst.packs || []);
-        const num = (id, label, val, step) => `<div class="form-group"><label for="${id}">${this._esc(label)}</label>
+        const num = (id, label, val, step) => `<div class="form-group"><label class="form-label" for="${id}">${this._esc(label)}</label>
             <input class="input" type="number" id="${id}" value="${val}" step="${step || 'any'}" min="0"></div>`;
         const portOpt = p => {
             const reserved = p.availability === 'reserved';
@@ -297,30 +341,30 @@ Object.assign(JanitzaMonitor.prototype, {
         };
         const warnLO = ports.some(p => p.listen_only && (p.name === inst.channel || p.availability !== 'reserved'));
         return `
-        <div class="form-group"><label for="vbfId">${this._esc(t('vbms.fId', 'Id'))}</label>
+        <div class="form-group"><label class="form-label" for="vbfId">${this._esc(t('vbms.fId', 'Id'))}</label>
             <input class="input" id="vbfId" value="${this._esc(inst.id || '')}" ${editing ? 'disabled' : ''} placeholder="deye-vbms"></div>
-        <div class="form-group"><label for="vbfName">${this._esc(t('vbms.fName', 'Name (optional)'))}</label>
+        <div class="form-group"><label class="form-label" for="vbfName">${this._esc(t('vbms.fName', 'Name (optional)'))}</label>
             <input class="input" id="vbfName" value="${this._esc(inst.name || '')}"></div>
-        <div class="form-group"><label for="vbfProfile">${this._esc(t('vbms.fProfile', 'Protocol profile'))}</label>
+        <div class="form-group"><label class="form-label" for="vbfProfile">${this._esc(t('vbms.fProfile', 'Protocol profile'))}</label>
             <select class="input" id="vbfProfile">${profiles.map(p => `<option value="${this._esc(p.id)}" ${p.id === inst.profile ? 'selected' : ''}>${this._esc(p.name || p.id)}</option>`).join('')}</select></div>
-        <div class="form-group"><label for="vbfPort">${this._esc(t('vbms.channel', 'CAN interface'))}</label>
+        <div class="form-group"><label class="form-label" for="vbfPort">${this._esc(t('vbms.channel', 'CAN interface'))}</label>
             <select class="input" id="vbfPort">${ports.map(portOpt).join('') || `<option value="">${this._esc(t('vbms.noPorts', 'no CAN interfaces found'))}</option>`}</select>
             ${warnLO ? `<p class="field-hint" style="color:var(--warning,#b7791f);">${this._esc(t('vbms.loWarn', 'A listen-only port can be saved, but it will not transmit until it is taken out of listen-only on the host.'))}</p>` : ''}</div>
-        <div class="form-group"><label>${this._esc(t('vbms.packs', 'Source packs'))}</label>
-            <div id="vbfPacks">${sources.length ? sources.map(s => `<label style="display:block;font-weight:normal;"><input type="checkbox" value="${this._esc(s.id)}" ${chosenPacks.has(s.id) ? 'checked' : ''}> ${this._esc(s.name || s.id)}</label>`).join('')
+        <div class="form-group"><div class="form-label" id="vbfPacksLabel">${this._esc(t('vbms.packs', 'Source packs'))}</div>
+            <div id="vbfPacks" class="check-grid" role="group" aria-labelledby="vbfPacksLabel">${sources.length ? sources.map(s => `<label class="checkbox-label"><input type="checkbox" value="${this._esc(s.id)}" ${chosenPacks.has(s.id) ? 'checked' : ''}> <span>${this._esc(s.name || s.id)}</span></label>`).join('')
                 : `<span class="field-hint">${this._esc(t('vbms.noSources', 'no battery devices configured'))}</span>`}</div></div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <div class="field-grid">
             ${num('vbfCcl', t('vbms.fCcl', 'Charge limit (A)'), ccl)}
             ${num('vbfDcl', t('vbms.fDcl', 'Discharge limit (A)'), dcl)}
             ${num('vbfCvl', t('vbms.fCvl', 'Charge voltage (V)'), cvl, '0.1')}
             ${num('vbfDvl', t('vbms.fDvl', 'Discharge voltage (V)'), dvl, '0.1')}
         </div>
-        <div class="form-group"><label for="vbfManuf">${this._esc(t('vbms.fManuf', 'Manufacturer'))}</label>
-            <input class="input" id="vbfManuf" value="${this._esc(inst.manufacturer || 'SHEnergy')}"></div>
-        <div class="form-group"><label for="vbfInverter">${this._esc(t('vbms.fInverter', 'Inverter it feeds (optional)'))}</label>
+        <div class="form-group"><label class="form-label" for="vbfManuf">${this._esc(t('vbms.fManuf', 'Manufacturer'))}</label>
+            <input class="input" id="vbfManuf" value="${this._esc(editing ? inst.manufacturer || '' : 'SHEnergy')}"></div>
+        <div class="form-group"><label class="form-label" for="vbfInverter">${this._esc(t('vbms.fInverter', 'Inverter it feeds (optional)'))}</label>
             <input class="input" id="vbfInverter" value="${this._esc(inst.inverter || '')}" placeholder="deye">
             <p class="field-hint">${this._esc(t('vbms.inverterHint', 'A device id — the preview then cross-checks what we send against what this inverter reports receiving.'))}</p></div>
-        <div class="form-group"><label style="font-weight:normal;"><input type="checkbox" id="vbfSendOptional" ${((inst.fields || {}).send_optional !== false) ? 'checked' : ''}> ${this._esc(t('vbms.fSendOptional', 'Send optional detail frames (cell extremes, alarms, manufacturer)'))}</label>
+        <div class="form-group"><label class="checkbox-label"><input type="checkbox" id="vbfSendOptional" ${((inst.fields || {}).send_optional !== false) ? 'checked' : ''}> <span>${this._esc(t('vbms.fSendOptional', 'Send optional detail frames (cell extremes, alarms, manufacturer)'))}</span></label>
             <p class="field-hint">${this._esc(t('vbms.sendOptionalHint', 'Off sends only the frames the inverter needs (limits, SOC, V/I/T, enables).'))}</p></div>`;
     },
 
@@ -331,9 +375,12 @@ Object.assign(JanitzaMonitor.prototype, {
         const numv = id => parseFloat(val(id));
         const packs = [...document.querySelectorAll('#vbfPacks input:checked')].map(c => c.value);
         const editing = this._vbmsEditing;
+        if (!document.getElementById('vbfId')) return;            // the form did not load: nothing to save
+        // left empty: null clears what is stored, a new one simply has none
+        const text = id => (val(id) || '').trim() || (editing ? null : undefined);
         const body = {
             id: editing || (val('vbfId') || '').trim(),
-            name: (val('vbfName') || '').trim() || undefined,
+            name: text('vbfName'),
             profile: val('vbfProfile'),
             channel: val('vbfPort'),
             packs,
@@ -341,8 +388,8 @@ Object.assign(JanitzaMonitor.prototype, {
             floor: { charge_current_limit: 0, discharge_current_limit: 0,
                      charge_voltage_limit: numv('vbfCvl'), discharge_voltage_limit: numv('vbfDvl'),
                      charge_enable: 0, discharge_enable: 0 },
-            manufacturer: (val('vbfManuf') || '').trim() || undefined,
-            inverter: (val('vbfInverter') || '').trim() || undefined,
+            manufacturer: text('vbfManuf'),
+            inverter: text('vbfInverter'),
             fields: { send_optional: !!(document.getElementById('vbfSendOptional') || {}).checked },
         };
         if (fb) fb.textContent = '';

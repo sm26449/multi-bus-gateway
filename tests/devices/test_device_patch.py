@@ -149,6 +149,21 @@ def test_the_outputs_section_applies_live_and_stores_what_the_sub_routes_store(t
 
 
 @needs_tc
+def test_an_output_keeps_the_keys_the_section_does_not_name(tmp_path):
+    cfg, client = _app(tmp_path)
+    out = {'opcua': {'enabled': True, 'fields': ['power_active_total']},
+           'rest_push': {'enabled': True, 'url': 'http://192.0.2.5/in', 'interval_s': 45, 'timeout': 25}}
+    assert _patch(client, 'inv1', {'outputs': out}, tag=_tag(client, 'inv1')).status_code == 200
+    res = _patch(client, 'inv1', {'outputs': {'opcua': {'enabled': False}, 'rest_push': {'enabled': False}}},
+                 tag=_tag(client, 'inv1'))
+    assert res.status_code == 200, res.text
+    raw = _raw(cfg, 'inv1')
+    assert raw['opcua'] == {'enabled': False, 'fields': ['power_active_total']}
+    assert raw['rest_push']['enabled'] is False and raw['rest_push']['url'] == 'http://192.0.2.5/in'
+    assert raw['rest_push']['interval_s'] == 45 and raw['rest_push']['timeout'] == 25
+
+
+@needs_tc
 def test_an_output_refused_names_its_field(tmp_path):
     cfg, client = _app(tmp_path)
     path = pathlib.Path(cfg.config_path)

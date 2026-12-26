@@ -60,6 +60,8 @@ Object.assign(JanitzaMonitor.prototype, {
         if (this._isLeaseRefusal(r, d)) {
             return [this._leaseText(det), this._dlg ? this.t('lease.again', 'Press the button again to go on without it.') : ''].filter(Boolean).join(' ');
         }
+        const why = this._whySaid(det);
+        if (why) return why;
         if (det && Array.isArray(det.errors)) return det.errors.join('; ');
         if (typeof det === 'string' && det) return det;
         return det ? this._errMsg(d) : `HTTP ${r.status}`;
@@ -123,7 +125,18 @@ Object.assign(JanitzaMonitor.prototype, {
         const $ = id => document.getElementById(id);
         const modal = $('appDialog');
         if (!modal) return Promise.resolve(cancelled);
-        return new Promise(resolve => {
+        // one text or a list of them: a text here broke the restore dialog, and every question after it
+        o = { ...o, details: [].concat(o.details || []).filter(Boolean) };
+        return new Promise((resolve, reject) => {
+            try { this._dialogBuild($, modal, kind, o, cancelled, resolve); } catch (e) {
+                // a dialog that did not open must not answer "cancelled" to every later one
+                this._dlg = null;
+                reject(e);
+            }
+        });
+    },
+
+    _dialogBuild($, modal, kind, o, cancelled, resolve) {
             const fields = (kind === 'values' ? (o.fields || []) : []).map(f => ({ kind: 'number', required: true, ...f }));
             if (o.typed) fields.push({ name: '__typed', kind: 'text', required: true, typed: String(o.typed),
                 label: this.t('dialog.typeToConfirm', 'Type {text} to confirm', { text: o.typed }) });
@@ -167,7 +180,6 @@ Object.assign(JanitzaMonitor.prototype, {
                 fields: fields.filter(f => !f.typed).map(f => ({ name: f.name, kind: f.kind, label: f.label || '',
                     initial: f.initial ?? '', min: f.min, max: f.max, required: f.required !== false })),
             } }));
-        });
     },
 
     _dialogField(f, i) {

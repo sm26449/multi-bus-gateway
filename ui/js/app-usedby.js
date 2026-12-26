@@ -26,12 +26,16 @@ Object.assign(JanitzaMonitor.prototype, {
         sequence:         ['bi-list-ol', 'usedby.sec.sequence', 'Sequences'],
         calculated:       ['bi-calculator', 'usedby.sec.calculated', 'Calculated values on other devices'],
         meter_link:       ['bi-speedometer2', 'usedby.sec.meter_link', 'Devices it measures'],
+        virtual_bms:      ['bi-battery-charging', 'usedby.sec.virtual_bms', 'Virtual BMS'],
         virtual_meter:    ['bi-hdd-network', 'usedby.sec.virtual_meter', 'Virtual meters'],
         template_formula: ['bi-file-earmark-code', 'usedby.sec.template_formula', 'Template formulas'],
         installation:     ['bi-diagram-3', 'usedby.sec.installation', 'Installations'],
         device:           ['bi-cpu', 'usedby.sec.device', 'Devices'],
         component:        ['bi-box', 'usedby.sec.component', 'Components'],
         attribute:        ['bi-tags', 'usedby.sec.attribute', 'Attribute entries'],
+        energy_overview:  ['bi-lightning-charge', 'usedby.sec.energy_overview', 'Energy overview'],
+        energy_fields:    ['bi-graph-up', 'usedby.sec.energy_fields', 'Energy counters of the device'],
+        opcua:            ['bi-share', 'usedby.sec.opcua', 'OPC UA fields of the device'],
         calculated_preset: ['bi-bookmark', 'usedby.sec.calculated_preset', 'Saved formula presets'],
     },
     _UB_SECTION_OF: {
@@ -50,7 +54,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const r = await fetch(`${this._ubUrl(kind, id)}/dependents`);
         if (!r.ok) throw new Error(this._respError(r, await r.json().catch(() => ({}))));
         const d = await r.json();
-        return { blocking: d.blocking || [], follows: d.follows || [] };
+        return { blocking: d.blocking || [], follows: d.follows || [], warnings: d.warnings || [] };
     },
 
     // the dependents as THINGS: one per (what it is, its id), holding every
@@ -141,6 +145,7 @@ Object.assign(JanitzaMonitor.prototype, {
     // the one line said to a screen reader when it changes
     _ubStatus(kind, ctx, deps) {
         const n = this._ubCount(deps);
+        if (!n && (deps?.warnings || []).length) return this.t('usedby.onlyWarned', 'Nothing holds back a delete of {what}, but it is named elsewhere.', { what: this._ubWhat(kind) });
         if (!n) return this.t('usedby.none', 'Nothing uses {what}.', { what: this._ubWhat(kind) });
         const leads = {
             device: ['usedby.lead.device', 'It cannot be deleted while {n} thing(s) use it. Change or remove them first, or disable it instead.'],
@@ -167,10 +172,13 @@ Object.assign(JanitzaMonitor.prototype, {
             }).join('');
         };
         const follows = this._ubThings(deps.follows);
+        // named by it, and no reason to refuse a delete: a Virtual BMS that is not armed
+        const warned = this._ubThings(deps.warnings);
+        const war = warned.length ? `<p class="field-hint">${this._esc(t('usedby.warned', 'These also name it. They do not hold back a delete, and stay without it:'))}</p>${sections(warned)}` : '';
         const fol = follows.length ? `<details class="ub-follows">
                 <summary>${this._esc(this.tn('usedby.follows', follows.length, '{n} thing(s) go with it when it is deleted'))}</summary>
                 ${sections(follows)}</details>` : '';
-        return `${sections(this._ubThings(deps.blocking))}${fol}`;
+        return `${sections(this._ubThings(deps.blocking))}${war}${fol}`;
     },
 
     // what a thing does with the object, said once on its row: a rule
@@ -218,7 +226,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     _ubCanOpen(type) {
-        return ['rule', 'sequence', 'device', 'installation', 'virtual_meter', 'template'].includes(type);
+        return ['rule', 'sequence', 'device', 'installation', 'virtual_meter', 'virtual_bms', 'template'].includes(type);
     },
 
     // the "Used by" card into host, with its loading and error states;
@@ -271,9 +279,18 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _ubFocus(host) {
         if (!host) return;
-        host.scrollIntoView({ block: 'start', behavior: 'smooth' });
         const h = host.querySelector('h3');
         if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+        // at once: the page is drawn again every few seconds, which stops a smooth scroll half way
+        host.scrollIntoView({ block: 'start' });
+        // …and what loads above it does not push it away, until the user moves
+        const page = this._scrollEl().firstElementChild?.parentElement;
+        const seen = new ResizeObserver(() => host.scrollIntoView({ block: 'start' }));
+        [...(page?.children || [])].forEach(x => seen.observe(x));
+        const ends = ['wheel', 'pointerdown', 'keydown', 'touchstart'];
+        const stop = () => { seen.disconnect(); ends.forEach(n => removeEventListener(n, stop, true)); };
+        ends.forEach(n => addEventListener(n, stop, true));
+        setTimeout(stop, 2500);
         host.classList.remove('st-highlight');
         void host.offsetWidth;
         host.classList.add('st-highlight');
@@ -312,7 +329,7 @@ Object.assign(JanitzaMonitor.prototype, {
             this.showToast('error', t('common.delete', 'Delete'), r.ok ? t('usedby.unexpected', 'The gateway gave an answer this page does not understand. Nothing was deleted from here.') : this._respError(r, d));
             return false;
         }
-        const follows = (d.dependents || {}).follows || [];
+        const follows = (d.dependents || {}).follows || [], warned = this._ubThings((d.dependents || {}).warnings);
         const comps = follows.filter(x => x.type === 'component');
         const details = [...(o.details || [])];
         // what goes with it, by kind: "Its 2 components go with it: …"
@@ -328,6 +345,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const [, key, fb] = this._UB_SECTIONS[this._UB_SECTION_OF[type] || type] || [null, `usedby.sec.${type}`, type];
             details.push(t('usedby.goesWith', '{what} ({n}) go with it: {names}', { what: t(key, fb), n: names.length, names: list }));
         });
+        if (warned.length) details.push(t('usedby.staysWithout', 'These name it and stay without it: {names}', { names: warned.map(x => `${t(...(this._UB_SECTIONS[x.section] || ['', x.section, x.section]).slice(1))} ${x.label}`).join(', ') }));
         if ((d.leases || []).length) {
             details.push(t('lease.first', 'First it is returned to its safe value: {list}', { list: d.leases.map(x => this._leaseLine(x)).join('; ') }));
         }
@@ -391,8 +409,12 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         const raw = id => { const r = (rules || []).find(x => x.id === id) || {}; return { ...(r.raw || {}), ...r }; };
         const out = [];
-        for (const x of this._ubThings(deps.blocking)) {
-            if (x.section === 'rule') {
+        const vb = (deps.warnings || []).filter(x => x.type === 'virtual_bms' && x.where === 'packs');
+        for (const x of this._ubThings([...deps.blocking, ...vb])) {
+            if (x.section === 'virtual_bms') {
+                out.push(vb.some(w => w.id === x.id) ? t('usedby.effVbmsOff', 'Virtual BMS {name}: it has a pack less (it is not armed now).', { name: x.label })
+                    : t('usedby.effVbms', 'Virtual BMS {name} is ARMED: it has a pack less; with too few packs its limits go to 0 and it falls silent.', { name: x.label }));
+            } else if (x.section === 'rule') {
                 const r = raw(x.id);
                 const live = r.mode === 'armed' && r.enabled !== false;
                 const reads = x.entries.some(e => e.type === 'rule_input');
@@ -425,9 +447,11 @@ Object.assign(JanitzaMonitor.prototype, {
         let deps = isInst ? (this._endpointUsedBy?.id === id ? this._endpointUsedBy.deps : null)
                           : (this._devDetail?.id === id ? this._devDetail.usedBy : null);
         if (!deps) { try { deps = await this._ubLoad(kind, id); } catch (e) { deps = { blocking: [], follows: [] }; } }
+        const named = !isInst && (this._devices || []).find(x => x.id === id)?.name;
+        const who = named && named !== id ? `${named} (${id})` : id;
         const ok = await this.confirmAction({
             title: isInst ? t('usedby.disableInstTitle', 'Disable installation {id}', { id })
-                          : t('usedby.disableDevTitle', 'Disable device {id}', { id }),
+                          : t('usedby.disableDevTitle', 'Disable device {id}', { id: who }),
             message: isInst ? t('usedby.disableInstMsg', 'All its units stop reading. The references to it stay, and it can be enabled again. What uses it reacts like this:')
                             : t('usedby.disableDevMsg', 'Its reading stops. The references to it stay, and it can be enabled again. What uses it reacts like this:'),
             details: await this._ubDisableEffects(deps),
@@ -458,7 +482,9 @@ Object.assign(JanitzaMonitor.prototype, {
         // from a template's View: the place opens behind the modal otherwise
         if (document.getElementById('tmViewModal')?.classList.contains('active')) this.closeModal('tmViewModal');
         if (type === 'device') {
-            await this.openDeviceDetail(id);
+            // its own badge: the page is already there
+            const here = tab === 'usedby' && this.currentPage === 'devices' && this._devDetail?.id === id && this._view?.type !== 'list';
+            if (!here) await this.openDeviceDetail(id);
             if (this._devDetail?.id !== id) return;
             if (tab === 'usedby') { this._switchDeviceTab('overview'); this._ubFocus(document.getElementById('devUsedBy')); return; }
             const want = (this._DTAB_ALIAS || {})[tab] || tab;
@@ -481,6 +507,7 @@ Object.assign(JanitzaMonitor.prototype, {
             return;
         }
         if (type === 'template') { this.viewTemplate(id); return; }
+        if (type === 'virtual_bms') { this.navigateTo('vbms'); return; }
         if (type === 'rule' || type === 'sequence') {
             const sel = type === 'rule' ? `[data-rule="${CSS.escape(String(id))}"]` : `[data-sequence="${CSS.escape(String(id))}"]`;
             this._pendingFocus = { sel, until: Date.now() + 60000, done: false };

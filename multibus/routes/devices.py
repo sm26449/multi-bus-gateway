@@ -39,6 +39,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple   # noqa: F401 — verb
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 
 from multibus.catalog.device_template import mppt_count_of as _mppt_count_of
+from multibus.core import storage
 from multibus.core.config import heartbeat_seconds
 from multibus.devices import client_start
 from multibus.devices.save_merge import BridgeConflict
@@ -80,6 +81,9 @@ def build(ctx) -> APIRouter:
     _apply_routing_defaults = ctx.apply_routing_defaults
     _autoselect_template_registers = ctx.autoselect_template_registers
     _built_sig = ctx.built_sig
+    _model_change, _model_stored, _model_said = ctx.model_change, ctx.model_stored, ctx.model_said
+    _drop_store, _forget_old_values = ctx.drop_store, ctx.forget_old_values
+    _device_value_topics = ctx.device_value_topics
     _components_on_create = ctx.components_on_create
     _delete_device_locked = ctx.delete_device_locked
     _device_deletable = ctx.device_deletable
@@ -111,7 +115,7 @@ def build(ctx) -> APIRouter:
         """All southbound devices with live health (device #1 first).
         Optional: ``q`` (search), ``kind``, ``type`` (the device type, a user
         type included), ``label`` (its identity labels), ``state``
-        (online/offline/disabled), ``protocol``, ``installation`` — each a
+        (online/offline/listening/waiting/disabled, as the interface counts them), ``protocol``, ``installation`` — each a
         comma list — and ``sort`` (name, id, kind, state, protocol; ``-`` for
         descending)."""
         # only admin sees raw credentials; viewer AND operator get redacted URLs
@@ -125,12 +129,14 @@ def build(ctx) -> APIRouter:
                    for d, c in registry]
         if all(v in (None, '') for v in (q, kind, state, protocol, installation, sort, type, label)):
             return {"devices": [e for _d, e in entries]}
+        from multibus.core import role as gateway_role
         from multibus.list_filters import FilterError, device_protocols, device_search_text, filter_devices
         rows = [(e, device_protocols(d), device_search_text(d, e, template_registry, redact=_redact))
                 for d, e in entries]
         try:
             return {"devices": filter_devices(rows, q=q, kind=kind, state=state, protocol=protocol,
-                                              installation=installation, sort=sort, type=type, label=label)}
+                                              installation=installation, sort=sort, type=type, label=label,
+                                              standby=not gateway_role.is_active())}
         except FilterError as err:
             raise HTTPException(status_code=422, detail={"errors": [str(err)], "fields": err.fields})
 
@@ -207,7 +213,11 @@ def build(ctx) -> APIRouter:
             if not config.preview_devices(device=raw):
                 raise HTTPException(status_code=422, detail={"errors": [
                     f"device {raw['id']!r} could not be built from the given data"]})
-            return {"status": "valid", "would": "create", "entry": _would_be_entry(raw)}
+            from multibus.devices.validation import same_address
+            _same = same_address(config, {**(raw.get('connection') or {}), 'protocol': raw.get('protocol')
+                                          or (raw.get('connection') or {}).get('protocol')}, raw['id'])
+            return {"status": "valid", "would": "create", "entry": _would_be_entry(raw),
+                    **({"same_address": _same} if _same else {})}
         # a new device is not served on OPC UA until someone says so (its
         # Outputs tab): a SCADA sees what it was given, not every new device
         raw.setdefault('opcua', {'enabled': False})
@@ -407,6 +417,9 @@ def build(ctx) -> APIRouter:
         the name apply live). `?dry_run=true` stores nothing and answers
         {status, would, changes: [{section, field, from, to}],
         restart_required, effects, locks}; it does not need If-Match.
+        A changed ``model.template`` also changes what is read, in the same
+        save (devices/model_change.py): both answers carry ``model`` —
+        {kept, new, gone, gone_values, units_changed, used_by, commands_off…}.
         `?intent=replace` (Replace hardware) also writes an energy-counter
         reset marker (``energy_counter_resets``). The write lock is not a
         section (its own route). The primary meter takes the same body
@@ -488,9 +501,9 @@ def build(ctx) -> APIRouter:
                 raw.pop('kind', None)
         plan: Dict[str, Any] = {}
         if 'outputs' in secs:
-            plan, oerr = _dp.outputs_plan(secs['outputs'], old_rest_headers=dev_cfg.rest_push.get('headers') or {},
+            plan, oerr = _dp.outputs_plan(secs['outputs'], old_rest_push=dev_cfg.rest_push or {},
                                           mask=_REST_HDR_MASK, flag=flag, heartbeat_ok=heartbeat_seconds,
-                                          opcua_block=_opcua_block)
+                                          opcua_block=lambda b: _opcua_block(b, dev_cfg))
             errors += oerr
         pg_clean: Dict = {}
         pg_changes: List[Dict] = []
@@ -511,7 +524,9 @@ def build(ctx) -> APIRouter:
             marks.append({'at': _dt.datetime.fromtimestamp(now, _dt.timezone.utc).isoformat(timespec='seconds'),
                           'ts': round(now, 3), 'reason': 'replace'})
             raw['energy_counter_resets'] = marks[-_COUNTER_RESETS_KEPT:]
-        changes = _dp.changes(before, raw) + pg_changes
+        # another model: its map is read from now on, and what the new one lacks goes
+        model_change = _model_change(dev_cfg, raw)
+        changes = _dp.changes(before, raw, ignore=('commands',) if model_change else ()) + pg_changes
         entry_changed = raw != prev
         built = config.preview_devices(device=raw)
         if not built:
@@ -533,8 +548,6 @@ def build(ctx) -> APIRouter:
                 effects.append(f"its {len(comps)} component(s) restart with it")
         elif changes:
             effects.append("applies live — acquisition keeps running")
-        if 'template' in put and any(c['field'] == 'template' for c in changes):
-            effects.append("the new template's registers are selected where the device has none selected")
         if plan.get('sinks') and ({'mqtt', 'ha_discovery'} & set(plan['sinks'])):
             effects.append("Home Assistant discovery is published again")
         if 'rest_push' in plan and any(c['field'].startswith('rest_push') for c in changes):
@@ -547,7 +560,7 @@ def build(ctx) -> APIRouter:
         would = 'update_restart' if restart else ('update' if changes else 'unchanged')
         if dry_run:
             return {"status": "valid", "would": would, "changes": changes, "restart_required": restart,
-                    "effects": effects, "locks": _patch_locks(dev_cfg)}
+                    "effects": effects, "locks": _patch_locks(dev_cfg), **_model_said(model_change)}
         if not changes and not restart:
             return {"status": "unchanged", "restarted": False, "changes": [],
                     "device": _device_entry(dev_cfg, client)}
@@ -555,6 +568,7 @@ def build(ctx) -> APIRouter:
         # first, on the wire they were taken on (ADR-0062)
         family = [dev_cfg] + config.component_devices(device_id)
         ends = _lease_ending(family, built + family[1:])
+        topics_before = _device_value_topics(dev_cfg) if model_change else set()
         with _safe.leaving(ends, f"saving '{device_id}'", force) as left:
             if pg_changes:
                 # the intervals (already checked) live in the device's register
@@ -565,13 +579,14 @@ def build(ctx) -> APIRouter:
                 except Exception as e:  # noqa: BLE001 — a corrupt file, a full disk: said, nothing stored
                     logger.warning("device %s: poll intervals not written (%s) — the edit is not saved", device_id, e)
                     raise HTTPException(status_code=422 if isinstance(e, ValueError) else 503, detail={
-                        "errors": [f"polling.poll_groups: the register file could not be written ({type(e).__name__}: "
-                                   f"{e}) — nothing was saved"],
+                        "errors": [f"polling.poll_groups: the register file could not be written "
+                                   f"({storage.said(e, config.config_path.parent)}) — nothing was saved"],
                         "fields": {"polling.poll_groups": "could not be written"}})
             new_cfg = dev_cfg
             if entry_changed:
                 try:
-                    new_cfg = config.upsert_raw_device(raw)        # the one config write
+                    with _model_stored(device_id, model_change):
+                        new_cfg = config.upsert_raw_device(raw)        # the one config write
                 except ValueError as e:
                     det: Dict[str, Any] = {"errors": [str(e)]}
                     if pg_changes:
@@ -581,12 +596,16 @@ def build(ctx) -> APIRouter:
                     raise HTTPException(status_code=422, detail=det)
             if restart:
                 client_start.retire(client)
+                if model_change:
+                    _drop_store(device_id)
                 _autoselect_template_registers(new_cfg)
                 _ensure_device_bucket(new_cfg)
                 new_client = _start_device_client(new_cfg)
                 registry.replace(device_id, new_cfg, client=new_client, add_if_missing=True)
                 _apply_rest_push(new_cfg)
                 _restart_devices(comps)
+                if model_change:
+                    _forget_old_values(device_id, topics_before)
             else:
                 registry.replace(device_id, new_cfg)            # keep the running client
                 new_client = registry.find(device_id)[2]
@@ -605,7 +624,7 @@ def build(ctx) -> APIRouter:
                         f"{' — restarted' if restart else ' — kept running'}"
                         f"{' [replace: counter reset marker]' if intent == 'replace' else ''}")
             return left.tell({"status": "updated", "restarted": restart, "changes": changes,
-                              "device": _device_entry(new_cfg, new_client)})
+                              "device": _device_entry(new_cfg, new_client), **_model_said(model_change)})
 
 
     @r.delete("/api/devices/{device_id}")
@@ -619,9 +638,11 @@ def build(ctx) -> APIRouter:
         ADR-0062). `?dry_run=true`: the same checks, nothing removed, with the
         live leases listed.
 
-        Asked first outside the device lock (a dry run never takes it, and a
-        disable or a write lock never waits on the walk), then asked again
-        under the lock, where the delete happens."""
+        Asked first outside the device-mutation lock (a dry run never takes it,
+        so a save of another device never waits on the walk), then asked again
+        under it, where the delete happens. The entry's own lock
+        (``device_write``) is held all along: another write to this same device,
+        its write lock included, waits, and so does a second dry run."""
         _device_deletable(device_id)
         _if_match = request.headers.get('if-match')     # checked by @ctx.device_write; again under the lock
         ans = _refuse_if_used('device', device_id, f"'{device_id}'", dry_run)

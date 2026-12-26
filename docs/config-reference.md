@@ -2,7 +2,7 @@
 
 Every knob the gateway reads — environment variables, every `config.yaml` key the
 parser actually understands, and the per-register options — in one place. Normal
-operation needs none of this by hand: the UI (Config → Settings) edits and
+operation needs none of this by hand: the UI (System → Settings) edits and
 persists `config.yaml` for you. This reference exists for pre-seeding deployments,
 reviewing a config in git, and understanding exactly what a key does.
 
@@ -56,7 +56,9 @@ section until the file is repaired.
 
 ### Config overrides (re-applied every start)
 
-These map 1:1 onto `config.yaml` keys and override them at each boot.
+These map 1:1 onto `config.yaml` keys and override them at each boot. A value the file already
+holds stays in the file: a save never replaces it with the environment's, so it is back when the
+variable goes. A key the file does not have yet is written with the environment's value (secrets never are).
 
 | Variable | Overrides | Notes |
 |----------|-----------|-------|
@@ -103,11 +105,11 @@ Consumed by `docker-compose.yml` for the bundled services — set them in `.env`
 |----------|---------|---------|
 | `MQTT_BROKER_PORT` / `MQTT_WS_PORT` | `1883` / `9001` | host-port mapping of the bundled broker (distinct from the gateway's `MQTT_PORT` override, which targets an EXTERNAL broker) |
 | `MQTT_EXPLORER_PORT` | `4000` | MQTT Explorer web UI |
-| `DOCKER_INFLUXDB_INIT_USERNAME` / `_PASSWORD` / `_ORG` / `_BUCKET` / `_ADMIN_TOKEN` | `admin` / **required** / `multibus` / `multibus` / **required** | InfluxDB first-boot self-setup; no built-in password or token since 3.81.0 — `docker compose up` refuses to start without them; paste the token into Config → InfluxDB |
+| `DOCKER_INFLUXDB_INIT_USERNAME` / `_PASSWORD` / `_ORG` / `_BUCKET` / `_ADMIN_TOKEN` | `admin` / **required** / `multibus` / `multibus` / **required** | InfluxDB first-boot self-setup; no built-in password or token since 3.81.0 — `docker compose up` refuses to start without them; paste the token into System → Settings → InfluxDB |
 | `GF_SECURITY_ADMIN_PASSWORD` | **required** | Grafana `admin` login (no built-in default since 3.81.0) |
 | `MQTT_USERNAME` / `MQTT_PASSWORD` | `mbg` / **required** | the bundled broker's only account; the broker refuses the `.env.example` placeholder (3.83.0) |
 | `STACK_BIND` | `0.0.0.0` | host interface the bundled broker, InfluxDB and Grafana bind to; `127.0.0.1` keeps them host-local |
-| `MBG_VERSION` | `latest` | image tag for the gateway and the serial bridge: a version, a minor line (`3.83`) or `latest` |
+| `MBG_VERSION` | `latest` | image tag for the gateway and the serial bridge: a version, a minor line (`3.102`) or `latest` |
 | `MQTT_BROKER_PORT` / `MQTT_WS_PORT` / `INFLUXDB_HOST_PORT` / `GRAFANA_HOST_PORT` / `MQTT_EXPLORER_PORT` | `1883` / `9001` / `8086` / `3000` / `4000` | host ports of the bundled services (Explorer only with `--profile debug`, on 127.0.0.1) |
 | `PV_STACK_NETWORK` | `pv-stack-network` | name of the docker network (created by the base file; joined as external by the overlay) |
 | `BRIDGE_EXCLUDE` | *(empty)* | serial adapters the bridge must never expose (`rtu-bridge` profile) |
@@ -211,6 +213,8 @@ its interval — the two numbers an interval is chosen from.
 | `publish_mode` | `changed` | `changed` or `all` |
 | `default_bucket_pattern` | the scope's: `{device}` (`legacy`), `{gateway}-{device}` (`gateway`) | bucket pattern seeded onto **new** devices; `{gateway}` as in `mqtt.default_topic_pattern`, and written out the same way |
 | `heartbeat_interval` | `600` (written into the file) | in `changed` mode, rewrite an *unchanged* value once it has not been written for this many seconds, so state timelines and "last value" panels always have a recent point; `write_interval` stays the minimum gap; whole seconds `0`–`86400`, `0` = off. A config.yaml without the key gets `600` written into it on its first load (one INFO log line); like any save from the UI, that one-time rewrite drops the file's comments and YAML anchors (`config.example.yaml` already has the key, so a fresh copy of it is never rewritten). From then on the file's value is the only one that runs (Settings → InfluxDB). A device or an installation sets its own in its `influxdb:` block (a device's **Outputs → InfluxDB** shows "gateway: N s" beside an empty field); a value that is not whole seconds is ignored with a warning (the gateway's applies). An installation's totals and its extra InfluxDB outputs use the installation's value, else the gateway's, so a total that stays at 0 W all night is still rewritten. **Upgrade note:** in a high-availability pair (available in MBG Pro) run the same version on both nodes — a newer node adds this key to a file synced from an older one. |
+| `raw_days` | `365` | how many days a bucket the gateway makes keeps every point: `0` = for ever, else `30`–`3650`. An existing bucket changes only from Settings → InfluxDB |
+| `archive` | `true` | keep older history as one row every 5 minutes in `<bucket>_5m`, without expiry |
 | `buffer_minutes` | `120` | store-and-forward: keep at most this much history while InfluxDB is down; replayed with original timestamps on reconnect |
 | `buffer_max_points` | `200000` | hard cap (drop-oldest) |
 | `buffer_persist` | `true` | persist the buffer to disk (see `INFLUX_BUFFER_PATH`) so it survives a restart during an outage |
@@ -843,7 +847,7 @@ rules:
     normal: { value: 100 }             # what "no step" asks for
     params: { revert_s: 0, ramp_s: 10 }  # fixed params sent with every want
     timing: { every_s: 2, debounce: 3, min_interval_s: 30, reassert_s: 120 }
-    # optional timers: for_s (a change wanted this long), min_on_s, min_off_s,
+    # optional timers: for_s (a change wanted this long), off_for_s (the same towards off), min_on_s, min_off_s,
     # max_on_s (then a rest of min_off_s), max_starts_per_h — on/off against off_value
     # (or a condition's else, a steps rule's normal); see rules.md §1
     on_stale: hold                     # hold | safe | <number> (fail closed to a value)
@@ -1006,7 +1010,10 @@ on template-shipped calculated fields, matched by name. It keeps what the
 operator decided — which rows are selected, dashboard/UI flags, MQTT/InfluxDB
 switches and topics, thresholds, and every formula — and adds no row, unless
 asked (`?add_new=true`; the UI asks): then the template's calculated fields
-the unit does not have are added — one deleted on purpose comes back. The
+the unit does not have are added — one deleted on purpose comes back. A field
+the unit reads unlike the template (address, data type, scale, offset, scale
+factor) is listed apart, unticked: the template may have been corrected, or the
+operator may have meant it; only the ones ticked change. The
 units restart so the pipeline sees the new metadata; an installation's unit
 is refreshed through its installation, so every unit stays alike.
 

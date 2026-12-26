@@ -10,6 +10,7 @@ bus_scan.py; FINDINGS L3-F1).
   bridge, while a preview or a scan of that bus runs; 422 on a range, a
   timeout or a connection a save would refuse; 429 past the global cap),
   then run in the background;
+- ``GET /api/bus-scan`` → the scans running or just ended, by bus;
 - ``GET /api/bus-scan/{job}`` → progress and the units found;
 - ``DELETE /api/bus-scan/{job}`` → stops it at the next unit.
 
@@ -103,6 +104,13 @@ def build(ctx) -> APIRouter:
         anything. 202 {job, mode, transport, where, bus, shared_with, total}."""
         job = launch(ctx, request, payload)
         return JSONResponse(status_code=202, content=started(job))
+
+    @r.get("/api/bus-scan")
+    def bus_scan_list():
+        """The scans running now and the ones of the last ten minutes, newest
+        first: {scans: [{job, state, mode, where, bus, shared_with, done,
+        total, started, finished}]}."""
+        return {"scans": bus_scan.jobs()}
 
     @r.get("/api/bus-scan/{job}")
     def bus_scan_status(job: str):

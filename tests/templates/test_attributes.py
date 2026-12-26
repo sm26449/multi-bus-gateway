@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """Asset attributes (docs/attributes.md): the catalog's checks, the config
 store, the service's lifecycle and privacy, the API's roles, and the bundle
 wiring (snapshots, mirror, export, import)."""
@@ -397,6 +399,7 @@ def test_meta_is_published_retained_by_the_active_gateway_only(tmp_path):
     m._publish = lambda topic, payload, retain=None: (m.sent.append((topic, payload, retain)), True)[1]
     m.discovery_hooks = []
     cfg = write_config(tmp_path)
+    m.config = cfg.mqtt                                  # the connection's own prefix is what counts (REV-MQTT-2)
     cfg.ui.auth_enabled, cfg.ui.auth_username, cfg.ui.auth_password = True, "admin", _authmod.hash_password("pw")
     app, _ = create_api(cfg, None, m, None, devices=[(d, None) for d in cfg.devices])
     client = TestClient(app, raise_server_exceptions=False)

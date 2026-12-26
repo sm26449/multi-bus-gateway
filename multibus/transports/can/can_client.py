@@ -40,6 +40,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from .can_link import link_state, listen_only, parse_listen_only  # noqa: F401 — the driver reports both
 from multibus.codec.can_signal import decode_signal, frame_key, signal_bits
 from multibus.codec.value_decode import apply_corrections
+from multibus.core import why as _why
 from multibus.transports.health import age_s, health
 
 logger = logging.getLogger(__name__)
@@ -182,7 +183,7 @@ def hear(can_cfg: Dict[str, Any], seconds: float = 2.0, clock: Callable[[], floa
     try:
         car.open()
     except (OSError, ValueError) as e:
-        out['open_error'] = str(e)
+        out['open_error'] = _why.said(e, channel, 'no_interface')
         return out
     try:
         end = clock() + seconds
@@ -190,7 +191,7 @@ def hear(can_cfg: Dict[str, Any], seconds: float = 2.0, clock: Callable[[], floa
             try:
                 f = car.recv()
             except OSError as e:
-                out['open_error'] = str(e)
+                out['open_error'] = _why.said(e, channel, 'no_interface')
                 break
             if f is None:
                 continue
@@ -354,10 +355,11 @@ class CanClient:
         try:
             self._carrier.open()
         except OSError as e:
-            if str(e) != self.open_error:
+            said = _why.said(e, self.channel, 'no_interface')
+            if said != self.open_error:
                 logger.warning("CAN %s (%s): cannot listen on %s — %s (trying again every %g s)",
                                self.device_id, self.carrier_name, self.channel, e, self.REOPEN_S)
-            self.open_error = str(e)
+            self.open_error = said
             self.connected = False
             return False
         if self.open_error:
@@ -396,7 +398,7 @@ class CanClient:
                     break
                 # the interface went down or away: say it, close, open again
                 logger.warning("CAN %s: %s lost — %s", self.device_id, self.channel, e)
-                self.open_error = str(e)
+                self.open_error = _why.said(e, self.channel, 'no_interface')
                 self.connected = False
                 self._carrier.close()
                 continue
@@ -415,7 +417,6 @@ class CanClient:
         mono = time.monotonic() if now_mono is None else now_mono
         ts = time.time() if now_ts is None else now_ts
         self.frames += 1
-        self.last_rx_mono, self.last_rx_ts = mono, ts
         with self._lock:
             rows = self._by_frame.get((can_id, extended))
         if not rows:
@@ -425,6 +426,9 @@ class CanClient:
                 self.unknown_ids[k] = self.unknown_ids.get(k, 0) + 1
             return
         self.matched_frames += 1
+        # health is this device's own frames: an inverter talking on the bus does not keep a dead
+        # battery alive (AUD-ACQ-3)
+        self.last_rx_mono, self.last_rx_ts = mono, ts
         out: Dict[int, Dict[str, Any]] = {}
         failed = False
         for r, first in rows:
@@ -508,10 +512,10 @@ class CanClient:
                           reason=self.open_error or 'not listening')
         if self.last_rx_mono is None:
             return health('stale', stale=True, staleness_age_s=None,
-                          reason='no frame heard yet')
+                          reason='no frame of this device heard yet')
         bound = self.stale_after_s if stale_threshold_s is None else stale_threshold_s
         age = time.monotonic() - self.last_rx_mono
         if age > bound:
             return health('stale', stale=True, staleness_age_s=round(age, 1),
-                          reason=f'no frame for {int(age)}s')
+                          reason=_why.reason('silent', age=_why.lasted(age)))
         return health('ok', stale=False, staleness_age_s=round(age, 1))

@@ -82,7 +82,8 @@ endpoints:
 opcua_output: { enabled: true }             # the primary device (umg512)
 ```
 
-API: `POST /api/devices/<id>/opcua-output {enabled, fields}`; a device's
+API: `POST /api/devices/<id>/opcua-output {enabled, fields}` (`fields: []`
+= every value; a key left out stays as it is); a device's
 `sinks.opcua` says whether it is served and whether the server runs.
 
 ---
@@ -118,6 +119,8 @@ tag list therefore survives a restart of the gateway. Each node has:
 | **UncertainLastUsableValue** | older than that: the source is slow or stuck |
 | **UncertainNoCommunicationLastUsableValue** | the device does not answer; the value is its last good one |
 | **BadWaitingForInitialData** | nothing read yet |
+| **BadDataUnavailable** | the device no longer has this value (its measurement was removed); the node stays, without a value, until the gateway restarts |
+| **BadTypeMismatch** | the source now sends something the node's type cannot hold (a text on a Boolean) |
 
 **SourceTimestamp** is the moment the value was read from the device;
 ServerTimestamp is the moment it was published.

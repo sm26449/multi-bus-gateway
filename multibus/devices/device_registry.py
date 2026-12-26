@@ -70,6 +70,7 @@ class DeviceRegistry:
         self._pairs: List[Tuple[Any, Any]] = []      # (DeviceConfig, client|None)
         self.values: Dict[str, Dict[int, Dict]] = {} # device_id -> live store
         self.applied_wire: Dict[str, tuple] = {}     # device_id -> wire its client was built with
+        self.state_since: Dict[str, tuple] = {}      # device_id -> (its last state, monotonic since)
         self.lock = threading.Lock()
         # devices being removed or moved to another wire: the write heads refuse
         # everything but a return to safe (ADR-0062 D4)
@@ -220,6 +221,7 @@ class DeviceRegistry:
                     break
             self.values.pop(device_id, None)
             self.applied_wire.pop(device_id, None)
+            self.state_since.pop(device_id, None)
 
     def resync(self, device_cfgs, primary_client) -> None:
         """Re-sync every pair against freshly rebuilt DeviceConfigs (a primary

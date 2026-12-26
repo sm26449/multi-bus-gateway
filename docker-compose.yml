@@ -67,7 +67,7 @@ services:
       - VMETER_PORT_START=${VMETER_PORT_START:-1502}
       - VMETER_PORT_END=${VMETER_PORT_END:-1512}
       # Modbus / MQTT / InfluxDB connection settings are configured from the UI
-      # (Config -> Settings) and persisted to the mounted config/config.yaml, applied
+      # (System -> Settings) and persisted to the mounted config/config.yaml, applied
       # live without a restart. The app prompts you on first run if it can't connect.
       # If you'd rather pre-seed them from the environment, uncomment the lines below
       # (and set them in .env) — note an env value OVERRIDES the UI/yaml on every start.
@@ -115,7 +115,7 @@ services:
   # keeps the broker (and InfluxDB/Grafana below) host-local; the default
   # publishes them on the LAN, authenticated.
   # Already have a broker? `docker compose up -d multi-bus-gateway` starts
-  # the gateway alone and you point it at yours from Config -> MQTT.
+  # the gateway alone and you point it at yours from System -> Settings -> MQTT.
   mosquitto:
     # Pinned minor: upstream :latest float has broken retain semantics before.
     image: eclipse-mosquitto:2.1.2-alpine
@@ -185,12 +185,15 @@ services:
     environment:
       # First-boot self-setup: working defaults so history/energy work out of
       # the box. CHANGE the password/token before any real exposure (.env) —
-      # then paste the same token in the gateway (Config -> InfluxDB).
+      # then paste the same token in the gateway (System -> Settings -> InfluxDB).
       - DOCKER_INFLUXDB_INIT_MODE=setup
       - DOCKER_INFLUXDB_INIT_USERNAME=${DOCKER_INFLUXDB_INIT_USERNAME:-admin}
       - DOCKER_INFLUXDB_INIT_PASSWORD=${DOCKER_INFLUXDB_INIT_PASSWORD:?set DOCKER_INFLUXDB_INIT_PASSWORD in .env (3.81.0, no built-in default)}
       - DOCKER_INFLUXDB_INIT_ORG=${DOCKER_INFLUXDB_INIT_ORG:-multibus}
       - DOCKER_INFLUXDB_INIT_BUCKET=${DOCKER_INFLUXDB_INIT_BUCKET:-multibus}
+      # how long this first bucket keeps every point; older history stays at 5 minutes
+      # in <bucket>_5m, written by the gateway (0 = for ever; read at the first boot only)
+      - DOCKER_INFLUXDB_INIT_RETENTION=${DOCKER_INFLUXDB_INIT_RETENTION:-365d}
       - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=${DOCKER_INFLUXDB_INIT_ADMIN_TOKEN:?set DOCKER_INFLUXDB_INIT_ADMIN_TOKEN in .env (3.81.0, no built-in default)}
     networks:
       - monitoring

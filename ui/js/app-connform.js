@@ -4,30 +4,20 @@
  */
 // The connection form — augments JanitzaMonitor.prototype. The form object
 // (_cfForm) under the connection step (conn-step.js: Add, prefix csAdd; the
-// Edit modal, prefix ddv) and the primary meter's own form (prefix ddv). Its model and what it sends are
-// ConnformModel's (connform-model.js); this draws it, reads it back, places
-// the gateway's refusals at their fields and runs its Test.
+// Edit modal, prefix ddv), which draws the questions and reads them back. Here:
+// what a form holds and sends (ConnformModel's, connform-model.js), the parts
+// the step takes as they are (the serial ports, MQTT, the timeout), the
+// gateway's refusals placed at their fields, and Test.
 //
-//   _cfMount(host, px, M, opts) → the form; this._cf[px] is the live one
-//   opts: { context: 'add'|'edit', lockClass, lockMode, primary, allowNone,
-//           deviceId, template: () => id, onChange }
+//   _cfForm(host, px, M, opts) → the form; this._cf[px] is the live one
+//   opts: { context: 'add'|'edit', primary, deviceId, template: () => id, onChange }
 Object.assign(JanitzaMonitor.prototype, {
 
-    _cfMount(host, px, M, opts = {}) {
-        const form = this._cfForm(host, px, M, opts);
-        // a new device opens on a bridge its mode can use (RTU over the
-        // network starts on the first bridge there is — unless an address
-        // was typed instead: M.legacy, kept across Back/Next)
-        if (opts.context !== 'edit') this._cfFitBridge(form);
-        this._cfRender(form);
-        return form;
-    },
-
-    // the form object both connection forms share (this one and the
-    // connection step, conn-step.js): its model, what it sends, its Test.
-    // A form may draw itself (form.html), read itself (form.inputs), name
-    // its fields (form.fieldId), judge more (form.moreErrors) and say what
-    // the serial picker judges ports for (form.pickerRole).
+    // the form object of the connection step (conn-step.js): its model, what
+    // it sends, its Test. The step gives it how it is drawn (form.html), read
+    // back (form.inputs) and its fields named (form.fieldId), what more it
+    // judges (form.moreErrors) and what the serial picker judges ports for
+    // (form.pickerRole).
     _cfForm(host, px, M, opts = {}) {
         const CM = window.ConnformModel;
         const form = {
@@ -39,7 +29,7 @@ Object.assign(JanitzaMonitor.prototype, {
         form.M.keepalive = M.keepalive;
         form.orig.keepalive = M.keepalive;
         form.read = () => {
-            const inputs = this._cfIn(form);
+            const inputs = form.inputs();
             form.M = CM.apply(form.M, inputs, form.shown);
             // what was read is in M now: the next read counts what changed
             // since — a field cleared, refused and typed back to the value
@@ -63,7 +53,6 @@ Object.assign(JanitzaMonitor.prototype, {
         form.wire = () => CM.wire(form.M);
         form.testConnection = () => CM.testConnection(form.M, opts.context === 'edit' ? form.orig : null);
         form.dirty = () => Object.keys(CM.payload(form.M, form.orig, { context: 'edit', primary: !!opts.primary })).length > 0;
-        form.fieldId = path => this._cfFieldId(form, path);
         form.showErrors = fields => {
             // a refusal at the path field is never hidden in a closed "Advanced"
             for (const p of Object.keys(fields || {})) {
@@ -78,22 +67,72 @@ Object.assign(JanitzaMonitor.prototype, {
         return form;
     },
 
-    // what a form shows now, as field keys (its own reader, or this form's)
-    _cfIn(form) {
-        return form.inputs ? form.inputs() : this._cfInputs(form);
-    },
-
-    // a connection about to be sent, with the adapter its bus was picked as
-    // (Scan): set when the address is the picked one, cleared (null) when an
-    // edit moves a bus-bound device to another address by hand — the bus
-    // guard then learns the new one on the first connect
+    // a connection about to be sent: the adapter its bus is bound to is cleared
+    // (null) when an edit moves the device to another address by hand — the
+    // bus guard then learns the new one on the first connect
     _cfWithAdapter(form, conn) {
         if (!form || !conn || conn.bridge || !('host' in conn || 'port' in conn)) return conn;
-        const host = String(conn.host ?? form.M.host ?? ''), port = String(conn.port ?? form.M.port ?? '');
-        const pk = form.picked;
-        if (pk && pk.adapter && pk.host === host && pk.port === port) return { ...conn, adapter: pk.adapter };
         if (form.opts.context === 'edit') return { ...conn, adapter: null };
         return conn;
+    },
+
+    // `now` drawn again as `next`, around the field in use: that element (and
+    // what holds it) stays in the page, so its focus, its selection and a
+    // double click under way are never lost. false: it has no place in `next`
+    // (`self`: its own attributes too)
+    _cfSwap(now, next, self = false) {
+        const path = (el, root) => { const out = []; for (let n = el; n && n !== root; n = n.parentElement) out.unshift(n); return out; };
+        const attrs = (a, b) => {
+            for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
+            for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
+        };
+        if (self) attrs(now, next);
+        const live = document.activeElement;
+        const twin = live && live.id && live !== now && now.contains(live) && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(live.tagName)
+            ? next.querySelector(`#${CSS.escape(live.id)}`) : null;
+        const A = twin ? path(live, now) : [], B = twin ? path(twin, next) : [];
+        if (!twin || live.type !== twin.type || A.length !== B.length || A.some((n, i) => n.tagName !== B[i].tagName)) {
+            now.replaceChildren(...next.childNodes);
+            return false;
+        }
+        // (its value now: a new value attribute alone changes an untouched field)
+        const want = twin.value, checked = twin.checked, had = live.value;
+        let p = now, q = next;
+        A.forEach((a, i) => {
+            const b = B[i], kids = [...q.childNodes], at = kids.indexOf(b);
+            for (const n of [...p.childNodes]) if (n !== a) n.remove();
+            a.before(...kids.slice(0, at));
+            a.after(...kids.slice(at + 1));
+            attrs(a, b);
+            p = a; q = b;
+        });
+        const relisted = live.tagName === 'SELECT' && live.innerHTML !== twin.innerHTML;
+        if (live.tagName === 'BUTTON' || relisted) live.replaceChildren(...twin.childNodes);
+        // (options that move in one by one leave the first of them chosen)
+        if (relisted) live.value = want;
+        else if (/^(radio|checkbox)$/.test(live.type)) live.checked = checked;
+        else if (live.tagName !== 'BUTTON' && had.trim() !== want && !(live.inputMode === 'numeric' && had !== '' && +had === +want)) {
+            live.value = want;
+            // another suggestion in the field just entered: typing replaces it
+            if (live.tagName === 'INPUT') live.select();
+        }
+        return true;
+    },
+
+    // a redraw waits for a press under way to end: what is pressed is still
+    // there when it is let go, so the click counts
+    _cfAfterPress(fn) {
+        if (!this._cfPress) {
+            const s = this._cfPress = { down: false, todo: [] };
+            const run = () => { clearTimeout(s.t); s.down = false; s.todo.splice(0).forEach(f => f()); };
+            document.addEventListener('pointerdown', () => { s.down = true; clearTimeout(s.t); s.t = setTimeout(run, 1500); }, true);
+            // in a field the first press may be half of a double click: what
+            // is under the pointer stays put until the second one had its time
+            const up = ev => { clearTimeout(s.t); s.t = setTimeout(run, ev.target?.matches?.('input:not([type=radio]):not([type=checkbox]), textarea') ? 400 : 0); };
+            for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, up, true);
+            document.addEventListener('keydown', run, true);       // before the key is typed: it lands in what is shown
+        }
+        if (this._cfPress.down) this._cfPress.todo.push(fn); else fn();
     },
 
     // draw (or redraw after a change of mode or bridge) and remember what it
@@ -102,12 +141,14 @@ Object.assign(JanitzaMonitor.prototype, {
         // a field that loses focus as it is drawn over fires its change: a
         // form drawing itself ignores it (form.rendering), never draws twice at once
         form.rendering = true;
+        const next = document.createElement('div');
+        next.innerHTML = form.html();
         try {
-            form.host.innerHTML = form.html ? form.html() : this._cfHtml(form);
+            this._cfSwap(form.host, next);
         } finally {
             form.rendering = false;
         }
-        form.shown = this._cfIn(form);
+        form.shown = form.inputs();
         // on a saved device, a change of how it is reached (UDP, framing, a
         // bridge left) is said beside it as soon as it is made
         if (form.opts.context === 'edit' && !form.host._cfWatch) {
@@ -116,292 +157,15 @@ Object.assign(JanitzaMonitor.prototype, {
                 const f = (this._cf || {})[form.px];
                 const hint = document.getElementById(form.px + 'RouteHint');
                 if (!f || !hint) return;
-                const M = window.ConnformModel.apply(f.M, this._cfIn(f), f.shown);
+                const M = window.ConnformModel.apply(f.M, f.inputs(), f.shown);
                 const note = this._cfRouteNote(M, f.orig);
                 hint.hidden = !note;
                 const txt = hint.querySelector('span');
                 if (txt && note) txt.textContent = note;
             });
         }
-        if (focusId) document.getElementById(focusId)?.focus();
+        if (focusId && document.activeElement?.id !== focusId) document.getElementById(focusId)?.focus();
         form.opts.onChange?.(form);
-    },
-
-    // read what is on screen, then redraw (a mode, a bridge, a bus picked)
-    _cfRerender(px, el) {
-        const form = (this._cf || {})[px];
-        if (!form) return;
-        form.read();
-        if (el && el.name === `${px}Proto`) {
-            // RTU opens where the bus is found: a serial port of this host
-            // when it has one (a HAT, a USB adapter), else a bridge — never a
-            // "recommended" network default for a local port (L3-F5)
-            form.M.mode = el.value === 'rtu' ? (form.orig.mode === 'rtu' || form.orig.mode === 'rtu_tap' ? form.orig.mode : this._cfRtuFirst()) : el.value;
-            this._cfFitBridge(form);
-        } else if (el && el.name === `${px}RtuMode`) {
-            form.M.mode = el.value;
-            this._cfFitBridge(form);
-        } else if (el && el.id === `${px}Bridge`) {
-            const b = (this._bridges || []).find(x => x.id === el.value);
-            form.M.bridge = el.value;
-            form.M.bridge_port = ((b?.ports || [])[0] || {}).port ?? null;
-        }
-        this._cfRender(form, el?.id || null);
-    },
-
-    // a bridge chosen in one mode that the new mode cannot use is dropped:
-    // TCP goes through a gateway, RTU over the network and listening need RTU
-    _cfFitBridge(form) {
-        const M = form.M;
-        if (!M.bridge) {
-            // RTU over the network starts on the first bridge there is
-            if (M.mode === 'rtu-tcp' && !M.legacy && this._rtuBridges().length) {
-                const b = this._rtuBridges()[0];
-                M.bridge = b.id;
-                M.bridge_port = ((b.ports || [])[0] || {}).port ?? null;
-            }
-            return;
-        }
-        const gw = this._bridgeType(((this._bridges || []).find(b => b.id === M.bridge) || {}).type).framing === 'modbus_tcp';
-        const ok = M.mode === 'tcp' ? gw : (M.mode === 'rtu-tcp' || M.mode === 'rtu_tap') ? !gw : false;
-        if (!ok) { M.bridge = ''; M.bridge_port = null; }
-    },
-
-    // the RTU mode a new device opens on: direct serial when this host has
-    // a serial port it may use, else over the network when a bridge is known
-    _cfRtuFirst() {
-        const ports = ((this._serialPorts || {}).ports || []).filter(p => SerialPorts.choice(p, { role: 'poll' }).pickable);
-        return ports.length || !this._rtuBridges().length ? 'rtu' : 'rtu-tcp';
-    },
-
-    // bridges that pass RTU frames (a Modbus TCP gateway is reached as TCP)
-    _rtuBridges() {
-        return (this._bridges || []).filter(b => this._bridgeType(b.type).framing !== 'modbus_tcp');
-    },
-
-    // ── reading it back ─────────────────────────────────────────────────────
-    // the field keys of what the form shows now (never a hidden mode's fields)
-    _cfInputs(form) {
-        const px = form.px, M = form.M;
-        const g = id => document.getElementById(px + id);
-        const val = id => g(id)?.value;
-        const out = {};
-        const put = (k, id, check = false) => {
-            const el = g(id);
-            if (!el) return;
-            out[k] = check ? !!el.checked : el.value;
-        };
-        const proto = document.querySelector(`input[name="${px}Proto"]:checked`)?.value;
-        const rtuMode = document.querySelector(`input[name="${px}RtuMode"]:checked`)?.value;
-        out.mode = proto === 'rtu' ? (rtuMode || M.mode) : (proto || M.mode);
-        switch (M.mode) {
-        case 'tcp':
-            put('via', 'Gw');
-            if (!M.bridge) { put('host', 'Host'); put('port', 'Port'); put('udp', 'Udp', true); }
-            put('unit_id', 'Unit'); put('timeout', 'Timeout');
-            break;
-        case 'rtu-tcp':
-            if (g('Bridge')) {
-                out.bridge = val('Bridge') || '';
-                put('bridge_port', 'BridgePort');
-                put('unit_id', 'UnitBr'); put('timeout', 'TimeoutBr');
-            } else {
-                put('host', 'RtuHost'); put('port', 'RtuPort'); put('unit_id', 'UnitB'); put('timeout', 'TimeoutB');
-                put('framing', 'FramingB');
-            }
-            break;
-        case 'rtu':
-        case 'rtu_tap':
-            put('via', 'TapWhere');
-            if (!M.bridge) {
-                put('serial_port', 'Serial');
-                put('baudrate', 'Baud'); put('parity', 'Parity'); put('stopbits', 'Stop'); put('bytesize', 'Bits');
-            }
-            if (M.mode === 'rtu') { put('framing', 'Framing'); put('timeout', 'TimeoutR'); }
-            put('unit_id', 'UnitR');
-            break;
-        case 'seplos_v2':
-            put('sv_where', 'SvWhere');
-            out.bus_mode = document.querySelector(`input[name="${px}SvMode"]:checked`)?.value || M.bus_mode || '';
-            if (M.net) { put('host', 'SvHost'); put('port', 'SvPort'); }
-            else {
-                put('serial_port', 'Serial');
-                put('baudrate', 'Baud'); put('parity', 'Parity'); put('stopbits', 'Stop'); put('bytesize', 'Bits');
-            }
-            put('unit_id', 'UnitS');
-            if (M.bus_mode === 'poll') put('timeout', 'TimeoutS');
-            break;
-        case 'http':
-            put('url', 'Url');
-            break;
-        case 'can':
-            put('carrier', 'CanCarrier'); put('channel', 'CanChannel');
-            put('bitrate', 'CanBitrate'); put('stale_after_s', 'CanStale');
-            break;
-        case 'mqtt':
-            put('broker', 'Broker'); put('mqtt_port', 'MqttPort'); put('topic', 'MqttTopic'); put('vars', 'MqttVars');
-            put('username', 'MqttUser'); put('password', 'MqttPass');
-            put('tls', 'MqttTls', true); put('tls_insecure', 'MqttTlsInsecure', true);
-            put('ka_mode', 'KaMode'); put('ka_topic', 'KaTopic'); put('ka_first', 'KaFirst');
-            put('ka_payload', 'KaPayload'); put('ka_every', 'KaEvery');
-            break;
-        default:
-            break;
-        }
-        return out;
-    },
-
-    // a server path → the input that holds it, in the mode shown
-    _cfFieldId(form, path) {
-        const CM = window.ConnformModel;
-        const M = form.M, px = form.px;
-        if (path === 'id' || path === 'name' || path === 'template') return null;
-        const key = CM.fieldOf(path, M);
-        if (!key) return null;
-        const legacy = M.mode === 'rtu-tcp' && !M.bridge;
-        const sv = M.mode === 'seplos_v2';
-        const id = {
-            via: M.mode === 'tcp' ? 'Gw' : 'TapWhere',
-            bridge: 'Bridge', bridge_port: 'BridgePort',
-            host: sv ? 'SvHost' : legacy ? 'RtuHost' : 'Host',
-            port: sv ? 'SvPort' : legacy ? 'RtuPort' : 'Port',
-            bus_mode: 'SvMode-poll', sv_where: 'SvWhere',
-            mqtt_port: 'MqttPort',
-            unit_id: sv ? 'UnitS' : M.mode === 'tcp' ? 'Unit' : M.mode === 'rtu-tcp' ? (legacy ? 'UnitB' : 'UnitBr') : 'UnitR',
-            timeout: sv ? 'TimeoutS' : M.mode === 'tcp' ? 'Timeout' : M.mode === 'rtu-tcp' ? (legacy ? 'TimeoutB' : 'TimeoutBr') : 'TimeoutR',
-            serial_port: 'Serial', baudrate: 'Baud', parity: 'Parity', stopbits: 'Stop', bytesize: 'Bits',
-            framing: legacy ? 'FramingB' : 'Framing',
-            url: 'Url', broker: 'Broker', topic: 'MqttTopic', username: 'MqttUser', password: 'MqttPass',  // leak-check: ok — field ids
-            tls: 'MqttTls', tls_insecure: 'MqttTlsInsecure', vars: 'MqttVars',
-            ka_mode: 'KaMode', ka_topic: 'KaTopic', ka_every: 'KaEvery',
-            carrier: 'CanCarrier', channel: 'CanChannel', bitrate: 'CanBitrate', stale_after_s: 'CanStale',
-        }[key];
-        return id && document.getElementById(px + id) ? px + id : null;
-    },
-
-    // ── drawing it ─────────────────────────────────────────────────────────
-    _cfHtml(form) {
-        const CM = window.ConnformModel;
-        const { px, M, opts } = form;
-        const t = (k, d, p) => this.t(k, d, p);
-        const cls = CM.classOf;
-        const lockClass = opts.lockClass || null;
-        const isRtu = ['rtu', 'rtu-tcp', 'rtu_tap'].includes(M.mode);
-        // what may not be chosen: the primary is Modbus TCP; a device holding
-        // components keeps how it is reached; an edit keeps its class
-        const off = p => opts.primary ? p !== 'tcp'
-            : opts.lockMode ? p !== (isRtu ? 'rtu' : M.mode)
-            : !!lockClass && cls(p) !== lockClass;
-        const seg = (value, label, on) => `<label class="seg-btn ${on ? 'on' : ''} ${off(value) ? 'disabled' : ''}"><input type="radio" id="${px}Proto-${value}" name="${px}Proto" value="${value}" ${on ? 'checked' : ''} ${off(value) ? 'disabled' : ''} ${this._act('_cfRerender', [px], { el: true, on: 'change' })}><span class="s"></span> ${label}</label>`;
-        const lockHint = opts.primary
-            ? t('cf.primaryLock', 'The primary meter is read over Modbus TCP: its address may change, not how it is reached.')
-            : opts.lockMode ? t('cf.holdsLock', 'It holds components, which are read through it: how it is reached stays as it is.')
-            : lockClass === 'modbus' ? t('devices.wizard.protoModbusOnly', 'A Modbus device can move between Modbus TCP, RTU, over the network or listen-only — its register map stays valid. HTTP and MQTT read by path, so they need a new device.')
-            : lockClass ? t('devices.wizard.protoLocked', 'Fixed after creation — the template map is transport-specific.') : '';
-        const routeNote = opts.context === 'edit' ? this._cfRouteNote(M, form.orig) : '';
-        // while choosing (Add Device): what the chosen kind is, under the choice
-        const kindHint = opts.context === 'add' ? this._cfKindHint(M.mode) : '';
-        const test = this._cfTestHtml(form);
-        return `
-        <fieldset class="cf-fieldset">
-        <legend class="wiz-eyebrow">${t('devices.wizard.protoQ', 'How is it connected?')}</legend>
-        <div class="seg" role="radiogroup" aria-label="${this._esc(t('devices.wizard.protocol', 'Protocol'))}" ${kindHint ? `aria-describedby="${px}KindHint"` : ''}>
-            ${seg('tcp', 'Modbus TCP', M.mode === 'tcp')}
-            ${seg('rtu', 'Modbus RTU', isRtu)}
-            ${seg('http', 'HTTP / JSON', M.mode === 'http')}
-            ${seg('mqtt', 'MQTT', M.mode === 'mqtt')}
-            ${seg('can', 'CAN', M.mode === 'can')}
-            ${seg('seplos_v2', this._esc(t('cf.svSeg', 'Seplos V2 BMS')), M.mode === 'seplos_v2')}
-            ${opts.allowNone ? seg('none', this._esc(t('wizMtr.segShort', 'Meters only')), M.mode === 'none') : ''}
-        </div>
-        ${kindHint ? `<div class="field-hint cf-note cf-kind-hint" id="${px}KindHint">${this._esc(kindHint)}</div>` : ''}
-        ${lockHint ? `<div class="field-hint cf-lock"><i aria-hidden="true" class="bi bi-lock"></i> ${lockHint}</div>` : ''}
-        <div class="field-hint cf-route" id="${px}RouteHint" role="status" ${routeNote ? '' : 'hidden'}><i aria-hidden="true" class="bi bi-arrow-repeat"></i> <span>${this._esc(routeNote)}</span></div>
-        </fieldset>
-        ${M.mode === 'none' ? `<div id="${px}NoneFields"><p class="field-hint"><i aria-hidden="true" class="bi bi-lightning"></i> ${t('wizMtr.lead', 'For equipment with no communication of its own (a UPS, a charger, a boiler): it is measured by meters you already have — one on its supply, or one on what goes in and one on what comes out. Next you say what it is and which meters measure it.')}</p></div>` : ''}
-        ${M.mode === 'http' ? this._cfHttpHtml(form, test) : ''}
-        ${M.mode === 'tcp' ? this._cfTcpHtml(form, test) : ''}
-        ${isRtu ? this._cfRtuHtml(form, test) : ''}
-        ${M.mode === 'mqtt' ? this._cfMqttHtml(form, test) : ''}
-        ${M.mode === 'seplos_v2' ? this._cfSeplosHtml(form, test) : ''}
-        ${M.mode === 'can' ? this._cfCanHtml(form, test) : ''}`;
-    },
-
-    // the line under the connection choice: what the chosen kind is — each
-    // kind its own, from the language files; a kind they have no line for
-    // shows none (never another kind's)
-    _cfKindHint(mode) {
-        const kind = ['rtu', 'rtu-tcp', 'rtu_tap'].includes(mode) ? 'rtu' : String(mode || '');
-        if (!kind || !(this._t && this._t[`cf.kindHint.${kind}`])) return '';
-        return this.t(`cf.kindHint.${kind}`);
-    },
-
-    // a Seplos V2 BMS: its own ASCII protocol, read-only. Where the bus is (a
-    // serial port here, or a bridge's raw TCP port) and how it is read: the
-    // gateway asks (poll) or only listens to a master pack (listen)
-    _cfSeplosHtml(form, test) {
-        const { px, M } = form;
-        const t = (k, d) => this.t(k, d);
-        const listen = M.bus_mode === 'listen', poll = M.bus_mode === 'poll';
-        const rer = this._act('_cfRerender', [px], { el: true, on: 'change' });
-        // nothing chosen for a new device: the user says whether a master is on the bus
-        const mode = (value, label) => `<label class="seg-btn ${M.bus_mode === value ? 'on' : ''}"><input type="radio" id="${px}SvMode-${value}" name="${px}SvMode" value="${value}" ${M.bus_mode === value ? 'checked' : ''} ${rer}><span class="s"></span> ${label}</label>`;
-        return `<fieldset class="cf-fieldset" id="${px}SeplosFields"><legend class="sr-only">Seplos V2</legend>
-            <div class="seg seg-sm" role="radiogroup" aria-label="${this._esc(t('cf.svModeQ', 'How the gateway reads the bus'))}">
-                ${mode('poll', this._esc(t('cf.svPoll', 'Ask the packs (poll)')))}
-                ${mode('listen', this._esc(t('cf.svListen', 'Listen only')))}
-            </div>
-            <div class="form-row">
-                <div class="form-group"><label class="form-label" for="${px}SvWhere">${t('devices.wizard.tapWhere', 'Where the bus is')}</label>
-                    <select id="${px}SvWhere" class="input" ${rer}>
-                        <option value="serial" ${M.net ? '' : 'selected'}>${this._esc(t('devices.wizard.tapLocal', 'A serial port on this host'))}</option>
-                        <option value="net" ${M.net ? 'selected' : ''}>${this._esc(t('cf.svNet', 'A serial bridge on the network (host and port)'))}</option></select></div>
-                ${M.net ? `<div class="form-group flex-2"><label class="form-label" for="${px}SvHost">${t('cf.bridgeHost', 'Bridge address')}</label>
-                    <input type="text" id="${px}SvHost" class="input" value="${this._esc(M.host)}" placeholder="192.168.1.80" spellcheck="false" autocomplete="off"></div>
-                    ${this._cfNum(px, 'SvPort', t('lbl.port', 'Port'), M.port ?? '', 1, 65535, '')}`
-                : ''}
-            </div>
-            ${M.net ? '' : this._cfSerialHtml(form)}
-            <div class="form-row">
-                ${this._cfNum(px, 'UnitS', t('cf.packAddr', 'Pack address'), M.unit_id, 0, 255, this._esc(t('cf.packAddrHint', 'The pack’s DIP switch address (ADR)')))}
-                ${poll ? this._cfTimeout(px, 'TimeoutS', M) : ''}
-            </div>
-            ${M.net ? '' : this._serialLineHtml(px, M)}
-            <div class="field-hint cf-note"><i aria-hidden="true" class="bi ${listen ? 'bi-ear' : 'bi-info-circle'}"></i> ${!M.bus_mode
-                ? t('cf.svModeHint', 'Choose first: if a master pack already polls this bus (the inter-pack bus of a bank), only listen; ask the packs only on a bus with no other master.')
-                : listen ? t('cf.svListenNote', 'Listen only: a master pack already polls this bus — the gateway never transmits, it decodes the answers the pack at this address gives, at the master’s rhythm. Several packs can listen on one bus, each with its own address.')
-                : t('cf.svPollNote', 'The gateway is the master and asks the pack at this address, read commands only. Never poll a bus where a master pack already polls (the inter-pack bus): listen there. Seplos V2 packs usually talk at 9600 8N1.')}</div>
-            <div class="field-hint">${t('cf.svReadOnly', 'Read-only: the driver can only send read commands, nothing on the pack can be changed from the gateway. Not yet verified on hardware.')}</div>
-            ${test}</fieldset>`;
-    },
-
-    // a CAN link: the carrier, the interface it listens on, the bitrate the
-    // bus runs at (set by the host, shown), how long a quiet bus stays fresh.
-    // The gateway never transmits on it; the interface itself is made
-    // listen-only by the host (ip link … listen-only on).
-    _cfCanHtml(form, test) {
-        const { px, M } = form;
-        const t = (k, d) => this.t(k, d);
-        const rates = [125000, 250000, 500000, 1000000];
-        if (M.bitrate != null && !rates.includes(+M.bitrate)) rates.push(+M.bitrate);
-        return `<fieldset class="cf-fieldset" id="${px}CanFields"><legend class="sr-only">CAN</legend>
-            <div class="form-row">
-                <div class="form-group"><label class="form-label" for="${px}CanCarrier">${t('cf.canCarrier', 'Carrier')}</label>
-                    <select id="${px}CanCarrier" class="input" aria-describedby="${px}CanCarrierHint">
-                        <option value="socketcan" ${M.carrier !== 'bridge' ? 'selected' : ''}>SocketCAN</option>
-                        <option value="bridge" disabled>${this._esc(t('cf.canBridgeLater', 'Serial bridge (later)'))}</option></select>
-                    <div class="field-hint" id="${px}CanCarrierHint">${t('cf.canCarrierHint', 'A CAN interface the gateway process sees (a USB adapter, a HAT).')}</div></div>
-                <div class="form-group"><label class="form-label" for="${px}CanChannel">${t('cf.canChannel', 'Interface')}</label>
-                    <input type="text" id="${px}CanChannel" class="input" value="${this._esc(M.channel || '')}" placeholder="can0" spellcheck="false" autocomplete="off">
-                    <div class="field-hint">${t('cf.canChannelHint', 'As the host names it: can0, can1, vcan0.')}</div></div>
-                <div class="form-group"><label class="form-label" for="${px}CanBitrate">${t('cf.canBitrate', 'Bitrate — set by the host, shown only')}</label>
-                    <select id="${px}CanBitrate" class="input" aria-describedby="${px}CanBitrateHint">
-                        ${rates.map(r => `<option value="${r}" ${+M.bitrate === r ? 'selected' : ''}>${r / 1000} kbit/s</option>`).join('')}</select>
-                    <div class="field-hint" id="${px}CanBitrateHint">${t('cf.canBitrateHint', 'What the bus runs at; the host sets it on the interface, the gateway does not change it.')}</div></div>
-                ${this._cfNum(px, 'CanStale', t('cf.canStale', 'Stale after (s)'), M.stale_after_s ?? 5, 1, 3600, `1–3600 · ${t('common.default', 'default')} 5`)}
-            </div>
-            <div class="field-hint cf-note" id="${px}CanNote"><i aria-hidden="true" class="bi bi-ear"></i> ${t('cf.canListenNote', 'Listen-only: the gateway never transmits on a CAN bus — it decodes the frames it hears. Set the interface listen-only on the host too: ip link set can0 type can bitrate 500000 listen-only on. Test says whether the interface exists, is up and listen-only, and what it hears in 2 s.')}</div>
-            ${test}</fieldset>`;
     },
 
     // what a save of M would do to how it is reached, said beside the choice:
@@ -418,10 +182,10 @@ Object.assign(JanitzaMonitor.prototype, {
         return '';
     },
 
-    // what the serial picker judges a port for: the form's own say (the
-    // connection step: an unanswered role is 'unknown', L3-F4), else the mode's
+    // what the serial picker judges a port for (an unanswered role is
+    // 'unknown', L3-F4)
     _cfPickerRole(form) {
-        return form.pickerRole ? form.pickerRole() : SerialPorts.role(form.M.mode, form.M.bus_mode);
+        return form.pickerRole();
     },
 
     // Test's action: the names the forms always had (e2e and docs refer to
@@ -438,88 +202,15 @@ Object.assign(JanitzaMonitor.prototype, {
             <span class="wiz-test-result" id="${form.px}TestResult" role="status" aria-live="polite"></span></div>`;
     },
 
-    _cfNum(px, id, label, value, min, max, hint) {
+    // a text field: a number field hands a word it cannot read back as empty,
+    // and empty means the default (FE-07). The model judges the range.
+    _cfNum(px, id, label, value, hint) {
         return `<div class="form-group"><label class="form-label" for="${px}${id}">${label}</label>
-            <input type="number" id="${px}${id}" class="input" value="${this._esc(value ?? '')}" min="${min}" max="${max}" inputmode="numeric">
+            <input type="text" id="${px}${id}" class="input" value="${this._esc(value ?? '')}" inputmode="numeric" autocomplete="off" spellcheck="false">
             ${hint ? `<div class="field-hint">${hint}</div>` : ''}</div>`;
     },
-    _cfUnit(px, id, M) {
-        return this._cfNum(px, id, this.t('lbl.unitId', 'Unit ID'), M.unit_id, 0, 255, `0–255 · ${this.t('common.default', 'default')} 1`);
-    },
     _cfTimeout(px, id, M) {
-        return this._cfNum(px, id, this.t('lbl.timeoutS', 'Timeout (s)'), M.timeout ?? 3, 1, 30, `1–30 · ${this.t('common.default', 'default')} 3`);
-    },
-
-    _cfHttpHtml(form, test) {
-        const { px, M } = form;
-        const t = (k, d) => this.t(k, d);
-        return `<fieldset class="cf-fieldset" id="${px}HttpFields"><legend class="sr-only">HTTP / JSON</legend>
-            <div class="form-group">
-                <label class="form-label" for="${px}Url">${t('devices.wizard.httpUrl', 'JSON endpoint URL')}</label>
-                <input type="url" id="${px}Url" class="input" value="${this._esc(M.url || '')}" placeholder="http://192.168.1.50/rpc/Shelly.GetStatus" spellcheck="false">
-                <div class="field-hint">${t('devices.wizard.httpHint', 'The device polls this URL and reads values by the template’s json_path. Values arrive already scaled.')}</div>
-            </div>${test}</fieldset>`;
-    },
-
-    _cfTcpHtml(form, test) {
-        const { px, M, opts } = form;
-        const t = (k, d) => this.t(k, d);
-        const bridged = !!M.bridge;
-        return `<fieldset class="cf-fieldset" id="${px}TcpFields"><legend class="sr-only">Modbus TCP</legend>
-            ${opts.primary ? '' : this._cfGatewayPickHtml(form)}
-            <div class="form-row">
-                ${bridged ? '' : `<div class="form-group flex-2"><label class="form-label" for="${px}Host">${t('lbl.hostIp', 'Host / IP')}</label>
-                    <input type="text" id="${px}Host" class="input" value="${this._esc(M.host)}" placeholder="192.168.1.60" spellcheck="false" autocomplete="off"></div>
-                ${this._cfNum(px, 'Port', t('lbl.port', 'Port'), M.port ?? 502, 1, 65535, `1–65535 · ${t('common.default', 'default')} 502`)}`}
-                ${this._cfUnit(px, 'Unit', M)}
-                ${this._cfTimeout(px, 'Timeout', M)}
-            </div>
-            ${bridged || opts.primary ? '' : `<label class="checkbox-label cf-check ${opts.lockMode ? 'disabled' : ''}" title="${this._esc(t('devices.wizard.udpHint', 'Some devices and gateways answer Modbus TCP frames in UDP datagrams (usually port 502) instead of a TCP connection. Use it only when the manual says UDP.'))}">
-                <input type="checkbox" id="${px}Udp" ${M.udp ? 'checked' : ''} ${opts.lockMode ? 'disabled' : ''}> <span>${t('devices.wizard.udp', 'Over UDP (datagrams instead of a connection)')}</span></label>`}
-            ${test}</fieldset>`;
-    },
-
-    _cfRtuHtml(form, test) {
-        const { px, M, opts } = form;
-        const t = (k, d) => this.t(k, d);
-        const rtuBridge = M.mode === 'rtu-tcp';
-        const tap = M.mode === 'rtu_tap';
-        const tapNet = tap && !!M.bridge;
-        const mode = (value, label, extra = '') => `<label class="seg-btn ${M.mode === value ? 'on' : ''}"><input type="radio" id="${px}RtuMode-${value}" name="${px}RtuMode" value="${value}" ${M.mode === value ? 'checked' : ''} ${opts.lockMode && M.mode !== value ? 'disabled' : ''} ${this._act('_cfRerender', [px], { el: true, on: 'change' })}><span class="s"></span> ${label}${extra}</label>`;
-        let body;
-        if (rtuBridge) {
-            const legacy = !M.bridge;
-            const rtuBridges = this._rtuBridges().length;
-            body = `<div id="${px}RtuBridge">
-                ${legacy ? (rtuBridges && !opts.lockMode ? `<div class="field-hint cf-note"><a href="#" ${this._act('_cfUseBridge', [px])}>${t('cf.useBridge', 'Reach it through a bridge instead')}</a></div>`
-                                       : this._cfBridgePickHtml(form)) : this._cfBridgePickHtml(form)}
-                <div id="${px}LegacyScan" ${legacy ? '' : 'hidden'}>${legacy ? this._cfLegacyHtml(form) : ''}</div>
-                ${test}</div>`;
-        } else {
-            body = `<div id="${px}RtuDirect">
-                ${tap ? this._cfTapWhereHtml(form) : ''}
-                ${tapNet ? '' : this._cfSerialHtml(form)}
-                <div class="form-row">
-                    ${tap ? '' : `<div class="form-group"><label class="form-label" for="${px}Framing">${t('devices.wizard.framing', 'Framing')}</label>
-                        <select id="${px}Framing" class="input" title="${this._esc(t('devices.wizard.framingHint', 'RTU (binary, CRC) is what almost every device speaks. ASCII (“:” … LRC, readable hex) is found on older PLCs and meters — use it only when the manual says Modbus ASCII. All slaves on one line speak the same one.'))}">
-                            <option value="rtu" ${M.framing !== 'ascii' ? 'selected' : ''}>RTU</option>
-                            <option value="ascii" ${M.framing === 'ascii' ? 'selected' : ''}>ASCII</option></select></div>`}
-                    ${this._cfUnit(px, 'UnitR', M)}
-                    ${tap ? '' : this._cfTimeout(px, 'TimeoutR', M)}
-                </div>
-                ${tapNet ? '' : this._serialLineHtml(px, M)}
-                ${tapNet ? `<div class="field-hint cf-note"><i aria-hidden="true" class="bi bi-ear"></i> ${t('devices.wizard.rtuTapNetNote', 'Listen-only through the bridge: another master already polls this bus — the gateway never transmits, it decodes the answers that unit gives, at the master’s rhythm. Several taps can listen to one bus, each with its own unit id; a bus is either polled or tapped. After saving, Test on the device shows what the tap hears.')}</div>`
-                : tap ? `<div class="field-hint cf-note"><i aria-hidden="true" class="bi bi-ear"></i> ${t('devices.wizard.rtuTapNote', 'Listen-only: another master already polls this bus — the gateway never transmits, it decodes the answers that unit gives. Values arrive at the master’s rhythm; several taps can share one port (same baud/parity). The adapter must be mapped into the container (e.g. devices: /dev/ttyUSB1). After saving, Test on the device shows what the tap hears.')}</div>`
-                : `<div class="field-hint cf-note">${t('devices.wizard.rtuNote', 'The serial adapter must be attached to the host and mapped into the container (e.g. devices: /dev/ttyUSB0:/dev/ttyUSB0). Polling starts right after saving.')}</div>`}
-                ${tap && form.opts.context === 'add' ? '' : test}</div>`;
-        }
-        return `<fieldset class="cf-fieldset" id="${px}RtuFields"><legend class="sr-only">Modbus RTU</legend>
-            <div class="seg seg-sm" role="radiogroup" aria-label="${this._esc(t('devices.wizard.rtuMode', 'RTU connection mode'))}">
-                ${mode('rtu', t('devices.wizard.rtuDirect', 'Direct serial'))}
-                ${mode('rtu-tcp', t('devices.wizard.rtuOverNet', 'Over network (auto-detect)'))}
-                ${mode('rtu_tap', t('devices.wizard.rtuTap', 'Listen only (tap)'))}
-            </div>
-            ${body}</fieldset>`;
+        return this._cfNum(px, id, this.t('lbl.timeoutS', 'Timeout (s)'), M.timeout ?? 3, `1–30 · ${this.t('common.default', 'default')} 3`);
     },
 
     // ── the serial port of this host (ADR-0028) ──────────────────────────
@@ -705,234 +396,6 @@ Object.assign(JanitzaMonitor.prototype, {
         list.innerHTML = this._cfSerialListHtml(form);
     },
 
-    // RTU over the network without a bridge record: its address typed, or
-    // found by a scan of the serial bridge next to the gateway
-    _cfLegacyHtml(form) {
-        const { px, M } = form;
-        const t = (k, d) => this.t(k, d);
-        return `<div class="form-row align-end">
-                <div class="form-group flex-2">
-                    <label class="form-label" for="${px}Adapter">${t('devices.wizard.adapter', 'USB serial adapter')}</label>
-                    <select id="${px}Adapter" class="input" ${this._act('_cfAdapterPick', [px], { value: true, on: 'change' })}>${this._cfAdapterOptions(form)}</select>
-                </div>
-                <div class="form-group">
-                    <button type="button" class="btn btn-secondary btn-sm" id="${px}ScanBtn" ${this._act('_cfScanBridge', [px], { el: true })}>
-                        <i aria-hidden="true" class="bi bi-arrow-repeat"></i> ${t('devices.wizard.scan', 'Scan')}</button>
-                </div>
-            </div>
-            <div class="form-row">
-                <div class="form-group flex-2"><label class="form-label" for="${px}RtuHost">${t('cf.bridgeHost', 'Bridge address')}</label>
-                    <input type="text" id="${px}RtuHost" class="input" value="${this._esc(M.host)}" placeholder="192.168.1.80" spellcheck="false" autocomplete="off"></div>
-                ${this._cfNum(px, 'RtuPort', t('lbl.port', 'Port'), M.port ?? '', 1, 65535, '')}
-                ${this._cfUnit(px, 'UnitB', M)}
-                ${this._cfTimeout(px, 'TimeoutB', M)}
-                <div class="form-group"><label class="form-label" for="${px}FramingB">${t('devices.wizard.framing', 'Framing')}</label>
-                    <select id="${px}FramingB" class="input">
-                        <option value="rtu" ${M.framing !== 'ascii' ? 'selected' : ''}>RTU</option>
-                        <option value="ascii" ${M.framing === 'ascii' ? 'selected' : ''}>ASCII</option></select></div>
-            </div>
-            <div class="field-hint" id="${px}BridgeHint">${M.host
-                ? this._esc(t('devices.wizard.bridgeBound', 'Bound to {ep} — the adapter keeps this endpoint across replug.').replace('{ep}', `${M.host}:${M.port ?? ''}`))
-                : t('devices.wizard.bridgeScanHint', 'Plug the adapter in and press Scan. Baud rate is set on the bridge (default 9600 8N1).')}</div>
-            <div id="${px}PortsBlocked">${this._bridgeWarningsHtml(form.bridgeWarnings)}${this._portBlockedHtml(BridgePorts.split(form.adapters).blocked)}</div>`;
-    },
-
-    // every port the bridge lists: the ones it serves can be picked; the
-    // others (a HAT channel the container may not open, the console, a port
-    // another program holds) are shown disabled, with why under the list
-    _cfAdapterOptions(form) {
-        const M = form.M;
-        const { usable: ads, blocked } = BridgePorts.split(form.adapters);
-        const cur = (M.host && M.port) ? `${M.host}::${M.port}` : '';
-        if (!ads.length && !blocked.length && !cur) return `<option value="">${this._esc(this.t('devices.wizard.noAdapters', '— press Scan to detect adapters —'))}</option>`;
-        // the value carries the adapter's stable id: the device is bound to
-        // THAT adapter, and the bus guard refuses another one on this port
-        const opts = ads.map(a => {
-            const ep = `${a.bridge_host}::${a.tcp_port}`;
-            const v = `${ep}::${a.stable_id || ''}`;
-            const label = `${this._portKindText(a)} · ${BridgePorts.label(a)} → :${a.tcp_port}`;
-            return `<option value="${this._esc(v)}" ${ep === cur ? 'selected' : ''}>${this._esc(label)}</option>`;
-        });
-        if (cur && !ads.some(a => `${a.bridge_host}::${a.tcp_port}` === cur)) {
-            opts.unshift(`<option value="${this._esc(cur)}" selected>${this._esc(`${M.host}:${M.port}`)}</option>`);
-        } else if (!cur) {
-            // nothing bound yet: never show a port as chosen while its address
-            // is not filled in (several ports used to look picked, unbound)
-            opts.unshift(`<option value="" selected>${this._esc(ads.length
-                ? this.t('devices.wizard.pickPort', '— pick a port —')
-                : this.t('devices.wizard.noUsable', '— no port can be used yet (see below) —'))}</option>`);
-        }
-        for (const a of blocked) {
-            opts.push(`<option value="" disabled>${this._esc(`${this._portKindText(a)} · ${BridgePorts.label(a)} — ${this._portStatusText(BridgePorts.status(a))}`)}</option>`);
-        }
-        return opts.join('');
-    },
-
-    // a picked adapter fills the address it is reached at
-    _cfAdapterPick(px, value) {
-        const [host, port, adapter] = String(value).split('::');
-        const form = (this._cf || {})[px];
-        if (form) form.picked = host ? { host, port: String(port), adapter: adapter || '' } : null;
-        const h = document.getElementById(px + 'RtuHost');
-        const p = document.getElementById(px + 'RtuPort');
-        if (h && host) h.value = host;
-        if (p && port) p.value = port;
-        const hint = document.getElementById(px + 'BridgeHint');
-        if (hint && host) hint.textContent = this.t('devices.wizard.bridgeBound', 'Bound to {ep} — the adapter keeps this endpoint across replug.').replace('{ep}', `${host}:${port}`);
-    },
-
-    async _cfScanBridge(px, btn) {
-        const form = (this._cf || {})[px];
-        if (!form) return;
-        btn.disabled = true;
-        let msg = '', ok = false;
-        try {
-            const r = await fetch('/api/bridge/adapters');
-            const data = await r.json();
-            if (!r.ok) throw new Error((data.detail?.errors || [data.detail || r.statusText]).join('; '));
-            if (!data.available) throw new Error(data.error || this.t('devices.wizard.bridgeDown', 'Serial bridge not reachable.'));
-            form.adapters = data.adapters || [];
-            form.bridgeWarnings = data.warnings || [];
-            const { usable: avail, blocked } = BridgePorts.split(form.adapters);
-            form.read();
-            if (avail.length === 1) { form.M.host = avail[0].bridge_host; form.M.port = avail[0].tcp_port; }
-            ok = avail.length > 0;
-            msg = avail.length ? this.tn('devices.wizard.scanFound', avail.length, 'Found {n} adapters.')
-                : this.t('devices.wizard.scanNone', 'No available adapters — plug one in and Scan again.');
-            if (blocked.length) msg += ' ' + this.tn('devices.wizard.scanBlocked', blocked.length, '{n} more cannot be used yet — see below.');
-        } catch (e) { msg = String(e.message || e); }
-        this._cfRender(form, `${px}ScanBtn`);
-        const out = document.getElementById(px + 'TestResult');
-        if (out) { out.className = 'wiz-test-result ' + (ok ? 'ok' : 'err'); out.textContent = (ok ? '✓ ' : '✗ ') + msg; }
-    },
-
-    // Modbus TCP: directly, or through a Modbus TCP gateway's bus
-    _cfGatewayPickHtml(form) {
-        const { px, M, opts } = form;
-        const t = (k, d, p) => this.t(k, d, p);
-        const buses = [];
-        for (const b of this._bridges || []) {
-            if (this._bridgeType(b.type).framing !== 'modbus_tcp') continue;
-            for (const p of b.ports || []) buses.push({ b, p });
-        }
-        const cur = M.bridge ? `${M.bridge}::${M.bridge_port ?? ((buses.find(x => x.b.id === M.bridge) || {}).p || {}).port ?? ''}` : '';
-        if (M.bridge && !buses.some(({ b, p }) => `${b.id}::${p.port}` === cur)) {
-            buses.unshift({ b: { id: M.bridge, name: `${M.bridge} (${t('devices.missingBridge', 'not found')})`, host: '' }, p: { port: M.bridge_port ?? '' } });
-        }
-        if (!buses.length) return '';
-        return `<div class="form-row"><div class="form-group flex-2">
-            <label class="form-label" for="${px}Gw">${t('devices.wizard.gwWhere', 'Reached')}</label>
-            <select id="${px}Gw" class="input" ${form.opts.lockMode ? 'disabled' : ''} ${this._act('_cfRerender', [px], { el: true, on: 'change' })}>
-              <option value="" ${cur ? '' : 'selected'}>${t('devices.wizard.gwDirect', 'Directly — its own IP and port')}</option>
-              ${buses.map(({ b, p }) => {
-                  const v = `${b.id}::${p.port}`;
-                  const n = (p.devices || []).filter(x => x.id !== opts.deviceId).length;
-                  return `<option value="${this._esc(v)}" ${v === cur ? 'selected' : ''}>${this._esc(t('devices.wizard.gwVia', 'Through the gateway {name} · {host}:{port}', { name: b.name || b.id, host: b.host, port: p.port }))}${n ? ' · ' + this._esc(t('bridges.nDevices', '{n} device(s)', { n })) : ''}</option>`;
-              }).join('')}
-            </select>
-            <div class="field-hint">${t('devices.wizard.gwHint', 'An RS-485 slave behind a converter in “Modbus TCP to RTU” mode: pick the gateway, then the slave’s unit ID. The gateway’s address and connection limit come from the bridge.')}${opts.context === 'edit' && M.bridge ? ' ' + t('devices.busMoveHint', 'Pick another bus to move it there; its topics and history stay.') : ''}</div>
-          </div></div>`;
-    },
-
-    // RTU over the network: which bridge, which of its buses
-    _cfBridgePickHtml(form) {
-        const { px, M, opts } = form;
-        const t = (k, d, p) => this.t(k, d, p);
-        const bridges = this._rtuBridges().slice();
-        if (M.bridge && !bridges.some(b => b.id === M.bridge)) {
-            bridges.unshift({ id: M.bridge, name: `${M.bridge} (${t('devices.missingBridge', 'not found')})`, host: '', ports: M.bridge_port ? [{ port: M.bridge_port }] : [] });
-        }
-        if (!bridges.length) {
-            return `<div class="field-hint cf-note">${t('devices.wizard.noBridge', 'No bridge yet. A bridge is the box the bus is reached through — our serial bridge on a Raspberry Pi or server, or an RS-485-to-Ethernet converter (Waveshare, USR, Elfin…).')}
-                <a href="#" ${this._act('openBridgeModal', [])}>${t('bridges.add', 'Add bridge')}</a></div>`;
-        }
-        const cur = bridges.find(b => b.id === M.bridge) || bridges[0];
-        const ports = (cur.ports || []).slice();
-        if (M.bridge_port != null && !ports.some(p => +p.port === +M.bridge_port)) ports.unshift({ port: M.bridge_port });
-        const port = M.bridge_port ?? (ports[0] || {}).port;
-        const used = (ports.find(p => +p.port === +port)?.devices || []).filter(x => x.id !== opts.deviceId);
-        // a bus a device only listens to is not asked on (ADR-0025): said
-        // before Next, not only by the refusal after it
-        const listeners = used.filter(x => x.tap);
-        return `<div class="form-row align-end" id="${px}BridgeRow">
-            <div class="form-group flex-2"><label class="form-label" for="${px}Bridge">${t('devices.wizard.bridge', 'Bridge')}</label>
-              <select id="${px}Bridge" class="input" ${this._act('_cfRerender', [px], { el: true, on: 'change' })}>
-                ${bridges.map(b => `<option value="${this._esc(b.id)}" ${b.id === cur.id ? 'selected' : ''}>${this._esc(b.name || b.id)}${b.host ? ' · ' + this._esc(b.host) : ''}</option>`).join('')}
-              </select></div>
-            <div class="form-group"><label class="form-label" for="${px}BridgePort">${t('devices.wizard.bus', 'Bus')}</label>
-              <select id="${px}BridgePort" class="input" ${this._act('_cfRerender', [px], { el: true, on: 'change' })}>
-                ${ports.map(p => `<option value="${this._esc(p.port)}" ${+p.port === +port ? 'selected' : ''}>:${this._esc(p.port)}${p.label ? ' · ' + this._esc(p.label) : ''}</option>`).join('')
-                  || `<option value="">${t('devices.wizard.noBus', 'no bus yet')}</option>`}
-              </select></div>
-            ${this._cfUnit(px, 'UnitBr', M)}
-            ${this._cfTimeout(px, 'TimeoutBr', M)}
-          </div>
-          <div class="field-hint cf-note" id="${px}BridgeHint2">${listeners.length
-              ? `<i aria-hidden="true" class="bi bi-ear"></i> ${this._esc(t('devices.wizard.busListened', 'Listened to by {list}: another master polls this bus and the gateway only listens. A device that asks here would collide with that master — saving is refused. Choose Listen only (tap) to join it, or another bus.', { list: listeners.map(x => x.name || x.id).join(', ') }))}`
-              : used.length
-              ? this._esc(t('devices.wizard.busHas', 'Also on this bus: {list} — each slave needs its own unit id; they take turns on one connection.', { list: used.map(x => `${x.name || x.id} (unit ${x.unit_id})`).join(', ') }))
-              : this._esc(t('devices.wizard.busEmpty', 'First device on this bus.'))}
-            ${opts.context === 'edit' ? ' ' + this._esc(t('devices.busMoveHint', 'Pick another bus to move it there; its topics and history stay.')) : ''}
-            ${opts.lockMode ? '' : `· <a href="#" ${this._act('_cfLeaveBridge', [px])}>${opts.context === 'edit' ? t('devices.offBridge', 'Take it off the bridge…') : t('devices.wizard.legacyScan', 'scan a bridge next to the gateway instead')}</a>`}</div>`;
-    },
-
-    // RTU over the network, not through a bridge record: its address typed
-    // or scanned (on a saved device: it leaves the bridge — said on save)
-    _cfLeaveBridge(px) {
-        const form = (this._cf || {})[px];
-        if (!form) return;
-        form.read();
-        form.M.bridge = '';
-        form.M.bridge_port = null;
-        form.M.legacy = true;
-        this._cfRender(form, `${px}RtuHost`);
-    },
-
-    // back from a typed address to a bridge's bus
-    _cfUseBridge(px) {
-        const form = (this._cf || {})[px];
-        if (!form) return;
-        form.read();
-        form.M.legacy = false;
-        const b = this._rtuBridges()[0];
-        if (b) { form.M.bridge = b.id; form.M.bridge_port = ((b.ports || [])[0] || {}).port ?? null; }
-        this._cfRender(form, `${px}Bridge`);
-    },
-
-    // listen-only: where the bus is heard — a serial port on this host, or the
-    // bus of a bridge that passes the bytes on (a gateway only answers questions)
-    _cfTapWhereHtml(form) {
-        const { px, M } = form;
-        const t = (k, d) => this.t(k, d);
-        const buses = [];
-        for (const b of this._bridges || []) {
-            if (this._bridgeType(b.type).framing === 'modbus_tcp') continue;
-            for (const p of b.ports || []) buses.push({ b, p });
-        }
-        const cur = M.bridge ? `${M.bridge}::${M.bridge_port ?? ''}` : '';
-        if (M.bridge && !buses.some(({ b, p }) => `${b.id}::${p.port}` === cur)) {
-            buses.unshift({ b: { id: M.bridge, name: `${M.bridge} (${t('devices.missingBridge', 'not found')})`, host: '' }, p: { port: M.bridge_port ?? '' } });
-        }
-        if (!buses.length) return '';
-        // the bus picked is polled by a device of ours: a listener is refused there
-        const picked = buses.find(({ b, p }) => `${b.id}::${p.port}` === cur);
-        const pollers = ((picked && picked.p.devices) || []).filter(x => !x.tap && x.id !== form.opts.deviceId);
-        const polledNote = pollers.length
-            ? `<div class="field-hint cf-note" id="${px}TapPolled"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(this.t('devices.wizard.busPolled', 'Polled by {list}: a bus is either polled or listened to, never both — a listener is refused here. Choose a bus nobody polls.', { list: pollers.map(x => x.name || x.id).join(', ') }))}</div>` : '';
-        return `<div class="form-row"><div class="form-group flex-2">
-            <label class="form-label" for="${px}TapWhere">${t('devices.wizard.tapWhere', 'Where the bus is')}</label>
-            <select id="${px}TapWhere" class="input" ${form.opts.lockMode ? 'disabled' : ''} ${pollers.length ? `aria-describedby="${px}TapPolled"` : ''}${this._act('_cfRerender', [px], { el: true, on: 'change' })}>
-              <option value="" ${cur ? '' : 'selected'}>${t('devices.wizard.tapLocal', 'A serial port on this host')}</option>
-              ${buses.map(({ b, p }) => {
-                  const v = `${b.id}::${p.port}`;
-                  return `<option value="${this._esc(v)}" ${v === cur ? 'selected' : ''}>${this._esc(b.name || b.id)}${b.host ? ' · ' + this._esc(b.host) : ''}:${this._esc(p.port)}${p.label ? ' · ' + this._esc(p.label) : ''}</option>`;
-              }).join('')}
-            </select>
-            <div class="field-hint">${t('devices.wizard.tapWhereHint', 'Through a bridge, the gateway reads the bridge’s port and never writes to it. Only transparent bridges and the MBG serial bridge pass the bus’s traffic on — a Modbus TCP gateway only answers questions. The line settings are the bus’s, set on the bridge.')}</div>
-            ${polledNote}
-          </div></div>`;
-    },
-
     _cfMqttHtml(form, test) {
         const { px, M, opts } = form;
         const t = (k, d) => this.t(k, d);
@@ -941,7 +404,7 @@ Object.assign(JanitzaMonitor.prototype, {
             <div class="form-row">
                 <div class="form-group flex-2"><label class="form-label" for="${px}Broker">${t('devices.wizard.broker', 'MQTT broker')}</label>
                     <input type="text" id="${px}Broker" class="input" value="${this._esc(M.broker || '')}" placeholder="192.168.1.100" spellcheck="false" autocomplete="off"></div>
-                ${this._cfNum(px, 'MqttPort', t('lbl.port', 'Port'), M.mqtt_port || 1883, 1, 65535, '')}
+                ${this._cfNum(px, 'MqttPort', t('lbl.port', 'Port'), M.mqtt_port || 1883, '')}
             </div>
             <div class="form-group">
                 <label class="form-label" for="${px}MqttTopic">${t('devices.wizard.mqttTopic', 'Topic (subscribe)')}</label>
@@ -1008,7 +471,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     <input class="input" id="${px}KaFirst" value="${this._esc(s.ka_first)}"></div>
                 <div class="form-group flex-2"><label class="form-label" for="${px}KaPayload">${t('devtpl.kaPayload', 'Then')}</label>
                     <input class="input" id="${px}KaPayload" value="${this._esc(s.ka_payload)}"></div>
-                ${this._cfNum(px, 'KaEvery', t('devtpl.kaEvery', 'Every (s)'), s.ka_every, 5, 3600, '')}
+                ${this._cfNum(px, 'KaEvery', t('devtpl.kaEvery', 'Every (s)'), s.ka_every, '')}
             </div>`;
     },
 
@@ -1035,19 +498,22 @@ Object.assign(JanitzaMonitor.prototype, {
         g('MqttBrowseList').innerHTML = `<div class="field-hint" style="padding:8px;">${this._esc(this.t('devices.wizard.browseListening', 'Listening 3s — retained topics appear instantly, live ones as they publish…'))}</div>`;
         g('MqttBrowseHint').textContent = '';
         try {
-            const body = { broker: M.broker, port: M.mqtt_port || 1883, username: M.username || '', password: M.password || '', tls: !!M.tls };
+            // a saved device's stored password is used for its own broker when the field is left blank
+            const id = form.opts.deviceId;
+            const body = { broker: M.broker, port: M.mqtt_port || 1883, username: M.username || '', password: M.password || '',
+                           tls: !!M.tls, tls_insecure: !!M.tls_insecure, ...(id ? { device_id: id } : {}) };
             const r = await fetch('/api/discover/mqtt/browse', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-            const data = await r.json();
-            if (!r.ok) throw new Error((data.detail?.errors || [r.statusText]).join('; '));
-            if (!data.ok) throw new Error(data.error || 'browse failed');
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(this._respError(r, data));
+            if (!data.ok) throw new Error(data.error || this.t('devices.wizard.browseFailed', 'The topics could not be read.'));
             form.topics = data.topics || [];
             this._cfBrowseRender(px);
             g('MqttBrowseHint').textContent = data.truncated
                 ? this.t('devices.wizard.browseTruncated', 'Topic list truncated — narrow it with the filter field.')
                 : this.t('devices.wizard.browsePick', 'Click a topic to use it as the subscribe topic.');
         } catch (e) {
-            g('MqttBrowseList').innerHTML = `<div class="err" style="padding:8px;">${this._esc(String(e.message || e))}</div>`;
+            g('MqttBrowseList').innerHTML = `<div class="err" role="alert" style="padding:8px;">${this._esc(this._errMsg(e))}</div>`;
         } finally { btn.disabled = false; }
     },
 
@@ -1117,7 +583,7 @@ Object.assign(JanitzaMonitor.prototype, {
             }
             if (out) this._showTestResult(out, r, await r.json().catch(() => ({})));
         } catch (e) {
-            if (out) { out.className = 'wiz-test-result err'; out.textContent = '✗ ' + e.message; }
+            if (out) { out.className = 'wiz-test-result err'; out.textContent = '✗ ' + this._errMsg(e); }
         } finally {
             if (btn) { btn.disabled = false; btn.innerHTML = orig; }
         }

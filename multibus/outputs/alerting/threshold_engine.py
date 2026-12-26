@@ -182,6 +182,10 @@ class ThresholdEngine:
         """Drop tracked state for a key (register removed / device deleted)."""
         self._band.pop(key, None)
 
+    def bands(self) -> Dict[str, str]:
+        """The band of every threshold that is judged now."""
+        return dict(self._band)
+
     def retain(self, keep: set) -> None:
         """Drop every tracked key not in ``keep`` (config reload prunes gone
         registers so their band state can't leak)."""

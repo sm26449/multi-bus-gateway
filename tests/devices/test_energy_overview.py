@@ -136,6 +136,8 @@ def test_gone_disabled_and_not_a_power():
     assert w.now()['roles']['grid']['state'] == 'missing'
     w = World({'grid': {'device': 'm', 'power': 'renamed'}}).put('m', p=1)
     assert w.now()['roles']['grid']['state'] == 'missing'
+    w.load_device_registers = lambda dev, **kw: ([SimpleNamespace(name='renamed', label='', unit='W')], {})
+    assert w.now()['roles']['grid']['state'] == 'stale'                 # in its map, not read yet: it is not gone
     assert World({'grid': GRID}, disabled=['m']).put('m', p=1).now()['roles']['grid']['state'] == 'off'
     assert World({'grid': GRID}).put('m', unit='kWh', p=1).now()['roles']['grid']['state'] == 'unit'
 
@@ -388,3 +390,24 @@ def test_a_source_that_is_gone_or_off_is_said_and_no_consumption_is_worked_out(a
     assert 'load' in eo.today([rows[0], *grid], lambda r: None, full, MID)
     cfg.devices[0].enabled = False
     assert [r['why'] for r in eo.items(cfg, app.state.registry, None, conf, MID)] == ['source off', 'source missing']
+
+
+@pytest.mark.parametrize('daily', [False, True])
+def test_a_unit_switched_off_at_noon_keeps_its_morning(monkeypatch, daily):
+    monkeypatch.setattr(eo, 'is_daily', lambda *a: daily)
+    cfg = {'solar': [{'endpoint': 'plant', 'power': 'p', 'energy': 'e'}]}
+    noon = MID + 12 * 3600
+    w = World(cfg, {'plant': ['a', 'b', 'c']}, disabled=['b', 'c'])
+    for d in 'abc':
+        w.put(d, unit='kWh', e=30.0)
+    for d in 'bc':
+        w.stores[d]['e'].update(ts=MID - 3600)           # nothing read since the restart
+    rows = eo.items(w, w, None, cfg, MID)
+    assert [(r['dev'].id, r.get('off', False)) for r in rows] == [('a', False), ('b', True), ('c', True)]
+    rows[0]['live'] = 30.0
+    hist = {'a': {'before': (20.0, MID - 5), 'first': (20.0, MID + 5), 'last': (30.0, noon)},
+            'b': {'before': (20.0, MID - 5), 'first': (20.0, MID + 5), 'last': (24.0, noon)},
+            'c': {'before': (20.0, MID - 5)}}
+    cell = eo.today(rows, lambda r: hist[r['dev'].id], cfg, MID)['solar']['energy']
+    assert cell['kwh'] == (54.0 if daily else 14.0) and cell['until'] == noon
+    assert cell['of'] == cell['got'] == 2 and 'partial' not in cell          # c was off before today

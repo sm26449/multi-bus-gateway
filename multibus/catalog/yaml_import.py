@@ -5,10 +5,10 @@ device-template preview.
 
 YAML is the format most community device maps ship in, and it is richer than
 CSV: a register can carry nested ``enum``/``bits`` decode maps, a write-safety
-envelope, thresholds — everything MBG understands. This importer accepts a wide
+envelope — everything MBG understands. This importer accepts a wide
 range of upstream shapes (a bare list, a ``registers:`` list, or an MBG-native
 ``device_template:`` wrapper) and per-field aliases (``reg``/``addr``,
-``type``/``datatype``, ``factor``/``gain`` …), so a map from another tool usually
+``type``/``datatype`` …), so a map from another tool usually
 imports with little or no massaging. Native MBG register fields pass through
 untouched. Symmetric with :mod:`multibus.csv_import`: returns a preview the UI
 reviews before saving.
@@ -20,13 +20,14 @@ from typing import Any, Dict, List
 import yaml
 
 from multibus.core.config import normalize_register_type
-from .csv_import import (_COLUMNS, _DATA_TYPE_ALIASES, _norm, _parse_addr)
+from .csv_import import (_COLUMNS, DATA_TYPE_ALIASES, _norm, _parse_addr, factor_fields, read_factor,
+                         scaling_examples)
 
 # MBG-native register fields copied through verbatim when present (the value is
 # trusted to validate at save time). These are exactly what makes a YAML import
 # higher-fidelity than CSV.
 _PASSTHROUGH = ('enum', 'bits', 'mask', 'shift', 'offset', 'monotonic', 'nan',
-                'writable', 'write_min', 'write_max', 'write_safe', 'thresholds',
+                'writable', 'write_min', 'write_max', 'write_safe',
                 'topic', 'device_class', 'state_class', 'entity_category',
                 'enabled_by_default', 'icon', 'suggested_display_precision')
 
@@ -67,7 +68,8 @@ def parse_yaml(text: str, *, default_data_type: str = 'float',
     """Parse an upstream YAML register map.
 
     Returns ``{registers, errors, warnings, meta}`` — ``errors`` are fatal
-    (unparseable / no register list); ``warnings`` are per-row skips/coercions.
+    (unparseable / no register list); ``warnings`` are per-row skips/coercions;
+    ``refused`` and ``scaling`` as in :func:`csv_import.parse_csv`.
     """
     if not (text or '').strip():
         return {'registers': [], 'errors': ['empty YAML'], 'warnings': [], 'meta': {}}
@@ -83,7 +85,9 @@ def parse_yaml(text: str, *, default_data_type: str = 'float',
             "or a 'device_template:' wrapper"], 'warnings': [], 'meta': {}}
 
     registers: List[Dict] = []
+    understood: List = []
     warnings: List[str] = []
+    refused: List[str] = []
     seen = set()
     for i, r in enumerate(reglist, 1):
         if not isinstance(r, dict):
@@ -114,7 +118,7 @@ def parse_yaml(text: str, *, default_data_type: str = 'float',
         seen.add(key)
 
         dts = _norm(str(_get(r, 'data_type', '') or ''))
-        dt = _DATA_TYPE_ALIASES.get(dts)
+        dt = DATA_TYPE_ALIASES.get(dts)
         if dt is None and dts:
             raw_dt = str(_get(r, 'data_type')).lower()
             if raw_dt.startswith('string') or raw_dt in ('sm16', 'sm32'):
@@ -123,19 +127,19 @@ def parse_yaml(text: str, *, default_data_type: str = 'float',
                 warnings.append(f"{name}: unknown type {raw_dt!r} → {default_data_type}")
         dt = dt or default_data_type
 
-        sc_raw = _get(r, 'scale', 1)
         try:
-            scale = float(sc_raw) if sc_raw not in (None, '') else 1.0
-        except (TypeError, ValueError):
-            warnings.append(f"{name}: bad scale {sc_raw!r} → 1")
-            scale = 1.0
+            scale, how = read_factor((k, op, r[k]) for k, op in factor_fields(r))
+        except ValueError as e:
+            refused.append(f"{name}: {e} — skipped")
+            warnings.append(refused[-1])
+            continue
 
         reg: Dict[str, Any] = {
             'name': name,
             'label': str(_get(r, 'label', '') or name),
             'unit': str(_get(r, 'unit', '') or ''),
             'data_type': dt,
-            'scale': scale,
+            'scale': 1.0 if scale is None else scale,
         }
         if addr is not None:
             reg['address'] = addr
@@ -157,6 +161,8 @@ def parse_yaml(text: str, *, default_data_type: str = 'float',
             if nf in norm_map and r[norm_map[nf]] not in (None, ''):
                 reg[f] = r[norm_map[nf]]
         registers.append(reg)
+        understood.append((reg, how))
 
-    return {'registers': registers, 'errors': [], 'warnings': warnings,
+    return {'registers': registers, 'errors': [], 'warnings': warnings, 'refused': refused,
+            'scaling': scaling_examples(understood),
             'meta': {k: v for k, v in (meta or {}).items() if v}}

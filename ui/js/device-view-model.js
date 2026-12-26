@@ -203,7 +203,7 @@
     //      gateway   {writes, credential} (/api/status `writes`); unknown: not claimed
     //      usedBy    how many things use it (undefined: still asked)
     //      tplUpdate whether its template changed (undefined: still asked)
-    //      holdsComponents, can {duplicate, export}, kindLabel(type),
+    //      holdsComponents, can {duplicate}, kindLabel(type),
     //      bridgeLineApi(bridgeId) — whether that bridge's line is set from here
     const GROUP_ORDER = ['operate', 'edit', 'data', 'device', 'safety', 'danger', 'restore'];
 
@@ -354,7 +354,6 @@
         ['about', 'device', 'admin', has(...ALL), t => t('ddv.menu.about', 'About (attributes)…'), 'tags', {}, null],
         ['duplicate', 'device', 'admin', (e, k, ctx) => k === 'device' && !!(ctx.can || {}).duplicate,
             t => t('ddv.menu.duplicate', 'Duplicate…'), 'copy', {}, null],
-        ['export', 'device', 'viewer', (e, k, ctx) => !!(ctx.can || {}).export, t => t('ddv.menu.export', 'Export…'), 'download', {}, null],
         ['open-installation', 'device', 'viewer', has('unit'), t => t('devices.openInstallation', 'Open installation'), 'diagram-3', {}, null],
         ['open-parent', 'device', 'viewer', has('component'), t => t('components.openParent', 'Open device'), 'cpu', {}, null],
         ['setup', 'device', 'viewer', has(...ALL), t => t('ddv.menu.setup', 'Show settings'), 'sliders', {}, null],

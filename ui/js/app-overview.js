@@ -141,7 +141,10 @@ Object.assign(JanitzaMonitor.prototype, {
         const box = document.getElementById('energyOverview');
         if (!box) return;
         const d = this._ov, admin = this._isAdminView();
-        if (!this._ovVisible() || !d || (!d.configured && (!admin || this._ovHidden()))) { box.hidden = true; return; }
+        // "Not now" is not "never": the way back stands beside the search
+        const back = document.getElementById('overviewBack');
+        if (back) back.hidden = !(admin && d && !d.configured && this._ovHidden());
+        if (!this._ovVisible() || !d || (!d.configured && (!admin || this._ovHidden() || (Array.isArray(this._devices) && !this._devices.length)))) { box.hidden = true; return; }
         box.hidden = false;
         const late = this._ovLost && Date.now() - (this._ovAt || 0) > 15000;
         box.classList.toggle('eo-late', late);
@@ -160,6 +163,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     _ovHidden() { try { return localStorage.getItem('mbg-overview-later') === '1'; } catch (e) { return false; } },
+    overviewShow() { try { localStorage.removeItem('mbg-overview-later'); } catch (e) { /* asked anyway */ } this.renderOverview(); this.openOverviewSetup(); },
     overviewNotNow() { try { localStorage.setItem('mbg-overview-later', '1'); } catch (e) { /* asks again */ } this.renderOverview(); },
 
     // ── setup ────────────────────────────────────────────────────────────────
@@ -191,6 +195,8 @@ Object.assign(JanitzaMonitor.prototype, {
                 document.getElementById(`ovs-solar-${list.length - 1}-src`)?.focus();
             });
         }
+        const was = JSON.stringify(this._ovsBody());
+        document.getElementById('overviewModal')._dirty = () => JSON.stringify(this._ovsBody()) !== was;
         this.openModal('overviewModal');
     },
 
@@ -290,14 +296,18 @@ Object.assign(JanitzaMonitor.prototype, {
         this._ovsPaint();
     },
 
-    async saveOverviewSetup(remove) {
+    // what Save sends for what is on the form
+    _ovsBody() {
         const c = this._ovs.cfg, body = {};
-        if (remove !== true) {
-            const solar = (c.solar || []).filter(s => this._ovsKey(s));
-            if (solar.length) body.solar = solar;
-            ['grid', 'battery', 'load'].forEach(r => { if (c[r] && this._ovsKey(c[r])) body[r] = c[r]; });
-            if ((c.absent || []).length) body.absent = c.absent;
-        }
+        const solar = (c.solar || []).filter(s => this._ovsKey(s));
+        if (solar.length) body.solar = solar;
+        ['grid', 'battery', 'load'].forEach(r => { if (c[r] && this._ovsKey(c[r])) body[r] = c[r]; });
+        if ((c.absent || []).length) body.absent = c.absent;
+        return body;
+    },
+
+    async saveOverviewSetup(remove) {
+        const body = remove === true ? {} : this._ovsBody();
         const btns = ['overviewSave', 'overviewRemove'].map(id => document.getElementById(id));
         btns.forEach(b => { b.disabled = true; });
         try {

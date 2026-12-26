@@ -259,6 +259,26 @@ check('a prefilled address for RTU over the network is that choice',
   const H = CM.blank({ protocol: 'http', url: 'ftp://x' });
   check('an http URL must be http(s)', 'connection.url' in CM.errors(H));
 }
+// ── FE-07: a text that is no number is refused, never turned into a default ──
+{
+  const M = CM.blank({ protocol: 'tcp', host: '192.0.2.5' }), shown = CM.display(M);
+  const typed = (over, base = M, was = shown) => CM.apply(base, Object.assign({}, was, over), was);
+  for (const bad of ['15020.9', '15020,9', 'abc', '5e2', '1-2', '65536', '0', '-1']) {
+    const T = typed({ port: bad });
+    check(`port ${bad} is refused, never 502`, 'connection.port' in CM.errors(T) && CM.wire(T).port !== 502, CM.wire(T));
+    check(`port ${bad} is still shown, and refused when read again`, CM.display(T).port === bad
+          && 'connection.port' in CM.errors(CM.apply(T, CM.display(T), CM.display(T))), CM.display(T));
+  }
+  check('an empty port is the default', typed({ port: '' }).port === 502 && !('connection.port' in CM.errors(typed({ port: ' ' }))));
+  check('a port corrected is taken', CM.wire(typed({ port: '15020' }, typed({ port: 'x' }))).port === 15020);
+  check('unit 1.5 and timeout abc are refused; 2,5 s is a timeout', 'connection.unit_id' in CM.errors(typed({ unit_id: '1.5' }))
+        && 'connection.timeout' in CM.errors(typed({ timeout: 'abc' })) && CM.wire(typed({ timeout: '2,5' })).timeout === 2.5);
+  const Q = CM.model(rows['gx-plain']), was = CM.display(Q);
+  const q = over => CM.errors(typed(over, Q, was));
+  check('MQTT: a broker port and a keepalive interval that are no numbers are refused', 'connection.port' in q({ mqtt_port: '1883.5' })
+        && 'connection.keepalive.every_s' in q({ ka_mode: 'custom', ka_topic: 'a', ka_every: 'abc' })
+        && !Object.keys(q({ ka_mode: 'custom', ka_topic: 'a', ka_every: '' })).length, q({ ka_mode: 'custom', ka_topic: 'a', ka_every: 'abc' }));
+}
 // ── the device page's PUT: its fields as the model reads them ──
 check('pagePayload: an untouched page sends its fields and connection {}',
       eq(Object.keys(out.bodies.gx).sort(), ['connection', 'enabled', 'ha_discovery_enabled', 'id', 'influxdb', 'mqtt', 'name', 'template'])

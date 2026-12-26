@@ -1,0 +1,142 @@
+{
+ "abb_b21": {
+  "digest": "1aa2b08b2ae263ed",
+  "version": "1.0.1"
+ },
+ "abb_b23": {
+  "digest": "b3289d72ca0df1b0",
+  "version": "1.0.0"
+ },
+ "abb_terra_ac": {
+  "digest": "01048b9b81491e98",
+  "version": "0.1.0"
+ },
+ "ble_theengs_sensor": {
+  "digest": "d5e04444cd8f5f6b",
+  "version": "1.0.0"
+ },
+ "carlo_gavazzi_em24": {
+  "digest": "1fbb7875a5f9cf7a",
+  "version": "1.0.0"
+ },
+ "delta_vfd_el": {
+  "digest": "cee72bef2ce947ed",
+  "version": "0.4.0"
+ },
+ "deye_hybrid_1p": {
+  "digest": "13970d8f9e911280",
+  "version": "0.11.1"
+ },
+ "eastron_sdm120": {
+  "digest": "9476e5062f06630f",
+  "version": "0.10.0"
+ },
+ "eastron_sdm630": {
+  "digest": "f9ad72e917e7cc83",
+  "version": "0.9.0"
+ },
+ "fronius_smart_meter_65a": {
+  "digest": "55bd7c40728ad7c3",
+  "version": "1.0.0"
+ },
+ "fronius_solar_api_inverter": {
+  "digest": "21f20723670c4912",
+  "version": "None"
+ },
+ "fronius_solar_api_inverter_3p": {
+  "digest": "5996bf0adda33755",
+  "version": "None"
+ },
+ "fronius_solar_api_meter": {
+  "digest": "6af48f1e32f8f51e",
+  "version": "None"
+ },
+ "fronius_solar_api_site": {
+  "digest": "6603e7cc2de4f9c2",
+  "version": "None"
+ },
+ "fronius_sunspec_inverter": {
+  "digest": "7639e71526109e17",
+  "version": "2.3.1"
+ },
+ "fronius_sunspec_meter": {
+  "digest": "a33e16c19fd8e612",
+  "version": "2.1.0"
+ },
+ "go_e_charger": {
+  "digest": "4abf6c17fea98de5",
+  "version": "0.1.0"
+ },
+ "huawei_dtsu666_via_sun2000": {
+  "digest": "346ab9554216b6a8",
+  "version": "0.1.0"
+ },
+ "huawei_luna2000": {
+  "digest": "7a09796afa2b3197",
+  "version": "0.1.0"
+ },
+ "huawei_sun2000": {
+  "digest": "01c7cb2d3605c284",
+  "version": "0.1.0"
+ },
+ "janitza_umg512_pro": {
+  "digest": "f34db80956edb80c",
+  "version": "1.1.0"
+ },
+ "mqtt_json_generic": {
+  "digest": "a169c65131715aaa",
+  "version": "1.0.0"
+ },
+ "pylontech_can_inverter": {
+  "digest": "a4d80588af40dd75",
+  "version": "0.1.0"
+ },
+ "samsung_mim_b19n": {
+  "digest": "5f49a756b2a36ffc",
+  "version": "1.6.5"
+ },
+ "schneider_iem3000": {
+  "digest": "88c4f882a9a71c82",
+  "version": "1.1.1"
+ },
+ "seplos_bms_bank_mqtt": {
+  "digest": "93ad0768710041c6",
+  "version": "1.0"
+ },
+ "seplos_bms_mqtt": {
+  "digest": "96e524dd1e1e2c32",
+  "version": "1.0"
+ },
+ "seplos_bms_v2": {
+  "digest": "9540b831f75ca352",
+  "version": "0.1.0"
+ },
+ "seplos_bms_v2_tap": {
+  "digest": "d1bf958be6f0609a",
+  "version": "0.1.0"
+ },
+ "seplos_bms_v3_rtu_tap": {
+  "digest": "28ab68e85b26d0cc",
+  "version": "1.10.0"
+ },
+ "tasmota_generic": {
+  "digest": "1ab9311cf3a7bba7",
+  "version": "1.0.0"
+ },
+ "victron_gx_mqtt": {
+  "digest": "f6f50c83d682d263",
+  "version": "1.1"
+ },
+ "waveshare_relay_8ch": {
+  "digest": "2217b149577ac6d8",
+  "version": "0.1.0"
+ },
+ "waveshare_relay_8ch_di": {
+  "digest": "00880ec7e049204c",
+  "version": "0.1.0"
+ },
+ "zigbee2mqtt_sensor": {
+  "digest": "809d6778cbabf50c",
+  "version": "1.0.0"
+ }
+}

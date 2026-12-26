@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """RS-485 bridges for bridges_e2e.mjs, with KNOWN values. One process per
 simulated box; run them INSIDE the gateway container as the app user (uid
 10001) so the gateway reaches them on loopback and on the container's IP:

@@ -21,11 +21,13 @@ Moved verbatim from create_api().
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Response
 from fastapi.responses import JSONResponse
 
+from multibus import write_guard
 from ..payload import flag
 
 logger = logging.getLogger(__name__)
@@ -111,12 +113,37 @@ def build(ctx) -> APIRouter:
         return {"templates": out, "load_errors": template_registry.load_errors,
                 "load_warnings": getattr(template_registry, "load_warnings", {})}
 
+    # a template's own revision (ADR-0030)
+    edit_lock = threading.Lock()
+
+    def _tpl_id(kw: Dict) -> str:
+        p = kw.get("payload") or {}
+        return str(kw.get("template_id") or (p.get("device_template") or p).get("id") or "")
+
+    def _tpl_rev(tid: str) -> Optional[str]:
+        t = template_registry.get(tid)
+        return None if t is None else write_guard.rev(t.to_dict())
+
+    def _tpl_check(if_match: str, kw: Dict) -> None:
+        tid = _tpl_id(kw)
+        tag = _tpl_rev(tid)
+        if not write_guard.matches(if_match, tag):
+            t = template_registry.get(tid)
+            raise HTTPException(status_code=412, detail={
+                "errors": ["If-Match: the template changed since it was read — reload it and apply the change again"],
+                "current": t.to_dict() if t is not None else None, "etag": tag})
+
+    _tpl_write = write_guard.guarded('own-rev', check=_tpl_check, tag=lambda kw: _tpl_rev(_tpl_id(kw)),
+                                     lock=lambda kw: edit_lock)
+
     @r.get("/api/device-templates/{template_id}")
-    def get_device_template(template_id: str):
-        """Full template (preview / registers catalog for non-primary devices)."""
+    def get_device_template(template_id: str, response: Response):
+        """Full template (preview / registers catalog for non-primary devices),
+        with the ``ETag`` its save may send back as ``If-Match``."""
         t = template_registry.get(template_id)
         if t is None:
             raise HTTPException(status_code=404, detail="template not found")
+        response.headers["ETag"] = _tpl_rev(template_id)
         d = t.to_dict()
         d['device_template']['builtin'] = t.builtin
         return d
@@ -128,6 +155,15 @@ def build(ctx) -> APIRouter:
             return []
         restart = getattr(ctx, "restart_devices_using_template", None)
         return restart(t.id) if restart else []
+
+    def _primary_waiting(t, old_proto) -> Dict[str, List[str]]:
+        """The primary device is never restarted with the others: it reads the
+        old way until the gateway itself restarts, and the answer says so."""
+        if old_proto is None or dict(getattr(t, "protocol", None) or {}) == old_proto:
+            return {}
+        ids = [d.id for d in (getattr(ctx.config, "devices", None) or []) if d.primary and t.id in (
+            {getattr(d, "template", "")} | {getattr(s, "template", "") for s in (getattr(d, "sources", None) or [])})]
+        return {"needs_gateway_restart": ids} if ids else {}
 
     # ── checks for the editor: nothing is saved ───────────────────────────
     @r.post("/api/device-templates/check")
@@ -215,6 +251,7 @@ def build(ctx) -> APIRouter:
                             f"and table, and the FC43 patterns against what it reports")}
 
     @r.post("/api/device-templates")
+    @_tpl_write
     def save_device_template(payload: Dict = Body(...)):
         """Create or update a USER template (built-in ids are shielded).
         Validation errors come back as a per-row list (422) so the editor can
@@ -239,7 +276,7 @@ def build(ctx) -> APIRouter:
             raise HTTPException(status_code=422, detail={"errors": [str(e)]})
         logger.info(f"device template {t.id}: saved ({len(t.registers)} registers)")
         return {"status": "saved", "template": t.summary(),
-                "restarted": _apply_protocol_change(t, old_proto)}
+                "restarted": _apply_protocol_change(t, old_proto), **_primary_waiting(t, old_proto)}
 
     @r.get("/api/device-templates/{template_id}/dependents")
     def device_template_dependents(template_id: str):
@@ -249,6 +286,7 @@ def build(ctx) -> APIRouter:
         return ctx.dependents_of('template', template_id)
 
     @r.delete("/api/device-templates/{template_id}")
+    @_tpl_write
     def delete_device_template(template_id: str, dry_run: bool = False):
         """Delete a USER template. A built-in one is read-only (422); a template
         a device or an installation (enabled or not) reads with is refused
@@ -312,8 +350,7 @@ def build(ctx) -> APIRouter:
                 fields[name] = d
                 added.append(name)
         if added:
-            cf.set_user_fields(fields)
-            cf.save_user_fields(ctx.config.config_path.parent / "canonical_fields_user.json")
+            cf.change_user_fields(ctx.config.config_path.parent / "canonical_fields_user.json", fields)
         return {"added": added, "kept": kept}
 
     @r.get("/api/device-templates/{template_id}/export")
@@ -359,7 +396,8 @@ def build(ctx) -> APIRouter:
         except ValueError as e:
             raise HTTPException(status_code=422, detail={"errors": [str(e)]})
         return {"status": "saved", "template": t.summary(),
-                "restarted": _apply_protocol_change(t, old_proto), "fields": adopted}
+                "restarted": _apply_protocol_change(t, old_proto), **_primary_waiting(t, old_proto),
+                "fields": adopted}
 
     BYTE_ORDERS = ("big", "little", "badc", "dcba")
     from ..core.config import REGISTER_MAP_PROTOCOLS
@@ -428,6 +466,8 @@ def build(ctx) -> APIRouter:
             "device_template": tpl,
             "register_count": len(parsed['registers']),
             "warnings": parsed['warnings'],
+            "refused": parsed['refused'],
+            "scaling": parsed['scaling'],
             "columns": parsed['columns'],
             "validation_errors": validate_template(tpl),
         }
@@ -469,6 +509,8 @@ def build(ctx) -> APIRouter:
             "device_template": tpl,
             "register_count": len(parsed['registers']),
             "warnings": parsed['warnings'],
+            "refused": parsed['refused'],
+            "scaling": parsed['scaling'],
             "validation_errors": validate_template(tpl),
         }
 

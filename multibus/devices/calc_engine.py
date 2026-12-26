@@ -58,6 +58,16 @@ CALC_ADDR_BASE = 8_000_000
 LINKED_MIN_GAP_S = 0.5
 
 
+def _epoch_of(text, epoch) -> float:
+    """When an input was measured: its own epoch, its local text only without one."""
+    if isinstance(epoch, (int, float)) and not isinstance(epoch, bool):
+        return float(epoch)
+    try:
+        return datetime.fromisoformat(text).timestamp()
+    except (TypeError, ValueError):
+        return 0.0
+
+
 class CalcEngine:
     def __init__(self, config, store_for: Callable[[str], Optional[Dict]],
                  publishers: Callable[[], tuple]):
@@ -241,7 +251,7 @@ class CalcEngine:
         ``dev.reg`` -> another device. Builds name->(value, ts) maps lazily.
 
         The returned callable also records, in ``resolve.touched_ts``, the
-        measurement timestamp of every input it resolves, so a calc result can
+        measurement time of every input it resolves as ``(epoch, local ISO text)``, so a calc result can
         inherit the OLDEST contributing input's freshness (a formula must not
         launder a dead device's frozen value as fresh). Clear the list before
         each evaluation. ``resolve.touched_mono`` holds None for an input
@@ -249,13 +259,10 @@ class CalcEngine:
         def _index(store):
             # snapshot before iterating: a poller thread may insert a new address
             # concurrently (dict changed size during iteration otherwise)
-            out = {}
-            for it in list(store.values()):
-                nm = it.get('name')
-                if nm:
-                    out[nm] = (it.get('value'), it.get('timestamp'),
-                               it.get('mono'), it.get('interval'), expressions.ageless(it))
-            return out
+            return {nm: (it.get('value'), it.get('timestamp'),
+                         it.get('mono'), it.get('interval'), expressions.ageless(it),
+                         it.get('ts'))
+                    for nm, it in expressions.newest_by_name(store).items()}
         def _totals_index(endpoint_id):
             from .endpoint_aggregator import latest_totals
             got = latest_totals(endpoint_id)
@@ -263,7 +270,7 @@ class CalcEngine:
                 return {}
             agg, wall, mono, interval = got
             ts = datetime.fromtimestamp(wall).isoformat()
-            return {k: (v, ts, mono, interval, None) for k, v in agg.items()
+            return {k: (v, ts, mono, interval, None, wall) for k, v in agg.items()
                     if isinstance(v, (int, float)) and not isinstance(v, bool)}
         this_map = _index(this_store)
         others: Dict[str, Dict] = {}
@@ -284,7 +291,7 @@ class CalcEngine:
             pair = _pair(name)
             if pair is None:
                 return True
-            _v, _ts, mono, interval, none = pair
+            _v, _ts, mono, interval, none = pair[:5]
             if mono is None:
                 # no measurement time: the age is unknown, so it is not fresh
                 # (CX-LOGIC-02) — unless nothing was measured: a constant has no
@@ -306,9 +313,9 @@ class CalcEngine:
             pair = _pair(name)
             if pair is None:
                 return None
-            value, ts, mono, interval, none = pair
+            value, ts, mono, interval, none, epoch = pair
             if ts is not None:
-                resolve.touched_ts.append(ts)
+                resolve.touched_ts.append((_epoch_of(ts, epoch), ts))
             if value is not None and none is not True:
                 # None: measured, but no one knows when
                 resolve.touched_mono.append(mono if mono is not None else none)
@@ -430,10 +437,9 @@ class CalcEngine:
             except Exception:  # noqa: BLE001 — no rating: no load
                 rating = None
         vals, verdict = evaluate_pair(ps, resolve, state, rating)
-        _ts = [x for x in (resolve.touched_ts or []) if x]
+        _ts = [x for x in (resolve.touched_ts or []) if x[1]]
         _iv = [x for x in (resolve.touched_interval or []) if x is not None]
-        result_ts = min(_ts) if _ts else datetime.now().isoformat()
-        ts_num = datetime.fromisoformat(min(_ts)).timestamp() if _ts else None
+        ts_num, result_ts = min(_ts) if _ts else (None, datetime.now().isoformat())
         mono = expressions.oldest_mono(resolve.touched_mono)
         interval = max(_iv) if _iv else None
         for e in pair:
@@ -551,15 +557,14 @@ class CalcEngine:
                     continue                  # undecodable → publish nothing
             # The result is only as fresh as its OLDEST input (vmeter 'sum'
             # rule) — a calc referencing a dead device must not be re-stamped
-            # now() every cycle and read as good forever. ISO timestamps sort
-            # lexicographically in the same order as time, so min() is correct.
-            _in_ts = [t for t in _touched_ts if t]
-            _result_ts = min(_in_ts) if _in_ts else datetime.now().isoformat()
+            # now() every cycle and read as good forever. The oldest by EPOCH: the
+            # local text repeats an hour in autumn, and reading it back there put
+            # results an hour into the past (AUD-CALC-1).
+            _in_ts = [t for t in _touched_ts if t[1]]
+            _ts, _result_ts = min(_in_ts) if _in_ts else (None, datetime.now().isoformat())
             # numeric freshness clock inherits the OLDEST contributing input's
             # time; None when no input carried one → the vmeter fails closed
             # rather than treating a fabricated now() as fresh.
-            _in_num = [datetime.fromisoformat(t).timestamp() for t in _in_ts]
-            _ts = min(_in_num) if _in_num else None
             _mono = expressions.oldest_mono(_touched_mono)
             _said = {}
             if not any(_touched_real):

@@ -26,13 +26,26 @@ Paris):
 Interfața din capturi este în engleză; mai jos, butoanele și tab-urile poartă
 numele din interfața în română, cu cel englezesc în paranteză acolo unde ajută.
 Bara de sus e identică peste tot: navigarea între pagini, pe un singur rând —
-**Tablou de bord** · **Active ▾** (Dispozitive, Contoare virtuale, Virtual BMS
-*Experimental*) · **Configurare ▾** (Reguli, Șabloane) · **Sistem ▾**
-(Diagnostic, Setări) · **Status**; un grup deschide un mic meniu, iar pe
+**Tablou de bord** · **Analiză ▾** (Energie, Istoric, Alarme) · **Active ▾**
+(Dispozitive, Contoare virtuale, Virtual BMS *Experimental*, Lista de puncte) ·
+**Configurare ▾** (Reguli, Șabloane) · **Sistem ▾** (Diagnostic, Setări) ·
+**Status**; un grup deschide un mic meniu, iar pe
 telefon tot rândul se strânge într-un buton **Navigare** —, indicatorii de stare
 (Dev / MQTT / DB / VM — verde = ok), selectorul de limbă și comutatorul de temă
 (clar/întunecat). Bara de jos arată conexiunea, cadențele de poll (Realtime /
 Normal / Slow), ora ultimului update și versiunea.
+
+Adresa din browser spune ce este pe ecran: Dispozitivul din Tabloul de bord,
+tab-ul din Setări sau din Status. Înapoi, reîncărcarea și un link trimis altcuiva
+deschid aceeași vedere. **Ctrl+K** deschide căutarea din orice pagină.
+
+**Analiză → Alarme** arată ce nu e în regulă acum și ce a trecut fără să fie
+văzut; numele sursei duce la pagina ei (Dispozitiv, Bridge, Regulă, Contor
+virtual, Setări), iar **Confirmă** spune că ai văzut. **Analiză → Istoric** și
+**Analiză → Energie** sunt aceleași pagini ca tab-urile unității, cu alegerea
+Dispozitivului sus. **Active → Lista de puncte** pune într-un singur tabel toate
+valorile tuturor Dispozitivelor, cu adresa și calitatea fiecăreia, și le exportă
+CSV sau ca raport de recepție.
 
 ---
 

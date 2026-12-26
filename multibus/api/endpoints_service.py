@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """EndpointService — the installations/endpoints domain logic (ADR-0038).
 
 The view builders (sources, bus, aggregate/headline, group entries, totals,
@@ -169,12 +171,14 @@ class EndpointService:
                     st = client.get_stats() or {}
                 except Exception:  # noqa: BLE001
                     continue
+                sleeps = dev.id in _aggregator.asleep_units(pid)
                 for row in (st.get('sources') or []):
                     agg = live.setdefault(row['id'], {
-                        'units_ok': 0, 'units_total': 0, 'reads': 0, 'failed': 0,
+                        'units_ok': 0, 'units_total': 0, 'units_asleep': 0, 'reads': 0, 'failed': 0,
                         'reads_5m': 0, 'failed_5m': 0, 'latency_ms': [], 'owns': 0})
                     agg['units_total'] += 1
                     agg['units_ok'] += 1 if row.get('connected') else 0
+                    agg['units_asleep'] += 1 if sleeps and not row.get('connected') else 0
                     agg['reads'] += int(row.get('successful_reads') or 0)
                     agg['failed'] += int(row.get('failed_reads') or 0)
                     agg['reads_5m'] += int(row.get('reads_5m') or 0)
@@ -238,6 +242,7 @@ class EndpointService:
                     # live
                     'units_ok': agg.get('units_ok', 0),
                     'units_total': agg.get('units_total', 0),
+                    'units_asleep': agg.get('units_asleep', 0),
                     'successful_reads': agg.get('reads', 0),
                     'failed_reads': agg.get('failed', 0),
                     # the last five minutes, not since boot: a counter that grew
@@ -310,13 +315,22 @@ class EndpointService:
 
 
         def _store_meta(devs) -> Dict[str, Dict[str, str]]:
-            """label/unit per field name, as the units' registers carry them."""
+            """label/unit per field name, as the units' registers carry them:
+            what was read first, then what is set to be read and has no value yet."""
             meta: Dict[str, Dict[str, str]] = {}
             for dev in devs:
                 for e in list((registry.store_for(dev.id) or {}).values()):
                     n = e.get('name')
                     if n and n not in meta:
                         meta[n] = {'label': e.get('label') or n, 'unit': e.get('unit') or ''}
+            for dev in devs:
+                try:
+                    regs = config.unit_registers(dev, shared=True)
+                except Exception:  # noqa: BLE001 — not known
+                    continue
+                for r in regs:
+                    if r.name not in meta:
+                        meta[r.name] = {'label': getattr(r, 'label', '') or r.name, 'unit': getattr(r, 'unit', '') or ''}
             return meta
 
 
@@ -547,6 +561,9 @@ class EndpointService:
                 return
             for name, d in t.items():
                 w = f"totals.{name}"
+                if not str(name).strip():
+                    errors.append("totals: a total needs a name")
+                    continue
                 if not _INFLUX_NAME_RE.match(str(name)):
                     errors.append(f"{w}: names start with a letter (letters, digits, _ . -)")
                 if not isinstance(d, dict):
@@ -567,7 +584,9 @@ class EndpointService:
                 return {'pending': False, 'changes': 0, 'new': 0, 'missing_templates': []}
             return {'pending': plan['pending'], 'changes': len(plan['changes']),
                     'new': len(plan['new']), 'units_affected': plan['units_affected'],
-                    'missing_templates': plan['missing_templates']}
+                    'missing_templates': plan['missing_templates'],
+                    # fields read unlike the template (told, never applied by itself)
+                    **({'reading': len({c['field'] for c in plan['reading']})} if plan['reading'] else {})}
 
 
         def _endpoint_entry(p: Dict) -> Dict:
@@ -595,6 +614,8 @@ class EndpointService:
                     'enabled': dev.enabled,
                     'group_id': getattr(dev, 'group_id', '') or 'units',
                     'role': getattr(dev, 'role', '') or '',
+                    # where it publishes, the patterns and the defaults filled in
+                    'topic_prefix': dev.mqtt_topic_prefix,
                     'running': client is not None,
                     # the same liveness verdict the MQTT/alert paths use, so the
                     # endpoint census can never disagree with the unit's own topics
@@ -654,6 +675,9 @@ class EndpointService:
                 pw = [x for x in pw if isinstance(x, (int, float))]
                 if pw:
                     headline['power_now'] = round(sum(pw), 3)
+                elif (inv := [u for u in units if u.get('role') == 'inverter' and u.get('enabled')]) \
+                        and all(u.get('asleep') for u in inv):
+                    headline['power_now'] = 0.0             # asleep: known to make nothing
                 elif not grouped and isinstance(agg.get('power_active_total'), (int, float)):
                     headline['power_now'] = agg['power_active_total']
             # every distinct way the installation is read, rolled up across groups
@@ -664,11 +688,12 @@ class EndpointService:
                     r = read_via.setdefault(key, {
                         'id': sx['id'], 'protocol': sx['protocol'],
                         'address': sx.get('address') or '', 'interval_s': None,
-                        'units_ok': 0, 'units_total': 0, 'reads_5m': 0, 'failed_5m': 0,
+                        'units_ok': 0, 'units_total': 0, 'units_asleep': 0, 'reads_5m': 0, 'failed_5m': 0,
                         '_lat': [], 'groups': []})
                     r['groups'].append(g['id'])
                     r['units_ok'] += sx.get('units_ok') or 0
                     r['units_total'] += sx.get('units_total') or 0
+                    r['units_asleep'] += sx.get('units_asleep') or 0
                     r['reads_5m'] += sx.get('reads_5m') or 0
                     r['failed_5m'] += sx.get('failed_5m') or 0
                     if sx.get('latency_ms') is not None:
@@ -681,15 +706,16 @@ class EndpointService:
                 r['latency_ms'] = round(sum(lat) / len(lat), 1) if lat else None
                 r['fail_pct_5m'] = (round(100.0 * r['failed_5m'] / r['reads_5m'], 1)
                                     if r['reads_5m'] else None)
-                r['status'] = ('down' if not r['units_ok'] else
-                               'ok' if r['units_ok'] == r['units_total'] else 'degraded') \
+                r['status'] = ('asleep' if r['units_asleep'] and r['units_asleep'] == r['units_total'] else
+                               'down' if not r['units_ok'] else
+                               'ok' if r['units_ok'] + r['units_asleep'] == r['units_total'] else 'degraded') \
                     if r['units_total'] else 'idle'
             live_names = {n for u in units for n in (u.get('live') or {})}
             _ep_smeta = _store_meta(config.endpoint_devices(pid))
             online = sum(1 for u in units if u['connected'])
-            # inverters asleep at night are not missing (endpoint_aggregator)
-            asleep = int(agg.get('units_asleep') or 0) + sum(int((g.get('aggregates') or {}).get('units_asleep') or 0)
-                                                             for g in groups)
+            # units asleep at night are not missing (endpoint_aggregator). Counted from the
+            # units: a group of one has no totals to count them in
+            asleep = sum(1 for u in units if u.get('asleep') and not u['connected'])
             return {'id': pid, 'name': p.get('name') or pid,
                     'template': p.get('template', ''),
                     'enabled': bool(p.get('enabled', True)),
@@ -1427,6 +1453,7 @@ class EndpointService:
             if config.get_raw_endpoint(endpoint_id) is None:
                 raise HTTPException(status_code=404, detail="endpoint not found")
             _refuse_if_used('installation', endpoint_id, f"installation '{endpoint_id}'", False)
+            _kept = copy.deepcopy(config.get_raw_endpoint(endpoint_id))
             _units = [d.id for d in config.endpoint_devices(endpoint_id)]
             with _safe.leaving(_units, f"deleting installation '{endpoint_id}'", force) as _left:
                 _topics = set()
@@ -1437,12 +1464,59 @@ class EndpointService:
                 _clear_device_values(_topics)
                 try:
                     removed = config.delete_endpoint(endpoint_id)
+                    # its definition, for an Undo: in memory only (secrets), one per id
+                    _deleted.pop(endpoint_id, None)
+                    _deleted[endpoint_id] = _kept
+                    while len(_deleted) > 20:
+                        _deleted.pop(next(iter(_deleted)))
                 except ValueError as e:
                     raise HTTPException(status_code=404, detail=str(e))
                 _sync_device_discovery()
                 _publish_attribute_meta()      # the installation's meta is no longer published: cleared
                 logger.info(f"endpoint {endpoint_id}: deleted ({len(removed)} unit(s))")
-                return _left.tell({"status": "deleted", "removed_devices": removed})
+                return _left.tell({"status": "deleted", "removed_devices": removed,
+                                   "restore_resets": _endpoint_resets(_kept)})
+
+        _deleted: Dict[str, Dict] = {}
+
+        def _command_holders(raw: Dict) -> List[Dict]:
+            return [h for h in [raw, *(raw.get('groups') or [])]
+                    if isinstance(h, dict) and isinstance(h.get('commands'), list)]
+
+        def _endpoint_resets(raw: Dict) -> Dict[str, Any]:
+            """What a restore sets back to safe instead of bringing back (as a
+            device's: ADR-0025 ADD-12)."""
+            out: Dict[str, Any] = {}
+            if raw.get('write_locked') is not True:
+                out['write_locked'] = True
+            on = sorted({str(c.get('name') or '') for h in _command_holders(raw) for c in h['commands']
+                         if isinstance(c, dict) and c.get('enabled', True)})     # unsaid = enabled
+            if on:
+                out['commands'] = on
+            return out
+
+        @_serialized_mutation
+        def _restore_endpoint_locked(endpoint_id: str) -> Dict[str, Any]:
+            """An installation deleted since the gateway started, back as it was:
+            judged as a new one is, write-locked, every command off."""
+            kept = _deleted.get(endpoint_id)
+            if kept is None:
+                raise HTTPException(status_code=404, detail="no restorable installation with that id")
+            _validate_endpoint_payload(copy.deepcopy(kept))
+            raw = copy.deepcopy(kept)
+            raw['write_locked'] = True
+            for h in _command_holders(raw):
+                h['commands'] = [{**c, 'enabled': False} if isinstance(c, dict) else c for c in h['commands']]
+            try:
+                made = config.upsert_raw_endpoint(raw)
+            except ValueError as e:
+                raise HTTPException(status_code=422, detail={"errors": [str(e)]})
+            devices_out = _start_endpoint_devices(made)
+            _sync_device_discovery()
+            _publish_attribute_meta()
+            _deleted.pop(endpoint_id, None)
+            logger.info("endpoint %s: restored (%d unit(s))", endpoint_id, len(made))
+            return {"status": "restored", "endpoint": raw, "devices": devices_out, "reset": _endpoint_resets(kept)}
 
 
 
@@ -1477,3 +1551,4 @@ class EndpointService:
         self._update_endpoint_locked = _update_endpoint_locked
         self._units_to_restart = _units_to_restart
         self._delete_endpoint_locked = _delete_endpoint_locked
+        self._restore_endpoint_locked = _restore_endpoint_locked

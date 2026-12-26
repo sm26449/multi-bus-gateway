@@ -6,7 +6,7 @@ import logging
 import os
 
 import yaml
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from multibus import __version__
 from multibus.core.config.util import (
@@ -18,6 +18,71 @@ from multibus.core.config.models import (
 )
 
 logger = logging.getLogger("multibus.core.config")
+
+def _env_bool(text: str) -> bool:
+    v = _on_off(text, None)
+    if v is None:
+        raise ValueError('not true or false')
+    return v
+
+
+# every setting that is on or off, wherever it stands. A person writes "false" in quotes, and
+# bool("false") is True: it switched writing on (AUD-CFG-2)
+_ON_OFF_KEYS = frozenset({
+    'enabled', 'retain', 'allow_writes', 'primary_write_locked', 'write_locked', 'allow_nonlan_http_devices',
+    'allow_anonymous', 'allow_write_entities', 'tls_enabled', 'tls_insecure', 'buffer_persist', 'drop_all_zero',
+    'serialize_endpoint', 'share_transport', 'ha_discovery', 'verify_tls', 'tls', 'send_optional'})
+_FREE_TEXT = frozenset({'headers', 'attributes', 'default_colors', 'field_map'})      # keys there are the user's
+# what protects: unreadable, it is on (a mistyped login switch does not open the gateway)
+_PROTECTS = frozenset({'primary_write_locked', 'write_locked', 'verify_tls', 'tls', 'tls_enabled'})
+_PROTECTS_AT = frozenset({'ui.auth.enabled', 'ui.tls.enabled'})
+
+
+def _read_words(node: Any, where: str = '') -> None:
+    """Quoted on/off words become what they say, in place. One that says neither is named and left
+    out (its default holds), except a protection: that one is on. A protection left empty is not
+    said: its default."""
+    if isinstance(node, list):
+        for i, v in enumerate(node):
+            _read_words(v, f'{where}[{i}]')
+        return
+    if not isinstance(node, dict):
+        return
+    for k in list(node):
+        v, at = node[k], f'{where}.{k}' if where else str(k)
+        protects = k in _PROTECTS or at in _PROTECTS_AT
+        if protects and (v is None or (isinstance(v, str) and not v.strip())):
+            del node[k]
+        elif k in _ON_OFF_KEYS and isinstance(v, str):
+            said = _on_off(v, None) if v.strip() else False
+            if said is None:
+                logger.error("config.yaml: %s is neither true nor false (%r): %s is used", at, v[:40],
+                             'true' if protects else 'its default')
+                if protects:
+                    node[k] = True
+                else:
+                    del node[k]
+            else:
+                node[k] = said
+        elif k not in _FREE_TEXT:
+            _read_words(v, at)
+
+
+# environment variable, what it sets, how it is read
+_ENV_VALUES = (
+    ('MODBUS_HOST', 'modbus.host', str), ('MODBUS_PORT', 'modbus.port', int),
+    ('MODBUS_UNIT_ID', 'modbus.unit_id', int), ('MODBUS_STALE_AFTER_S', 'modbus.stale_after_s', int),
+    ('MQTT_ENABLED', 'mqtt.enabled', _env_bool), ('MQTT_BROKER', 'mqtt.broker', str),
+    ('MQTT_PORT', 'mqtt.port', int), ('MQTT_USERNAME', 'mqtt.username', str),
+    ('MQTT_PASSWORD', 'mqtt.password', str), ('MQTT_PREFIX', 'mqtt.topic_prefix', str),
+    ('MQTT_PUBLISH_MODE', 'mqtt.publish_mode', str),
+    ('INFLUXDB_ENABLED', 'influxdb.enabled', _env_bool), ('INFLUXDB_URL', 'influxdb.url', str),
+    ('INFLUXDB_TOKEN', 'influxdb.token', str), ('INFLUXDB_ORG', 'influxdb.org', str),
+    ('INFLUXDB_BUCKET', 'influxdb.bucket', str), ('INFLUXDB_PUBLISH_MODE', 'influxdb.publish_mode', str),
+    ('UI_PORT', 'ui.port', int), ('UI_HOST', 'ui.host', str),
+)
+_ENV_SECRETS = {'mqtt.password', 'influxdb.token'}
+
 
 class IoMixin:
     def _load_yaml_config(self):
@@ -57,6 +122,7 @@ class IoMixin:
                     f"(top-level keys: {sorted(data) if isinstance(data, dict) else type(data).__name__})")
             # a section in the wrong shape costs that section, not the file
             self._degraded_sections = _shape_sections(data)
+            _read_words(data)
 
             # Version stamp (audit MEDIUM-2): a file written by a NEWER gateway
             # may hold settings this version does not know — loading works
@@ -74,6 +140,8 @@ class IoMixin:
                     "will be DROPPED by the next save from this version",
                     self.config_written_by, __version__, __version__)
 
+            self._file_keys = {s: set(data[s]) for s in ('modbus', 'mqtt', 'influxdb', 'ui')
+                               if isinstance(data.get(s), dict)}
             self._load_identity(data)
 
             # The legacy primary (ADR-0024): the file's word, else an older
@@ -117,7 +185,7 @@ class IoMixin:
             # primary would poll the wrong host and a later save would overwrite
             # the user's real file with defaults (permanent config loss). Keep a
             # copy of the broken file and block saves until it's fixed.
-            self._load_failed = True
+            self._load_failed, self._load_error = True, e
             # unreadable: nothing says the primary is not there — keep what an
             # older gateway did (device #1 with its old names); saves are
             # blocked until the file is repaired, so this is never persisted
@@ -136,7 +204,7 @@ class IoMixin:
             good = self.config_path.with_suffix('.yaml.good')
             if good.exists() and not getattr(self, '_healing', False):
                 logger.error(f"SELF-HEAL: loading last known-good snapshot {good}")
-                self._healing = True
+                self._healing, healed = True, False
                 _orig = self.config_path
                 try:
                     self.config_path = good
@@ -145,14 +213,18 @@ class IoMixin:
                     # silent on a section inherits it from the file that was REFUSED
                     # (R2D-HEAL-1: allow_writes: true survived the heal)
                     self._init_config_state()
-                    self._load_yaml_config()          # re-parse the snapshot
+                    self._load_failed = False
+                    self._load_yaml_config()          # re-parse the snapshot; it says so when it cannot
+                    healed = not self._load_failed
                 except Exception as e2:  # noqa: BLE001
                     logger.error(f"snapshot load also failed: {e2}")
                 finally:
                     self.config_path = _orig
                     self._healing = False
-                self._load_failed = True              # real file still broken → block saves
-                self._healed_from_snapshot = True
+                self._load_failed, self._load_error = True, e      # the real file's, not the copy's: saves blocked
+                self._healed_from_snapshot = healed
+                if not healed:
+                    logger.error("the snapshot cannot be read either: running on defaults")
 
     def _refresh_good(self) -> None:
         """Keep a last-known-good snapshot of the file a load just read, so a future corrupt
@@ -226,50 +298,23 @@ class IoMixin:
         if _gone:
             logger.info("env %s ignored — removed in 3.97 (always on)", ', '.join(_gone))
 
-        # Modbus
-        if os.getenv('MODBUS_HOST'):
-            self.modbus.host = os.getenv('MODBUS_HOST')
-        if os.getenv('MODBUS_PORT'):
-            self.modbus.port = int(os.getenv('MODBUS_PORT'))
-        if os.getenv('MODBUS_UNIT_ID'):
-            self.modbus.unit_id = int(os.getenv('MODBUS_UNIT_ID'))
-        if os.getenv('MODBUS_STALE_AFTER_S'):
-            self.modbus.stale_after_s = int(os.getenv('MODBUS_STALE_AFTER_S'))
-
-        # MQTT
-        if os.getenv('MQTT_ENABLED'):
-            self.mqtt.enabled = os.getenv('MQTT_ENABLED').lower() == 'true'
-        if os.getenv('MQTT_BROKER'):
-            self.mqtt.broker = os.getenv('MQTT_BROKER')
-        if os.getenv('MQTT_PORT'):
-            self.mqtt.port = int(os.getenv('MQTT_PORT'))
-        if os.getenv('MQTT_USERNAME'):
-            self.mqtt.username = os.getenv('MQTT_USERNAME')
-        if os.getenv('MQTT_PASSWORD'):
-            self._env_secret_shadow['mqtt.password'] = self.mqtt.password
-            self.mqtt.password = os.getenv('MQTT_PASSWORD')
-        if os.getenv('MQTT_PREFIX'):
-            self.mqtt.topic_prefix = os.getenv('MQTT_PREFIX')
-        if os.getenv('MQTT_PUBLISH_MODE'):
-            self.mqtt.publish_mode = os.getenv('MQTT_PUBLISH_MODE')
-
-        # InfluxDB
-        if os.getenv('INFLUXDB_ENABLED'):
-            self.influxdb.enabled = os.getenv('INFLUXDB_ENABLED').lower() == 'true'
-        if os.getenv('INFLUXDB_URL'):
-            self.influxdb.url = os.getenv('INFLUXDB_URL')
-        if os.getenv('INFLUXDB_TOKEN'):
-            self._env_secret_shadow['influxdb.token'] = self.influxdb.token
-            self.influxdb.token = os.getenv('INFLUXDB_TOKEN')
-        if os.getenv('INFLUXDB_ORG'):
-            self.influxdb.org = os.getenv('INFLUXDB_ORG')
-        if os.getenv('INFLUXDB_BUCKET'):
-            self.influxdb.bucket = os.getenv('INFLUXDB_BUCKET')
-        if os.getenv('INFLUXDB_PUBLISH_MODE'):
-            self.influxdb.publish_mode = os.getenv('INFLUXDB_PUBLISH_MODE')
-
-        # UI
-        if os.getenv('UI_PORT'):
-            self.ui.port = int(os.getenv('UI_PORT'))
-        if os.getenv('UI_HOST'):
-            self.ui.host = os.getenv('UI_HOST')
+        # A value the FILE holds stays the file's: the save writes it back, not the
+        # environment's (CFG-ENV-1). One the file does not have is seeded by the environment.
+        for var, path, read in _ENV_VALUES:
+            text = os.getenv(var)
+            if not text:
+                continue
+            section, name = path.split('.')
+            target = getattr(self, section)
+            try:
+                value = read(text)
+            except ValueError:
+                # a typo there is not a broken file: it must reach neither the seatbelt nor the start
+                logger.error("environment: %s is not usable (%s expected) and is ignored; the file's value is used",
+                             var, {int: 'a number', _env_bool: 'true or false'}.get(read, 'another value'))
+                continue
+            if path in _ENV_SECRETS:              # never in the file, whether it had one or not
+                self._env_secret_shadow[path] = getattr(target, name)
+            elif name in self._file_keys.get(section, ()):
+                self._env_shadow[path] = (value, getattr(target, name))
+            setattr(target, name, value)

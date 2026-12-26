@@ -102,6 +102,10 @@ what a formula knows about its inputs, and one is a step function:
   them; a standby gateway computes none.
 - **Fresh** means within the value's own bound: three times its poll group's
   interval, at least 60 s.
+- A field decoded to text (an `enum` or `bits` register, a string) is not a
+  number: a formula never gets a value from one. A new formula or rule that
+  reads it is refused at save; ask only about it with `fresh()`,
+  `count_fresh()` or `age()`.
 - A stale value that `first()`, `fresh()` or `count_fresh()` skips does not
   mark the result as old. A formula that leaves a dead input aside stays as
   fresh as the inputs it used.

@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* Runtime verification of the 2026-11-07 frontend audit fixes (A-MED-6/7, A-LOW-8/9):
  *   A11Y-NAV-1    nav tabs keep an accessible name at mobile width (sr-only label)
  *   A11Y-TITLE-1  the settings title follows the ACTIVE sub-panel, not "General"

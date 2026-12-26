@@ -58,6 +58,8 @@ class ConfigViewsMixin:
                 "buffer_minutes": self.influxdb.buffer_minutes,
                 "buffer_max_points": self.influxdb.buffer_max_points,
                 "buffer_persist": self.influxdb.buffer_persist,
+                "raw_days": self.influxdb.raw_days,
+                "archive": self.influxdb.archive,
                 "default_bucket_pattern": self.influxdb.default_bucket_pattern,
             },
             "poll_groups": {
@@ -73,27 +75,8 @@ class ConfigViewsMixin:
     def get_env_overrides(self) -> Dict[str, str]:
         """Return dict of environment variable overrides that are currently set."""
         overrides = {}
-        env_mappings = {
-            'MODBUS_HOST': 'modbus.host',
-            'MODBUS_PORT': 'modbus.port',
-            'MODBUS_UNIT_ID': 'modbus.unit_id',
-            'MQTT_ENABLED': 'mqtt.enabled',
-            'MQTT_BROKER': 'mqtt.broker',
-            'MQTT_PORT': 'mqtt.port',
-            'MQTT_USERNAME': 'mqtt.username',
-            'MQTT_PASSWORD': 'mqtt.password',
-            'MQTT_PREFIX': 'mqtt.topic_prefix',
-            'MQTT_PUBLISH_MODE': 'mqtt.publish_mode',
-            'INFLUXDB_ENABLED': 'influxdb.enabled',
-            'INFLUXDB_URL': 'influxdb.url',
-            'INFLUXDB_TOKEN': 'influxdb.token',
-            'INFLUXDB_ORG': 'influxdb.org',
-            'INFLUXDB_BUCKET': 'influxdb.bucket',
-            'INFLUXDB_PUBLISH_MODE': 'influxdb.publish_mode',
-            'UI_PORT': 'ui.port',
-            'UI_HOST': 'ui.host',
-            'MODBUS_STALE_AFTER_S': 'modbus.stale_after_s',
-        }
+        from .io import _ENV_VALUES
+        env_mappings = {var: path for var, path, _read in _ENV_VALUES}
         # Secret-bearing paths: report only that they are env-pinned, never the
         # value (this endpoint is readable without the API key). URL-valued
         # paths go through redact_url — an env URL can embed userinfo/tokens.

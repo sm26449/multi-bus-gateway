@@ -17,6 +17,7 @@ the arm-from-UI endpoint are thin wiring around this (lifecycle lot).
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import math
@@ -103,6 +104,7 @@ class VbmsInstance:
         if errs:
             raise ValueError("invalid virtual_bms instance: " + "; ".join(errs))
         self.cfg = _stored(cfg)                    # what it was built from (reconcile compares)
+        self.rows = copy.deepcopy(list(rows))      # … and the profile (arm compares)
         self.id = cfg["id"]
         self.channel = cfg.get("channel", "can0")
         self.packs: List[str] = list(cfg.get("packs") or [])
@@ -140,12 +142,22 @@ class VbmsInstance:
                 name, bl = _get(r, "name"), _get(r, "bit_length")
                 if name in _FLAGS and isinstance(bl, int) and bl > 0:
                     self.flag_widths[name] = min(self.flag_widths.get(name, bl), bl)
+        # the temperatures this instance puts on the wire: one a pack does not give would go out as
+        # 0 °C (its bits stay zero), a real reading to an inverter (AUD-VBMS-2)
+        sent = {_get(r, "name") for rs in self.vbms._active_frames().values() for r in rs}
+        self.temps_needed = {k for k, fields in (("temp_max", {"max_cell_temp", "battery_temperature"}),
+                                                 ("temp_min", {"min_cell_temp"}))
+                             if fields & sent}            # mapped or not: the inverter reads the bits
         self._lock = threading.Lock()              # the executor, telemetry and the API all observe
         self._thread: Optional[threading.Thread] = None
         self._stop: Optional[threading.Event] = None
         self.runtime: Any = None                   # the last executor (its refused / failures)
         # ALWAYS built disarmed: `armed` is runtime state, set only by an explicit arm. A
         # hand-written `armed: true` in the file must not arm anything at boot or on a reload.
+
+    def missing_temps(self, pack: Dict[str, Any]) -> List[str]:
+        """The temperatures sent to the inverter that this pack does not give."""
+        return sorted(k for k in self.temps_needed if pack.get(k) is None)
 
     @property
     def armed(self) -> bool:
@@ -345,7 +357,7 @@ class VbmsManager:
         back only after ``return_after_s`` (R2D-VBMS-3), and the limits ramp up from 0."""
         with inst._lock:
             now = self._clock()
-            fresh = [d for d, p in by_dev.items() if eligible([p])]
+            fresh = [d for d, p in by_dev.items() if eligible([p]) and not inst.missing_temps(p)]
             admitted = inst.admission.observe(fresh, now)
             changed = inst.admission.dirty
             if len(admitted) >= inst.min_packs:
@@ -425,7 +437,8 @@ class VbmsManager:
         """Whether the frames go out, for the page, the API and MQTT alike (ADR-0069):
         ``transmitting`` (whole sets reach the CAN interface; whether the inverter took them is not
         known), ``last_error`` (why the last cycle sent nothing — also after the executor ended) and
-        ``limits_missing`` (packs whose own mapped limit is absent: that side is held at 0)."""
+        ``limits_missing`` (packs whose own mapped limit is absent: that side is held at 0) and
+        ``temps_missing`` (packs left out: a temperature sent to the inverter is not read from them)."""
         rt = inst.runtime
         error = getattr(rt, "revoked", None) or getattr(rt, "refused", None)
         sent_at = getattr(rt, "sent_at", None)
@@ -436,7 +449,9 @@ class VbmsManager:
         return {"transmitting": bool(inst.running and not error and data != "silent" and ago is not None
                                      and ago <= max(LOST_AFTER_S, 3 * inst.period_s)),
                 "sent_ago_s": ago, "last_error": error,
-                "limits_missing": {f: ds for f, ds in missing.items() if ds}}
+                "limits_missing": {f: ds for f, ds in missing.items() if ds},
+                "temps_missing": {d: gone for d in inst.packs if d in by_dev
+                                  for gone in [inst.missing_temps(by_dev[d])] if gone}}
 
     def state(self, inst: VbmsInstance) -> Dict[str, Any]:
         """A telemetry snapshot for one instance: the ``values`` it is sending (what the inverter
@@ -465,7 +480,7 @@ class VbmsManager:
 
     def preview(self, inst: VbmsInstance) -> Dict[str, Any]:
         """A transparency snapshot (ADR-0045 L2): each source pack's contributed canonical values
-        and whether it is eligible (has SOC + voltage), plus the aggregated values the instance
+        and whether it is eligible (has SOC + voltage + the temperatures sent), plus the aggregated values the instance
         sends. Lets the operator see WHAT is aggregated and FROM WHERE before/while configured."""
         # ONE snapshot: the per-pack columns and the sent values come from the same read, so
         # the table never shows a pack value next to a sum computed a moment later
@@ -480,7 +495,7 @@ class VbmsManager:
         for dev in inst.packs:
             vals = by_dev.get(dev, {})
             packs.append({"id": dev, "values": vals,
-                          "eligible": vals.get("soc") is not None and vals.get("voltage") is not None,
+                          "eligible": bool(eligible([vals])) and not inst.missing_temps(vals),
                           "admission": admission[dev]["state"]})
         out = {"packs": packs, "sends": sends,
                "sent_as": dict(SENT_AS),                     # pack key → the sent field it feeds
@@ -489,6 +504,7 @@ class VbmsManager:
                "packs_live": len(admitted),
                "min_packs": inst.min_packs,
                "data_state": data,
+               "transmitting": bool(inst.armed and inst.running and data != "silent"),
                "send_optional": inst.vbms.send_optional,
                "frames": [wire_name(c) for c in inst.vbms.can_ids()]}
         if inst.inverter:                           # cross-check: what we send vs what it received
@@ -602,8 +618,23 @@ class VbmsManager:
             reason = self._frozen or (self.gate() if self.gate is not None else None)
             if reason:
                 raise VbmsGateClosed(reason)
+            inst = self._with_saved_profile(inst)
             inst.vbms.arm()
             self.start_instance(inst)
+
+    def _with_saved_profile(self, inst: VbmsInstance) -> VbmsInstance:
+        """The instance about to be armed, on its profile as it is SAVED: one edited since the
+        instance was built is read again (built disarmed, like any edit) — it would have sent the
+        frames of the old one (R2D-LIFE-1). A profile that is gone or no longer builds is not
+        armed. An instance that already transmits is never touched."""
+        if inst.armed or inst.running:
+            return inst
+        try:
+            if list(self.load_profile(inst.cfg["profile"])) == inst.rows:
+                return inst
+            return self.add_or_replace(inst.cfg)
+        except Exception as e:  # noqa: BLE001 — whatever is wrong with it, it does not transmit
+            raise VbmsGateClosed(f"its profile {inst.cfg.get('profile')!r} cannot be used as saved: {e}") from e
 
     def freeze(self, reason: str) -> List[str]:
         """Disarm everything AND refuse every arm until ``thaw()`` — for the whole of a config
@@ -666,5 +697,5 @@ class VbmsManager:
                         "packs": [p for p in packs if isinstance(p, str)] if isinstance(packs, list) else [],
                         "packs_live": 0, "admission": {}, "min_packs": None, "data_state": "silent",
                         "transmitting": False, "sent_ago_s": None, "last_error": None,
-                        "limits_missing": {}, "not_built": why}
+                        "limits_missing": {}, "temps_missing": {}, "not_built": why}
         return out

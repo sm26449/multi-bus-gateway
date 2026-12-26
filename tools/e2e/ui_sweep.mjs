@@ -1,12 +1,14 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* Full UI sweep: every page and state, screenshot + console errors + raw i18n
  * keys + horizontal overflow. Output: /tmp/audit/*.png and report.json */
 import { chromium } from 'playwright';
 import fs from 'fs';
 import { openDeviceTab } from './lib/device-page.mjs';
 import { openPage } from './lib/nav.mjs';
-const B = 'http://localhost:18090', OUT = '/tmp/audit';
+const B = process.env.MBG_URL || 'http://127.0.0.1:18090', OUT = process.env.OUT || '/tmp/audit';
 const report = [];
-const br = await chromium.launch({ executablePath: '/root/.cache/ms-playwright/chromium-1148/chrome-linux/chrome' });
+const br = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 
 async function snap(p, name, opts = {}) {
   await p.waitForTimeout(opts.wait ?? 1500);

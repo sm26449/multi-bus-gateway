@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """Poller data-callback factory — the poll → store → calc → publish fan-out.
 
 ``make_data_callback`` builds the callback a Modbus poller fires for one device:
@@ -19,6 +21,9 @@ import asyncio
 import time
 from datetime import datetime
 from typing import Dict, List, Set
+
+from multibus.catalog.device_types import role_is
+from multibus.devices.endpoint_aggregator import inverters_lifetime
 
 
 class DataCallbackFactory:
@@ -75,9 +80,42 @@ class DataCallbackFactory:
                                         ('heartbeat', cur.influxdb_heartbeat_s)) if v is not None}
                 return cur.mqtt_enabled, cur.influxdb_enabled, mp, ip
             calc_key = config.primary_id if (device_cfg is None or device_cfg.primary) else device_cfg.id
+            placed: Dict[str, tuple] = {}          # name -> (address, source) that wrote it last
+
+            def _one_place(address, item):
+                """A unit read two ways keeps one entry of a name: the source that takes it over
+                (the arbiter decided) removes the other's, or a total adds both (CALC-FRESH-1)."""
+                name, source = getattr(item.get('register'), 'name', ''), item.get('source')
+                if not name or source is None:
+                    return
+                was, placed[name] = placed.get(name), (address, source)
+                if was is not None and was[0] != address and was[1] != source:
+                    old = values_store.get(was[0])
+                    if old is not None and old.get('name') == name:
+                        values_store.pop(was[0], None)
+
+            is_site = (not primary and role_is(device_cfg, 'site')
+                       and bool(getattr(device_cfg, 'endpoint_id', '')))
+
+            def _whole_lifetime(data):
+                """The installation's lifetime energy is its inverters' own counters, not the
+                datalogger's sum of those awake; left out until each was read (TOTAL-LIFE-1)."""
+                out = {}
+                for address, item in data.items():
+                    reg = item.get('register')
+                    if getattr(reg, 'name', '') == 'energy_lifetime':
+                        known, total = inverters_lifetime(config, registry, device_cfg, reg.unit)
+                        if known:
+                            if total is None:
+                                continue
+                            item = {**item, 'value': total}
+                    out[address] = item
+                return out
 
             def data_callback(poll_group: str, data: Dict[int, Dict]):
                 """Callback from a Modbus poller to update values and publish."""
+                if is_site:
+                    data = _whole_lifetime(data)
                 # Update current values. The timestamp is the MEASUREMENT time
                 # (item['ts'], set by the driver when the value was actually read),
                 # NOT callback time — the virtual-meter freshness watchdog reads
@@ -118,6 +156,7 @@ class DataCallbackFactory:
                         'address': getattr(item.get('register'), 'address', address),
                         'register_type': getattr(item.get('register'), 'register_type', 'holding'),
                     }
+                    _one_place(address, item)
 
                 last_update['timestamp'] = datetime.now().isoformat()
                 last_update['ts'] = time.time()
@@ -161,6 +200,7 @@ class DataCallbackFactory:
                         str(addr): {
                             'value': item.get('value'),
                             'name': item.get('register').name if item.get('register') else '',
+                            'ts': item.get('ts'),          # when it was read, not when this is sent
                             **({'address': item['register'].address, 'register_type': item['register'].register_type}
                                if getattr(item.get('register'), 'register_type', 'holding') not in ('holding', '', None)
                                else {}),
@@ -177,6 +217,7 @@ class DataCallbackFactory:
                             'name': reg.name if reg else '',
                             'unit': reg.unit if reg else '',
                             'label': reg.label if reg else '',
+                            'ts': item.get('ts'),
                             'calculated': True,
                         }
                     asyncio.run_coroutine_threadsafe(
@@ -236,6 +277,7 @@ class DataCallbackFactory:
                             'poll_group': next(iter(batch.values()))['register'].poll_group,
                             'values': {str(addr): {'value': it.get('value'),
                                                    'name': it['register'].name, 'unit': it['register'].unit,
+                                                   'ts': it.get('ts'),
                                                    'label': it['register'].label, 'calculated': True}
                                        for addr, it in batch.items()},
                             'timestamp': datetime.now().isoformat(), 'ts': time.time(),

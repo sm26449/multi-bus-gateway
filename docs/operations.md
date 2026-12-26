@@ -14,7 +14,7 @@ touches your configuration (the loader is additive-forward across 3.x — see
 
 ```bash
 # published image: pin the release in .env, pull it, restart on it
-sed -i 's/^#\? *MBG_VERSION=.*/MBG_VERSION=3.92.1/' .env
+sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.102.1' >> .env
 docker compose pull multi-bus-gateway
 docker compose up -d multi-bus-gateway
 
@@ -22,17 +22,16 @@ docker compose up -d multi-bus-gateway
 git pull && docker compose build multi-bus-gateway && docker compose up -d multi-bus-gateway
 ```
 
-`MBG_VERSION` accepts a version (`3.92.1`), a minor line (`3.92`) or
+`MBG_VERSION` accepts a version (`3.102.1`), a minor line (`3.102`) or
 `latest`; `docker compose build` ignores it. Naming the service keeps the
 bundled broker/InfluxDB untouched. Running the RTU bridge? It carries the
 same tag, so pull and restart it in the same breath:
-`docker compose --profile rtu-bridge pull && docker compose --profile
-rtu-bridge up -d`. (The bridge image carries the same `X.Y.Z`, `X.Y` and
+`docker compose --profile rtu-bridge pull serial-bridge && docker compose
+--profile rtu-bridge up -d serial-bridge`. (The bridge image carries the same `X.Y.Z`, `X.Y` and
 `latest` tags as the gateway, so one `MBG_VERSION` pins both.)
 
-After the restart, `docker compose logs multi-bus-gateway` shows the new
-version in `Loaded config from config/config.yaml` and the UI title bar; the
-next save stamps `config_version` into `config.yaml`.
+After the restart the new version is at the bottom of every page of the UI
+(and `version` in `/api/status`); the log does not name it. The next save stamps `config_version` into `config.yaml`.
 
 ## Rolling back
 
@@ -40,15 +39,17 @@ Going **backwards** is the one operation that can lose settings — silently,
 on the first save from the older version (it rewrites `config.yaml` with
 only the keys it knows). So:
 
-1. Take a snapshot first: **Config → Backup & Restore → Snapshots &
+1. Take a snapshot first: **System → Settings → Backup & Restore → Snapshots &
    Rollback → Create** (or rely on the automatic one the last change took).
-2. Pin the previous tag and restart:
+2. Pin the previous tag in `.env` (so a later `up -d` does not move forward
+   again) and restart:
    ```bash
-   MBG_VERSION=3.80.0 docker compose pull multi-bus-gateway
-   MBG_VERSION=3.80.0 docker compose up -d multi-bus-gateway
+   sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.101.0' >> .env
+   docker compose pull multi-bus-gateway
+   docker compose up -d multi-bus-gateway
    ```
-   The older version logs `config.yaml was written by gateway 3.80.1 but
-   3.80.0 is running — settings introduced after 3.80.0 are preserved on
+   The older version logs `config.yaml was written by gateway 3.102.1 but
+   3.101.0 is running — settings introduced after 3.101.0 are preserved on
    load but will be DROPPED by the next save from this version`, raises a
    `config-downgrade` alert and flags `/api/status → config.written_by_newer`.
 3. If a later save on the old version dropped something, go back to the
@@ -56,72 +57,132 @@ only the keys it knows). So:
 
 ## What to back up
 
-Everything the gateway itself owns is in the mounted **`./config`**:
+Three things, and all three are needed to rebuild a machine: the gateway's
+**`./config`**, the **`.env`** beside `docker-compose.yml` (the stack's four
+passwords are in no backup of the gateway: keep a copy in a password safe),
+and the **database**, if you want the history.
 
-| File | What it holds | Notes |
-|---|---|---|
-| `config.yaml` | globals, sinks, security, `devices[]` | secrets included; `.yaml.good` beside it is the self-heal copy |
-| `selected_registers.json`, `devices/<id>/selected_registers.json` | register selections (primary at the root, other devices per id) | each with its own `.good`/`.bad` pair |
-| `devices/<id>/device.json` | tombstone of a deleted device (for *Restore*) | |
-| `device_templates/` | your own device register maps | bundled maps live in the image |
-| `templates/` | virtual-meter templates (YAML) | the three shipped ones are baked in too |
-| `virtual_meters.yaml` | virtual-meter instances | |
-| `rules.yaml`, `sequences.yaml` | rules and command sequences | in the bundle since 3.79.0 |
-| `attributes.yaml` | facts about the equipment: site, installations, devices (identity, nameplate, location) | in every snapshot and the export; coordinates only when the export includes identity |
-| `ha_discovery_cleared.json` | devices whose Home Assistant entities the gateway has taken back | small; safe to lose (the deletes are sent again once) |
-| `calculated_templates.json` | calculated-register presets | |
-| `builder_profiles.json` | hardware profiles of the removed Device Builder | no longer read or backed up; safe to delete |
-| `passkeys.json` | WebAuthn credentials | `0600`; only in with-secrets backups and snapshots |
-| `sessions.json` | login sessions (token hashes) | `0600`; restore keeps everyone logged in — optional |
-| `write_leases.json` | active dead-man leases | ephemeral by design; leaves out |
-| `mqtt_clears_owed.json` | retained topics to delete once the broker answers (only while some are owed) | ephemeral by design; leaves out |
-| `snapshots/` | automatic + manual snapshot ZIPs, `lkg.zip`, `index.json` | restore points, not sharing exports |
-| `audit.jsonl`, `events.jsonl` | audit trail (1 MB × 5) and event log | not in any bundle — copy them if you need them |
-| `influx_buffer.jsonl` | the persisted store-and-forward buffer | replayed on the next start; don't restore a stale one |
-| `certs/` | the auto-generated self-signed pair when built-in TLS is on | |
+Everything the gateway itself owns is in the mounted `./config`. *Export* is
+the backup you download, *restore point* the snapshots the gateway takes by
+itself:
+
+| File | What it holds | Export | Restore point |
+|---|---|---|---|
+| `config.yaml` | devices, installations, bridges, outputs, security, alerts | yes, without secrets unless you ask | yes |
+| `selected_registers.json`, `devices/*/selected_registers.json`, `devices/*/sources/*/selected_registers.json` | the measurements each device reads | yes | yes |
+| `device_templates/` | your own device register maps (the bundled ones are in the image) | yes | yes |
+| `templates/` | your own virtual-meter templates (the three shipped ones are in the image) | yes | yes |
+| `virtual_meters.yaml` | virtual meters | yes | yes |
+| `rules.yaml`, `sequences.yaml` | rules and command sequences | yes; every rule **in shadow** | yes, as they are |
+| `calculated_templates.json`, `canonical_fields_user.json` | saved formulas, your standard names | yes | yes |
+| `attributes.yaml` | facts about the equipment: site, installations, devices | yes; coordinates only with the network identity | yes |
+| `mqtt_discovery.json` | what the MQTT finder looks for and ignores | yes | yes |
+| `passkeys.json` | passkeys | only with secrets | yes |
+| `service_tokens.json` | the tokens of other programs | **no**: make new ones after a move | no |
+| `certs/`, `opcua/` | this machine's certificates | no: made again; OPC UA clients must trust the new one | no |
+| `devices/*/device.json` | what a deleted device keeps for its *Restore* | no | yes |
+| `role.json` | the role of this machine | no | no |
+| `audit.jsonl`, `audit-machine.jsonl` | what people did, what programs did (each 2 MB × 6 files) | no: copy them if you need them | no |
+| `events.jsonl`, `alarms.json` | the event log, the alarm list with its history | no | no |
+| `snapshots/` | the restore points: automatic, manual, last known good | no | — |
+| `sessions.json`, `write_leases.json`, `rules_state.json`, `influx_buffer.jsonl` and other working files | what the gateway remembers while it runs | no: worthless or wrong elsewhere | no |
+
+The export names what it left out in its `manifest.json` (`not_included`),
+and the page says it after the download.
 
 Two ways to capture it, both valid:
 
-- **A backup export** — **Config → Backup & Restore → Export** (or
-  `GET /api/config/export`): a ZIP of config, register selections,
-  templates, virtual meters, presets, profiles and rules. Secrets are
-  stripped by default; `include_secrets=true` (admin or API key, audited)
-  keeps them and adds `passkeys.json`. Keep one off the box.
+- **A backup export** — **System → Settings → Backup & Restore → Export** (or
+  `GET /api/config/export`): one ZIP with every row marked *yes* above.
+  Secrets are stripped by default; `include_secrets=true` (admin, audited;
+  the API key only while login is off) keeps them and adds `passkeys.json`.
+  The addresses of your devices are in it either way. Keep one off the box.
 - **A copy of the directory** — `tar czf mbg-config-$(date +%F).tgz config`
   while the gateway runs is fine (every writer is atomic), but stop it first
   if you want `sessions.json` and the Influx buffer consistent too.
 
-**The bundled stack's named volumes** (from `docker-compose.yml`) are not in
-either bundle: `mosquitto-data` (retained messages), `mqtt-explorer-config`,
-`influxdb-data` + `influxdb-config` (**your history**), `grafana-data`
-(dashboards), `serial-bridge-data` (the adapter port map). Back them up with your
-infrastructure tooling, e.g.
+### The history and the other volumes
+
+The bundled services keep their data in named volumes, which are in neither
+copy: `mosquitto-data` (retained messages), `influxdb-data` +
+`influxdb-config` (**your history**), `grafana-data` (dashboards),
+`serial-bridge-data` (the adapter port map), `mqtt-explorer-config`. Docker
+puts the project's name in front (`multi-bus-gateway_influxdb-data` when the
+directory is `multi-bus-gateway`; `docker volume ls` shows yours), and
+`docker run -v` with a name that does not exist makes an **empty** volume
+without a word. So let Compose find them. In the directory of
+`docker-compose.yml`:
 
 ```bash
-docker run --rm -v influxdb-data:/data -v "$PWD":/backup alpine \
-  tar czf /backup/influxdb-data-$(date +%F).tgz -C /data .
+# back up the history: stop the database, pack its two volumes, start it again
+docker compose stop influxdb
+docker compose run --rm --no-deps --user 0 -v "$PWD":/backup --entrypoint tar influxdb \
+  czf /backup/influxdb-$(date +%F).tgz -C / var/lib/influxdb2 etc/influxdb2
+docker compose up -d influxdb
+ls -lh influxdb-*.tgz                         # a few hundred bytes means an empty volume
+tar tzf influxdb-$(date +%F).tgz | grep influxd.bolt
+```
+
+While the database is stopped the gateway keeps the points (120 minutes, at
+most 200 000) and writes them when it is back.
+
+Putting it back **replaces** what the volumes hold:
+
+```bash
+docker compose stop influxdb
+docker compose run --rm --no-deps --user 0 -v "$PWD":/backup --entrypoint sh influxdb \
+  -c 'find /var/lib/influxdb2 /etc/influxdb2 -mindepth 1 -delete && tar xzf "$(ls /backup/influxdb-*.tgz | tail -n 1)" -C /'
+docker compose up -d influxdb
+```
+
+It takes the newest archive of the directory. The users and the token come
+back with it: they are those of the backup, not the ones in a new `.env`.
+
+Grafana the same way, with `grafana` and `var/lib/grafana`.
+
+**How long the history is kept.** A bucket the gateway makes keeps every point for `influxdb.raw_days` (365 days; Settings →
+InfluxDB; 0 = for ever). Older history stays as one row every 5 minutes, with the mean over time, the lowest, the highest
+and the last value, in a second bucket without expiry, `<bucket>_5m`. A bucket that exists is never altered by itself:
+Settings → InfluxDB → *How long the history is kept* lists each one, with a button that gives it the setting. Making it
+shorter is refused until the archive holds everything that would be deleted.
+
+A bucket made before 3.104 has **90 days**: press *Keep 365 days* there, or its older points are deleted. By hand:
+
+```bash
+docker compose exec influxdb influx bucket list                                   # copy the ID of the bucket
+docker compose exec influxdb influx bucket update --id <ID> --retention 0         # 0 = forever
 ```
 
 ## Restoring
 
-**A snapshot** (same host, same volume): **Config → Backup & Restore →
+**A snapshot** (same host, same volume; rules come back as they were, armed
+ones included, unless you lock the writes): **System → Settings → Backup & Restore →
 Snapshots & Rollback**, pick one, *Diff* to see what a rollback undoes,
 *Restore*. The restore first takes a `pre-restore` snapshot, so it is itself
 reversible, and writes the bundle verbatim through the validated writer.
 
 **A backup ZIP on a fresh host** — the disaster-recovery path of
 [MANUAL.md §15](MANUAL.md#15-config-safety-snapshots-rollback-backup): bring
-up a fresh gateway, log in with the first-run password, **Config → Backup &
+up a fresh gateway (with your saved `.env`), log in with the first-run password, **System → Settings → Backup &
 Restore → Import** the ZIP. The import first checks the bundle with the
 same rules the settings pages apply (allowlist and proxy entries must
 parse, the webhook must be http(s), HTTP sources must be on the LAN, rules
 must validate — a bad bundle is refused before anything is written), then
 merges over the live config (stripped secrets survive, wherever they sit),
-takes a `pre-import` snapshot, and with more than one
-device may answer `restart_required` — then
+takes a `pre-import` snapshot. It answers `restart_required: true`
+whenever the configuration has any device besides the primary one, so on
+almost every machine; restarting is safe and settles it:
 `docker compose restart multi-bus-gateway`. A sanitized export asks you to
 re-enter secrets; `passkeys.json` is only honoured from a with-secrets
 bundle.
+
+**Rules and sequences** in the bundle are added to those that exist here.
+Every imported rule arrives **in shadow**: read its preview, then arm it.
+A rule that is armed here is not replaced; one that would not pass a save is
+left out, and the page names it with its reason. A backup made by an older version
+holds no rules: the page says so and the rules that are here stay. Not in the
+bundle: the tokens of other programs (make new ones in Settings → Security)
+and the history.
 
 **A manual copy** — when the UI is not reachable at all:
 
@@ -175,26 +236,31 @@ docker compose logs multi-bus-gateway | grep AUDIT
 - Debug level: `python main.py --debug` on bare metal; in Compose, add
   `command: ["python", "main.py", "-c", "config/config.yaml", "--debug"]`
   to the gateway service in a local override.
-- The **event log** (`config/events.jsonl`, last 300, on the Status page)
+- The **event log** (`config/events.jsonl`, up to 30 000 entries or 8 MB; the Status page shows the last 300)
   is the operator-facing subset: read failures, sink connects/disconnects,
   virtual-meter lifecycle, rollbacks, alerts.
 
 ## Health and metrics
 
-Both endpoints need no login (a probe cannot log in) but sit behind the IP
-allowlist when you set one.
+Neither needs a login (a probe cannot log in). `/health` answers everybody
+the IP allowlist admits, when you set one. **`/metrics` answers only the
+gateway's own machine** until you name others in `security.metrics_allowlist`
+(or in `security.allowlist`); anyone else gets 403.
 
 **`GET /health`** — the container probe. The body's `status` is the worst of
-virtual-meter health and acquisition health, with a `modbus` block for the
-upstream data's freshness and per-meter entries:
+the virtual meters and of every enabled device, with `devices` (counts:
+`judged`, `ok`, `degraded`, `down`, `asleep`), a `modbus` block for the
+primary meter's data and per-meter entries. A device that sleeps with the
+sun, or that is disabled, is not judged:
 
 | HTTP | `status` | Meaning |
 |---|---|---|
-| 200 | `ok` | meters serving and fresh, sources fresh |
-| 200 | `degraded` | a source is stale or not yet connected, or a meter is serving with a stale source — a correct fail-safe, not a fault |
+| 200 | `ok` | every device answers, meters serving and fresh |
+| 200 | `degraded` | a device is down, stale or not yet connected, or a meter is serving with a stale source — a correct fail-safe, not a fault |
+| 200 | `down` | **every** device is down: the machine works, nothing is measured |
 | **503** | `down` | an **enabled virtual meter is not serving** — something a restart may fix |
 
-A dead upstream meter never fails the probe: restarting the container cannot
+Watch `status`, not only the code: a dead device never fails the probe: restarting the container cannot
 fix your wiring, and the freshness watchdog already protects consumers. The
 Dockerfile `HEALTHCHECK` (every 30 s, 30 s start period, 3 retries, follows
 `UI_PORT`) is what `docker compose ps` reports as `healthy`/`unhealthy`; an
@@ -206,12 +272,15 @@ reads_total / errors_total / read_latency_ms / staleness_seconds / health`,
 `gateway_mqtt_connected / published_total`, `gateway_influx_connected /
 written_total / buffer_points / dropped_total`, `gateway_vmeter_up /
 requests_total / request_rate / errors_total / connections / quality`,
+`process_resident_memory_bytes`, `process_cpu_seconds_total` (the gateway's own),
 and per listen-only (rtu_tap) bus `gateway_bus_frames_total / crc_errors_total /
 orphan_frames_total / exception_responses_total / resync_dropped_bytes_total /
 inferred_windows_total / writes_seen_total / paired_across_junk_total /
 unpaired_responses_total{bus=...}` — once per bus, not
 repeated on every tapped unit.
-Counters and health only, never configuration. `GET /api/status` (login
+`gateway_device_up` is the device's state: 1 while it gives data (or sleeps with
+the sun, as an inverter does at night), 0 once it is silent, even with the
+connection still open. Counters and health only, never configuration. `GET /api/status` (login
 required when auth is on) carries the same plus `config` (`healthy`,
 `saves_disabled`, `bad_file`, `written_by`, `written_by_newer`).
 
@@ -225,10 +294,8 @@ Removing the gateway completely, in the order that leaves nothing behind:
    keeps orphaned entities you delete by hand under Settings → Devices.
 2. **Stop and remove the stack** — profiles included, so the bridge goes too:
    ```bash
-   docker compose --profile rtu-bridge down -v      # containers, network, AND the named volumes
-   rm -rf ./config                                  # your configuration, snapshots, audit trail
-   docker image rm ghcr.io/sm26449/multi-bus-gateway:3.92.1 \
-                   ghcr.io/sm26449/multi-bus-gateway-serial-bridge:3.92.1
+   docker compose --profile rtu-bridge --profile debug down -v --rmi all   # containers, network, images AND the named volumes
+   sudo rm -rf ./config                             # your configuration, snapshots, audit trail
    ```
    `down -v` deletes `influxdb-data` and `grafana-data` — export what you
    want to keep first. Without `-v` the volumes stay for a later reinstall.
@@ -281,4 +348,4 @@ See also: [install.md](install.md) · [troubleshooting.md](troubleshooting.md) �
 [upgrade-guide.md](upgrade-guide.md) · [releasing.md](releasing.md) ·
 [reliability.md](reliability.md)
 
-Verified against 3.83.0
+The commands on this page are checked by `tests/meta/test_doc_commands.py`.

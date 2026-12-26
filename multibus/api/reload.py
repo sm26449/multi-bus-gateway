@@ -134,6 +134,9 @@ class ReloadService:
             # publishers' HA identity and the live store: only a restart builds them
             _reload_state['primary_changed'] = config.primary_enabled != _primary_before
             attributes._invalidate()          # a restored or imported attributes.yaml
+            from ..catalog.canonical_fields import load_user_fields
+            for _bad in load_user_fields(config.config_path.parent / "canonical_fields_user.json"):
+                logger.warning("canonical field skipped: %s", _bad)
             # hot-apply imported login settings so a backup that enables/disables auth
             # or rotates credentials takes effect immediately (the middleware reads
             # auth_state live) — matches update_ui_security(), not a restart-only change
@@ -163,7 +166,7 @@ class ReloadService:
                                      auth_state.viewer_user) if u}
                 for _c in _pk.list():
                     if _c.get("user") not in _live:
-                        _pk.delete(_c["id"])
+                        _pk.delete(_c["id"], revoke=False)
                         audit_log.append(user="-", ip="-", action="passkey pruned",
                                          target=str(_c.get("user", "")), status="ok",
                                          detail={"reason": "account absent after import/restore",

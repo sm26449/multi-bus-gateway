@@ -395,7 +395,11 @@ try {
         await page.locator('.cmd-card[data-cmd="power_limit"] .cmd-chan').innerHTML());
   await page.fill('#dcmd_power_limit_value', '50');
   page.dlg.answers.push(false);
-  await page.locator('.cmd-card[data-cmd="power_limit"] [data-action="runDeviceCommand"]').first().click();
+  // (the sandbox runs without login, so Run is off and says why; its question is what is tested here)
+  const runBtn = page.locator('.cmd-card[data-cmd="power_limit"] [data-action="runDeviceCommand"]').first();
+  check('commands: without a login Run is off and says why', await runBtn.isDisabled() && /login|API key/i.test(await runBtn.getAttribute('title') || ''));
+  await runBtn.evaluate(b => { b.disabled = false; });
+  await runBtn.click();
   await page.waitForTimeout(900);
   const runAsk = page.dlg.seen[page.dlg.seen.length - 1] || {};
   check('commands: Run\'s confirmation says the safety rule is not paused, never that it pauses',

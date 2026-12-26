@@ -38,6 +38,11 @@ reverse proxy. It is not designed to be exposed to the public internet.
       change keeps a freshly-issued session. Passkeys of renamed/removed
       accounts are pruned on every path, and a passkey login carries the
       account's CURRENT role.
+- [ ] Give each **program** its own **service token** (Security → Service
+      tokens), with the lowest role it needs, instead of a person's
+      password. A token is not touched by a password change, is revoked
+      alone, and is **not** in backups or snapshots: on a restored gateway,
+      make it again and give the program the new one.
 
 ## 3. Network exposure
 
@@ -84,7 +89,8 @@ reverse proxy. It is not designed to be exposed to the public internet.
 - [ ] Leave `security.allow_writes` **off** until a write is actually
       needed. Reads work without it.
 - [ ] When arming, keep the primary `write_locked` (default) and unlock
-      only the device that must be written, from its Outputs tab.
+      only the device that must be written, from its Commands tab (or Edit,
+      when it has no commands).
 - [ ] Prefer **commands** (template recipes with bounds, read-back and a
       revert timer) over raw register writes; give every command that
       changes a setpoint a **lease** (`lease_s`) so a dead controller
@@ -99,7 +105,7 @@ reverse proxy. It is not designed to be exposed to the public internet.
 
 - [ ] `config/` is the only writable path and holds secrets
       (`config.yaml` with broker/Influx credentials, `sessions.json`,
-      `passkeys.json`). The gateway writes them `0600`; keep the host
+      `passkeys.json`, `service_tokens.json`). The gateway writes them `0600`; keep the host
       directory owned by the container user (uid 10001) and out of any
       world-readable backup.
 - [ ] **Exports** strip secrets by default; `include_secrets=true` needs
@@ -128,7 +134,7 @@ reverse proxy. It is not designed to be exposed to the public internet.
 ## 8. Before you report a problem
 
 Read the "By design" section of [SECURITY.md](../SECURITY.md): admin-set
-egress targets (InfluxDB, broker, webhooks, ESPHome) are trusted on
+egress targets (InfluxDB, broker, webhooks, REST push) are trusted on
 purpose, MQTT write authentication is the broker's job, and the bundled
 stack is a LAN convenience. Everything else is a bug — report it privately
 as SECURITY.md describes.

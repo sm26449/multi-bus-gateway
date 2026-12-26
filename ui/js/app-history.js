@@ -12,9 +12,14 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // Cap the bucket resolution on long ranges so we never pull ~tens of
     // thousands of points/series (keeps the payload + canvas sane).
+    _effMinutes(s) {
+        const m = String(s).match(/^(\d+)([mh])$/);
+        return m ? (m[2] === 'h' ? +m[1] * 60 : +m[1]) : 5;
+    },
+
     _effectiveEvery(range, sel) {
-        const toMin = (s) => { const m = String(s).match(/^(\d+)([mh])$/); return m ? (m[2] === 'h' ? +m[1] * 60 : +m[1]) : 5; };
-        const floors = { '-7d': 15, '-30d': 60 };   // minutes
+        const toMin = (s) => this._effMinutes(s);
+        const floors = { '-7d': 15, '-30d': 60, '-90d': 180, '-365d': 720, '-1095d': 1440 };   // minutes
         const eff = Math.max(toMin(sel), floors[range] || 0);
         return (eff >= 60 && eff % 60 === 0) ? `${eff / 60}h` : `${eff}m`;
     },
@@ -52,11 +57,23 @@ Object.assign(JanitzaMonitor.prototype, {
         const inp = document.getElementById('energyMonth');
         const info = document.getElementById('energyInfo');
         const totals = document.getElementById('energyTotals');
-        const canvas = document.getElementById('energyCanvas');
-        if (!inp || !inp.value) return;
+        if (!inp) return;
+        if (!inp.value) {
+            // no month, no question: the figures on screen are of the month
+            // and the device asked before, never of the ones named now
+            this._energySeq = (this._energySeq || 0) + 1;
+            if (info) info.textContent = this.t('energy.pickMonth', 'Choose a month.');
+            if (totals) totals.innerHTML = '';
+            this._energyDraw(null);
+            this._renderEnergyTable(null);
+            return;
+        }
         const [y, m] = inp.value.split('-').map(Number);
         const py = m === 1 ? y - 1 : y, pm = m === 1 ? 12 : m - 1;
         if (info) info.textContent = this.t('common.loading');
+        // the last question asked wins: a slow answer about another month or
+        // device must not land under this one's name
+        const seq = (this._energySeq = (this._energySeq || 0) + 1);
         try {
             const dq = this._viewDeviceQS('&');
             const [r, rp] = await Promise.all([
@@ -65,39 +82,84 @@ Object.assign(JanitzaMonitor.prototype, {
             ]);
             if (!r.ok) {
                 const d = await r.json().catch(() => ({}));
+                if (seq !== this._energySeq) return;
                 const msg = r.status === 503
                     ? this.t('energy.notConfigured')
-                    : (d.detail || `HTTP ${r.status}`);
-                if (info) info.textContent = msg;
+                    : `${this.t('history.queryFailed', 'Query failed')}: ${this._respError(r, d)}`;
+                if (info) {
+                    info.textContent = msg;
+                    if (r.status === 503) info.insertAdjacentHTML('beforeend', this._dbSettingsBtn());
+                }
                 if (totals) totals.innerHTML = '';
-                this._clearCanvas(canvas);
+                this._energyDraw(null);
+                this._renderEnergyTable(null);
                 return;
             }
             const d = await r.json();
             const prev = {};
             if (rp && rp.ok) { (await rp.json()).totals?.forEach(t => { prev[t.name] = t.delta; }); }
-            const EPAL = ['#e0a000', '#3fb950', '#a371f7', '#12a3b2', '#f7768e', '#ff9f0a'];
+            if (seq !== this._energySeq) return;
             if (totals) totals.innerHTML = (d.totals || []).map((t, i) => {
                 const pv = prev[t.name];
-                let trend = '<div style="font-size:11.5px;color:var(--text-secondary);margin-top:3px;">&nbsp;</div>';
+                let trend = '<div style="font-size:12px;color:var(--text-secondary);margin-top:3px;">&nbsp;</div>';
                 if (t.delta != null && pv != null) {
                     if (pv !== 0) {
                         const pct = (t.delta - pv) / Math.abs(pv) * 100;
-                        const up = pct >= 0, col = up ? 'var(--success-text)' : 'var(--danger-text)';
-                        trend = `<div style="font-size:11.5px;color:${col};margin-top:3px;">${up ? '▲' : '▼'} ${Math.abs(pct).toFixed(1)}% <span style="color:var(--text-secondary);">${this._esc(this.t('energy.vsPrev'))}</span></div>`;
+                        const up = pct >= 0;   // no colour: more is good for production, not for consumption
+                        trend = `<div style="font-size:12px;color:var(--text-primary);margin-top:3px;">${up ? '▲' : '▼'} ${Math.abs(pct).toLocaleString(this._loc(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })}% <span style="color:var(--text-secondary);">${this._esc(this.t('energy.vsPrev'))}</span></div>`;
                     } else {
-                        trend = `<div style="font-size:11.5px;color:var(--text-secondary);margin-top:3px;">${this._esc(this.t('energy.vsPrev'))}</div>`;
+                        trend = `<div style="font-size:12px;color:var(--text-secondary);margin-top:3px;">${this._esc(this.t('energy.vsPrev'))}</div>`;
                     }
                 }
-                return `<div class="settings-card" style="padding:14px 18px;min-width:160px;">
-                    <div style="color:var(--text-secondary);font-size:12px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${EPAL[i % EPAL.length]};margin-right:5px;"></span>${this._esc(t.label)}</div>
+                const why = this._energyWhy(t);
+                return `<div class="settings-card">
+                    <div style="color:var(--text-secondary);font-size:12px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${this._energyColor(i)};margin-right:5px;"></span>${this._esc(this._labelWord(t.label, t.name))}</div>
                     <div style="font-size:24px;font-weight:700;line-height:1.2;color:var(--text-primary);">${t.delta == null ? '—' : Number(t.delta).toLocaleString(this._loc())}</div>
                     <div style="color:var(--text-secondary);font-size:12px;">${this._esc(t.unit)}</div>${trend}
+                    ${why ? `<div class="field-hint" style="margin-top:4px;"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(why)}</div>` : ''}
                 </div>`;
             }).join('');
             if (info) info.textContent = new Date(y, m - 1, 1).toLocaleDateString(this._loc(), { month: 'long', year: 'numeric' });
-            this.drawEnergyBars(canvas, d);
-        } catch (e) { if (info) info.textContent = this.t('history.queryFailed', 'Query failed'); }
+            this._energyDraw(d);
+            this._renderEnergyTable(d);
+        } catch (e) {
+            if (seq !== this._energySeq) return;
+            if (info) info.textContent = `${this.t('history.queryFailed', 'Query failed')}: ${this._loadWhy(e)}`;
+            if (totals) totals.innerHTML = '';       // not another month's figures under this one
+            this._energyDraw(null);
+            this._renderEnergyTable(null);
+        }
+    },
+
+    // why a month's figure is not the whole month, in words (ADR-0070)
+    _energyWhy(t) {
+        const day = (iso) => new Date(iso).toLocaleDateString(this._loc(), { day: 'numeric', month: 'long' });
+        const out = [];
+        if (t.since) out.push(this.t('energy.since', 'recorded from {date}').replace('{date}', day(t.since)));
+        if (t.until) out.push(this.t('energy.until', 'last reading on {date}').replace('{date}', day(t.until)));
+        if ((t.resets || []).length) out.push(this.t('energy.reset', 'the counter started again on {date}: a little may be missing')
+            .replace('{date}', [...new Set(t.resets.map(day))].slice(0, 3).join(', ') + (t.resets.length > 3 ? '…' : '')));
+        if (t.unassigned) out.push(this.t('energy.unassigned', '{n} {unit} counted while nothing was recorded: in the total, in no day')
+            .replace('{n}', Number(t.unassigned).toLocaleString(this._loc())).replace('{unit}', t.unit || ''));
+        return out.join(' · ');
+    },
+
+    // the same days as numbers, for reading and for screen readers (CX-A11Y-02)
+    _renderEnergyTable(d) {
+        const box = document.getElementById('energyDays');
+        if (!box) return;
+        const daily = d?.daily || [];
+        const by = daily.map(s => Object.fromEntries((s.days || []).map(x => [x.date, x])));
+        const dates = [...new Set(by.flatMap(m => Object.keys(m)))].sort();
+        box.hidden = !dates.length;
+        const num = (x) => x == null || x.delta == null ? '—'
+            : Number(x.delta).toLocaleString(this._loc()) + (x.partial ? ` <span title="${this._esc(this.t('energy.partOfDay', 'known only for part of the day'))}">*<span class="sr-only"> ${this._esc(this.t('energy.partOfDay', 'known only for part of the day'))}</span></span>` : '');
+        const body = document.getElementById('energyDaysTable');
+        if (!body) return;
+        body.innerHTML = !dates.length ? '' : `<thead><tr><th scope="col">${this._esc(this.t('energy.day', 'Day'))}</th>${daily.map(s =>
+            `<th scope="col" style="text-align:right;">${this._esc(this._labelWord(s.label, s.name))} (${this._esc(s.unit)})</th>`).join('')}</tr></thead><tbody>${dates.map(dt =>
+            `<tr><th scope="row" style="font-weight:400;text-align:left;">${this._esc(new Date(dt + 'T12:00').toLocaleDateString(this._loc(), { day: 'numeric', month: 'short' }))}</th>${by.map(m =>
+                `<td style="text-align:right;font-variant-numeric:tabular-nums;">${num(m[dt])}</td>`).join('')}</tr>`).join('')}</tbody>`;
     },
 
     // ── Energy field picker: which cumulative counters to total, per device,
@@ -106,13 +168,27 @@ Object.assign(JanitzaMonitor.prototype, {
         const list = document.getElementById('energyFieldsList');
         const fb = document.getElementById('energyFieldsFeedback');
         if (fb) { fb.textContent = ''; fb.className = 'save-feedback'; }
+        // nothing of the device looked at before may be saved on this one: no
+        // rows and no Save until this one's have come
+        const qs = this._viewDeviceQS();
+        const save = document.querySelector('#energyFieldsModal [data-action="saveEnergyFields"]');
+        const seq = (this._efSeq = (this._efSeq || 0) + 1);
+        this._efRows = null;
+        this._efRev = null;
+        if (save) save.disabled = true;
         list.innerHTML = `<span class="field-hint">${this.t('common.loading', 'Loading…')}</span>`;
-        this.openModal('energyFieldsModal');
+        const modal = document.getElementById('energyFieldsModal');
+        const now = () => { this._syncEnergyRows(); return JSON.stringify(this._efRows || []); };
+        let was = null;
+        modal._dirty = () => was !== null && now() !== was;
+        if (!modal.classList.contains('active')) this.openModal('energyFieldsModal');
         try {
-            const rsp = await fetch('/api/energy/fields' + this._viewDeviceQS());
+            const rsp = await this._fetchT('/api/energy/fields' + qs, {}, 15000);
+            const r = await rsp.json().catch(() => ({}));
+            if (seq !== this._efSeq) return;
+            if (!rsp.ok) throw new Error(this._respError(rsp, r));
             // the selection's own revision, sent back on Save (ADR-0030)
-            this._efRev = { qs: this._viewDeviceQS(), tag: rsp.headers.get('ETag') };
-            const r = await rsp.json();
+            this._efRev = { qs, tag: rsp.headers.get('ETag') };
             const cands = r.candidates || [];
             if (!cands.length) {
                 this._efRows = [];
@@ -128,8 +204,12 @@ Object.assign(JanitzaMonitor.prototype, {
             cands.forEach(c => { if (!seen.has(c.name)) rows.push({ ...c, checked: noneYet }); });
             this._efRows = rows;
             this._renderEnergyRows();
+            was = now();
+            if (save) save.disabled = false;
         } catch (e) {
-            list.innerHTML = `<span class="field-error">${this._esc(e.message)}</span>`;
+            if (seq !== this._efSeq) return;
+            list.innerHTML = this._loadFailed(this.t('energy.fieldsLoadFailed', 'The Energy fields could not be loaded'), e,
+                `<button type="button" class="btn btn-ghost btn-sm" ${this._act('openEnergyFields')}>${this._esc(this.t('common.retry', 'Try again'))}</button>`);
         }
     },
 
@@ -138,7 +218,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const rows = this._efRows || [];
         list.innerHTML = rows.map((c, i) => `
             <div class="ef-row" data-efi="${i}">
-                <input type="checkbox" class="ef-check" ${c.checked ? 'checked' : ''} aria-label="Track ${this._esc(c.label)}">
+                <input type="checkbox" class="ef-check" ${c.checked ? 'checked' : ''} aria-label="${this._esc(this.t('energy.track', 'Total {name} each month', { name: c.label }))}">
                 <input type="text" class="ef-label input" value="${this._esc(c.label)}" placeholder="${this._esc(c.name)}" aria-label="${this._esc(this.t('history.seriesLabel', 'Label'))}">
                 <span class="ef-meta">${this._esc(c.name)} · ${this._esc(c.unit)}</span>
                 <span class="ef-move">
@@ -150,7 +230,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _syncEnergyRows() {   // read the live checkbox + label edits back into _efRows
         document.querySelectorAll('#energyFieldsList .ef-row').forEach(el => {
-            const row = this._efRows[+el.dataset.efi];
+            const row = (this._efRows || [])[+el.dataset.efi];
             if (!row) return;
             row.checked = el.querySelector('.ef-check')?.checked ?? row.checked;
             const lbl = el.querySelector('.ef-label')?.value.trim();
@@ -173,13 +253,20 @@ Object.assign(JanitzaMonitor.prototype, {
             .map(r => ({ name: r.name, label: r.label, unit: r.unit, div: r.div }));
         try {
             const qs = this._viewDeviceQS();
+            if (!this._efRows || !this._efRev || this._efRev.qs !== qs) {
+                throw new Error(this.t('energy.fieldsNotRead', 'This device\'s counters are not loaded. Close the dialog and open it again.'));
+            }
+            // the gateway reads an empty choice as "choose for me", so it would come back all ticked
+            if (!picked.length) {
+                throw new Error(this.t('energy.fieldsNone', 'Tick at least one counter: with none ticked the gateway totals all of them.'));
+            }
             const headers = { 'Content-Type': 'application/json' };
-            if (this._efRev && this._efRev.qs === qs && this._efRev.tag) headers['If-Match'] = this._efRev.tag;
+            if (this._efRev.tag) headers['If-Match'] = this._efRev.tag;
             const r = await fetch('/api/energy/fields' + qs, { method: 'POST', headers, body: JSON.stringify({ fields: picked }) });
             if (r.status === 412) throw new Error(this.t('energy.fieldsChanged', 'The Energy fields were changed elsewhere since this dialog opened. Nothing was saved: close it, open it again and apply your change again.'));
             if (!r.ok) {
                 const d = await r.json().catch(() => ({}));
-                throw new Error((d.detail?.errors || [d.detail || 'save failed']).join('; '));
+                throw new Error(this._respError(r, d));
             }
             this.closeModal('energyFieldsModal');
             this.showToast('success', this.t('energy.fields', 'Fields'),
@@ -190,42 +277,111 @@ Object.assign(JanitzaMonitor.prototype, {
         }
     },
 
-    drawEnergyBars(canvas, d) {
+    // one colour per counter, never the same twice in a month's figures
+    _energyColor(i) {
+        const P = ['#e0a000', '#3fb950', '#a371f7', '#12a3b2', '#f7768e', '#2f81f7', '#b35900', '#8a94a0'];
+        return P[i] || `hsl(${Math.round(i * 137.5) % 360} 60% 48%)`;
+    },
+
+    // the month as plots: one per unit (kWh, kvarh and kVAh share no scale),
+    // active energy first, every day between the first and the last of them
+    _energyPlots(d) {
+        const names = Object.fromEntries((d?.totals || []).map(x => [x.name, x.label]));
+        const plots = new Map();
+        (d?.daily || []).forEach((s, i) => {
+            if (!(s.days || []).length) return;
+            const unit = s.unit || '';
+            if (!plots.has(unit)) plots.set(unit, { unit, series: [] });
+            plots.get(unit).series.push({ label: this._labelWord(s.label || names[s.name] || s.name, s.name), color: this._energyColor(i),
+                                          days: Object.fromEntries(s.days.map(x => [x.date, x.delta ?? null])) });
+        });
+        const known = [...plots.values()].flatMap(p => p.series.flatMap(s => Object.keys(s.days))).sort();
+        const dates = [];
+        for (let t = Date.parse(known[0]); t <= Date.parse(known[known.length - 1]); t += 864e5) dates.push(new Date(t).toISOString().slice(0, 10));
+        const active = p => (/^[kMG]?Wh$/i.test(p.unit) ? 0 : 1);
+        return [...plots.values()].sort((a, b) => active(a) - active(b)).map(p => {
+            const v = p.series.flatMap(s => dates.map(x => s.days[x] ?? null));
+            const seen = v.filter(x => x !== null);
+            return { ...p, dates, missing: seen.length < v.length, ...this._energyScale(Math.min(0, ...seen), Math.max(0, ...seen)) };
+        });
+    },
+
+    // round ticks around zero, zero always one of them
+    _energyScale(lo, hi) {
+        const raw = (hi - lo || 1) / 4, mag = 10 ** Math.floor(Math.log10(raw));
+        const step = [1, 2, 5, 10].map(x => x * mag).find(x => x >= raw * 0.999);
+        const from = Math.floor(lo / step), to = Math.max(Math.ceil(hi / step), from + 1);
+        return { ticks: Array.from({ length: to - from + 1 }, (_, i) => +((from + i) * step).toPrecision(12)) };
+    },
+
+    _energyDraw(d) {
+        const box = document.getElementById('energyPlots');
+        if (!box) return;
+        const plots = this._energyPlots(d);
+        if (!plots.length) {
+            box.innerHTML = d ? `<p class="field-hint" role="status">${this._esc(this.t('energy.noDaily'))}</p>` : '';
+            return;
+        }
+        box.innerHTML = plots.map(p => `<figure class="energy-plot">
+            <figcaption><b>${this._esc(this.t('energy.perDay', 'Energy per day, {unit}', { unit: p.unit }))}</b>
+                ${p.ticks[0] < 0 ? `<span class="field-hint">${this._esc(this.t('energy.signed', 'Below zero: a negative day. For net energy (import − export), more was exported than imported.'))}</span>` : ''}</figcaption>
+            <div class="graph-legend">${p.series.map(s => `<span class="legend-item"><span class="legend-color" style="background:${s.color};"></span>${this._esc(s.label)}</span>`).join('')}
+                ${p.missing ? `<span class="legend-item"><span class="energy-nodata" aria-hidden="true"></span>${this._esc(this.t('energy.noData', 'no data'))}</span>` : ''}</div>
+            <div class="graph-container"><canvas role="img" aria-label="${this._esc(this.t('a11y.energyChart', 'Energy per day, {unit}: {list}. The same figures are in the table below.', { unit: p.unit, list: p.series.map(s => s.label).join(', ') }))}"></canvas></div>
+        </figure>`).join('');
+        box.querySelectorAll('canvas').forEach((c, i) => this.drawEnergyBars(c, plots[i]));
+    },
+
+    // one plot: signed bars on both sides of the zero line, a hatched gap for a day without a figure
+    drawEnergyBars(canvas, p) {
         if (!canvas) return;
+        this._chartBox(canvas, true);
         const ctx = canvas.getContext('2d');
-        const W = canvas.clientWidth || 800, H = canvas.clientHeight || 340, dpr = window.devicePixelRatio || 1;
+        const W = canvas.clientWidth || 800, H = canvas.clientHeight || 260, dpr = window.devicePixelRatio || 1;
         canvas.width = W * dpr; canvas.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
-        const EPAL = ['#e0a000', '#3fb950', '#a371f7', '#12a3b2', '#f7768e', '#ff9f0a'];
-        const tlabel = {}; (d.totals || []).forEach(t => { tlabel[t.name] = t.label; });
-        const series = (d.daily || []).map((s, i) => ({ label: s.label || tlabel[s.name] || s.name, color: EPAL[i % EPAL.length], days: s.days || [] }));
-        const dateSet = new Set(); series.forEach(s => s.days.forEach(x => dateSet.add(x.date)));
-        const dates = [...dateSet].sort();
-        canvas._redraw = () => this.drawEnergyBars(canvas, d);
+        canvas._redraw = () => this.drawEnergyBars(canvas, p);
         const muted = this._resolveCssColor('var(--text-secondary)');      // canvas reads no var()
+        const dates = p.dates || [];
         ctx.fillStyle = muted; ctx.font = '12px system-ui, sans-serif';
         if (!dates.length) { ctx.fillText(this.t('energy.noDaily'), 20, 28); return; }
-        const byDate = series.map(s => { const mm = {}; s.days.forEach(x => mm[x.date] = x.delta); return mm; });
-        let vhi = 0; dates.forEach(dt => byDate.forEach(mm => { const v = Math.abs(mm[dt] || 0); if (v > vhi) vhi = v; }));
-        if (vhi <= 0) vhi = 1;
-        const ml = 52, mr = 12, mt = 22, mb = 30;
-        ctx.font = '11px system-ui, sans-serif'; ctx.strokeStyle = 'rgba(128,128,128,0.18)'; ctx.textAlign = 'left';
-        for (let i = 0; i <= 4; i++) { const v = vhi * i / 4, y = mt + (1 - i / 4) * (H - mt - mb); ctx.beginPath(); ctx.moveTo(ml, y); ctx.lineTo(W - mr, y); ctx.stroke(); ctx.fillStyle = muted; ctx.fillText(v < 10 ? v.toFixed(2) : v.toFixed(0), 6, y + 3); }
-        const ns = Math.max(1, series.length);
-        const plotW = W - ml - mr, slot = plotW / dates.length, bw = Math.max(2, Math.min(14, slot / (ns + 1)));
-        dates.forEach((dt, i) => { const cx = ml + slot * i + slot / 2;
-            byDate.forEach((mm, si) => { const v = Math.abs(mm[dt] || 0); const h = (v / vhi) * (H - mt - mb); const bx = cx - (ns * (bw + 1)) / 2 + si * (bw + 1);
-                ctx.fillStyle = series[si].color; ctx.fillRect(bx, H - mb - h, bw, h); }); });
-        ctx.fillStyle = muted; ctx.textAlign = 'center';
-        const step = Math.max(1, Math.ceil(dates.length / 10));
-        dates.forEach((dt, i) => { if (i % step === 0) ctx.fillText(String(Number(dt.slice(8))), ml + slot * i + slot / 2, H - 10); });
-        ctx.textAlign = 'left';
-        let lx = ml;   // advance by each label's measured width so legends never overlap
-        series.forEach((s) => {
-            if (lx > W - mr - 60) return;   // don't run off the right edge with many fields
-            ctx.fillStyle = s.color; ctx.fillRect(lx, 6, 11, 11);
-            ctx.fillStyle = muted; ctx.fillText(s.label, lx + 16, 15);
-            lx += 16 + ctx.measureText(s.label).width + 18;
+        ctx.font = '11px system-ui, sans-serif';
+        const lo = p.ticks[0], hi = p.ticks[p.ticks.length - 1];
+        const words = p.ticks.map(v => v.toLocaleString(this._loc(), { maximumFractionDigits: 3 }));
+        const ml = Math.ceil(Math.max(...words.map(w => ctx.measureText(w).width))) + 14, mr = 8, mt = 10, mb = 24;
+        const plotW = W - ml - mr, plotH = H - mt - mb;
+        const y = v => mt + (hi - v) / (hi - lo) * plotH;
+        ctx.textAlign = 'right';
+        p.ticks.forEach((v, i) => {
+            ctx.strokeStyle = v === 0 ? muted : 'rgba(128,128,128,0.18)';
+            ctx.beginPath(); ctx.moveTo(ml, y(v)); ctx.lineTo(W - mr, y(v)); ctx.stroke();
+            ctx.fillStyle = muted; ctx.fillText(words[i], ml - 6, y(v) + 4);
         });
+        const slot = plotW / dates.length, n = p.series.length;
+        const bw = Math.max(1, Math.min(18, (slot * 0.84) / n));
+        dates.forEach((day, i) => p.series.forEach((s, k) => {
+            const x = ml + slot * (i + 0.5) + (k - n / 2) * bw, v = s.days[day] ?? null;
+            if (v === null) return this._energyGap(ctx, x, mt, bw, plotH);
+            ctx.fillStyle = s.color;
+            ctx.fillRect(x, Math.min(y(0), y(v)), Math.max(1, bw - 1), Math.max(1, Math.abs(y(v) - y(0))));
+        }));
+        ctx.fillStyle = muted; ctx.textAlign = 'center';
+        const step = Math.max(1, Math.ceil(dates.length * 22 / plotW));
+        dates.forEach((day, i) => { if (i % step === 0) ctx.fillText(String(Number(day.slice(8))), ml + slot * (i + 0.5), H - 8); });
+        ctx.textAlign = 'left';
+    },
+
+    _energyGap(ctx, x, top, w, h) {
+        ctx.save();
+        ctx.beginPath(); ctx.rect(x, top, w, h); ctx.clip();
+        ctx.strokeStyle = 'rgba(128,128,128,0.45)';
+        for (let at = top - w; at < top + h; at += 6) { ctx.beginPath(); ctx.moveTo(x, at + w); ctx.lineTo(x + w, at); ctx.stroke(); }
+        ctx.restore();
+    },
+
+    // the way to what is missing, for who may change it
+    _dbSettingsBtn() {
+        if (this._isAdminView && !this._isAdminView()) return '';
+        return `<br><button type="button" class="btn btn-secondary btn-sm" style="margin-top:10px;" ${this._act('openSettingsTab', ['influxdb'])}>${this._esc(this.t('energy.openDb', 'Open the InfluxDB settings'))}</button>`;
     },
 
     _renderHistoryDisabled() {
@@ -235,7 +391,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const canvas = document.getElementById('historyCanvas');
         if (l) l.innerHTML = '<div style="padding:22px 16px;color:var(--text-secondary);font-size:13px;line-height:1.55;">'
             + '<i aria-hidden="true" class="bi bi-database-x" style="font-size:18px;"></i><br><br>'
-            + `<b>${this._esc(this.t('history.notConfigured'))}</b><br>${this._esc(this.t('history.notConfiguredBody'))}</div>`;
+            + `<b>${this._esc(this.t('history.notConfigured'))}</b><br>${this._esc(this.t('history.notConfiguredBody'))}${this._dbSettingsBtn()}</div>`;
         if (info) info.textContent = this.t('history.notConfigured');
         if (leg) leg.innerHTML = '';
         this._histSeries = null;
@@ -284,7 +440,9 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _loadHistoryRegisters() {
         this._histOf = this._viewDeviceId();
-        fetch('/api/history/registers' + this._viewDeviceQS()).then(r => r.json()).then(d => {
+        const of = this._histOf;
+        this._getJson('/api/history/registers' + this._viewDeviceQS()).then(d => {
+            if (of !== this._histOf) return;            // another device was picked meanwhile
             if (d.influx_enabled === false) { this._renderHistoryDisabled(); return; }
             this.histRegisters = d.registers || [];
             this._histRegMeta = Object.fromEntries(this.histRegisters.map(r => [r.name, { unit: r.unit || '', label: r.label || r.name }]));
@@ -292,9 +450,10 @@ Object.assign(JanitzaMonitor.prototype, {
             if (!this.histSelected.length && this.histRegisters.length) this.histSelected = [this.histRegisters[0].name];
             this.renderHistoryRegisters();
             this.loadHistory();
-        }).catch(() => {
+        }).catch(e => {
             const l = document.getElementById('histRegList');
-            if (l) l.innerHTML = `<div style="padding:20px;color:var(--text-secondary);">${this.t('history.loadRegsFailed', 'Could not load measurements.')}</div>`;
+            if (l && of === this._histOf) l.innerHTML = this._loadFailed(this.t('history.loadRegsFailed', 'Could not load measurements.').replace(/\.$/, ''), e,
+                `<button type="button" class="btn btn-ghost btn-sm" ${this._act('_reloadHistoryForDevice')}>${this._esc(this.t('common.retry', 'Try again'))}</button>`);
         });
     },
 
@@ -330,7 +489,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     const on = sel.has(it.name);
                     const dot = on ? `<span class="hist-dot" style="background:${colorOf(it.name)};"></span>`
                                    : '<span class="hist-dot hist-dot-empty"></span>';
-                    return `<div class="monitor-item hist-item ${on ? 'selected' : ''}" role="button" tabindex="0" aria-pressed="${on}" data-name="${this._esc(it.name)}" title="${this._esc(it.name)}">${dot}<span class="item-name">${this._esc(it.label || it.name)}</span><span class="item-unit">${this._esc(it.unit || '')}</span></div>`;
+                    return `<div class="monitor-item hist-item ${on ? 'selected' : ''}" role="button" tabindex="0" aria-pressed="${on}" data-name="${this._esc(it.name)}" title="${this._esc(it.name)}">${dot}<span class="item-name">${this._esc(this._labelWord(it.label || it.name, it.name))}</span><span class="item-unit">${this._esc(it.unit || '')}</span></div>`;
                 }).join('')}
                 </div></div>`;
         }
@@ -388,12 +547,12 @@ Object.assign(JanitzaMonitor.prototype, {
         try {
             const results = await Promise.all(names.map(n =>
                 fetch(`/api/history?name=${encodeURIComponent(n)}&start=${encodeURIComponent(range)}&every=${encodeURIComponent(every)}&fn=all${this._viewDeviceQS('&')}`)
-                    .then(async r => r.ok ? r.json() : Promise.reject((await r.json().catch(() => ({}))).detail || ('HTTP ' + r.status)))));
+                    .then(async r => r.ok ? r.json() : Promise.reject(new Error(this._respError(r, await r.json().catch(() => ({}))))))));
             if (seq !== this._histSeq) return;         // superseded by a newer load
-            const series = [];
+            const series = [], empty = [];
             results.forEach((d, i) => {
                 const mean = d.series_mean || [];
-                if (!mean.length) return;
+                if (!mean.length) { empty.push(((this._histRegMeta || {})[names[i]] || {}).label || names[i]); return; }
                 const meta = (this._histRegMeta || {})[names[i]] || {};
                 series.push({
                     name: names[i], label: meta.label || names[i], unit: meta.unit || '',
@@ -408,6 +567,10 @@ Object.assign(JanitzaMonitor.prototype, {
                 return;
             }
             this._histSeries = series;
+            const old = results.map(d => d.archived_before).filter(Boolean).sort().pop();
+            const from = old && this._effMinutes(every) < 5
+                ? ' · ' + this.t('history.archived', 'before {date}: one value every 5 min', { date: new Date(old).toLocaleDateString(this._loc()) }) : '';
+            const ofPoints = results.some(d => d.mean === 'points') ? ' · ' + this.t('history.meanPoints', 'mean of the points, not of the time') : '';
             const total = series.reduce((a, s) => a + s.mean.length, 0);
             const res = every !== selEvery ? ' · ' + this.t('history.resRaised', '{every} (raised for {range})', { every, range: range.replace('-', '') }) : ` · ${every}`;
             if (info) {
@@ -427,16 +590,25 @@ Object.assign(JanitzaMonitor.prototype, {
                 } else {
                     info.classList.remove('history-mixed-units');
                 }
-                info.textContent = `${this.tn('history.seriesPts', series.length, '{n} series · {pts} pts', { pts: total })}${res}${axisNote}`;
+                const none = empty.length ? ' · ⚠ ' + this.t('history.noDataFor', 'no data in this range: {names}', { names: empty.join(', ') }) : '';
+                info.textContent = `${this.tn('history.seriesPts', series.length, '{n} series · {pts} pts', { pts: total })}${res}${from}${ofPoints}${axisNote}${none}`;
             }
             this._renderHistory(this._histHoverX || null);
         } catch (e) {
             if (seq !== this._histSeq) return;         // a newer load owns the UI now
-            if (info) info.textContent = typeof e === 'string' ? e : this.t('history.queryFailed', 'Query failed');
+            this._histSeries = null; this._clearCanvas(canvas); if (leg) leg.innerHTML = '';     // not another question's curve
+            if (info) info.textContent = `${this.t('history.queryFailed', 'Query failed')}: ${this._loadWhy(e)}`;
         }
     },
 
+    // no chart, no empty box where it would be (what draws one opens it again)
+    _chartBox(canvas, on) {
+        const box = canvas && canvas.closest && canvas.closest('.graph-container');
+        if (box) box.hidden = !on;
+    },
+
     _clearCanvas(canvas) {
+        this._chartBox(canvas, false);
         try { canvas._redraw = null; canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height); } catch (e) {}
     },
 
@@ -454,6 +626,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const canvas = opts.canvas || document.getElementById('historyCanvas');
         const series = opts.series || this._histSeries;
         if (!canvas || !series || !series.length) return;
+        this._chartBox(canvas, true);
         const ctx = canvas.getContext('2d');
         const W = canvas.clientWidth || 800, H = canvas.clientHeight || 400;
         const dpr = window.devicePixelRatio || 1;
@@ -471,6 +644,8 @@ Object.assign(JanitzaMonitor.prototype, {
         if (t1 <= t0) t1 = t0 + 1;
         if (vlo === vhi) { vlo -= 1; vhi += 1; }
         const pad = (vhi - vlo) * 0.08; vlo -= pad; vhi += pad;
+        // as many decimals and seconds as tell two neighbouring labels apart
+        const dec = Math.min(4, Math.max(1, Math.ceil(-Math.log10((vhi - vlo) / 4))));
         const units = new Set(series.map(s => s.unit || '').filter(Boolean));
         const commonUnit = units.size === 1 ? [...units][0] : '';
         // the unit sits ABOVE the top tick value, in a band of its own: the
@@ -485,17 +660,17 @@ Object.assign(JanitzaMonitor.prototype, {
         for (let i = 0; i <= 4; i++) {
             const v = vlo + (vhi - vlo) * i / 4, y = py(v);
             ctx.beginPath(); ctx.moveTo(ml, y); ctx.lineTo(W - mr, y); ctx.stroke();
-            ctx.fillText(v.toFixed(1), 6, y + 3);
+            ctx.fillText(v.toFixed(dec), 6, y + 3);
         }
         // unit label on the Y axis (meaningful because we only mix same-unit series)
         if (commonUnit) { ctx.font = '600 11px system-ui, sans-serif'; ctx.fillText(commonUnit, 6, unitY); ctx.font = '11px system-ui, sans-serif'; }
-        const span = t1 - t0;
-        for (let i = 0; i <= 4; i++) {
-            const t = t0 + span * i / 4, x = px(t), dt = new Date(t);
-            const lbl = span > 2 * 864e5 ? dt.toLocaleDateString(this._loc()) : dt.toLocaleTimeString(this._loc(), { hour: '2-digit', minute: '2-digit' });
+        const span = t1 - t0, n = W < 480 ? 2 : 4;          // on a phone five times would lie over each other
+        for (let i = 0; i <= n; i++) {
+            const t = t0 + span * i / n, x = px(t), dt = new Date(t);
+            const lbl = span > 2 * 864e5 ? dt.toLocaleDateString(this._loc()) : dt.toLocaleTimeString(this._loc(), { hour: '2-digit', minute: '2-digit', ...(span < 5 * 60e3 ? { second: '2-digit' } : {}) });
             // the first and the last time stay inside the chart
-            ctx.textAlign = i === 0 ? 'left' : i === 4 ? 'right' : 'center';
-            ctx.fillText(lbl, i === 0 ? Math.max(x, 2) : i === 4 ? Math.min(x, W - 2) : x, H - 8);
+            ctx.textAlign = i === 0 ? 'left' : i === n ? 'right' : 'center';
+            ctx.fillText(lbl, i === 0 ? Math.max(x, 2) : i === n ? Math.min(x, W - 2) : x, H - 8);
         }
         ctx.textAlign = 'left';
         // min/max band only when a single register is shown

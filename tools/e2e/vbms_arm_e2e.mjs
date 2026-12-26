@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* vbms_arm_e2e (ADR-0037): the Virtual BMS page lists the configured instance and lets an
  * operator ARM it. Arming asks for a danger confirm that warns it will transmit; the throwaway
  * gateway has no can0, so the arm gate (ADR-0046) refuses with its guided prerequisite dialog

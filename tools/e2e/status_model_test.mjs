@@ -163,6 +163,10 @@ const run = (snap, memo = {}) => M.assess({ now: 1000, ...snap }, memo);
 // configuration
 {
   check('config: saves disabled errs', run({ status: { devices: [], config: { saves_disabled: true } } }).issues[0].sev === 'error');
+  const disk = storage => run({ status: { devices: [], storage } }).issues[0];
+  check('disk: full errs, with the code the page translates', disk({ ok: false, state: 'full', why: { code: 'disk_full', where: 'config' } }).sev === 'error');
+  check('disk: almost full warns', disk({ ok: true, state: 'low', why: { code: 'disk_low', mb: 40 } }).sev === 'warn');
+  check('disk: fine is none', !disk({ ok: true, state: 'ok', why: null }));
   check('config: healed warns', run({ status: { devices: [], config: { healed_from_snapshot: true } } }).issues[0].sev === 'warn');
 }
 // a sequence aborted within the hour
@@ -284,6 +288,14 @@ const run = (snap, memo = {}) => M.assess({ now: 1000, ...snap }, memo);
   check('alarm: none on a standby', sb.issues.length === 0, keys(sb));
   const dis = run({ status: { devices: [dev('bat', { enabled: false })] }, fleet: { devices: [fl('bat', 2, 0, { enabled: false })] } });
   check('alarm: none for a disabled device', dis.issues.length === 0, keys(dis));
+}
+
+// CX-RES-02: a disk that takes no more events is a problem of the gateway
+{
+  const m = run({ status: { devices: [], event_log: { ok: false, error: 'No space left on device', not_stored: 3 } } });
+  const i = m.issues.find(x => x.key === 'event-log');
+  check('event log: not written is an error', i?.sev === 'error' && m.pills.gateway.sev === 'error', keys(m));
+  check('event log: written is none', !run({ status: { devices: [], event_log: { ok: true } } }).issues.length);
 }
 
 console.log(`${n - failed}/${n} passed`);

@@ -90,6 +90,20 @@ class DeviceReadModel:
                         return r
             return None
 
+        def _write_access(dev_cfg, address: int, rtype: str, rule=None) -> str:
+            """``RW``: /write takes it. ``command``: written only by a command (ADR-0022 D4), or by
+            nobody but one because a live factor scales it. ``R``: read only."""
+            r = rule if rule is not None else _write_rule(dev_cfg, address, rtype)
+            if rtype not in ('holding', 'coil') or not getattr(r, 'writable', False) or _writes_by_mqtt(dev_cfg):
+                return 'R'
+            if getattr(r, 'scale_from', None):
+                return 'command'
+            try:
+                clash = _raw_channel_conflict(dev_cfg, rtype, address, _words_of(r.data_type or 'uint16', rtype))
+            except Exception:  # noqa: BLE001 — a question never fails a list
+                clash = True
+            return 'command' if clash else 'RW'
+
         def _declared_writes(dev_cfg) -> int:
             """How many registers an operator may write through /write: declared
             writable holdings and coils, as _write_rule finds them (the first
@@ -108,12 +122,7 @@ class DeviceReadModel:
                     rtype = r.register_type or 'holding'
                     if not getattr(r, 'writable', False) or rtype not in ('holding', 'coil'):
                         continue
-                    if _write_rule(dev_cfg, r.address, rtype) is not r or getattr(r, 'scale_from', None):
-                        continue
-                    try:
-                        if _raw_channel_conflict(dev_cfg, rtype, r.address, _words_of(r.data_type or 'uint16', rtype)):
-                            continue
-                    except Exception:  # noqa: BLE001 — a count never fails a list
+                    if _write_rule(dev_cfg, r.address, rtype) is not r or _write_access(dev_cfg, r.address, rtype, r) != 'RW':
                         continue
                     seen.add((rtype, r.address))
             return len(seen)
@@ -172,11 +181,14 @@ class DeviceReadModel:
                     'fields': list(dev_cfg.opcua_fields), 'endpoint': st.get('endpoint', ''),
                     'shared_by': dev_cfg.group_id or dev_cfg.endpoint_id if dev_cfg.endpoint_id else ''}
 
-        def _opcua_block(raw) -> Dict:
+        def _opcua_block(raw, stored=None) -> Dict:
             """A device's `opcua:` output: {enabled, fields} (fields: the value
-            names served; omitted = every value)."""
+            names served; [] = every value). ``stored``: the device whose
+            choice a key left out keeps; without it, off and every value."""
             if not isinstance(raw, dict):
                 raise HTTPException(status_code=422, detail={"errors": ["opcua: an object {enabled, fields}"]})
+            if stored is not None:
+                raw = {'enabled': stored.opcua_enabled, 'fields': list(stored.opcua_fields), **raw}
             fields = raw.get('fields') or []
             if not isinstance(fields, list) or not all(isinstance(f, str) and f.strip() for f in fields):
                 raise HTTPException(status_code=422, detail={"errors": ["opcua.fields: a list of value names"]})
@@ -363,6 +375,7 @@ class DeviceReadModel:
         self.find_device = _find_device
         self.writes_by_mqtt = _writes_by_mqtt
         self.write_rule = _write_rule
+        self.write_access = _write_access
         self.declared_writes = _declared_writes
         self.start_device_client = _start_device_client
         self.opcua_sink = _opcua_sink

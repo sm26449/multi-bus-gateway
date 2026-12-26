@@ -11,15 +11,10 @@
 // remembered choice are built from that description, so an output added
 // later is one entry, not another card to copy.
 //
-// Two ways to save, one description:
-// - staged (the Edit device modal, L3.4 — this._outStage set): every switch
-//   and setting changes the modal's draft ({draft, set(path, v)}); nothing is
-//   sent until the modal's one Save. Each input names its draft path
-//   (data-draft-path, data-draft-kind), the modal reads it back.
-// - at once: every switch applies at once; an output with settings to type
-//   (REST push, the OPC UA values) saves them from its own panel. Since
-//   L3.11b (ADR-0032 §6) no editor of the page uses it: the primary and an
-//   installation's unit are edited in the modal too (staged).
+// One way to save: the Edit device modal (this._outStage set). Every switch
+// and setting changes the modal's draft ({draft, set(path, v)}); nothing is
+// sent until the modal's one Save. Each input names its draft path
+// (data-draft-path, data-draft-kind), the modal reads it back.
 // A lock the modal holds (the primary's MQTT, InfluxDB and the gateway's HA
 // switch) is said beside its control with its way there (_outLock).
 Object.assign(JanitzaMonitor.prototype, {
@@ -43,7 +38,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const opcuaFields = this._outVal('outputs.opcua.fields', d.opcua_fields || []) || [];
         let restHost = '';
         try { restHost = rp.url ? new URL(rp.url).host : ''; } catch (e) { restHost = rp.url || ''; }
-        // staged: a switch changes the draft (the modal saves it); at once: it posts
+        // a switch changes the draft (the modal saves it)
         const stage = path => on => st.set(path, on);
         return [
             { key: 'mqtt', icon: 'broadcast', title: 'MQTT',
@@ -51,17 +46,17 @@ Object.assign(JanitzaMonitor.prototype, {
               lock: primary ? t('devices.sink.lockedPrimary', 'Always on for device #1') : unit ? installation : '',
               held: this._outLock('outputs.mqtt'),
               body: () => this._outMqttBody(d, primary, unit),
-              set: st ? stage('outputs.mqtt.enabled') : on => this._postOutputs(id, { mqtt: on }) },
+              set: stage('outputs.mqtt.enabled') },
             { key: 'influxdb', icon: 'database', title: 'InfluxDB',
               on: !!this._outVal('outputs.influxdb.enabled', d.influxdb_enabled), sink: s.sinks?.influxdb, summary: d.bucket,
               lock: primary ? t('devices.sink.lockedPrimary', 'Always on for device #1') : unit ? installation : '',
               held: this._outLock('outputs.influxdb'),
               body: () => this._outInfluxBody(d, primary, unit),
-              set: st ? stage('outputs.influxdb.enabled') : on => this._postOutputs(id, { influxdb: on }) },
+              set: stage('outputs.influxdb.enabled') },
             { key: 'http', icon: 'braces', title: t('devices.sink.httpTitle', 'HTTP / JSON output'),
               on: !!this._outVal('outputs.http_output', d.http_output_enabled), sink: s.sinks?.http, summary: `/api/meters/${id}`, scope: endpointWide,
               body: () => this._outHttpBody(d, id),
-              set: st ? stage('outputs.http_output') : on => this._postHttpOutput(id, on),
+              set: stage('outputs.http_output'),
               shown: () => d.http_output_enabled && this._loadHttpFeed(id) },
             { key: 'opcua', icon: 'hdd-network', title: 'OPC UA',
               on: !!opcuaOn, sink: s.sinks?.opcua,
@@ -69,12 +64,12 @@ Object.assign(JanitzaMonitor.prototype, {
                                           : t('devices.sink.opcuaAll', 'Every value'),
               scope: unit ? t('devices.sink.opcuaGroup', 'Set for every unit of its group — they share a template, so they share the choice.') : '',
               body: () => this._outOpcuaBody(d),
-              set: st ? stage('outputs.opcua.enabled') : on => this._postOpcua(id, on, d.opcua_fields || []),
+              set: stage('outputs.opcua.enabled'),
               shown: () => opcuaOn && (opcuaFields.length || this._outOpcuaChosen) && this._loadOpcuaFields(id) },
             { key: 'rest', icon: 'cloud-upload', title: t('rest.title', 'REST push'),
               on: !!rp.enabled, sink: s.sinks?.rest, summary: restHost, scope: endpointWide,
               body: () => this._outRestBody(rp),
-              set: st ? stage('outputs.rest_push.enabled') : on => this._saveRestPush(id, on) },
+              set: stage('outputs.rest_push.enabled') },
         ];
     },
 
@@ -161,7 +156,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _renderOutputs(focus = false) {
         // the modal's Outputs section while it stages, else the page's editor
-        const host = document.getElementById(this._outStage ? this._outStage.host : 'outputsHost');
+        const host = document.getElementById(this._outStage?.host || '');
         if (!host || !this._devDetail) return;
         host.innerHTML = this._outputsHtml();
         const nav = host.querySelector('.outputs-nav');
@@ -201,39 +196,13 @@ Object.assign(JanitzaMonitor.prototype, {
         if (cur.shown) cur.shown();
     },
 
-    async toggleOutput(key, el) {
+    // the draft, saved with the modal
+    toggleOutput(key, el) {
         const o = this._outputDefs().find(x => x.key === key);
         if (!o) return;
-        const on = !!el.checked;
-        if (this._outStage) {                            // staged: the draft, saved with the modal
-            o.set(on);
-            this._renderOutputs();
-            document.getElementById('outEnabled')?.focus();
-            return;
-        }
-        el.disabled = true;
-        try {
-            await o.set(on);
-            this.showToast('success', o.title, on ? this.t('devices.sink.nowOn', 'On') : this.t('devices.sink.nowOff', 'Off'));
-            this._fetchDevices(true);                       // the device list's pills
-        } catch (e) {
-            el.checked = !on;
-            this.showToast('error', o.title, e.message);
-        } finally {
-            el.disabled = false;
-            this._renderOutputs();
-        }
-    },
-
-    // a POST to the device `id` (its tag sent and kept: ADR-0030)
-    async _devPostJson(id, url, body) {
-        const r = await window.DeviceStore.devWrite(id, 'POST', url, body);
-        const res = await r.json().catch(() => ({}));
-        if (!r.ok) {
-            const errs = res.detail?.errors || [res.detail || 'failed'];
-            throw new Error(Array.isArray(errs) ? errs.join(' · ') : String(errs));
-        }
-        return res;
+        o.set(!!el.checked);
+        this._renderOutputs();
+        document.getElementById('outEnabled')?.focus();
     },
 
     // state shared by the list, the header pill and the device overview
@@ -253,40 +222,6 @@ Object.assign(JanitzaMonitor.prototype, {
         return `<span class="sink-pill ${st.cls}"${st.tip ? ` title="${this._esc(st.tip)}"` : ''}>${this._esc(st.label)}</span>`;
     },
 
-    _patchSink(name, patch) {
-        const s = this._devDetail;
-        if (!s) return;
-        s.sinks = s.sinks || {};
-        s.sinks[name] = { ...(s.sinks[name] || {}), ...patch };
-    },
-
-    // ── MQTT and InfluxDB ──
-    async _postOutputs(id, flags) {
-        const res = await this._devPostJson(id, `/api/devices/${encodeURIComponent(id)}/outputs`, flags);
-        const d = this._devDetail?.data;
-        if (d) {
-            d.mqtt_enabled = res.mqtt_enabled;
-            d.influxdb_enabled = res.influxdb_enabled;
-            d.ha_discovery_enabled = res.ha_discovery_enabled;
-        }
-        this._patchSink('mqtt', { enabled: res.mqtt_enabled });
-        this._patchSink('influxdb', { enabled: res.influxdb_enabled });
-        return res;
-    },
-
-    async toggleHaDiscovery(id, el) {
-        const on = !!el.checked;
-        el.disabled = true;
-        try {
-            await this._postOutputs(id, { ha_discovery: on });
-            this.showToast('success', 'Home Assistant', on ? this.t('devices.sink.haOn', 'Discovery published')
-                                                           : this.t('devices.sink.haOff', 'Discovery no longer published'));
-        } catch (e) {
-            el.checked = !on;
-            this.showToast('error', 'Home Assistant', e.message);
-        } finally { el.disabled = false; }
-    },
-
     _outMqttBody(d, primary, unit) {
         const t = (k, f) => this.t(k, f);
         // the gateway's own HA switch, held for the primary: said, with Settings → MQTT
@@ -297,7 +232,7 @@ Object.assign(JanitzaMonitor.prototype, {
         <label style="display:flex;align-items:center;gap:8px;margin-top:6px;font-size:13px;">
             <input data-admin type="checkbox" id="ddvHaDisc" ${this._outVal('outputs.ha_discovery', d.ha_discovery_enabled) ? 'checked' : ''}
                    ${haLock ? 'aria-disabled="true" data-de-locked="1" aria-describedby="ddvHaDiscLock"' : unit || primary ? 'disabled' : ''}
-                   ${this._outStage ? this._outIn('outputs.ha_discovery', 'bool') : this._act('toggleHaDiscovery', [this._devDetail.id], {el: true, on: 'change'})}>
+                   ${this._outIn('outputs.ha_discovery', 'bool')}>
             ${t('devices.wizard.haDiscovery', 'Publish Home Assistant MQTT discovery for this device')}</label>
         ${haLock ? this._deLockHtml(haLock, 'ddvHaDiscLock') : ''}
         ${unit ? '' : `<p class="field-hint"><i aria-hidden="true" class="bi bi-lock"></i> ${primary
@@ -385,50 +320,13 @@ Object.assign(JanitzaMonitor.prototype, {
         </div>
         <p class="field-hint">${t('devices.pub.blank', 'Blank = as in')} ${settingsLink}${sect === 'mqtt' ? ` · ${t('devices.pub.zero', '0 = never resend')}` : ''}.
             ${t('devices.pub.now', 'Now')}: <strong id="pubNow-${sect}">${this._esc(this._pubSaid(sect, eff))}</strong>.</p>
-        ${unit ? `<p class="field-hint"><i aria-hidden="true" class="bi bi-diagram-3"></i> ${t('devices.pub.group', 'Set for every unit of its group.')}</p>` : ''}
-        ${st ? '' : `<div class="outputs-actions">
-            <button data-admin type="button" class="btn btn-primary btn-sm" ${this._act('savePublishing', [sect])}><i aria-hidden="true" class="bi bi-check-lg"></i> ${t('devices.pub.save', 'Save publishing')}</button>
-        </div>`}`;
-    },
-
-    async savePublishing(sect) {
-        const id = this._devDetail?.id;
-        const key = sect === 'mqtt' ? 'heartbeat_interval' : 'write_interval';
-        const mode = document.getElementById(`pubMode-${sect}`)?.value || null;
-        const secsOf = elId => {
-            const raw = (document.getElementById(elId)?.value || '').trim();
-            return raw === '' ? null : Number(raw);
-        };
-        const body = { publish_mode: mode, [key]: secsOf(`pubSecs-${sect}`) };
-        if (sect === 'influxdb') body.heartbeat_interval = secsOf('pubHb-influxdb');
-        const ok = (v, whole) => v === null || (v >= 0 && v <= 86400 && (!whole || Number.isInteger(v)));
-        if (!ok(body[key], false) || !ok(body.heartbeat_interval ?? null, true)) {
-            this.showToast('error', this.t('devices.pub.title', 'Publishing'), this.t('devices.pub.badSecs', 'Seconds, 0 to 86400 — or blank for Settings.'));
-            return;
-        }
-        try {
-            const res = await this._devPostJson(id, `/api/devices/${encodeURIComponent(id)}/publishing`,
-                                             { [sect]: body });
-            if (this._devDetail?.entry) this._devDetail.entry.publishing = res.publishing;
-            const eff = res.publishing.effective[sect];
-            this.showToast('success', this.t('devices.pub.title', 'Publishing'), this._pubSaid(sect, eff));
-            this._renderOutputs();
-        } catch (e) {
-            this.showToast('error', this.t('devices.pub.title', 'Publishing'), e.message);
-        }
+        ${unit ? `<p class="field-hint"><i aria-hidden="true" class="bi bi-diagram-3"></i> ${t('devices.pub.group', 'Set for every unit of its group.')}</p>` : ''}`;
     },
 
     async openSettingsTab(tab) {
         if (this._deLeave && !await this._deLeave()) return;     // the Edit modal closes first (asks when unsaved)
         this.navigateTo('config');
         this.switchConfigTab(tab);
-    },
-
-    // ── HTTP / JSON ──
-    async _postHttpOutput(id, enabled) {
-        await this._devPostJson(id, `/api/devices/${encodeURIComponent(id)}/http-output`, { enabled });
-        if (this._devDetail?.data) this._devDetail.data.http_output_enabled = enabled;
-        this._patchSink('http', { enabled, active: enabled });
     },
 
     _outHttpBody(d, id) {
@@ -509,42 +407,17 @@ Object.assign(JanitzaMonitor.prototype, {
             <div id="ddvOpcuaList" class="outputs-pick-list"${this._outIn('outputs.opcua.fields', 'fields')}>${t('common.loading', 'Loading…')}</div>
             <div class="outputs-actions">
                 <span id="ddvOpcuaCount" class="field-hint"></span>
-                ${st ? '' : `<button data-admin type="button" class="btn btn-primary btn-sm" ${this._act('saveOpcuaFields', [id])}><i aria-hidden="true" class="bi bi-check-lg"></i> ${t('devices.sink.opcuaSave', 'Serve these values')}</button>`}
             </div>
         </div>` : ''}`;
     },
 
-    async _postOpcua(id, enabled, fields) {
-        const res = await this._devPostJson(id, `/api/devices/${encodeURIComponent(id)}/opcua-output`, { enabled, fields });
-        const d = this._devDetail?.data;
-        if (d) {
-            d.opcua_enabled = res.opcua_enabled;
-            d.opcua_fields = res.opcua_fields || [];
-        }
-        const s = this._devDetail?.sinks?.opcua || {};
-        this._patchSink('opcua', { enabled: res.opcua_enabled, fields: res.opcua_fields || [],
-                                   active: res.opcua_enabled && !!s.connected });
-        return res;
-    },
-
-    async _opcuaMode(id, el) {
+    _opcuaMode(id, el) {
         const chosen = el.value === 'chosen';
         const pick = document.getElementById('ddvOpcuaPick');
         if (pick) pick.hidden = !chosen;
-        if (this._outStage) {                            // staged: the draft (every value = no list)
-            this._outOpcuaChosen = chosen;
-            if (chosen) this._loadOpcuaFields(id);
-            else this._outStage.set('outputs.opcua.fields', []);
-            return;
-        }
-        if (chosen) { this._loadOpcuaFields(id); return; }
-        try {                                            // back to every value: applies at once
-            await this._postOpcua(id, true, []);
-            this.showToast('success', 'OPC UA', this.t('devices.sink.opcuaAllOn', 'Every value is served'));
-            this._renderOutputs();
-        } catch (e) {
-            this.showToast('error', this.t('common.error', 'Error'), e.message);
-        }
+        this._outOpcuaChosen = chosen;                   // the draft (every value = no list)
+        if (chosen) this._loadOpcuaFields(id);
+        else this._outStage.set('outputs.opcua.fields', []);
     },
 
     async _loadOpcuaFields(id) {
@@ -552,8 +425,12 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!list) return;
         let rows = [];
         try {
-            rows = (await (await fetch(`/api/registers/selected?device=${encodeURIComponent(id)}`)).json()).registers || [];
-        } catch (e) { /* the list stays empty, said below */ }
+            rows = (await this._getJson(`/api/registers/selected?device=${encodeURIComponent(id)}`)).registers || [];
+        } catch (e) {
+            list.innerHTML = this._loadFailed(this.t('devices.sink.opcuaLoadFailed', 'The values could not be loaded'), e,
+                `<button type="button" class="btn btn-ghost btn-sm" ${this._act('_loadOpcuaFields', [id])}>${this._esc(this.t('common.retry', 'Try again'))}</button>`);
+            return;
+        }
         const picked = new Set(this._outVal('outputs.opcua.fields', this._devDetail?.data?.opcua_fields || []) || []);
         const seen = new Set();
         rows = rows.filter(r => r.name && !seen.has(r.name) && seen.add(r.name));
@@ -581,21 +458,6 @@ Object.assign(JanitzaMonitor.prototype, {
         if (c) c.textContent = this.t('devices.sink.opcuaCount', '{n} chosen').replace('{n}', n);
     },
 
-    async saveOpcuaFields(id) {
-        const fields = [...document.querySelectorAll('#ddvOpcuaList input[type=checkbox]:checked')].map(x => x.value);
-        if (!fields.length) {
-            this.showToast('error', 'OPC UA', this.t('devices.sink.opcuaNone', 'Choose at least one value, or serve every value.'));
-            return;
-        }
-        try {
-            await this._postOpcua(id, true, fields);
-            this.showToast('success', 'OPC UA', this.tn('devices.sink.opcuaSaved', fields.length, '{n} values served'));
-            this._renderOutputs();
-        } catch (e) {
-            this.showToast('error', this.t('common.error', 'Error'), e.message);
-        }
-    },
-
     // ── REST push ──
     _outRestBody(rp) {
         const t = (k, f) => this.t(k, f);
@@ -606,7 +468,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const v = (k, now) => (st ? st.draft.cur[`outputs.rest_push.${k}`] : now);
         const hdrText = Object.entries(v('headers', rp.headers) || {}).map(([k, x]) => `${k}: ${x}`).join('\n');
         const statusLine = last.ts
-            ? (last.ok ? `✓ ${t('rest.ok', 'push OK')} ${last.code ? '(' + last.code + ')' : ''}` : `✕ ${last.error || 'failed'}`)
+            ? (last.ok ? `✓ ${t('rest.ok', 'push OK')} ${last.code ? '(' + last.code + ')' : ''}` : `✕ ${last.error || t('rest.failed', 'push failed')}`)
             : '';
         const fmt = v('format', rp.format);
         return `
@@ -623,61 +485,30 @@ Object.assign(JanitzaMonitor.prototype, {
         <label style="display:flex;align-items:center;gap:8px;margin-top:6px;">
             <input type="checkbox" id="ddvRestVerify" ${v('verify_tls', rp.verify_tls) !== false ? 'checked' : ''}${this._outIn('outputs.rest_push.verify_tls', 'bool')}> ${t('rest.verifyTls', 'Verify TLS certificate')}</label>
         <div class="rest-status" id="ddvRestStatus" aria-live="polite">${this._esc(statusLine)}</div>
-        ${st ? `<p class="field-hint">${this._esc(t('rest.testAfterSave', 'Test push tries the saved settings: Setup → Outputs, after Save.'))}</p>` : `<div class="outputs-actions">
-            <button data-live class="btn btn-ghost btn-sm" ${this._act('testRestPush', [id])}><i aria-hidden="true" class="bi bi-send"></i> ${t('rest.test', 'Test push')}</button>
-            <button data-admin class="btn btn-primary btn-sm" ${this._act('saveRestPush', [id])}><i aria-hidden="true" class="bi bi-check-lg"></i> ${t('common.save', 'Save')}</button>
-        </div>`}
+        <div class="outputs-actions">
+            <button type="button" data-live class="btn btn-ghost btn-sm" ${this._act('testRestPush', [id], { el: true })} ${rp.url ? '' : 'disabled'} aria-describedby="ddvRestTestHint"><i aria-hidden="true" class="bi bi-send"></i> ${t('rest.test', 'Test push')}</button>
+        </div>
+        <p class="field-hint" id="ddvRestTestHint">${this._esc(rp.url
+            ? t('rest.testSaved', 'The test sends one push now, with the saved settings. What is changed here and not saved is not tested.')
+            : t('rest.testNoUrl', 'To test it, save a URL first.'))}</p>
         <p class="field-hint"><i aria-hidden="true" class="bi bi-info-circle"></i> ${t('rest.note', 'POSTs the live values of this device as JSON to the URL every interval. External URLs are allowed. Put a Bearer / API key in Headers (stored masked).')}</p>`;
     },
 
-    // the form as it stands; `enabled` from the switch (the model), never a second box
-    _restPushPayload(enabled) {
-        const g = id => document.getElementById(id);
-        const headers = {};
-        (g('ddvRestHeaders')?.value || '').split('\n').forEach(line => {
-            const i = line.indexOf(':');
-            const k = i > 0 ? line.slice(0, i).trim() : '';
-            if (k) headers[k] = line.slice(i + 1).trim();
-        });
-        const rp = this._devDetail?.entry?.rest_push || {};
-        return {
-            enabled: enabled ?? !!rp.enabled,
-            url: (g('ddvRestUrl')?.value ?? rp.url ?? '').trim(),
-            interval_s: parseInt(g('ddvRestInterval')?.value, 10) || rp.interval_s || 30,
-            format: g('ddvRestFormat')?.value || rp.format || 'native',
-            verify_tls: g('ddvRestVerify') ? g('ddvRestVerify').checked : rp.verify_tls !== false,
-            headers,
+    // one push with the SAVED settings; it stores nothing
+    async testRestPush(id, el) {
+        if (el) el.disabled = true;
+        const say = (ok, text) => {
+            const box = document.getElementById('ddvRestStatus');
+            if (box) box.textContent = `${ok ? '✓' : '✕'} ${text}`;
+            this.showToast(ok ? 'success' : 'error', this.t('rest.title', 'REST push'), text);
         };
-    },
-
-    async _saveRestPush(id, enabled) {
-        const res = await this._devPostJson(id, `/api/devices/${encodeURIComponent(id)}/rest-push`, this._restPushPayload(enabled));
-        if (this._devDetail?.entry) this._devDetail.entry.rest_push = res.rest_push;
-        this._patchSink('rest', { enabled: !!res.rest_push?.enabled, active: !!res.rest_push?.enabled });
-        return res;
-    },
-
-    async saveRestPush(id) {
         try {
-            await this._saveRestPush(id);
-            this.showToast('success', this.t('rest.title', 'REST push'), this.t('settings.saved', 'Saved & applied'));
-            this._fetchDevices(true);
-            this._renderOutputs();
-            return true;
-        } catch (e) {
-            this.showToast('error', this.t('common.error', 'Error'), e.message);
-            return false;
-        }
-    },
-
-    async testRestPush(id) {
-        if (!(await this.saveRestPush(id))) return;   // the test uses the saved settings
-        const box = document.getElementById('ddvRestStatus');
-        try {
-            const d = await (await window.DeviceStore.devWrite(id, 'POST', `/api/devices/${encodeURIComponent(id)}/rest-push/test`)).json();
-            if (box) box.textContent = d.ok ? `✓ ${this.t('rest.ok', 'push OK')} ${d.code ? '(' + d.code + ')' : ''}` : `✕ ${d.error || 'failed'}`;
-            this.showToast(d.ok ? 'success' : 'error', this.t('rest.title', 'REST push'),
-                d.ok ? this.t('rest.ok', 'push OK') : (d.error || 'failed'));
-        } catch (e) { this.showToast('error', this.t('common.error', 'Error'), e.message); }
+            const r = await window.DeviceStore.devWrite(id, 'POST', `/api/devices/${encodeURIComponent(id)}/rest-push/test`);
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) say(false, this._respError(r, d));
+            else if (d.ok) say(true, `${this.t('rest.ok', 'push OK')}${d.code ? ` (${d.code})` : ''}`);
+            else say(false, d.error || this.t('rest.failed', 'push failed'));
+        } catch (e) { say(false, this._loadWhy(e)); }
+        finally { if (el) el.disabled = false; }
     },
 });

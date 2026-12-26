@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* The device Logs tab: the acquisition log the process always kept, finally
  * addressable. Run against an EPHEMERAL instance pointed at a refusing host, so
  * the failure paths are the ones under test.

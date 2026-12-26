@@ -91,6 +91,7 @@ class ParamDef:
     required: bool = False
     allowed: Optional[list] = None
     aliases: List[str] = field(default_factory=list)   # legacy names still accepted
+    format: str = ''                                    # 'hhmm': a clock time as a number, 1830
 
 
 @dataclass
@@ -153,7 +154,8 @@ def parse_command_def(name: str, raw: Dict) -> CommandDef:
         params[pn] = ParamDef(name=pn, label=str(pd.get('label', '') or ''), unit=str(pd.get('unit', '') or ''),
                               min=pd.get('min'), max=pd.get('max'), default=pd.get('default'),
                               required=bool(pd.get('required', False)), allowed=pd.get('allowed'),
-                              aliases=list(pd.get('aliases') or []))
+                              aliases=list(pd.get('aliases') or []),
+                              format=str(pd.get('format') or ''))
     return CommandDef(name=name, label=str(raw.get('label', '') or ''), params=params,
                       guard=list(raw.get('guard') or []), writes=list(raw.get('writes') or []),
                       settle_s=float(raw.get('settle_s', 1.0) or 0), verify=list(raw.get('verify') or []),
@@ -261,6 +263,8 @@ def normalize_params(cmd: CommandDef, given: Dict[str, Any]) -> Dict[str, Any]:
                 raise ValueError(f"{name} {val:g} is not one of {p.allowed}")
             if float(val).is_integer():
                 val = int(val)
+            if p.format == 'hhmm' and not (isinstance(val, int) and 0 <= val <= 2359 and val % 100 < 60):
+                raise ValueError(f"{name} {val:g} is not a time as HHMM (e.g. 1830)")      # DEYE-FMT-2
         out[name] = val
     return out
 
@@ -299,6 +303,8 @@ def parse_payload(cmd: CommandDef, payload: Any) -> Dict[str, Any]:
 
 def _decode(reg, words: List[int], parser: RegisterParser, sf: Dict[str, Any]):
     """Raw words → engineering value, exactly as the poll path does it."""
+    if (getattr(reg, 'register_type', '') or '') in ('coil', 'discrete'):
+        return words[0]                             # a bit, as the poller takes it: no type, no scale
     raw = parser.parse_value(words, reg.data_type or 'uint16', nan=None)
     return apply_corrections(raw, reg, siblings=sf)
 
@@ -407,7 +413,7 @@ def _blocks_for(regs: Dict[str, Any], names: List[str], max_read: int = 0) -> Li
 def _read_named(conn, regs, names: List[str], parser: RegisterParser, sf_names: List[str],
                 max_read: int = 0):
     """Read every named register (plus the scale factors they need), in as
-    few blocks per register type as the device allows, and decode each.
+    few blocks per table (coils and discrete inputs are bits) as the device allows, and decode each.
     Returns ({name: value}, {sf_name: raw}) or None. Holding registers go out
     as FC3, input registers as FC4 — a guard on an input register used to be
     read with FC3 and could never hold (F-14, 3.83.0)."""
@@ -423,7 +429,11 @@ def _read_named(conn, regs, names: List[str], parser: RegisterParser, sf_names: 
     words_at: Dict[Tuple[str, int], int] = {}
     for rtype, group in by_type.items():
         for start, count in _blocks_for(regs, group, max_read):
-            words = conn.read_registers(start, count, register_type=rtype)
+            if rtype in ('coil', 'discrete'):       # bits, FC1 / FC2: read as holding they were another table's words
+                bits = conn.read_bits(start, count, rtype)
+                words = None if bits is None else [1 if b else 0 for b in bits]
+            else:
+                words = conn.read_registers(start, count, register_type=rtype)
             if not words or len(words) < count:
                 return None
             for i, w in enumerate(words[:count]):
@@ -562,9 +572,14 @@ def run_command(cmd: CommandDef, params: Dict[str, Any], conn, regs: Dict[str, A
         else:
             ok, err = conn.write(fr['address'], register_type='holding', values=fr['words'])
         if not ok:
+            unsure = getattr(conn, 'last_write_unsure', False) is True
+            if unsure:
+                out['maybe_applied'] = True
             out.update(status='error', frames_sent=sent,
                        reason=f"write of {fr['registers']} at {fr['address']} failed: {err}"
-                              + (f" — {sent} frame(s) went out before it" if sent else ' — nothing went out'),
+                              + (f" — {sent} frame(s) went out before it" if sent else
+                                 ' — it was sent and not answered: the device may have applied it' if unsure else
+                                 ' — nothing went out'),
                        ms=round((time.monotonic() - t0) * 1000, 1))
             return out
         sent += 1

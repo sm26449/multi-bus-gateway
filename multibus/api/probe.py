@@ -26,13 +26,13 @@ from typing import Dict, Set
 from fastapi import HTTPException
 
 from multibus.devices.device_validation import _vmap_mode
-from multibus.api.validation import _PROTO_WORDS
 from multibus.core.config import (
     BUS_OVER_TCP_PROTOCOLS, CAN_PROTOCOLS, MODBUS_PROTOCOLS, NETWORK_PROTOCOLS,
     SERIAL_PROTOCOLS, VIRTUAL_MAP_OVER_TCP, VIRTUAL_MAP_PROTOCOLS, VIRTUAL_MAP_SERIAL)
 
 # every Modbus way but listening (mirrors create_api's module-level const)
 _POLLED_MODBUS = NETWORK_PROTOCOLS + SERIAL_PROTOCOLS
+_FC_OF = {'coil': 1, 'discrete': 2, 'holding': 3, 'input': 4}
 
 
 class ProbeService:
@@ -57,12 +57,18 @@ class ProbeService:
         _test_on_shared_bus = test_on_shared_bus
         _listening_template = listening_template
 
-        def _source_probe(dev, src, address_of, client=None) -> Dict:
+        def _first_read(regs) -> tuple:
+            """What a Test asks: the address and the table of the first value read
+            (a real address beats address 0 — some gateways answer 0 blindly)."""
+            r = next(iter(regs or []), None)
+            return (r.address, getattr(r, 'register_type', '') or 'holding') if r is not None else (0, 'holding')
+
+        def _source_probe(dev, src, read_of, client=None) -> Dict:
             """Probe ONE unit over ONE of its sources, the way that source reads it.
 
             An HTTP source is asked for its document and judged by how many of the
-            unit's selected paths it carries; a Modbus source gets one FC3 read on
-            its own connection; a pushed input (MQTT) cannot be probed — we say so
+            unit's selected paths it carries; a Modbus source gets one read on its
+            own connection, of the address and table ``read_of(src)`` names; a pushed input (MQTT) cannot be probed — we say so
             rather than pretend."""
             proto = str(src.protocol or 'tcp').lower()
             if proto == 'http':
@@ -92,7 +98,7 @@ class ProbeService:
                 conn['protocol'] = proto
                 timeout = float(conn.get('timeout', 3) or 3)
                 res = _modbus_probe(conn, dev.connection.unit_id, timeout,
-                                    address_of(src))
+                                    *read_of(src))
                 res['where'] = (conn.get('serial_port') if proto in SERIAL_PROTOCOLS
                                 else f"{conn.get('host', '')}:{conn.get('port', 502)}")
                 return res
@@ -103,16 +109,23 @@ class ProbeService:
                     'where': str((src.mqtt_in or {}).get('topic', ''))}
 
         def _modbus_probe(conn: Dict, unit_id: int, timeout: float,
-                          address: int = 0) -> Dict:
-            """One ad-hoc Modbus probe (TCP or RTU): connect + FC3 read. ANY
+                          address: int = 0, table: str = 'holding') -> Dict:
+            """One ad-hoc Modbus probe (TCP or RTU): connect + one read of the
+            table the address belongs to (FC1-FC4). ANY
             protocol-level answer (even a Modbus exception) proves a live device;
             only silence/timeouts fail. Used by the wizard's Test connection button."""
             from pymodbus.pdu import ExceptionResponse
             from multibus.transports.serial.bus_claims import canonical_serial
             from multibus.core.config import ModbusConfig
-            from multibus.transports.modbus.modbus_client import _build_client
+            from multibus.core import why
+            from multibus.transports.modbus.modbus_client import _build_client, _classify_error, read_table
             proto = str(conn.get('protocol', 'tcp')).lower()
             rtu = proto in SERIAL_PROTOCOLS              # a serial port here (RTU or ASCII)
+            if rtu:
+                from multibus.transports.serial.bus_claims import serial_path_error
+                _e = serial_path_error(conn.get('serial_port', ''))
+                if _e:
+                    return {"ok": False, "message": _e}
             # a bus a device only listens to is never asked (ADR-0025)
             _refuse_if_listened("A Test", proto, conn)
             if not rtu:
@@ -142,7 +155,7 @@ class ProbeService:
                                    or (not rtu and str(getattr(_d.connection, 'host', '')).strip().lower() == _th
                                        and int(getattr(_d.connection, 'port', 0) or 0) == _tp))), None)
                 if _busy is not None:
-                    return _test_on_shared_bus(conn, unit_id, address, timeout, where, _busy.id)
+                    return _test_on_shared_bus(conn, unit_id, address, timeout, where, _busy.id, table)
             c = _build_client(ModbusConfig(
                 host=str(conn.get('host', '') or ''), port=int(conn.get('port', 502) or 502),
                 unit_id=unit_id, timeout=timeout, protocol=proto, serial_port=sp,
@@ -150,25 +163,26 @@ class ProbeService:
                 stopbits=int(conn.get('stopbits', 1) or 1), bytesize=int(conn.get('bytesize', 8) or 8)))
             try:
                 if not c.connect():
-                    return {"ok": False,
-                            "message": ((_serial_missing(sp) or f"Serial open of {where} failed — check the port/permissions")
-                                        if rtu else
-                                        f"{_PROTO_WORDS.get(proto, 'TCP')} connect to {where} failed — check IP/port/firewall")}
-                rr = c.read_holding_registers(address=address, count=2, device_id=unit_id)
+                    err = getattr(c, 'connect_error', None)
+                    said = why.said(err, sp or where) if err else why.reason('connect_failed', where=sp or where)
+                    return {"ok": False, "why": why.wire(said),
+                            "message": (_serial_missing(sp) if rtu else '') or said}
+                rr = read_table(c, table, address, 1 if table in ('coil', 'discrete') else 2, unit_id)
                 lat = round((time.perf_counter() - t0) * 1000, 1)
                 if not rr.isError():
                     return {"ok": True, "latency_ms": lat,
-                            "message": f"Device answered in {lat} ms (unit {unit_id}, FC3 @ {address})"}
+                            "message": f"Device answered in {lat} ms (unit {unit_id}, FC{_FC_OF.get(table, 3)} @ {address})"}
                 if isinstance(rr, ExceptionResponse):
                     return {"ok": True, "latency_ms": lat,
                             "message": f"Device is alive (answered with Modbus exception "
                                        f"code {getattr(rr, 'exception_code', '?')} @ {address} "
                                        f"— try another register address)"}
-                return {"ok": False,
-                        "message": f"TCP connected but no Modbus response from unit {unit_id} "
-                                   f"(timeout) — check unit ID"}
+                said = why.reason('no_answer', unit=unit_id, where=sp or where)
+                return {"ok": False, "message": said, "why": why.wire(said)}
             except Exception as e:  # noqa: BLE001
-                return {"ok": False, "message": f"probe failed: {e}"}
+                said = (why.reason('no_answer', unit=unit_id, where=sp or where)
+                        if _classify_error(e) == 'timeout' else why.said(e, sp or where))
+                return {"ok": False, "message": said, "why": why.wire(said)}
             finally:
                 try:
                     c.close()
@@ -187,7 +201,7 @@ class ProbeService:
             host = str(conn.get('host', '') or '').strip().lower()
             try:
                 port = int(conn.get('port', 0) or 0)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 port = 0
             for d in config.devices:
                 dproto = str(getattr(d, 'protocol', '') or '').lower()
@@ -241,7 +255,7 @@ class ProbeService:
                                   stopbits=int(conn.get('stopbits', 1) or 1),
                                   bytesize=int(conn.get('bytesize', 8) or 8), mode=_vmap_mode(conn))
                 timeout = float(conn.get('timeout', 3) or 3)
-            except (TypeError, ValueError) as e:
+            except (TypeError, ValueError, OverflowError) as e:
                 raise HTTPException(status_code=422, detail={"errors": [f"connection: {e}"]})
             mod = importlib.import_module(VIRTUAL_MAP_DRIVERS[protocol][0])
             return mod.probe(mc, timeout=timeout)
@@ -408,10 +422,9 @@ class ProbeService:
             # (a pushed MQTT source: what its running input hears)
             srcs = [x for x in (dev_cfg.sources or []) if getattr(x, 'enabled', True)]
             if srcs and (len(srcs) > 1 or str(srcs[0].protocol).lower() in ('mqtt', 'http')):
-                def address_of(src=None):
-                    rr, _g = config.load_device_registers(dev_cfg, source=src)
-                    return rr[0].address if rr else 0
-                rows = [{'source': x.id, **_source_probe(dev_cfg, x, address_of, _client)} for x in srcs]
+                def read_of(src=None):
+                    return _first_read(config.load_device_registers(dev_cfg, source=src)[0])
+                rows = [{'source': x.id, **_source_probe(dev_cfg, x, read_of, _client)} for x in srcs]
                 if len(rows) == 1:
                     return {k: v for k, v in rows[0].items() if k != 'source'}
                 oks = [r.get('ok') for r in rows]
@@ -419,15 +432,15 @@ class ProbeService:
                         "message": " · ".join(f"{r['source']}: {r.get('message', '')}" for r in rows),
                         "sources": rows}
             regs, _g = config.load_device_registers(dev_cfg)
-            address = regs[0].address if regs else 0
             c = dev_cfg.connection
             conn = {"protocol": dev_cfg.protocol, "host": c.host, "port": c.port,
                     "serial_port": c.serial_port, "baudrate": c.baudrate,
                     "parity": c.parity, "stopbits": c.stopbits, "bytesize": c.bytesize}
-            return _modbus_probe(conn, c.unit_id, float(c.timeout), address)
+            return _modbus_probe(conn, c.unit_id, float(c.timeout), *_first_read(regs))
 
         # --- public surface (what create_api / the routes call) -------------
         self.source_probe = _source_probe
+        self.first_read = _first_read
         self.modbus_probe = _modbus_probe
         self.virtual_map_bus_refusal = _virtual_map_bus_refusal
         self.virtual_map_probe = _virtual_map_probe

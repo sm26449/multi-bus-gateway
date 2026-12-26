@@ -445,13 +445,13 @@ try {
   await menu(page, 'connection');
   await waitOpen(page);
   const lockTxt = await page.locator('#devEditPanel-connection .dev-shell-locks').innerText();
-  check('L the reasons listed (protocol fixed, role: polled by em2)', /connection\.protocol/.test(lockTxt) && /connection\.role/.test(lockTxt) && /em2/.test(lockTxt), lockTxt);
+  check('L the reasons listed (protocol fixed, role: polled by em2)', /Protocol/.test(lockTxt) && /Role on the bus/.test(lockTxt) && /em2/.test(lockTxt), lockTxt);
   await cancel(page);
   await go(page, 'brpoll');
   await menu(page, 'connection');
   await waitOpen(page);
   const lockB = await page.locator('#devEditPanel-connection .dev-shell-locks').innerText();
-  check('L a bridged device: its line is the bridge\'s', /connection\.line/.test(lockB) && /bridge/.test(lockB), lockB);
+  check('L a bridged device: its line is the bridge\'s', /Line settings/.test(lockB) && /bridge/.test(lockB), lockB);
   await cancel(page);
   // a second device on rtu1's serial port: the bus owns the line
   const mk = await api.post('/api/devices', { data: { id: 'e2e-rtu2', name: 'E2E second on QA1', template: 'eastron_sdm120', enabled: false,
@@ -461,7 +461,7 @@ try {
   await menu(page, 'connection');
   await waitOpen(page);
   const lockS = await page.locator('#devEditPanel-connection .dev-shell-locks').innerText();
-  check('L a shared serial bus: the line is the bus\'s, said', /connection\.line/.test(lockS) && /e2e-rtu2/.test(lockS), lockS);
+  check('L a shared serial bus: the line is the bus\'s, said', /Line settings/.test(lockS) && /e2e-rtu2/.test(lockS), lockS);
   const baud = page.locator('#ddvBaud');
   check('L …the line fields aria-disabled, focusable, described by the reason',
         (await baud.getAttribute('aria-disabled')) === 'true' && await baud.evaluate(el => !el.disabled && el.tabIndex >= 0)

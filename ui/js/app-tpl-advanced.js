@@ -70,7 +70,35 @@ Object.assign(JanitzaMonitor.prototype, {
         };
     },
 
-    _advTab(tab) {
+    // the two JSON boxes write into the template only when applied: text left
+    // in one is applied before a tab change or a Save, never dropped
+    _advTextTyped(el) { this._tplEdit.advText = { id: el.id, value: el.value, base: this._tplEdit.advText?.base ?? this._advBase() }; },
+    _advBase() { this._tplCollectMeta(); return JSON.stringify(this._tplEdit.data); },
+
+    async _advTextCommit() {
+        const e = this._tplEdit, typed = e.advText;
+        if (!typed) return true;
+        const whole = typed.id === 'advJson', o = whole ? this._advJsonParse() : this._advRulesParse();
+        if (!o) {
+            this.showToast('error', whole ? this.t('adv.tab.json', 'Raw JSON') : this.t('adv.tab.rules', 'Rule examples'),
+                this.t('adv.json.fixFirst', 'The JSON you typed is not applied: correct it, or press "Reload from the editor" to drop it.'));
+            const det = document.getElementById('tplAdv');
+            if (det) det.open = true;
+            document.getElementById(typed.id)?.focus();
+            return false;
+        }
+        if (whole && this._advBase() !== typed.base && !await this.confirmAction({
+            title: this.t('adv.json.staleTitle', 'Replace the changes made outside Raw JSON?'),
+            message: this.t('adv.json.staleText', 'The template was also changed in the editor after you began typing here. Applying this text puts it in place of those changes.'),
+            confirmLabel: this.t('adv.json.apply', 'Apply to the editor'), danger: true,
+        })) return false;
+        if (this._tplEdit !== e) return false;          // the editor was closed meanwhile
+        if (whole) this._advJsonPut(o); else this._advRulesPut(o);
+        return true;
+    },
+
+    async _advTab(tab) {
+        if (!await this._advTextCommit()) return;
         this._tplCollectMeta();
         this._tplEdit.advTab = tab;
         this._tplEdit.advEdit = null;
@@ -573,16 +601,16 @@ enum:  0 = Idle · 1 = Charging · 2 = Discharging</pre>
 
     _advCmdAlias(key, el) {
         const c = this._tplEdit.data.commands[key];
-        if (el.checked) {
-            c._unalias = { params: c.params, guard: c.guard, writes: c.writes, verify: c.verify, settle_s: c.settle_s, safe: c.safe, readback_group: c.readback_group };
-            for (const k of Object.keys(c._unalias)) delete c[k];
-            c.alias = { command: Object.keys(this._tplEdit.data.commands).find(k => k !== key) || '', params: {} };
-            delete c._unalias;
-        } else {
-            delete c.alias;
-            c.params = { value: { label: 'Value', required: true } };
-            c.writes = [{ register: '', value: '${value}' }];
-        }
+        // what a tick takes away waits beside the template until the editor closes: an untick gives it back
+        const aside = this._tplEdit.unalias || (this._tplEdit.unalias = new WeakMap());
+        const was = aside.get(c);
+        const now = {};
+        for (const k of el.checked ? ['params', 'guard', 'writes', 'verify', 'settle_s', 'safe', 'readback_group'] : ['alias'])
+            if (k in c) { now[k] = c[k]; delete c[k]; }
+        aside.set(c, now);
+        if (was) Object.assign(c, was);
+        else if (el.checked) c.alias = { command: Object.keys(this._tplEdit.data.commands).find(k => k !== key) || '', params: {} };
+        else Object.assign(c, { params: { value: { label: 'Value', required: true } }, writes: [{ register: '', value: '${value}' }] });
         this._advRender();
         this._advChanged();
     },
@@ -790,21 +818,36 @@ info      "Values 4-22 appear after the first connect (setup step)."</pre>`,
         return `${intro}
             ${rules.length ? `<ul class="tpl-adv-list">${rules.map(r => `<li><code>${this._esc(r.id || '?')}</code> — ${this._esc(r.label || '')} <span class="field-hint">(${this._esc(r.kind || 'steps')} → ${this._esc((r.target || {}).command || '?')})</span></li>`).join('')}</ul>`
                 : `<p class="field-hint">${t('adv.rules.none', 'None yet.')}</p>`}
-            <textarea id="advRulesJson" class="input tpl-adv-json" rows="14" spellcheck="false" aria-label="${this._esc(this.t('adv.aria.rulesJson', 'Rule examples (JSON)'))}">${this._esc(JSON.stringify(rules, null, 2))}</textarea>
+            <textarea id="advRulesJson" class="input tpl-adv-json" rows="14" spellcheck="false" aria-label="${this._esc(this.t('adv.aria.rulesJson', 'Rule examples (JSON)'))}" ${this._act('_advTextTyped', [], { el: true, on: 'input' })}>${this._esc(this._advTextOf('advRulesJson') ?? JSON.stringify(rules, null, 2))}</textarea>
             <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
                 <button type="button" class="btn btn-primary btn-sm" ${this._act('_advRulesApply', [])}><i aria-hidden="true" class="bi bi-box-arrow-in-down"></i> ${t('adv.json.apply', 'Apply to the editor')}</button>
+                <button type="button" class="btn btn-ghost btn-sm" ${this._act('_advRulesReload', [])}><i aria-hidden="true" class="bi bi-arrow-counterclockwise"></i> ${t('adv.json.reload', 'Reload from the editor')}</button>
             </div>
             <div id="advRulesResult" role="status"></div>`;
     },
 
+    _advTextOf(id) { return this._tplEdit.advText?.id === id ? this._tplEdit.advText.value : null; },
+
+    _advRulesReload() { this._tplEdit.advText = null; this._advRender(); },
+
     _advRulesApply() {
+        const v = this._advRulesParse();
+        if (v) this._advRulesPut(v);
+    },
+
+    _advRulesPut(v) {
+        this._tplEdit.advText = null;
+        if (v.length) this._tplEdit.data.rules = v; else delete this._tplEdit.data.rules;
+        this._advChanged();
+        this._advRender();
+    },
+
+    _advRulesParse() {
         const box = document.getElementById('advRulesResult');
         try {
             const v = JSON.parse(document.getElementById('advRulesJson').value || '[]');
             if (!Array.isArray(v)) throw new Error(this.t('adv.rules.list', 'a list of rules'));
-            if (v.length) this._tplEdit.data.rules = v; else delete this._tplEdit.data.rules;
-            this._advChanged();
-            this._advRender();
+            return v;
         } catch (e) {
             if (box) box.innerHTML = `<div class="calc-preview err"><i aria-hidden="true" class="bi bi-x-circle"></i> ${this._esc(this.t('adv.json.bad', 'Not valid JSON'))}: ${this._esc(String(e.message || e))}</div>`;
         }
@@ -850,7 +893,7 @@ info      "Values 4-22 appear after the first connect (setup step)."</pre>`,
     _advJsonHtml() {
         const t = (k, def) => this.t(k, def);
         return `${this._advIntro(t('adv.json.lead', 'The whole template as JSON, for what is quicker typed than clicked — or pasted from a colleague. Apply puts it into the editor (nothing is saved until Save); Check shows what a save would refuse.'), '', 'raw-json')}
-            <textarea id="advJson" class="input tpl-adv-json" rows="18" spellcheck="false" aria-label="${this._esc(this.t('adv.aria.templateJson', 'Template (JSON)'))}">${this._esc(JSON.stringify(this._tplEdit.data, null, 2))}</textarea>
+            <textarea id="advJson" class="input tpl-adv-json" rows="18" spellcheck="false" aria-label="${this._esc(this.t('adv.aria.templateJson', 'Template (JSON)'))}" ${this._act('_advTextTyped', [], { el: true, on: 'input' })}>${this._esc(this._advTextOf('advJson') ?? JSON.stringify(this._tplEdit.data, null, 2))}</textarea>
             <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
                 <button data-admin type="button" class="btn btn-secondary btn-sm" ${this._act('_advJsonCheck', [])}><i aria-hidden="true" class="bi bi-check2-square"></i> ${t('adv.json.check', 'Check')}</button>
                 <button type="button" class="btn btn-primary btn-sm" ${this._act('_advJsonApply', [])}><i aria-hidden="true" class="bi bi-box-arrow-in-down"></i> ${t('adv.json.apply', 'Apply to the editor')}</button>
@@ -885,7 +928,11 @@ info      "Values 4-22 appear after the first connect (setup step)."</pre>`,
 
     _advJsonApply() {
         const o = this._advJsonParse();
-        if (!o) return;
+        if (o) this._advJsonPut(o);
+    },
+
+    _advJsonPut(o) {
+        this._tplEdit.advText = null;
         if (!this._tplEdit.isNew) o.id = this._tplEdit.data.id;      // the id of a saved map is fixed
         this._tplEdit.data = o;
         this._tplEdit.advTab = 'json';
@@ -894,6 +941,7 @@ info      "Values 4-22 appear after the first connect (setup step)."</pre>`,
     },
 
     _advJsonReload() {
+        this._tplEdit.advText = null;
         this._tplCollectMeta();
         const ta = document.getElementById('advJson');
         if (ta) ta.value = JSON.stringify(this._tplEdit.data, null, 2);

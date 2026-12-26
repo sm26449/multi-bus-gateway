@@ -100,7 +100,7 @@ Object.assign(JanitzaMonitor.prototype, {
         el.innerHTML = `
             <span class="toast-icon" aria-hidden="true">&#10003;</span>
             <div class="toast-content">
-                <div class="toast-title" id="undoT-${this._esc(o.id)}">${this._esc(t('devices.deleted', 'Device deleted'))}</div>
+                <div class="toast-title" id="undoT-${this._esc(o.id)}">${this._esc(o.title || t('devices.deleted', 'Device deleted'))}</div>
                 <div class="toast-message" id="${this._esc(msgId)}">${this._esc(`${name} (${o.id})`)}${resets
                     ? `<br>${this._esc(t('undo.resetsSaid', 'Undo brings it back {what}.', { what: resets }))}` : ''}${resumes
                     ? `<br>${this._esc(resumes)}` : ''}</div>
@@ -151,7 +151,7 @@ Object.assign(JanitzaMonitor.prototype, {
             undo.disabled = true;
             undo.setAttribute('aria-busy', 'true');
             clearInterval(tick);
-            const r = await this._restoreNow(o.id, o.deletedTs);
+            const r = o.restore ? await o.restore() : await this._restoreNow(o.id, o.deletedTs);
             done = true;
             el.remove();
             // back already (the dialog, another tab): said as back (review m2)
@@ -161,8 +161,8 @@ Object.assign(JanitzaMonitor.prototype, {
                 return;
             }
             if (!r.ok) {
-                this.showToast('error', t('undo.failed', 'Undo failed'),
-                    t('undo.failedWhy', '{why} — it stays in "Deleted devices": ⋯ → Deleted devices: restore…', { why: r.errors.join('; ') }), 9000); // admin: Undo follows an admin's delete
+                this.showToast('error', t('undo.failed', 'Undo failed'), o.restore ? r.errors.join('; ')
+                    : t('undo.failedWhy', '{why} — it stays in "Deleted devices": ⋯ → Deleted devices: restore…', { why: r.errors.join('; ') }), 9000); // admin: Undo follows an admin's delete
                 const h = home();
                 if (h) { if (!h.hasAttribute('tabindex')) h.setAttribute('tabindex', '-1'); h.focus(); }
                 return;
@@ -170,6 +170,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const said = this._resetsText(r.reset);
             const msg = [said ? t('undo.restoredReset', '{name}: back {what} — unlock or turn them on from its ⋯ when ready.', { name, what: said }) : name,
                          this._resumesText(r.resumed, o.id)].filter(Boolean).join(' ');
+            if (o.after) { await o.after(msg); return; }
             await this._afterRestore(o.id, o.fromPage, t('devices.restored', 'Device restored'), msg, 'success');
         });
         container.appendChild(el);

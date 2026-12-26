@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* The Add Installation wizard, driven exactly as an operator would.
  *
  * It used to force a Modbus host on a Solar-API-only installation, offer all

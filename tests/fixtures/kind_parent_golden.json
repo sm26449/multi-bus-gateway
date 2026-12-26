@@ -630,6 +630,13 @@ null
 "text": "Read 0 on a DVM-S with an HE hydro kit (field-checked 2026-10-08), with the compressor running: water flow, pump PWM, room sensor, heater-out and tank temperatures, water-out target, DC link voltage, outdoor fan speed, EVA-in temperature (0x82DE is 'Eva In for EHS') and the experimental energy rows. Why: the HE kit has no flow sensor and switches its water pump on/off (DVM HT/HE installation manual DB68-03973A-06); and these NASA IDs are not in Samsung's list for HE/HT/EHS (MIM manual DB68-07538A-03, Table 3, which names only 0x4087, 0x42F1 and 0x4067) \u2014 they come from the community, tested on an EHS system. Each row's description says whether its ID is official or community. On an HE kit, leave these unselected rather than trust a 0; an EHS unit may fill them."
 },
 {
+"level": "info",
+"text": "A rule that drives the compressor limit must name 0 (no limit) as its normal value: left empty (normal: null) nothing ever lifts the limit \u2014 the last one is sent again every 30 minutes (refresh_s) for as long as the rule stands.",
+"fields": [
+"compressor_limit"
+]
+},
+{
 "fields": [
 "quiet",
 "compressor_limit"
@@ -4972,6 +4979,13 @@ null
 "level": "warning",
 "link": "https://github.com/sm26449/heatpump",
 "text": "Read 0 on a DVM-S with an HE hydro kit (field-checked 2026-10-08), with the compressor running: water flow, pump PWM, room sensor, heater-out and tank temperatures, water-out target, DC link voltage, outdoor fan speed, EVA-in temperature (0x82DE is 'Eva In for EHS') and the experimental energy rows. Why: the HE kit has no flow sensor and switches its water pump on/off (DVM HT/HE installation manual DB68-03973A-06); and these NASA IDs are not in Samsung's list for HE/HT/EHS (MIM manual DB68-07538A-03, Table 3, which names only 0x4087, 0x42F1 and 0x4067) \u2014 they come from the community, tested on an EHS system. Each row's description says whether its ID is official or community. On an HE kit, leave these unselected rather than trust a 0; an EHS unit may fill them."
+},
+{
+"level": "info",
+"text": "A rule that drives the compressor limit must name 0 (no limit) as its normal value: left empty (normal: null) nothing ever lifts the limit \u2014 the last one is sent again every 30 minutes (refresh_s) for as long as the rule stands.",
+"fields": [
+"compressor_limit"
+]
 },
 {
 "fields": [

@@ -238,3 +238,30 @@ def test_import_meets_the_live_validators_before_writing(tmp_path):
     r = client.post("/api/config/import", content=bundle({"security": {"allowlist": ["192.168.1.0/24"]}}),
                     headers={"Content-Type": "application/zip"})
     assert r.status_code == 200, r.text
+
+
+# ── a key left out stays as it is (API-P0-) ─────────────────────────────────
+
+@needs_tc
+def test_a_rest_push_save_keeps_what_it_does_not_name(tmp_path):
+    cfg, client = make_app(tmp_path)
+    url = "/api/devices/umg512/rest-push"
+    full = {"enabled": True, "url": "http://192.0.2.9/i", "interval_s": 45, "format": "flat",
+            "verify_tls": False, "timeout": 25, "headers": {"X-Key": "SECRET"}}
+    assert client.post(url, json=full).status_code == 200
+    assert client.post(url, json={"enabled": False}).status_code == 200
+    assert cfg.get_device("umg512").rest_push == dict(full, enabled=False)
+    assert client.post(url, json={"interval_s": 60}).status_code == 200
+    assert cfg.get_device("umg512").rest_push == dict(full, enabled=False, interval_s=60)
+    # said, a key still changes: an empty URL, no headers
+    assert client.post(url, json={"url": "", "headers": {}}).status_code == 200
+    got = cfg.get_device("umg512").rest_push
+    assert not got.get("url") and not got.get("headers")
+
+
+def test_a_wrong_stored_value_does_not_refuse_a_switch_off():
+    from multibus.devices.device_patch import rest_push_clean
+    stored = {"enabled": True, "url": "http://192.0.2.9/i", "interval_s": "soon", "timeout": 900, "format": "flat"}
+    cfg, errors = rest_push_clean({"enabled": False}, {}, _MASK, lambda p, k, d: p.get(k, d), stored)
+    assert errors == [] and cfg["enabled"] is False
+    assert (cfg["interval_s"], cfg["timeout"], cfg["format"], cfg["url"]) == (30, 10, "flat", "http://192.0.2.9/i")

@@ -144,6 +144,7 @@ Object.assign(JanitzaMonitor.prototype, {
         });
         document.querySelectorAll('#statusContent .st-panel').forEach(p => { p.hidden = p.id !== 'stPanel-' + name; });
         this._statusPaint();
+        this._reveal(document.getElementById('stTabs'));
     },
 
     statusDevFilter(v) { this._st.devFilter = v; this._stSave('mbg-status-devfilter', v); this._stSeg('stDevFilter', v); this._statusPaint(); },
@@ -170,6 +171,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const routes = [
             ['status', '/api/status', 2], ['health', '/health', 2],
             ['fleet', '/api/fleet', 5],              // the value alarms, as the dashboard counts them
+            ['alarmList', '/api/alarms?history=0', 5],   // what the Alarms page lists
             ['vm', '/api/virtual-meters', 5], ['res', '/api/status/resources', 5],
             ['rules', '/api/rules', 10], ['sequences', '/api/sequences', 10], ['bridges', '/api/bridges', 10],
             ['opcua', '/api/opcua', 10], ['bus', '/api/role/bus', 10],
@@ -237,6 +239,7 @@ Object.assign(JanitzaMonitor.prototype, {
             rules: D.rules && D.rules.rules, sequences: D.sequences && D.sequences.sequences,
             bridges: D.bridges && D.bridges.bridges, opcua: D.opcua, alerts: D.alerts, events: D.events,
             fleet: D.fleet, fleetFailed: !!s.failed.fleet,
+            alarmList: D.alarmList, alarmListState: s.failed.alarmList ? 'failed' : D.alarmList ? undefined : 'waiting',
         }, s.memo);
         const set = (id, html) => { const el = document.getElementById(id); if (el) this._morph(el, html); };
         set('stHead', this._stHead(m, now));
@@ -284,9 +287,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
     _stDur(sec) {
         if (sec == null || !isFinite(sec)) return '—';
-        sec = Math.max(0, Math.floor(sec));
-        const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
-        return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : m ? `${m}m` : `${sec}s`;
+        return this._span(sec);
     },
     _stNum(n, digits = 0) { return n == null || !isFinite(n) ? '—' : Number(n).toLocaleString(this._loc(), { maximumFractionDigits: digits, minimumFractionDigits: digits }); },
     _stDot(cls, word) { return `<span class="st-dot st-c-${cls}"><span class="st-dot-word">${this._esc(word)}</span></span>`; },
@@ -305,7 +306,10 @@ Object.assign(JanitzaMonitor.prototype, {
     },
     _stWhat(i) {
         const w = i.what || {};
-        return this.t(w.k, w.d, w.p) + (w.extra ? ' · ' + w.extra : '');
+        if (w.alarm) return this._alarmText(w.alarm);
+        if ((w.alarms || []).length) return this._alarmsSaid(w.alarms);
+        const why = w.of ? DeviceState.why(w.of, this.t.bind(this)) : w.extra;
+        return this.t(w.k, w.d, w.p) + (why ? ' · ' + why : '');
     },
     _stHeadline(m) {
         const t = this.t.bind(this);
@@ -418,11 +422,13 @@ Object.assign(JanitzaMonitor.prototype, {
         const kindWord = k => t('status.kind.' + k, k);
         const row = i => {
             const sevWord = i.sev === 'error' ? t('status.sev.error', 'Error') : t('status.sev.warn', 'Warning');
-            const since = i.since != null ? (i.seen ? t('status.seenFor', 'seen {d}', { d: this._stDur(i.since) }) : this._stDur(i.since)) : '';
+            // its own start, as the Alarms page gives it; a page cannot know one it was not told
+            const since = i.onset ? t('status.activeSince', 'active since {t}', { t: this._alarmWhen(i.onset) })
+                : i.seen ? t('status.onsetUnknown', 'start not known') : i.since != null ? this._stDur(i.since) : '';
             // a device row: its state chip says what; the text says the rest
             const w = i.what || {};
             const what = i.state
-                ? [w.k === 'status.why.slow' ? this.t(w.k, w.d, w.p) : '', w.extra || '',
+                ? [w.k === 'status.why.slow' ? this.t(w.k, w.d, w.p) : '', w.of ? DeviceState.why(w.of, t) : w.extra || '',
                    i.lastReadAge != null && i.state !== 'ok' ? t('status.lastReadAt', 'last read {t}', { t: this._agoClock(i.lastReadAge) }) : '']
                     .filter(Boolean).join(' · ')
                 : this._stWhat(i);
@@ -433,7 +439,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <span class="st-kind">${this._esc(kindWord(i.kind))}</span>
                 ${i.state ? DeviceState.chip(i.state, t) : ''}
                 <span class="st-issue-what" title="${this._esc([because, what].filter(Boolean).join(' · '))}">${because ? `<span class="st-because">${this._esc(because)}</span>${what ? ' · ' : ''}` : ''}${this._esc(what)}</span>
-                <span class="st-issue-since" title="${this._esc(i.seen ? t('status.seenTip', 'since this page first saw it') : t('status.inStateTip', 'time in this state'))}">${this._esc(since)}</span>
+                <span class="st-issue-since" title="${this._esc(i.onset ? t('status.onsetTip', 'when the alarm was raised') : i.seen ? t('status.onsetUnknownTip', 'the gateway does not say when it began') : t('status.inStateTip', 'time in this state'))}">${this._esc(since)}</span>
                 ${i.open ? `<button type="button" class="btn btn-ghost btn-sm" ${this._act(i.open.method, i.open.args)} aria-label="${this._esc(t('status.openX', 'Open {x}', { x: i.name }))}">${t('status.open', 'Open')} <i aria-hidden="true" class="bi bi-arrow-right"></i></button>` : ''}
             </li>`;
         };
@@ -478,25 +484,28 @@ Object.assign(JanitzaMonitor.prototype, {
             const sw = DeviceState.word(d.state, this.t.bind(this));
             const lat = d.last_latency_ms == null ? '—' : `${d.last_latency_ms < 1 ? d.last_latency_ms : Math.round(d.last_latency_ms)} ms`;
             const fails = d.failed_reads || 0;
+            const why = DeviceState.why(d, this.t.bind(this));
             const inst = d.endpoint_id ? `<span class="st-chip">${this._esc(instName.get(d.endpoint_id) || d.endpoint_id)}</span>` : '';
             const row = `<tr data-key="${this._esc(d.id)}" tabindex="0" data-key-enter ${this._act('openDeviceDetail', [d.id])}
                     aria-label="${this._esc(`${d.name || d.id}: ${sw}${d.alarmSev ? ', ' + (d.alarmSev === 'error' ? t('status.why.alarms', 'alarms active: {n}', { n: d.alarms.danger }) : t('status.why.alarmWarnings', 'warnings active: {n}', { n: d.alarms.warning })) : ''}`)}">
-                <td>${DeviceState.chip(d.state, this.t.bind(this), { extra: d.health_reason || '' })}${d.alarmSev ? ' ' + this._fleetAlarmChips(d) : ''}</td>
                 <td><span class="st-name">${this._esc(d.name || d.id)}</span>${inst}</td>
+                <td>${DeviceState.chip(d.state, this.t.bind(this), { extra: why })}${d.alarmSev ? ' ' + this._fleetAlarmChips(d) : ''}${why && ['critical', 'warning'].includes(DeviceState.level(d.state))
+                    ? `<div class="st-muted" style="font-size:12px;">${this._esc(why)}</div>` : ''}</td>
                 <td class="st-muted st-hide-sm">${this._esc(proto(d))}</td>
                 <td class="num st-hide-sm">${d.poll_rate != null ? this._stNum(d.poll_rate, 2) + '/s'
                     : /mqtt|tap|can/.test(proto(d)) ? `<span class="st-muted" title="${this._esc(t('status.pushTip', 'It sends its values; nothing is polled'))}">${t('status.push', 'push')}</span>` : '—'}</td>
                 <td class="num st-hide-sm${d.slow ? ' st-warn-t' : ''}">${lat}</td>
                 <td class="num">${d.staleness_age_s != null ? this._stDur(d.staleness_age_s) : '—'}</td>
-                <td class="num${fails ? ' st-bad' : ' st-muted'}">${this._stNum(fails)}<span class="st-hide-sm">${this._errBreakdown(d.device_error_counts || d.error_counts)}</span>${d.can && this._canCountersHtml ? `<div class="st-muted st-hide-sm" style="font-size:11.5px;">${this._canCountersHtml(d.can)}</div>` : ''}</td>
+                <td class="num${d.failing ? ' st-bad' : ' st-muted'}" title="${this._esc(d.failing ? t('status.failsNow', 'reads failed in the last minutes; the number counts since the start')
+                    : t('status.failsPast', 'since the start; none in the last minutes'))}">${this._stNum(fails)}<span class="st-hide-sm">${this._errBreakdown(d.device_error_counts || d.error_counts)}</span>${d.can && this._canCountersHtml ? `<div class="st-muted st-hide-sm" style="font-size:12px;">${this._canCountersHtml(d.can)}</div>` : ''}</td>
                 <td class="num st-muted st-hide-sm" title="${this._esc(t('status.upSinceTip', 'time in the current health state (connection uptime)'))}">${d.up_since_s != null ? this._stDur(d.up_since_s) : '—'}</td></tr>`;
             const groups = d.primary && (modbus.poll_groups_detail || []).length
-                ? `<tr class="st-sub" data-key="${this._esc(d.id)}:groups"><td></td><td colspan="7">${modbus.poll_groups_detail.map(g =>
+                ? `<tr class="st-sub" data-key="${this._esc(d.id)}:groups"><td colspan="8">${modbus.poll_groups_detail.map(g =>
                     `${this._esc(g.name)} ${this._esc(this._fmtInterval ? this._fmtInterval(g.interval) : g.interval + 's')} · ${g.age_s != null ? this._stDur(g.age_s) : '—'}`).join(' &nbsp;·&nbsp; ')}</td></tr>` : '';
             return row + groups;
         }).join('');
-        return `<table class="st-table"><thead><tr>
-            <th scope="col">${t('status.health', 'Health')}</th><th scope="col">${t('status.device', 'Device')}</th>
+        return `<table class="st-table st-devices"><thead><tr>
+            <th scope="col">${t('status.device', 'Device')}</th><th scope="col">${t('status.health', 'Health')}</th>
             <th scope="col" class="st-hide-sm">${t('status.proto', 'Protocol')}</th><th scope="col" class="st-hide-sm">${t('status.reads', 'Reads')}</th>
             <th scope="col" class="st-hide-sm">${t('status.latency', 'Latency')}</th><th scope="col">${t('status.lastRead', 'Last read')}</th>
             <th scope="col">${t('status.readFails', 'Read fails')}</th><th scope="col" class="st-hide-sm">${t('status.inState', 'In state')}</th>
@@ -514,7 +523,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     aria-label="${this._esc(`${e.name || e.id}: ${this._stWord(e.word)}`)}">
                 <div class="st-out-head"><span class="st-out-name">${this._esc(e.name || e.id)}</span> ${this._stDot(cls, this._stWord(e.word))}</div>
                 <dl class="st-kv">
-                    <div><dt>${t('status.units', 'Units')}</dt><dd>${this._stNum(e.units_online || 0)}/${this._stNum(e.units_total || 0)} ${t('status.online', 'online')}</dd></div>
+                    <div><dt>${t('status.units', 'Units')}</dt><dd>${this._stNum(e.on)}/${this._stNum(e.of)} ${t('status.online', 'online')}</dd></div>
                     ${e.units_asleep != null ? `<div><dt>${t('status.word.asleep', 'asleep')}</dt><dd>${this._stNum(e.units_asleep)}</dd></div>` : ''}
                     ${e.aggregates_enabled === false ? `<div><dt>${t('status.totals', 'Totals')}</dt><dd>${t('status.off', 'off')}</dd></div>` : ''}
                 </dl></button>`;
@@ -532,9 +541,11 @@ Object.assign(JanitzaMonitor.prototype, {
             ${detail ? `<span class="st-muted">${detail}</span>` : ''}</div>`;
         const offLine = (cfgtab, label) => `<div class="st-out-off">${t('status.offHint', 'Not enabled.')} <button type="button" class="btn btn-ghost btn-sm" ${cfgtab === 'vmeters' ? this._act('navigateTo', ['vmeters']) : this._act('openSettingsTab', [cfgtab])}>${label} <i aria-hidden="true" class="bi bi-arrow-right"></i></button></div>`;
         const settings = t('nav.config', 'Settings');
+        // on and not working: its settings are one click away, as when it is off
+        const fix = tab => `<div style="margin-top:8px;"><button type="button" class="btn btn-ghost btn-sm" ${this._act('openSettingsTab', [tab])}>${settings} <i aria-hidden="true" class="bi bi-arrow-right"></i></button></div>`;
 
         const mq = `<div class="st-card" data-key="mqtt">${head('mqtt', 'bi-broadcast', 'MQTT', mqtt.enabled, mqtt.connected,
-                mqtt.connected ? t('status.connected', 'connected') : t('status.disconnected', 'disconnected'),
+                mqtt.connected ? t('status.connected', 'connected') : this._mqttWhy(mqtt) || t('status.disconnected', 'disconnected'),
                 this._esc(`${mqtt.broker || ''}${mqtt.port ? ':' + mqtt.port : ''}`))}
             ${mqtt.enabled ? kv([
                 [t('status.published', 'Published'), `${this._stNum(mqtt.messages_published)} <span class="st-faint">${this._stNum(s.mqttRate, 1)}/s</span>`],
@@ -544,7 +555,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 [t('status.reconnects', 'Reconnects'), this._stNum(mqtt.connection_count || 0)],
                 mqtt.last_contact_age_s != null && [t('status.lastContact', 'last'), this._stDur(mqtt.last_contact_age_s)],
                 mqtt.disconnected_for_s && [t('status.downFor', 'down for'), this._stDur(mqtt.disconnected_for_s), 'st-bad'],
-            ]) : offLine('mqtt', settings)}</div>`;
+            ]) + (mqtt.connected ? '' : fix('mqtt')) : offLine('mqtt', settings)}</div>`;
 
         const inf = `<div class="st-card" data-key="influx">${head('influx', 'bi-database', 'InfluxDB', influx.enabled, influx.connected && !influx.auth_failed,
                 influx.auth_failed ? t('status.why.authFailed', 'the token is refused') : influx.connected ? t('status.connected', 'connected') : t('status.disconnected', 'disconnected'),
@@ -556,7 +567,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 [t('status.replayed', 'Replayed'), this._stNum(influx.replayed_total || 0)],
                 [t('status.dropped', 'Dropped'), this._stNum(influx.dropped_total || 0), influx.dropped_total ? 'st-warn-t' : ''],
                 [t('status.failedWrites', 'Failed'), this._stNum(influx.writes_failed || 0), influx.writes_failed ? 'st-bad' : ''],
-            ]) : offLine('influxdb', settings)}</div>`;
+            ]) + (influx.connected && !influx.auth_failed ? '' : fix('influxdb')) : offLine('influxdb', settings)}</div>`;
 
         const opOn = op && !op.unavailable && op.enabled;
         const opc = `<div class="st-card" data-key="opcua">${head('opcua', 'bi-diagram-2', 'OPC UA', opOn, op && op.running,
@@ -569,7 +580,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 [t('status.updates', 'Updates'), this._stNum(op.updates)],
                 [t('status.encryption', 'Encryption'), this._esc(op.encryption || 'off')],
                 op.error && [t('status.errors', 'Errors'), this._esc(op.error), 'st-bad'],
-            ]) : op && op.unavailable ? `<div class="st-out-off">${t('status.unavailable', 'not available')}</div>` : offLine('opcua', settings)}</div>`;
+            ]) + (op.running ? '' : fix('opcua')) : op && op.unavailable ? `<div class="st-out-off">${t('status.unavailable', 'not available')}</div>` : offLine('opcua', settings)}</div>`;
 
         const kb = n => n == null ? '—' : n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 1024 ? (n / 1024).toFixed(1) + ' KB' : n + ' B';
         const vmRows = insts.map(i => {
@@ -600,7 +611,16 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = this.t.bind(this), A = this._st.data.alerts;
         const a = A && A.status;
         const btn = document.getElementById('statusTestAlertBtn');
-        if (btn) btn.hidden = !(a && a.enabled && a.channels && a.channels.length);
+        // the gateway refuses a test from nobody in particular: said before the click
+        const anon = this._st.data.status?.writes?.credential === false;
+        if (btn) {
+            btn.hidden = !(a && a.enabled && a.channels && a.channels.length);
+            if (anon || btn.dataset.anon) btn.disabled = anon;
+            if (anon) btn.dataset.anon = '1'; else delete btn.dataset.anon;
+            btn.setAttribute('aria-describedby', 'stTestWhy');
+        }
+        const testWhy = anon && btn && !btn.hidden
+            ? `<p class="field-hint" id="stTestWhy" style="margin:0 0 6px;">${this._esc(t('status.testNeedsLogin', 'A test alert can be sent only when the gateway knows who asks: turn on the login or set an API key (Settings → Security).'))}</p>` : '';
         set('stAlertHead', `<i aria-hidden="true" class="bi bi-bell${a && a.enabled ? '-fill' : ''}"></i><span class="st-out-name">${t('status.alerts', 'Alerts')}</span>
             ${!a ? '' : this._stDot(a.enabled ? 'ok' : 'off', a.enabled ? t('status.armed', 'armed') : t('status.off', 'off'))}
             ${a && a.enabled ? `<span class="st-muted">${this._esc((a.channels || []).join(' · ') || t('status.noChannel', 'no channel'))}</span>` : ''}${this._stLate('alerts')}`);
@@ -614,7 +634,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const list = (A && A.alerts) || [];
         this._stKeys = new Map();
         const kv = items => `<dl class="st-kv">${items.filter(Boolean).map(([k, v]) => `<div><dt>${this._esc(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
-        set('stAlertBody', `${kv([
+        set('stAlertBody', `${testWhy}${kv([
                 [t('status.rateLimit', 'At most'), t('status.onePer', 'one per source every {d}', { d: this._stDur(a.min_interval_s) })],
                 sig.latency && [t('status.latencyOver', 'Latency over'), `${this._stNum(th.latency_ms)} ms`],
                 sig.buffer && [t('status.bufferOver', 'Buffer over'), `${this._stNum(th.buffer_points)} ${t('status.points', 'points')}`],
@@ -723,6 +743,8 @@ Object.assign(JanitzaMonitor.prototype, {
                     : cfg.healed_from_snapshot ? t('status.why.healed', 'restored from a snapshot at start')
                     : cfg.written_by_newer ? t('status.why.newer', 'written by a newer gateway version') : t('status.healthy', 'healthy'),
                     cfg.saves_disabled ? 'st-bad' : cfg.healed_from_snapshot || cfg.written_by_newer ? 'st-warn-t' : ''],
+                st.storage && st.storage.free_mb != null && [t('status.diskFree', 'Free space'), `${this._stNum(st.storage.free_mb)} MB`,
+                    !st.storage.ok ? 'st-bad' : st.storage.state === 'low' ? 'st-warn-t' : ''],
             ])}</div>`;
         const resCard = `<div class="st-card" data-key="res"><div class="st-card-title"><i aria-hidden="true" class="bi bi-cpu"></i> ${t('status.resources', 'Resources')}${this._stLate('res')}</div>
             ${kv([
@@ -757,7 +779,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 const cls = b.quiet && stt === 'offline' ? 'off' : stt === 'online' ? 'ok' : stt === 'degraded' ? 'warn' : stt === 'offline' ? 'error' : 'off';
                 const word = b.quiet && stt === 'offline' ? t('status.word.asleep', 'asleep') : t('bridges.state.' + stt, stt);
                 const busy = (b.ports || []).filter(p => p.busy).map(p => `${this._esc(p.label || p.port)} ${p.busy.over_capacity
-                    ? this._esc(this.t('bridges.overShort', 'over capacity')) : `${this._stNum(p.busy.pct)}%`}`).join(' · ');
+                    ? this._esc(this.t('bridges.overShort', 'over capacity')) : `${this._stNum(p.busy.pct)}%${p.busy.waiting_on ? ` (${this._esc(this._busWaiting(p.busy))})` : ''}`}`).join(' · ');
                 return `<tr data-key="${this._esc(b.id)}" tabindex="0" data-key-enter ${this._act('openBridge', [b.id])}>
                     <td>${this._stDot(cls, word)}</td><td><span class="st-name">${this._esc(b.name || b.id)}</span> <span class="st-chip">${this._esc(b.type_name || b.type || '')}</span></td>
                     <td class="st-muted st-hide-sm">${this._stNum((b.ports || []).length)} ${t('status.ports', 'ports')} · ${this._stNum(b.devices)} ${t('status.tab.devices', 'Devices').toLowerCase()}</td>
@@ -815,11 +837,11 @@ Object.assign(JanitzaMonitor.prototype, {
         return `${this._stLate('events')}<table class="st-table st-log"><thead><tr>
             <th scope="col">${t('status.time', 'Time')}</th><th scope="col">${t('status.level', 'Level')}</th>
             <th scope="col" class="st-hide-sm">${t('status.source', 'Source')}</th><th scope="col">${t('status.message', 'Message')}</th></tr></thead>
-            <tbody>${rows.map(e => `<tr data-key="${this._esc(this._stKey(`${e.ts}:${e.source}:${e.message}`))}">
+            <tbody>${rows.map(e => `<tr data-key="${this._esc(this._stKey(`${e.first_ts || e.ts}:${e.source}:${e.message}`))}">
             <td class="num st-muted">${e.ts ? this._esc(this._stWhen(e.ts)) : ''}</td>
             <td><span class="st-badge st-${e.lv}">${this._esc(t('status.sev.' + e.lv, e.lv))}</span></td>
             <td class="st-hide-sm">${e.source ? `<button type="button" class="st-linkish" ${this._act('statusEvSource', [e.source])} title="${this._esc(t('status.filterSource', 'Show only this source'))}">${this._esc(e.source)}</button>` : ''}</td>
-            <td>${this._esc(e.message || '')}${e.source ? `<div class="st-faint st-show-sm">${this._esc(e.source)}</div>` : ''}</td></tr>`).join('')}</tbody></table>`;
+            <td>${this._esc(e.message || '')}${e.count > 1 ? ` <span class="st-chip">${this._esc(t('status.evRepeated', '{n} times since {t}', { n: e.count, t: this._stWhen(e.first_ts || e.ts) }))}</span>` : ''}${e.source ? `<div class="st-faint st-show-sm">${this._esc(e.source)}</div>` : ''}</td></tr>`).join('')}</tbody></table>`;
     },
 
     // ── morphing: change only what differs, so an unchanged row is the same
@@ -866,6 +888,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (a.nodeType !== 1) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
         for (const { name } of Array.from(a.attributes)) {
             if (name === 'open' && a.tagName === 'DETAILS') continue;      // the user's own choice
+            if (name === 'style' && a.classList.contains('mbg-menu')) continue;   // where _menuPlace put it
             if (!b.hasAttribute(name)) a.removeAttribute(name);
         }
         for (const { name, value } of Array.from(b.attributes)) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
@@ -945,6 +968,19 @@ Object.assign(JanitzaMonitor.prototype, {
             : s.connected ? this.t('status.linkUp', 'connected') : this.t('status.linkDown', 'disconnected');
     },
 
+    // why the MQTT link is down, in words where the client's own are known
+    _mqttWhy(m) {
+        const e = String((m && m.last_error) || '');
+        if (!m || !m.enabled || m.connected || !e) return '';
+        const t = (k, d) => this.t(k, d);
+        if (/refused/i.test(e) && !/not authori[sz]ed/i.test(e)) return t('status.mq.refused', 'nothing answers on this address and port');
+        if (/not authori[sz]ed|bad user ?name|password/i.test(e)) return t('status.mq.auth', 'the broker refuses the user or the password');
+        if (/name or service|resolution|getaddrinfo|no address/i.test(e)) return t('status.mq.dns', 'the broker name is not known on the network');
+        if (/timed? ?out|unreachable|no route/i.test(e)) return t('status.mq.route', 'the broker cannot be reached on the network');
+        if (/ssl|tls|certificate/i.test(e)) return t('status.mq.tls', 'the secure connection (TLS) fails: check the certificates');
+        return e;
+    },
+
     // A tab left open across a deploy runs the old page and saves in the old
     // shape (FINDINGS PROD-5/6): when the gateway serves another build than
     // the one this page loaded, say so — never reload by itself, an edit in
@@ -1001,6 +1037,14 @@ Object.assign(JanitzaMonitor.prototype, {
         });
     },
 
+    // what a page draws from a device's state although no value of it arrives:
+    // a silent device sends nothing, so the status answer is what says it
+    _paintDeviceStates() {
+        this._paintDashSwitcher();
+        if (!this._fleetVisible()) this._syncDeviceStaleBadge(document.getElementById('dashboardGrid'));
+        if (this._monitorVisible() && this._viewDeviceId() === this._primaryDeviceId()) this.updateMonitorTableValues();
+    },
+
     async _loadStatusNow() {
         const seq = this._statusSeq = (this._statusSeq || 0) + 1;
         try {
@@ -1020,6 +1064,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const modbus = status.modbus || {};
             const mqtt = status.mqtt || {};
             const influx = status.influxdb || {};
+            this._svcUp = { mqtt: !!mqtt.connected, influx: !!influx.connected };
 
             this._maybeFirstRun(modbus, status.devices);
             if (this._devFindLivePaint) this._devFindLivePaint(status.devices);
@@ -1035,16 +1080,11 @@ Object.assign(JanitzaMonitor.prototype, {
                 // the Status page's own count (status-model.js): answering or
                 // asleep, out of the enabled ones — never two numbers on one screen
                 const standby = this._st?.data?.health?.role?.role === 'standby' || document.body.classList.contains('role-standby');
-                const { online, total } = window.StatusModel
-                    ? StatusModel.onlineCount(status.devices || [], standby)
-                    : { online: (status.devices || []).filter(d => d.enabled && d.connected).length,
-                        total: (status.devices || []).filter(d => d.enabled).length };
+                const n = DeviceState.count(status.devices, { standby }), { online, total, offline: down } = n;
                 const cnt = document.getElementById('devicesOnlineCount');
                 if (cnt) cnt.textContent = `${online}/${total}`;
                 // ADR-0054: how many are not responding — the one critical state,
                 // judged by the same rule as every page (not total − online)
-                const down = window.DeviceState && !standby
-                    ? (status.devices || []).filter(d => DeviceState.of(d) === 'down').length : 0;
                 const badge = document.getElementById('devicesDownCount');
                 if (badge) {
                     badge.hidden = !down;
@@ -1053,9 +1093,10 @@ Object.assign(JanitzaMonitor.prototype, {
                 statusDevices.classList.toggle('connected', total > 0 && online === total);
                 statusDevices.classList.toggle('partial', online > 0 && online < total);
                 statusDevices.classList.toggle('disconnected', total > 0 && online === 0);
-                statusDevices.setAttribute('aria-label', down
-                    ? this.t('status.devicesAriaDown', 'Devices: {online} of {total} online, {down} not responding', { online, total, down })
-                    : this.t('status.devicesAria', 'Devices: {online} of {total} online', { online, total }));
+                const rest = this._countRest(n);
+                const said = this.t('status.devicesAria', 'Devices: {online} of {total} online', { online, total }) + (rest ? `, ${rest}` : '');
+                statusDevices.setAttribute('aria-label', said);
+                statusDevices.title = said;
             }
 
             if (statusMqtt) {
@@ -1069,7 +1110,9 @@ Object.assign(JanitzaMonitor.prototype, {
                 }
                 // the dot alone is color-only (1.4.1) — keep the accessible
                 // name carrying the STATE, not just the service name
-                statusMqtt.setAttribute('aria-label', 'MQTT: ' + this._linkWord(mqtt));
+                const why = this._mqttWhy(mqtt), said = 'MQTT: ' + this._linkWord(mqtt) + (why ? ` — ${why}` : '');
+                statusMqtt.setAttribute('aria-label', said);
+                statusMqtt.title = said;
             }
 
             if (statusInflux) {
@@ -1085,6 +1128,8 @@ Object.assign(JanitzaMonitor.prototype, {
             }
 
             this._updateVmeterPill();
+            if (status.alarms) this._paintAlarmPill(status.alarms);
+            this._paintStatusAll();
 
             // Update stats bar values
             const statRegisters = document.getElementById('statRegisters');
@@ -1109,6 +1154,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
             // Store for status page
             this.status = status;
+            this._paintDeviceStates();
 
             // Recovered: tell the user once (the heartbeat is our liveness probe).
             this._outageSaid = false;
@@ -1176,7 +1222,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
         if (service === 'modbus') {
             const data = this.status.modbus || {};
-            title = '<i aria-hidden="true" class="bi bi-hdd-network"></i> Modbus Status';
+            title = '<i aria-hidden="true" class="bi bi-hdd-network"></i> ' + this._esc(this.t('status.ofWhat', '{what} status', { what: 'Modbus' }));
             html += `
                 <div class="status-detail-row">
                     <span class="status-detail-label">${this.t('lbl.status', "Status")}</span>
@@ -1202,12 +1248,12 @@ Object.assign(JanitzaMonitor.prototype, {
                 </div>
                 <div class="status-detail-row">
                     <span class="status-detail-label">${this.t('lbl.errors', "Errors")}</span>
-                    <span class="status-detail-value ${data.errors > 0 ? 'error' : ''}">${data.errors || 0}</span>
+                    <span class="status-detail-value ${data.last_failure_ts && Date.now() / 1000 - data.last_failure_ts < 300 ? 'error' : ''}">${data.errors || 0}</span>
                 </div>
                 <div class="status-detail-row">
                     <span class="status-detail-label">${this.t('lbl.dataFreshness', "Data freshness")}</span>
                     <span class="status-detail-value ${data.staleness_age_s != null && data.staleness_age_s > 10 ? 'error' : 'success'}">
-                        ${data.staleness_age_s != null ? data.staleness_age_s + 's ago' : '-'}
+                        ${data.staleness_age_s != null ? this._esc(this._ago(data.staleness_age_s)) : '-'}
                     </span>
                 </div>
                 <div class="status-detail-row">
@@ -1217,18 +1263,18 @@ Object.assign(JanitzaMonitor.prototype, {
                 ${(data.poll_groups_detail || []).map(g => `
                 <div class="status-detail-row">
                     <span class="status-detail-label">↳ ${this._esc(g.name)} (${this._fmtInterval(g.interval)})</span>
-                    <span class="status-detail-value mono">${g.age_s != null ? g.age_s + 's' : '-'} · ${g.poll_count} polls</span>
+                    <span class="status-detail-value mono">${g.age_s != null ? this._span(g.age_s) : '-'} · ${g.poll_count} polls</span>
                 </div>`).join('')}
                 ${(data.events && data.events.length) ? `<div class="status-detail-row"><span class="status-detail-label" style="color:var(--text-secondary);">${this.t('lbl.recentFailures', "Recent read failures")}</span><span class="status-detail-value">${data.events.length}</span></div>` : ''}
                 ${(data.events || []).slice(-6).reverse().map(e => `
                 <div class="status-detail-row">
                     <span class="status-detail-label" style="color:#c77700;"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(e.kind || '')}</span>
-                    <span class="status-detail-value mono" style="font-size:11px;" title="${this._esc(e.message || '')}">${new Date(e.ts * 1000).toLocaleTimeString(this._loc())}</span>
+                    <span class="status-detail-value mono" style="font-size:12px;" title="${this._esc(e.message || '')}">${new Date(e.ts * 1000).toLocaleTimeString(this._loc())}</span>
                 </div>`).join('')}
             `;
         } else if (service === 'mqtt') {
             const data = this.status.mqtt || {};
-            title = '<i aria-hidden="true" class="bi bi-broadcast"></i> MQTT Status';
+            title = '<i aria-hidden="true" class="bi bi-broadcast"></i> ' + this._esc(this.t('status.ofWhat', '{what} status', { what: 'MQTT' }));
             if (!data.enabled) {
                 html += `
                     <div class="status-detail-row">
@@ -1244,6 +1290,10 @@ Object.assign(JanitzaMonitor.prototype, {
                             ${data.connected ? this.t('status.connected', 'connected') : this.t('status.disconnected', 'disconnected')}
                         </span>
                     </div>
+                    ${this._mqttWhy(data) ? `<div class="status-detail-row">
+                        <span class="status-detail-label">${this.t('lbl.why', "Why")}</span>
+                        <span class="status-detail-value error">${this._esc(this._mqttWhy(data))}</span>
+                    </div>` : ''}
                     <div class="status-detail-row">
                         <span class="status-detail-label">${this.t('lbl.broker', "Broker")}</span>
                         <span class="status-detail-value mono">${this._esc(data.broker || '-')}:${data.port || '-'}</span>
@@ -1267,14 +1317,14 @@ Object.assign(JanitzaMonitor.prototype, {
                     ${data.messages_skipped > 0 ? `
                     <div class="status-detail-hint">
                         <i aria-hidden="true" class="bi bi-info-circle"></i>
-                        Skipped = unchanged values (publish mode: ${this._esc(data.publish_mode || 'changed')})
+                        ${this._esc(this.t('status.skippedSame', 'Skipped: values that did not change since they were last sent (mode: {mode}).', { mode: data.publish_mode || 'changed' }))}
                     </div>
                     ` : ''}
                 `;
             }
         } else if (service === 'influxdb') {
             const data = this.status.influxdb || {};
-            title = '<i aria-hidden="true" class="bi bi-database"></i> InfluxDB Status';
+            title = '<i aria-hidden="true" class="bi bi-database"></i> ' + this._esc(this.t('status.ofWhat', '{what} status', { what: 'InfluxDB' }));
             if (!data.enabled) {
                 html += `
                     <div class="status-detail-row">
@@ -1317,7 +1367,9 @@ Object.assign(JanitzaMonitor.prototype, {
                     ${data.writes_skipped > 0 ? `
                     <div class="status-detail-hint">
                         <i aria-hidden="true" class="bi bi-info-circle"></i>
-                        Skipped = ${data.publish_mode === 'changed' ? 'unchanged values' : 'rate limited'} (publish mode: ${this._esc(data.publish_mode || 'changed')})
+                        ${this._esc(data.publish_mode === 'changed'
+                            ? this.t('status.skippedSame', 'Skipped: values that did not change since they were last sent (mode: {mode}).', { mode: 'changed' })
+                            : this.t('status.skippedRate', 'Skipped: values that came sooner than the write interval (mode: {mode}).', { mode: data.publish_mode || 'changed' }))}
                     </div>
                     ` : ''}
                 `;
@@ -1325,9 +1377,20 @@ Object.assign(JanitzaMonitor.prototype, {
         }
 
         html += '</div>';
+        if (service === 'mqtt' || service === 'influxdb') {
+            html += `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
+                <button type="button" class="btn btn-secondary btn-sm" ${this._act('statusDetailGo', ['settings', service])}><i aria-hidden="true" class="bi bi-gear"></i> ${this._esc(this.t('nav.config', 'Settings'))}</button>
+                <button type="button" class="btn btn-ghost btn-sm" ${this._act('statusDetailGo', ['status', 'outputs'])}><i aria-hidden="true" class="bi bi-activity"></i> ${this._esc(this.t('nav.status', 'Status'))}</button></div>`;
+        }
         titleEl.innerHTML = title;
         bodyEl.innerHTML = html;
         this.openModal('statusDetailModal');
+    },
+
+    statusDetailGo(where, tab) {
+        this.closeStatusDetailModal();
+        if (where === 'settings') this.openSettingsTab(tab);
+        else { this.navigateTo('status'); this.statusTab(tab); }
     },
 
     closeStatusDetailModal() {
@@ -1365,9 +1428,9 @@ Object.assign(JanitzaMonitor.prototype, {
             const r = await fetch('/api/alerts/test', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
             });
-            const res = await r.json();
+            const res = await r.json().catch(() => ({}));
             if (!r.ok) {
-                const msg = (res.detail?.errors || [res.detail || 'failed']).join('; ');
+                const msg = this._respError(r, res);
                 if (out) out.innerHTML = `<span style="color:var(--danger-text,#c0392b);">${this._esc(msg)}</span>`;
                 return;
             }

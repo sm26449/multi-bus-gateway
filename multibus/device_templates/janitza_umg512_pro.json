@@ -91,19 +91,19 @@
     "order": 14
    },
    "thd_harmonics_thd_voltage": {
-    "label": "THD Tensiune",
+    "label": "Voltage THD",
     "order": 15
    },
    "thd_harmonics_thd_current": {
-    "label": "THD Curent",
+    "label": "Current THD",
     "order": 16
    },
    "thd_harmonics_fft_voltage": {
-    "label": "FFT Tensiune",
+    "label": "Voltage FFT",
     "order": 17
    },
    "thd_harmonics_fft_current": {
-    "label": "FFT Curent",
+    "label": "Current FFT",
     "order": 18
    },
    "thd_harmonics_interharmonics": {

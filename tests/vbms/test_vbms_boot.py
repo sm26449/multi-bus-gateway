@@ -47,11 +47,15 @@ class _Pub:
         return lambda *a, **k: None
 
 
-def _boot(tmp_path):
-    (tmp_path / "config.yaml").write_text(textwrap.dedent("""
+def _boot(tmp_path, writes=True):
+    (tmp_path / "config.yaml").write_text(textwrap.dedent(f"""
+        security:
+          allow_writes: {str(writes).lower()}
         mqtt:
           enabled: false
           topic_prefix: mbg
+          username: ems
+          allow_write_entities: true
         virtual_bms:
           - id: vb
             profile: pylontech_can_inverter
@@ -91,6 +95,14 @@ def test_command_over_the_subscribed_topic_clamps(tmp_path):
 
 
 @pytest.mark.skipif(not _HAS_TC, reason="fastapi TestClient not installed")
+def test_a_command_over_mqtt_is_ignored_while_writes_are_off(tmp_path):
+    app, pub = _boot(tmp_path, writes=False)
+    pub.topics["mbg/devices/vb/cmd/charge_current_limit"]("70")
+    # the floor: the broker is under the same gates as every other write (AUD-VBMS-1)
+    assert app.state.vbms_manager.instances["vb"].control.resolve()["charge_current_limit"] == 20
+
+
+@pytest.mark.skipif(not _HAS_TC, reason="fastapi TestClient not installed")
 def test_boot_state_publisher_publishes_telemetry(tmp_path):
     app, pub = _boot(tmp_path)
     assert app.state.vbms_state_publisher is not None
@@ -122,7 +134,7 @@ def test_arm_is_gated_on_allow_writes_disarm_is_not(tmp_path, monkeypatch):
     # a transmit-capable can0 so the only unmet prerequisite is allow_writes (ADR-0046)
     monkeypatch.setattr(can_interfaces, "interfaces", lambda **k: [
         {"name": "can0", "up": True, "listen_only": False, "bitrate": 500000, "state": "error-active", "devices": []}])
-    app, _ = _boot(tmp_path)
+    app, _ = _boot(tmp_path, writes=False)
     with TestClient(app) as client:
         # the default config has writes off: arm answers 409 with a guided prerequisite (ADR-0046)
         r = client.post("/api/vbms/vb/arm")

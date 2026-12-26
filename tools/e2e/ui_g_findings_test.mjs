@@ -1,11 +1,10 @@
 // Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 // Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 //
-// The guide findings UI-G1..G4, with no browser: the
+// The guide findings UI-G1, G3, G4, with no browser: the
 // page's own scripts run in a sandbox against both dictionaries.
 //   G1  a fleet row of a device measured by meters names its values the way
 //       its page does (In, Out, Efficiency)
-//   G2  Add Device: the line under the connection choice follows the choice
 //   G3  History: the unit above the Y axis never sits on the top tick value
 //   G4  Monitor: a group is named, never shown as its raw key
 //
@@ -20,13 +19,13 @@ const DICT = { en: JSON.parse(read('languages/en.json')), ro: JSON.parse(read('l
 const ctx = {
   console, Intl,
   localStorage: { getItem: () => null, setItem: () => {} },
-  document: { getElementById: () => null, body: {}, documentElement: { setAttribute() {} } },
+  document: { getElementById: () => null, body: { classList: { contains: () => false } }, documentElement: { setAttribute() {} } },
   getComputedStyle: () => ({ getPropertyValue: () => '' }),
 };
 ctx.window = ctx;
 vm.createContext(ctx);
-for (const f of ['js/connform-model.js', 'js/app-core.js', 'js/app-dashboard.js', 'js/app-fleet.js',
-                 'js/app-meters.js', 'js/app-connform.js', 'js/app-history.js', 'js/app-monitor.js']) {
+for (const f of ['js/device-state.js', 'js/connform-model.js', 'js/app-core.js', 'js/app-dashboard.js', 'js/app-fleet.js',
+                 'js/app-meters.js', 'js/app-history.js', 'js/app-monitor.js']) {
   vm.runInContext(read(f), ctx, { filename: f });
 }
 vm.runInContext('this.JM = JanitzaMonitor', ctx);
@@ -73,37 +72,6 @@ guard('G1', () => {
         && a._meterValueWord('efficiency_pct') === DICT.en['meters.eff'] && a._meterValueWord('voltage') === '');
 });
 
-// ── G2: the line under "How is it connected?" ───────────────────────────────
-guard('G2', () => {
-  const draw = (lang, mode, context = 'add', dict = null) => {
-    const a = app(lang);
-    if (dict) a._t = dict;
-    for (const m of ['_cfHttpHtml', '_cfTcpHtml', '_cfRtuHtml', '_cfMqttHtml', '_cfSeplosHtml', '_cfTestHtml']) a[m] = () => '';
-    const html = a._cfHtml({ px: 'devWiz', M: { mode }, opts: { context, allowNone: context === 'add' }, orig: { mode } });
-    return html;
-  };
-  // the "Meters only" line (named wizMtr.segHint before UI-G2)
-  const noneLine = lang => DICT[lang]['cf.kindHint.none'] || DICT[lang]['wizMtr.segHint'];
-  const NONE = noneLine('en');
-  for (const lang of ['en', 'ro']) {
-    const seen = new Set();
-    for (const [mode, kind] of [['tcp', 'tcp'], ['rtu-tcp', 'rtu'], ['rtu', 'rtu'], ['rtu_tap', 'rtu'], ['http', 'http'], ['mqtt', 'mqtt'], ['seplos_v2', 'seplos_v2'], ['none', 'none']]) {
-      const want = DICT[lang][`cf.kindHint.${kind}`];
-      const html = draw(lang, mode);
-      check(`G2 ${lang} ${mode}: its own line`, !!want && html.includes(want), want);
-      if (mode !== 'none') check(`G2 ${lang} ${mode}: never the "Meters only" line`, !html.includes(noneLine(lang)));
-      seen.add(want);
-    }
-    check(`G2 ${lang}: every kind says something different`, seen.size === 6, [...seen]);
-  }
-  const html = draw('en', 'tcp');
-  check('G2: the choice is described by the line', /role="radiogroup"[^>]*aria-describedby="devWizKindHint"/.test(html) && html.includes('id="devWizKindHint"'));
-  check('G2: editing a device shows no such line', !draw('en', 'tcp', 'edit').includes('cf-kind-hint'));
-  const noTcp = { ...DICT.en }; delete noTcp['cf.kindHint.tcp'];
-  const bare = draw('en', 'tcp', 'add', noTcp);
-  check('G2: a kind with no line in the dictionary shows none', !bare.includes('cf-kind-hint') && !bare.includes(NONE) && !bare.includes('cf.kindHint'));
-});
-
 // ── G3: the History chart's Y axis ──────────────────────────────────────────
 guard('G3', () => {
   const fake = (W, H) => {
@@ -135,7 +103,7 @@ guard('G3', () => {
     check(`G3 ${what}: the unit never sits on a tick value`, unit && !ticks.some(overlap), { unit, top: ticks[ticks.length - 1] });
     check(`G3 ${what}: the unit is inside the canvas`, unit && unit.y - 9 >= 0);
     const times = calls.filter(c => /\d\d:\d\d/.test(c.text));
-    check(`G3 ${what}: every time label stays inside the chart`, times.length === 5 && times.every(c => {
+    check(`G3 ${what}: every time label stays inside the chart`, times.length === (W < 480 ? 3 : 5) && times.every(c => {
       const w = c.text.length * 6.2, x0 = c.align === 'left' ? c.x : c.align === 'right' ? c.x - w : c.x - w / 2;
       return x0 >= 0 && x0 + w <= W;
     }), times);

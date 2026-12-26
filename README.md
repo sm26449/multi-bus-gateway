@@ -26,7 +26,7 @@ installation, in continuous operation since the 3.0.0 release in July 2026
 UMG 512-PRO polled at 250 ms, four Fronius inverters read through Solar API
 and SunSpec with power-limit commands and rules, a Fronius Smart Meter over
 RTU, and a virtual EM24 that a Victron Ekrano GX consumes as its grid
-meter. About 130 MB of RAM. Less exercised so far: the serial bridge for
+meter. About 280 MB of RAM with 26 devices. Less exercised so far: the serial bridge for
 remote RS-485 and the PQ recorder, which has a
 single meter behind it. See [History](#history) for where it came from.
 
@@ -123,7 +123,7 @@ all the same. No vendor lock-in, no per-box cost.
 - **MQTT-in** — subscribe to a broker; value from the JSON payload
   (`json_path`) or the bare payload; per-register topics with `+`/`#`
   wildcards.
-- **Device templates** — the register map as a portable JSON file; 31
+- **Device templates** — the register map as a portable JSON file; 35
   bundled maps with documented provenance
   ([catalog](docs/device-catalog.md)): Janitza UMG 512-PRO (4,126
   registers), ABB B21/B23, Carlo Gavazzi EM24, Eastron SDM120/SDM630,
@@ -133,7 +133,8 @@ all the same. No vendor lock-in, no per-box cost.
   battery, a Deye single-phase hybrid inverter, Seplos BMS V2 (a pack, and
   the inter-pack tap of a parallel bank) and V3 (RTU tap per pack, MQTT
   pack and bank), a Pylontech-protocol BMS → inverter CAN link, a Victron
-  GX over MQTT, a Samsung heat pump, a Delta VFD-EL drive and MQTT maps
+  GX over MQTT, a Samsung heat pump, a Delta VFD-EL drive, ABB Terra AC and go-e
+  EV chargers, Waveshare 8-relay boards and MQTT maps
   (Zigbee2MQTT, Theengs BLE, Tasmota, generic JSON).
   Provenance and confidence are stated per map in the catalog.
   In-UI editor + upload + export + **CSV/YAML import**
@@ -375,12 +376,15 @@ mkdir multi-bus-gateway && cd multi-bus-gateway
 curl -fsSLO https://raw.githubusercontent.com/sm26449/multi-bus-gateway/main/docker-compose.yml
 curl -fsSL  https://raw.githubusercontent.com/sm26449/multi-bus-gateway/main/.env.example -o .env
 mkdir -p mosquitto/config && curl -fsSL https://raw.githubusercontent.com/sm26449/multi-bus-gateway/main/mosquitto/config/mosquitto.conf -o mosquitto/config/mosquitto.conf
-#   edit .env: uncomment and set the four REQUIRED secrets (MQTT, InfluxDB ×2, Grafana) — no placeholders are accepted
+#   the four REQUIRED secrets (MQTT, InfluxDB ×2, Grafana), random; keep a copy of .env
+for v in MQTT_PASSWORD DOCKER_INFLUXDB_INIT_PASSWORD DOCKER_INFLUXDB_INIT_ADMIN_TOKEN GF_SECURITY_ADMIN_PASSWORD; do
+  sed -i "s|^# *$v=.*|$v=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')|" .env
+done
 docker compose pull && docker compose up -d     # gateway + broker + InfluxDB + Grafana
 
 # B) from source — same stack, built locally
 git clone https://github.com/sm26449/multi-bus-gateway.git && cd multi-bus-gateway
-cp .env.example .env                            # edit as above
+cp .env.example .env                            # then the same loop as above, for the four secrets
 docker compose up -d --build
 
 # then, either way — the admin password is generated on the first boot and printed once:
@@ -396,7 +400,9 @@ from the first boot) and InfluxDB self-configures. Want minimal?
 Influx? Repoint the gateway from the UI whenever you like — the bundled
 ones are ordinary containers. Pin a release with `MBG_VERSION=<version>`
 (e.g. `3.102.1`) in `.env`; every install path in detail: [docs/install.md](docs/install.md),
-day-two operations: [docs/operations.md](docs/operations.md).
+day-two operations: [docs/operations.md](docs/operations.md). One page each:
+[what an alarm means](docs/alarms.md) · [the disk is full](docs/disk-full.md) ·
+[replacing a broken device](docs/replace-device.md) · [handing over a site](docs/handover.md).
 
 Already running a stack on the shared network (existing broker + Influx)?
 Use the overlay and start only the gateway — it joins the existing network
@@ -428,7 +434,8 @@ With compose the same image is the default: `docker-compose.yml` names
 `ghcr.io/sm26449/multi-bus-gateway:${MBG_VERSION:-latest}`, so
 
 ```bash
-MBG_VERSION=3.79.0 docker compose pull && docker compose up -d
+sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.102.1' >> .env
+docker compose pull && docker compose up -d
 ```
 
 runs a release without building anything (`docker compose build` still
@@ -541,30 +548,29 @@ Details and concrete steps: [manual §16](docs/MANUAL.md#16-security).
 
 ```
 multi-bus-gateway/
-├── config/                    # Config volume (examples included)
-├── docs/                      # Manual EN/RO, architecture, API, specs
-├── multibus/                  # The Python package (gateway engine)
-│   ├── api.py                 # REST API + WebSocket (FastAPI)
-│   ├── routes/                # Domain route modules
-│   ├── modbus_client.py       # Modbus TCP/RTU driver
-│   ├── http_client.py         # HTTP/JSON driver
-│   ├── mqtt_input.py          # MQTT-in driver
-│   ├── mqtt_publisher.py      # MQTT sink + HA discovery
-│   ├── influxdb_publisher.py  # InfluxDB sink + buffer
-│   ├── rest_push.py           # REST push sink
-│   ├── virtual_meter*.py      # Virtual meter engine
-│   ├── calc_engine.py         # Calculated registers
-│   ├── device_templates/      # Bundled register maps
-│   ├── snapshots.py           # Snapshots + LKG seatbelt
-│   ├── auth.py / passkeys.py  # Login, roles, WebAuthn
-│   ├── audit.py / event_log.py
-│   └── bus_trace.py / discovery.py / alerts.py …
-├── ui/                        # Vanilla-JS SPA (i18n in ui/languages/)
-├── tests/                     # Test suite (pytest)
 ├── main.py                    # Entry point
-├── Dockerfile / docker-compose.yml (+ docker-compose.external-network.yml — shared-network overlay)
-├── mosquitto/config/       # bundled broker config
-├── serial-bridge/          # ser2net companion (rtu-bridge profile)
+├── config/                    # Config volume (examples, virtual meter templates)
+├── docs/                      # Manual EN/RO, API, guides
+├── multibus/                  # The Python package (gateway engine)
+│   ├── api/                   # FastAPI application, WebSocket, start and stop
+│   ├── routes/                # REST routes, by domain
+│   ├── lifecycle/             # Snapshots, restore, what a backup holds
+│   ├── commissioning/         # Discovery, scans, the check of Add Device
+│   ├── control/               # Rules, sequences, commands, write leases
+│   ├── devices/               # Devices, installations, calculated registers
+│   ├── outputs/               # MQTT, InfluxDB, REST push, OPC UA, virtual meters, alerts
+│   ├── vbms/                  # Virtual BMS (experimental)
+│   ├── vendors/               # What belongs to one vendor
+│   ├── transports/            # Modbus TCP/RTU, HTTP, MQTT, CAN
+│   ├── catalog/ · codec/      # Templates, standard names · register decoding
+│   ├── core/                  # Configuration, audit, event log
+│   └── device_templates/      # Bundled register maps
+├── ui/                        # Vanilla-JS SPA (texts in ui/languages/)
+├── tests/                     # Test suite (pytest)
+├── mosquitto/config/          # Bundled broker config
+├── serial-bridge/             # ser2net companion (rtu-bridge profile)
+├── scripts/                   # Access to serial ports
+├── Dockerfile · docker-compose.yml · docker-compose.external-network.yml
 └── CHANGELOG.md
 ```
 

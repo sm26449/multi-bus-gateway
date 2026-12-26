@@ -164,11 +164,26 @@ def publishing_clean(payload: Dict, heartbeat_ok) -> Tuple[Dict, List[str]]:
     return out, errors
 
 
-def rest_push_clean(payload: Dict, old_headers: Dict, mask: str, flag) -> Tuple[Dict, List[str]]:
+def _rest_push_kept(stored: Optional[Dict]) -> Dict:
+    """What a REST push body may leave out: the stored settings, less one a
+    hand-edited file holds wrong (its default then stands — it must not
+    refuse a save that does not name it, a switch-off least of all)."""
+    s = dict(stored or {})
+    number = lambda v, lo, hi: (isinstance(v, (int, float)) and not isinstance(v, bool)  # noqa: E731
+                                and math.isfinite(v) and lo <= v <= hi)
+    good = {'enabled': lambda v: isinstance(v, bool), 'url': lambda v: isinstance(v, str),
+            'interval_s': lambda v: number(v, 5, math.inf), 'format': lambda v: v in ('native', 'flat'),
+            'verify_tls': lambda v: isinstance(v, bool), 'timeout': lambda v: number(v, 1, 120)}
+    return {k: s[k] for k, ok in good.items() if k in s and ok(s[k])}
+
+
+def rest_push_clean(payload: Dict, old_headers: Dict, mask: str, flag,
+                    stored: Optional[Dict] = None) -> Tuple[Dict, List[str]]:
     """The REST push sink, checked: (cfg, errors) — the rule of POST
     /api/devices/{id}/rest-push. A header value equal to ``mask`` keeps the
-    stored one."""
+    stored one; a key left out keeps what ``stored`` (the sink as it is) has."""
     errors: List[str] = []
+    payload = {**_rest_push_kept(stored), **payload}
     enabled = flag(payload, 'enabled', False)
     url = str(payload.get('url', '') or '').strip()
     if enabled and not (url.startswith('http://') or url.startswith('https://')):
@@ -180,6 +195,13 @@ def rest_push_clean(payload: Dict, old_headers: Dict, mask: str, flag) -> Tuple[
     except (TypeError, ValueError):
         errors.append("interval_s: must be an integer")
         interval = 30
+    try:
+        timeout = int(payload.get('timeout', 10) or 10)
+        if not 1 <= timeout <= 120:
+            errors.append("timeout: 1..120 seconds")
+    except (TypeError, ValueError):
+        errors.append("timeout: must be an integer")
+        timeout = 10
     fmt = str(payload.get('format', 'native'))
     if fmt not in ('native', 'flat'):
         errors.append("format: must be 'native' or 'flat'")
@@ -200,7 +222,7 @@ def rest_push_clean(payload: Dict, old_headers: Dict, mask: str, flag) -> Tuple[
     return {'enabled': enabled, 'url': url, 'interval_s': interval,
             'headers': headers, 'format': fmt,
             'verify_tls': flag(payload, 'verify_tls', True),
-            'timeout': int(payload.get('timeout', 10) or 10)}, []
+            'timeout': timeout}, []
 
 
 def poll_groups_clean(groups_in: Any) -> Tuple[Dict[str, Optional[Dict]], Optional[str]]:
@@ -263,12 +285,13 @@ def apply_rest_push(raw: Dict, cfg: Dict) -> None:
 
 # ── the outputs section ──────────────────────────────────────────────────────
 
-def outputs_plan(sec: Dict, *, old_rest_headers: Dict, mask: str, flag, heartbeat_ok,
+def outputs_plan(sec: Dict, *, old_rest_push: Dict, mask: str, flag, heartbeat_ok,
                  opcua_block) -> Tuple[Dict[str, Any], List[str]]:
     """The outputs section checked, as the steps to apply: {sinks: {…},
     publishing: {…}, http_output: bool, opcua: {…}, rest_push: {…}} and the
     errors (``outputs.<key>…: why``). ``opcua_block`` raises on a bad block
-    (the API's own check) — its message is carried."""
+    (the API's own check) — its message is carried. ``old_rest_push``: the
+    sink as stored (a key left out keeps it, a masked header its value)."""
     errors: List[str] = []
     plan: Dict[str, Any] = {}
     sinks: Dict[str, bool] = {}
@@ -322,7 +345,7 @@ def outputs_plan(sec: Dict, *, old_rest_headers: Dict, mask: str, flag, heartbea
         if not isinstance(v, dict):
             errors.append("outputs.rest_push: an object {enabled, url, interval_s, headers, format, …}")
         else:
-            cfg, rerr = rest_push_clean(v, old_rest_headers, mask, flag)
+            cfg, rerr = rest_push_clean(v, old_rest_push.get('headers') or {}, mask, flag, old_rest_push)
             errors += [f"outputs.rest_push.{e}" for e in rerr]
             if not rerr:
                 plan['rest_push'] = cfg

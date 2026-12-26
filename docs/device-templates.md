@@ -196,7 +196,8 @@ Built-in templates are read-only. **Duplicate** one to start from it.
    - **Sleeps with the sun** (`sleeps_with_sun: true`, Raw JSON only, in
      `protocol`): the device is read through a datalogger that switches off
      at night (a Fronius DataManager). Going quiet in the dark is then
-     *asleep*, not down: no "down" alert, and a short night wake of the
+     *asleep*, not down, on every page and in the energy overview (where a
+     sleeping solar source is 0 W): no "down" alert, and a short night wake of the
      datalogger neither ends nor reopens an outage alert raised by day. It
      uses the same sun rule as the installation totals (below 5°, having gone
      quiet with the sun already that low, or night below −1°), so it needs a

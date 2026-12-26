@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* UX-04: the overview surfaces unresolved incidents BEFORE the full device census.
  * renderFleet prepends a "Needs attention" strip of the problem devices, each a
  * shortcut to the device, when not filtering (ui/js/app-fleet.js).

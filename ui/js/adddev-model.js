@@ -41,6 +41,7 @@
 //   identityVerdict / nameplateFrom / applyNameplate / nextLabel
 //                               the Check step over GET /api/previews/{job}:
 //                               it never blocks; Next goes on "without a check"
+//   noAnswerChecks(view)        nothing came back: what to look at, in order
 //   draftOf(s, {connection, tpl, catalog}) / createPayload(d)
 //                               THE create payload builder (Add, Create
 //                               another, the batch of L3.7): byte-identical
@@ -59,6 +60,8 @@
 //                               it filled go (a value the user typed stays)
 //   nextName / uniqueId / nextFreeUnit / topicPreset
 //   reviewStrip(entry, t, outs) the dry run's would-be entry, grouped by layer
+//   outWords(chosen, svc, names, t)
+//                               each output as it will really be: named, off, or off in Settings
 //   many of the same (L3.7):
 //   scanSays(f) / scanModel(f, tpls)
 //                               what a scanned unit says (FC43, SunSpec, the
@@ -252,6 +255,22 @@
         if (!d.holder || !d.line || typeof d.line !== 'object' || !Object.keys(d.line).length) return null;
         return { holder: String(d.holder), line: Object.assign({}, d.line) };
     }
+    // the same, told by the devices this page already knows: the running one
+    // that reads the bus `conn` names, and the values of it that differ
+    function knownLine(conn, devices) {
+        const serial = c => ['rtu', 'rtu_tap', 'seplos_v2'].includes(c.protocol) && c.serial_port;
+        const bus = c => !c ? '' : serial(c) ? 'tty:' + c.serial_port
+            : ['tcp', 'rtu-tcp'].includes(c.protocol) && c.host ? `${c.protocol}:${String(c.host).toLowerCase()}:${Number(c.port || 502)}` : '';
+        const at = bus(conn);
+        const d = at && (devices || []).find(x => x.enabled !== false && x.running && x.connected && bus(x.connection) === at);
+        if (!d) return null;
+        const line = {};
+        for (const k of serial(conn) ? ['baudrate', 'parity', 'stopbits', 'bytesize', 'timeout'] : ['timeout']) {
+            const mine = conn[k], its = d.connection[k];
+            if (mine != null && mine !== '' && its != null && String(mine) !== String(its)) line[k] = its;
+        }
+        return Object.keys(line).length ? { holder: d.id, line } : null;
+    }
     // the connection with the holder's values taken (only the ones it has)
     function adoptLine(M, line) {
         const out = Object.assign({}, M || {});
@@ -400,6 +419,26 @@
         const any = vals.some(v => v && v.quality === 'ok');
         if (view.mode === 'listen') return (any || ((view.groups || {}).heard || 0) > 0) ? 'ok' : 'none';
         return any ? 'ok' : 'none';
+    }
+
+    // Nothing came back: what to look at, in the order that finds it soonest, by
+    // what the connection is made of (line_kind) and what the gateway met (why.code).
+    // Each is a text pv.chk.<name>.
+    const WIRES = ['ab', 'unit', 'line', 'termination', 'master'];
+    const NET = ['no_route', 'timed_out', 'unknown_name', 'connect_failed', 'closed'];
+    function noAnswerChecks(view) {
+        const v = view || {}, kind = v.line_kind || '', code = (v.why || {}).code || '';
+        if (code === 'exception') return ['model', 'unit'];
+        if (code === 'no_turn') return ['busy'];
+        if (['port_missing', 'no_permission', 'busy'].includes(code)) return ['port', 'holder'];
+        if (kind === 'can') return code === 'no_interface' ? ['canUp'] : ['canHL', 'canRate', 'termination', 'canAlive'];
+        if (kind === 'mqtt') return code === 'broker_away' ? ['broker', 'login'] : ['topic', 'publishes', 'retained'];
+        if (code === 'refused') return kind === 'http' ? ['portClosed'] : ['portClosed', 'service', 'oneClient'];
+        if (NET.includes(code)) return ['ip', 'power', ...(kind === 'http' ? [] : ['oneClient'])];
+        if (kind === 'http') return ['url', 'login', 'model'];
+        if (v.mode === 'listen') return ['asks', ...WIRES.slice(0, 4)];
+        if (kind === 'serial' || kind === 'bridge') return ['power', ...WIRES];
+        return kind === 'tcp' ? ['unit', 'oneClient', 'behind'] : [];
     }
 
     const checkPassed = c => !!c && c.state === 'done' && checkVerdict(c.view) === 'ok';
@@ -654,6 +693,19 @@
     }
 
     // ── L3.9: the review strip, from the dry run's would-be entry ─────────
+    // where the values really go: an output chosen for the device whose service
+    // is off in Settings holds its name and sends nothing (FE-10). chosen, svc:
+    // {mqtt, influx, ha}; names: what each is called there → {key: {on, text}}
+    function outWords(chosen, svc, names, t) {
+        const tr = typeof t === 'function' ? t : (k, d) => d;
+        const say = (key, want) => {
+            if (!want) return { on: false, text: tr('adddev.off', 'off') };
+            const on = !svc || svc[key] !== false;
+            return { on, text: [names[key], on ? '' : tr('adddev.out.svcOff', 'off in Settings')].filter(Boolean).join(' · ') };
+        };
+        return { mqtt: say('mqtt', chosen.mqtt), influx: say('influx', chosen.influx), ha: say('ha', chosen.mqtt && chosen.ha) };
+    }
+
     function reviewStrip(e, t, outs) {
         const tr = typeof t === 'function' ? t : (k, d) => d;
         const o = Object.assign({ mqtt: true, influx: true, ha: true }, outs || {});
@@ -687,10 +739,11 @@
                 rows: e.components.map(c => row(c.id, c.id, `${c.name || c.id} (${c.type} ${c.instance})`)) });
         }
         const off = tr('adddev.off', 'off');
+        const goes = outWords(o, o.svc, { mqtt: e.topic_prefix || '', influx: [e.bucket, e.device_tag].filter(Boolean).join(' · '), ha: e.ha_node || '' }, tr);
         groups.push({ id: 'outputs', step: 'save', label: tr('adddev.rv.outputs', 'Outputs'), rows: [
-            row('mqtt', 'MQTT', o.mqtt ? (e.topic_prefix || '') : off),
-            row('influxdb', 'InfluxDB', o.influx ? [e.bucket, e.device_tag].filter(Boolean).join(' · ') : off),
-            row('ha', 'Home Assistant', o.mqtt && o.ha ? (e.ha_node || '') : off),
+            row('mqtt', 'MQTT', goes.mqtt.text),
+            row('influxdb', 'InfluxDB', goes.influx.text),
+            row('ha', 'Home Assistant', goes.ha.text),
             row('opcua', 'OPC UA', e.opcua_enabled ? tr('adddev.on', 'on') : off),
         ] });
         const wrows = [];
@@ -804,12 +857,12 @@
     }
 
     const api = { PATHS, stepsOf, blank, setPath, go, position, isDirty, canNext, nextLabel, builtinOf, matchesType,
-                  typeChips, chipCounts, sharedLine, adoptLine, searchText, filter, badges, ports, PORT_ICON, measuredKinds, measuredErrors,
+                  typeChips, chipCounts, sharedLine, knownLine, adoptLine, searchText, filter, badges, ports, PORT_ICON, measuredKinds, measuredErrors,
                   stepOfField, idFromName, idValid, measuredDraft, meterOnlyPayload, measuredDryRunBody,
                   foundItems, fold, noteText, noteWarn, landing, topicPreset, IDENTITY,
-                  blankCheck, checkVerdict, checkPassed, heard, checkRows, identityVerdict, nameplateFrom, applyNameplate,
+                  blankCheck, checkVerdict, noAnswerChecks, checkPassed, heard, checkRows, identityVerdict, nameplateFrom, applyNameplate,
                   attributesOf, draftOf, createPayload, COPY_LIST, another, fromEntry, checkReset, plateTyped,
-                  nextName, uniqueId, nextFreeUnit, reviewStrip,
+                  nextName, uniqueId, nextFreeUnit, reviewStrip, outWords,
                   scanSays, scanModel, scanPickable, batchSlug, batchId, batchRows, batchErrors, batchPayload,
                   batchTally };
     if (typeof module === 'object' && module.exports) module.exports = api;

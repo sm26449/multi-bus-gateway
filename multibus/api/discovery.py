@@ -39,20 +39,22 @@ class DiscoveryService:
                 out.append((d.id, getattr(d, 'endpoint_id', '') or '', kind or None, mppt or None))
             return out
 
-        def _sun_elev_at(place):
+        def _sun_elev_at(place, when=None):
             loc = attributes.place_location(place)
             if not loc:
                 return None
             from datetime import datetime as _dt, timezone as _tz
             from multibus.core import clock as _clock, sun as _sun
-            return _sun.position(loc[0], loc[1], _dt.fromtimestamp(_clock.now(), _tz.utc))[0]
+            return _sun.position(loc[0], loc[1], _dt.fromtimestamp(_clock.now() if when is None else when, _tz.utc))[0]
 
         def _meta_topics() -> Dict[str, Dict]:
             """Where each place's attributes go, on this gateway's own roots so
             two gateways on one broker never share a retained topic:
             <gw>/site/meta, <installation totals root>/meta, <device prefix>/meta."""
             from multibus.devices.endpoint_aggregator import aggregate_topic as _agg_topic
-            out = {f"{config.mqtt.topic_prefix}/site/meta": attributes.meta('site')}
+            # the prefix the connection uses: a new one saved and not yet applied belongs to the next
+            prefix = getattr(getattr(_pub.mqtt, 'config', None), 'topic_prefix', '') or config.mqtt.topic_prefix
+            out = {f"{prefix}/site/meta": attributes.meta('site')}
             for p_ in config.endpoints:
                 if p_.get('id'):
                     out[f"{_agg_topic(p_, str(p_['id']), '', True)}/meta"] = attributes.meta('installation', str(p_['id']))

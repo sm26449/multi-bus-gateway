@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* BRIDGES, end to end: the box an RS-485 bus is reached through.
  *
  * Two simulated converters (sims/bridge_sims.py, run inside the container):
@@ -376,16 +378,24 @@ try {
   await sleep(2500);
   const prog = await page.textContent('#busScanState');
   check('the Scan panel shows progress', /asked|Done/.test(prog), prog);
-  // closing the panel must stop the scan on the server
+  // the panel is a window on the scan: closed, the scan goes on and the page says so
   const uiJob = await page.evaluate(() => window.app._busScanJob);
   await page.evaluate(() => window.app.closeModal('bridgeInfoModal'));
-  let jst = '';
-  for (let i = 0; i < 10; i++) {
-    jst = (await api(`/api/bus-scan/${uiJob}`)).body.state;
-    if (jst !== 'running' && jst !== 'cancelling') break;
-    await sleep(500);
+  await sleep(600);
+  let jst = (await api(`/api/bus-scan/${uiJob}`)).body.state;
+  const on = (await page.locator('.toast').allInnerTexts()).join(' | ');
+  check('closing the Scan panel lets the scan go on, and says so', jst === 'done' || (jst === 'running' && /goes on/i.test(on)), `${jst} · ${on}`);
+  if (jst === 'running') {
+    // opened again it is the same scan, and its button stops it
+    await card(BR.t).locator('.bridge-port').first().locator('button', { hasText: 'Scan' }).click();
+    await page.locator('#busScanBtn:visible').click();
+    for (let i = 0; i < 20 && ['running', 'cancelling'].includes(jst); i++) {
+      jst = (await api(`/api/bus-scan/${uiJob}`)).body.state;
+      await sleep(500);
+    }
+    check('Stop in the panel opened again stops that scan', jst === 'cancelled', jst);
+    await page.evaluate(() => window.app.closeModal('bridgeInfoModal'));
   }
-  check('closing the Scan panel stops the scan on the server', jst === 'cancelled', jst);
   await page.evaluate(([b, p]) => window.app.addScannedDevice(b, p, 9, ''), [BR.t, P.t]);
   await page.waitForSelector('#addDeviceModal.active');
   await page.waitForSelector('#csAddUnit');
@@ -520,10 +530,13 @@ try {
   // 192.0.2.1 is TEST-NET-1: never answers, so the health check times out
   await addBridge({ type: 'mbg_serial_bridge', name: 'E2E Pi', id: BR.s, host: '192.0.2.1' });
   await page.waitForSelector('#bridgeInfoModal.active', { timeout: 20000 });
+  const masked = await page.textContent('#brRun').catch(() => '');
+  await page.click('#brRunShow').catch(() => {});
   const run = await page.textContent('#brRun').catch(() => '');
   const tok = (run.match(/BRIDGE_TOKEN='([^']*)'/) || [])[1] || '';
   check('saving our serial bridge opens Set-up with a docker run carrying BRIDGE_TOKEN',
     /docker run/.test(run) && tok.length >= 20, run.slice(0, 160));
+  check('…masked until Show: its first four characters', tok.length >= 20 && !masked.includes(tok) && masked.includes(`BRIDGE_TOKEN='${tok.slice(0, 4)}•`));
   const setup = (await api(`/api/bridges/${BR.s}/setup`)).body;
   check('…the same token the gateway keeps (auth off: shown)', setup.token === tok);
   check('API never shows the token on the bridge itself', (await api(`/api/bridges/${BR.s}`)).body.token === undefined
@@ -543,7 +556,7 @@ try {
   await page.waitForSelector('#bridgeInfoModal.active', { timeout: 20000 });
   await page.waitForFunction(() => document.querySelector('#bridgeInfoBody .field-error'), null, { timeout: 20000 });
   check('Buses on an unreachable serial bridge: says it did not answer and what to check',
-    /did not answer/.test(await page.innerText('#bridgeInfoBody')));
+    /does not answer.*check that/i.test(await page.innerText('#bridgeInfoBody')), await page.innerText('#bridgeInfoBody'));
   await page.evaluate(() => window.app.closeModal('bridgeInfoModal'));
   // the health check is synchronous: an unreachable box slows the whole list
   const tl0 = Date.now(); await sleep(10500); const tl1 = Date.now();

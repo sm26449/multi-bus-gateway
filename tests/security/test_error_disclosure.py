@@ -75,7 +75,12 @@ def test_bridge_unreachable_error_is_redacted(monkeypatch):
     import multibus.routes.commissioning as comm
     # If the operator ever points SERIAL_BRIDGE_URL at http://user:pw@host,
     # the "unreachable" diagnostic must not echo the credentials.
-    from multibus.redact import redact_url
+    from multibus.redact import is_redaction_of, redact_url
+    per_unit = "http://10.0.0.9/api.cgi?DeviceId=${unit_id}&token=s3cret&Scope=Device"
+    assert redact_url(per_unit) == "http://10.0.0.9/api.cgi?DeviceId=${unit_id}&token=***&Scope=Device"
+    # a copy an older version took: the same address, percent-encoded
+    assert is_redaction_of(per_unit, "http://10.0.0.9/api.cgi?DeviceId=%24%7Bunit_id%7D&token=%2A%2A%2A&Scope=Device")
+    assert not is_redaction_of(per_unit, "http://10.0.0.9/api.cgi?DeviceId=7&token=***&Scope=Device")
     assert "pw" not in redact_url("http://user:pw@bridge:7000")
     assert "bridge:7000" in redact_url("http://user:pw@bridge:7000")
     # and the route builds its message through redact_url (source contract)

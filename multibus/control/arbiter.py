@@ -59,6 +59,9 @@ class ChannelState:
         self.off_since: Optional[float] = None
         self.starts: deque = deque()
         self.last_write: Optional[float] = None
+        # the stop was read back, not written (RP-1), and since when it had run until then
+        self.by_itself = False
+        self.ran_since: Optional[float] = None
         # the runtime's write sequence number of the last stamp or reconcile
         # (ADR-0021 D2): a rule's job compares it with the one it saw when it
         # decided. None = never stamped here (new, loaded, or a partner's copy)
@@ -116,6 +119,26 @@ class ChannelState:
             self.off_since = now
         return True
 
+    def found_stopped(self, since: float) -> bool:
+        """The device stopped by itself (a trip, a local switch): read back stopped since ``since``,
+        after the last write. The next start is a start again — it waits for the minimum stop time and
+        is counted (RP-1). No write is stamped. The other way round is not learnt: a start nobody
+        asked for would hold the stop that follows it."""
+        if self.on is not True:
+            return False
+        self.by_itself, self.ran_since = True, self.on_since
+        self.on, self.on_since, self.off_since = False, None, since
+        return True
+
+    def found_running(self) -> bool:
+        """It reads on again after such a stop (a wall switch, a false reading): what was known before
+        the stop holds again. No start is counted: this gateway asked for none."""
+        if not self.by_itself:
+            return False
+        self.on, self.on_since, self.off_since = True, self.ran_since, None
+        self.by_itself, self.ran_since = False, None
+        return True
+
     def note(self, turns_on: Optional[bool], now: float) -> None:
         self.last_write = now
         if turns_on is None:
@@ -123,16 +146,17 @@ class ChannelState:
         if turns_on and self.on is not True:
             self.on_since, self.off_since = now, None
             self.starts.append(now)
-        elif not turns_on and self.on is not False:
-            self.off_since, self.on_since = now, None
+        elif not turns_on and (self.on is not False or self.by_itself):
+            self.off_since, self.on_since = now, None        # written now: it may have run again unseen
         self.on = turns_on
+        self.by_itself, self.ran_since = False, None
 
     # ── to a partner gateway (high availability): the monotonic clock is this
     #    process's own, so instants travel as ages (seconds before `now`) ──
     def export_mirror(self, now: float) -> Dict[str, Any]:
         age = (lambda t: None if t is None else now - t)
         return {'on': self.on, 'on_since': age(self.on_since), 'off_since': age(self.off_since),
-                'last_write': age(self.last_write),
+                'last_write': age(self.last_write), 'by_itself': self.by_itself, 'ran_since': age(self.ran_since),
                 # a copy first: a writer thread may stamp the channel meanwhile
                 'starts': [now - t for t in list(self.starts)]}
 
@@ -142,6 +166,7 @@ class ChannelState:
         c = cls()
         c.on = d.get('on') if d.get('on') in (True, False, None) else None
         c.on_since, c.off_since, c.last_write = at(d.get('on_since')), at(d.get('off_since')), at(d.get('last_write'))
+        c.by_itself, c.ran_since = c.on is False and d.get('by_itself') is True, at(d.get('ran_since'))
         c.starts = deque(now - float(a) for a in (d.get('starts') or []))
         return c
 

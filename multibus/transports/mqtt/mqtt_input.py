@@ -37,6 +37,7 @@ from typing import Any, Dict, List, Optional
 from multibus.codec.counter_filter import DailyCounterFilter, MonotonicFilter
 from multibus.transports.http.http_client import resolve_json_path, _coerce_numeric
 from multibus.codec.value_decode import apply_corrections
+from multibus.core import why as _why
 from multibus.transports.health import age_s, health
 
 logger = logging.getLogger(__name__)
@@ -107,6 +108,22 @@ def keepalive_errors(raw: Any, where: str = 'keepalive') -> List[str]:
     except (TypeError, ValueError):
         errs.append(f"{where}.every_s: seconds, {KEEPALIVE_MIN_S:g}..{KEEPALIVE_MAX_S:g}")
     return errs
+
+
+def _said_null(doc: Any, path: str) -> bool:
+    """The document names this path and says null there: "not available", not another document."""
+    head, _, key = path.strip().rpartition('.')
+    if key.endswith(']') and '[' in key:
+        cut = path.rindex('[')
+        parent, key = resolve_json_path(doc, path[:cut]) if path[:cut] else doc, path[cut + 1:].rstrip(' ]')
+    else:
+        parent = resolve_json_path(doc, head) if head else doc
+    if isinstance(parent, dict):
+        return key.strip() in parent and parent[key.strip()] is None
+    if isinstance(parent, list) and key.strip().lstrip('-').isdigit():
+        i = int(key)
+        return -len(parent) <= i < len(parent) and parent[i] is None
+    return False
 
 
 class MqttInputClient:
@@ -259,6 +276,7 @@ class MqttInputClient:
                            self.broker, self.port, reason_code)
             return
         self.connected = True
+        self.subscribed_mono = time.monotonic()
         for t in self._subscriptions():
             try:
                 client.subscribe(t)
@@ -273,6 +291,7 @@ class MqttInputClient:
         """The link this input reads through is connected; it has
         subscribed this input's topics and asks for the keepalive."""
         self.connected = True
+        self.subscribed_mono = time.monotonic()
         logger.info("MQTT-in %s:%s — subscribed: %s", self.broker, self.port, self._subscriptions())
 
     def _on_disconnect(self, *args):
@@ -325,8 +344,7 @@ class MqttInputClient:
             self.retained_dropped += 1
             return
         self.messages += 1
-        self.last_msg_ts = time.time()
-        self.last_msg_mono = time.monotonic()
+        now_ts, now_mono = time.time(), time.monotonic()
         if msg.payload and len(msg.payload) > MAX_PAYLOAD_BYTES:
             # a measurement is a few hundred bytes; a megabyte is not one
             self.oversized_dropped = getattr(self, 'oversized_dropped', 0) + 1
@@ -396,6 +414,10 @@ class MqttInputClient:
                     and abs(val) <= 10):
                 self._sf_last_good[r.name] = val
             extracted.append((r, val))
+        if extracted or any(_said_null(doc, r.json_path) for r in cleared):
+            # a value, or the source's own "not available": it was heard. A message that says
+            # nothing we read (an error document has none of our keys) is not a reading (AUD-ACQ-3)
+            self.last_msg_ts, self.last_msg_mono = now_ts, now_mono
         data: Dict[int, Dict] = {}
         for r, val in extracted:
             if isinstance(val, str):
@@ -607,15 +629,27 @@ class MqttInputClient:
         if self.availability_topic and self.available is not None:
             # the source's own word beats the age of its last message
             if not self.available:
-                return health("down", stale=True, staleness_age_s=age, available=False)
+                return health("down", stale=True, staleness_age_s=age, available=False,
+                              reason=_why.reason('says_offline'))
             return health("ok" if self.connected else "degraded", stale=False,
-                          staleness_age_s=age, available=True)
+                          staleness_age_s=age, available=True, **self._why_away())
         if stale_threshold_s is None:
             stale_threshold_s = self.stale_after_s
         if self.last_msg_mono is None:
+            since = getattr(self, 'subscribed_mono', None)
+            if self.connected and since is not None and time.monotonic() - since > max(30.0, stale_threshold_s):
+                return health("down", stale=True, staleness_age_s=None, reason='nothing heard yet')
             return health("ok" if self.connected else "down",
-                          stale=False, staleness_age_s=None)
+                          stale=False, staleness_age_s=None, **self._why_away())
         age = time.monotonic() - self.last_msg_mono   # NTP-step-proof
         stale = age > stale_threshold_s
         status = "ok" if (self.connected and not stale) else ("down" if stale else "degraded")
-        return health(status, stale=stale, staleness_age_s=round(age, 1))
+        return health(status, stale=stale, staleness_age_s=round(age, 1),
+                      **(self._why_away() or ({'reason': _why.reason('silent', age=_why.lasted(age))} if stale else {})))
+
+    def _why_away(self) -> Dict:
+        """The broker is not there: said before any silence of the device."""
+        if self.connected:
+            return {}
+        where = f"{getattr(self, 'broker', '')}:{getattr(self, 'port', '')}"
+        return {'reason': _why.reason('broker_away', where=where)}

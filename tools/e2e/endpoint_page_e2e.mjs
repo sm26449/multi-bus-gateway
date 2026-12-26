@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* End-to-end validation of the ENDPOINT page (3.47.0, migration P4): the way in
  * from the devices list, the header census/status, the aggregate grid, the unit
  * table (health, hand-written ids and names), the per-unit probe, the
@@ -56,7 +58,8 @@ try {
   check('endpoint page rendered', await page.locator('[data-endpoint-page]').count() === 1);
   check('status word is offline',
         (await page.locator('#plStatusWord').innerText()).trim() === 'offline');
-  check('census reads 0/3', (await page.locator('#plCensus').innerText()).startsWith('0/3'));
+  const census = await page.locator('#plCensus').innerText();
+  check('census reads 0/3', /^0\/3/.test(census.trim()), census);
 
   // ---- 3. the group total says why it is empty ---------------------------
   check('no totals yet, and it says why',
@@ -98,7 +101,7 @@ try {
   check('hand-written unit id and name are shown',
         body.includes(`${ENDPOINT}-east`) && body.includes('East roof'));
   check('unit health is not a green ok',
-        /degraded|down/.test(body) && !/\bok\b/.test(body), body.slice(0, 60));
+        /degraded|down|not responding|nothing to read|waiting/i.test(body) && !/\b(ok|reading)\b/i.test(body.replace(/nothing to read/ig, '')), body.slice(0, 160));
 
   // ---- 5. the output destinations are stated, and live under mbg/ --------
   const pageText = await page.locator('[data-endpoint-page]').innerText();

@@ -28,6 +28,8 @@ import threading
 import time
 from types import SimpleNamespace
 
+from tests.serial_fakes import opened_late
+
 import pytest
 
 from tests.devices.test_devices_api import make_app, needs_tc
@@ -56,7 +58,23 @@ class FakeSlave:
         self.port = self._srv.getsockname()[1]
         self._conns = []
         self._stop = False
-        threading.Thread(target=self._accept, daemon=True).start()
+        self._threads = []
+        self._start(self._accept)
+
+    def _start(self, target, *args):
+        t = threading.Thread(target=target, args=args, daemon=True)
+        self._threads.append(t)
+        t.start()
+
+    @staticmethod
+    def _drop(sock):
+        """Shut down, then close: a close alone does not wake the thread that
+        waits in accept()/recv() — it stayed until the process ended."""
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        sock.close()
 
     def _accept(self):
         while not self._stop:
@@ -67,13 +85,10 @@ class FakeSlave:
             self.connections += 1
             if self.single:
                 for old in self._conns:
-                    try:
-                        old.close()
-                    except OSError:
-                        pass
+                    self._drop(old)
                 self._conns = []
             self._conns.append(c)
-            threading.Thread(target=self._serve, args=(c,), daemon=True).start()
+            self._start(self._serve, c)
 
     def _recv(self, c, n):
         b = b""
@@ -115,13 +130,23 @@ class FakeSlave:
         return [x[2] for x in self.log if unit is None or x[1] == unit]
 
     def close(self):
+        """No thread of the slave outlives it (TEST-THREADS-1)."""
         self._stop = True
-        self._srv.close()
+        self._drop(self._srv)
+        self._threads[0].join(timeout=5)          # no new connection from here on
         for c in self._conns:
-            try:
-                c.close()
-            except OSError:
-                pass
+            self._drop(c)
+        for t in self._threads:
+            t.join(timeout=5)
+
+
+def test_a_closed_fake_slave_leaves_no_thread():
+    s = FakeSlave(units={1: {}})
+    with socket.create_connection(("127.0.0.1", s.port), timeout=5) as c:
+        c.sendall(struct.pack(">HHHBBHH", 1, 0, 6, 1, 3, 0, 1))
+        assert c.recv(64)
+        s.close()
+    assert len(s._threads) == 2 and not [t for t in s._threads if t.is_alive()]
 
 
 def _float_words(v):
@@ -258,6 +283,18 @@ def test_a_poll_preview_reads_only_3_and_4_within_its_budget(tmp_path, slave):
     assert v["voltage_l1_n"]["address"] == 0 and v["voltage_l1_n"]["unit"] == "V"
     assert any("budget" in w for w in ans["warnings"])
     assert ans["identity"]["fingerprint"] in ("none", "unknown")
+
+
+@needs_tc
+@pytest.mark.parametrize("units, port, code", [
+    ({}, None, "no_answer"),                       # the address answers, the unit does not
+    ({1: {}}, None, "exception"),                  # it answers, but has none of these values
+    ({}, 1, "refused")])                           # nothing serves that port
+def test_nothing_read_says_why_as_a_code(tmp_path, slave, units, port, code):
+    s = slave(units=units, strict=True)
+    _cfg, client = _app(tmp_path)
+    ans = _wait(client, _start(client, {"connection": _tcp(port or s.port), "template": "eastron_sdm630"})["job"])
+    assert ans["line_kind"] == "tcp" and ans["why"]["code"] == code, ans
 
 
 @needs_tc
@@ -472,7 +509,7 @@ class FakeSerial:
 def fake_serial(monkeypatch):
     serial = pytest.importorskip("serial")
     from multibus import rtu_tap
-    monkeypatch.setattr(serial, "Serial", FakeSerial)
+    monkeypatch.setattr(serial, "Serial", opened_late(FakeSerial))
     monkeypatch.setattr(rtu_tap, "_READERS", {})
     FakeSerial.opened = []
     hi, lo = _float_words(229.75)
@@ -779,6 +816,13 @@ def test_the_qualities_of_a_value():
     lim = SimpleNamespace(**{**_row(unit="%").__dict__, "min": 0, "max": 100})
     assert decode_row(lim, [150], "big") == (150, "out_of_range")
     assert decode_row(lim, [50], "big") == (50, "ok")
+    # the range a template declares is valid_min / valid_max (L3.8-F3): the
+    # device answered, with a value outside it
+    row = SimpleNamespace(**{**_row(unit="V").__dict__, "valid_min": 180, "valid_max": 260})
+    assert decode_row(row, [300], "big") == (300, "out_of_range")
+    assert decode_row(row, [230], "big") == (230, "ok")
+    low = SimpleNamespace(**{**_row(unit="°C").__dict__, "valid_max": 400})
+    assert decode_row(low, [300], "big") == (300, "ok")      # a declared bound wins over the unit's
     en = _row(enum={0: "off", 1: "on"})
     assert decode_row(en, [1], "big") == ("on", "ok")
 

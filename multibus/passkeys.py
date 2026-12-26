@@ -100,6 +100,28 @@ class ChallengeCache:
         return None
 
 
+MAX_REVOKED = 1000
+
+
+def restored_registry(live_raw: Optional[bytes], bundle_raw: bytes) -> bytes:
+    """``passkeys.json`` of a snapshot, without the credentials revoked since it was taken
+    (SNAP-PASSKEY-1): a restore brings settings back, not a key someone threw away."""
+    def read(raw):
+        try:
+            doc = json.loads(raw or b"{}")
+        except ValueError:
+            return {}
+        return doc if isinstance(doc, dict) else {}
+    old, new = read(live_raw), read(bundle_raw)
+    revoked = list(dict.fromkeys([str(x) for d in (new, old) for x in d.get("revoked") or []]))
+    # what is enrolled now was enrolled again after any older revocation
+    held = {c.get("id") for c in old.get("credentials") or [] if isinstance(c, dict)}
+    revoked = [x for x in revoked if x not in held][-MAX_REVOKED:]
+    creds = [c for c in new.get("credentials") or [] if isinstance(c, dict) and c.get("id") not in revoked]
+    new.pop("revoked", None)
+    return json.dumps({**new, "credentials": creds, **({"revoked": revoked} if revoked else {})}, indent=1).encode()
+
+
 class PasskeyStore:
     """Registered credentials, persisted as JSON next to config.yaml."""
 
@@ -107,6 +129,7 @@ class PasskeyStore:
         self.path = Path(path)
         self._lock = threading.Lock()
         self._creds: List[Dict] = []
+        self._revoked: List[str] = []      # ids removed on purpose: no restore brings one back
         self._load()
 
     def _load(self) -> None:
@@ -116,10 +139,12 @@ class PasskeyStore:
                     os.chmod(self.path, 0o600)   # tighten a pre-0600 file
                 except OSError:
                     pass
-                self._creds = json.loads(self.path.read_text()).get("credentials", [])
+                doc = json.loads(self.path.read_text())
+                self._creds = doc.get("credentials", [])
+                self._revoked = [str(x) for x in doc.get("revoked") or []]
         except Exception:  # noqa: BLE001 — a corrupt store must not block boot
             logger.exception("passkey store unreadable — starting empty")
-            self._creds = []
+            self._creds, self._revoked = [], []
 
     def reload(self) -> None:
         """Re-read the registry from disk. A snapshot restore rewrites
@@ -128,14 +153,16 @@ class PasskeyStore:
         (any login's sign-count update) would overwrite the restored file
         with the stale list."""
         with self._lock:
-            self._creds = []
+            self._creds, self._revoked = [], []
             self._load()
 
-    def _save(self, creds: Optional[List[Dict]] = None) -> None:
+    def _save(self, creds: Optional[List[Dict]] = None, revoked: Optional[List[str]] = None) -> None:
         """Write ``creds`` (default: the ones in memory). Callers changing the list write
         the new one first and keep it only when written: a restore running refuses the
         write (ConfigSaveBlocked, 409 — A5-08b) and memory stays as the file is."""
         creds = self._creds if creds is None else creds
+        revoked = self._revoked if revoked is None else revoked
+        doc = {"credentials": creds, **({"revoked": revoked} if revoked else {})}
         tmp = self.path.with_suffix(".json.tmp")
         with write_gate.writing(self.path):
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -143,7 +170,7 @@ class PasskeyStore:
             # start (os.open with the mode avoids the open→chmod race).
             fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump({"credentials": creds}, f, indent=1)
+                json.dump(doc, f, indent=1)
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp, self.path)
@@ -164,8 +191,9 @@ class PasskeyStore:
                 # (F-17, 3.83.0)
                 raise ValueError("this passkey is already registered to another account")
             new = [c for c in self._creds if c["id"] != entry["id"]] + [entry]
-            self._save(new)
-            self._creds = new
+            revoked = [x for x in self._revoked if x != entry["id"]]     # enrolled again, on purpose
+            self._save(new, revoked)
+            self._creds, self._revoked = new, revoked
         return entry
 
     def list(self, *, user: Optional[str] = None) -> List[Dict]:
@@ -194,16 +222,19 @@ class PasskeyStore:
             self._save(new)
             self._creds = new
 
-    def delete(self, cred_id_b64u: str, *, user: Optional[str] = None) -> bool:
-        """Remove a credential; when ``user`` is given, only that user's own."""
+    def delete(self, cred_id_b64u: str, *, user: Optional[str] = None, revoke: bool = True) -> bool:
+        """Remove a credential; when ``user`` is given, only that user's own. ``revoke``: a
+        snapshot taken before does not bring it back."""
         with self._lock:
             keep = [c for c in self._creds
                     if not (c["id"] == cred_id_b64u
                             and (user is None or c["user"] == user))]
             if len(keep) == len(self._creds):
                 return False
-            self._save(keep)
-            self._creds = keep
+            revoked = self._revoked if not revoke else (
+                [*(x for x in self._revoked if x != cred_id_b64u), cred_id_b64u][-MAX_REVOKED:])
+            self._save(keep, revoked)
+            self._creds, self._revoked = keep, revoked
             return True
 
     @property

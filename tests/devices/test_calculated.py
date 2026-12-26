@@ -208,6 +208,10 @@ def test_calculated_listed_in_history_picker(tmp_path):
     regs = client.get("/api/history/registers").json()["registers"]
     pf = next((r for r in regs if r["name"] == "PF_TOTAL"), None)
     assert pf is not None and pf.get("calculated") is True
+    # one kept off InfluxDB has no history to offer
+    good["calculated"][0]["influxdb"] = False
+    assert client.post("/api/devices/umg512/calculated", json=good).status_code == 200
+    assert not [r for r in client.get("/api/history/registers").json()["registers"] if r["name"] == "PF_TOTAL"]
 
 
 @needs_tc

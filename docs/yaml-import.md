@@ -39,7 +39,8 @@ hyphens and dots ignored), with the same aliases the CSV importer accepts:
 | `label` | `description`, `desc`, `parameter`, `measurement`, `title` | defaults to `name` |
 | `unit` | `units`, `uom` | |
 | `data_type` | `type`, `format`, `dtype` | see types below (default: float, configurable) |
-| `scale` | `factor`, `multiplier`, `gain` | engineering = raw ÷ scale (default 1) |
+| `scale` | `divisor`, `divider`, `divide_by` | a divisor: value = raw ÷ scale (default 1) |
+| `multiplier` | `multiply_by`, `mult`, `factor`, `gain` | value = raw × multiplier; stored as the matching `scale`. Refusals as for [CSV](csv-import.md#format) |
 | `category` | `group`, `cat` | UI grouping |
 | `poll_group` | `poll`, `rate` | |
 | `register_type` | `regtype`, `fc`, `table`, `block` | `holding` (default), `input`/`fc4`, `coil`/`fc1`, `discrete`/`fc2` |
@@ -112,7 +113,7 @@ recommended — the `name` becomes the MQTT topic leaf and the InfluxDB field.
   - no `address` *and* no `json_path` → skipped
   - duplicate address+name → skipped
   - unknown `data_type` → coerced to the default
-  - bad `scale` → coerced to 1
+  - bad `scale`, `factor` or `gain` → the row is refused by name
 - **Fatal errors** (the import is rejected): empty input, invalid YAML, or no
   register list found in any of the accepted shapes.
 - **Validation** — the resulting template goes through the same validator as an

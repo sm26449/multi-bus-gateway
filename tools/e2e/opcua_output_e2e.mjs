@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* Device → Outputs → OPC UA (⋯ → Outputs…: the Edit device modal, L3.4 —
  * the switch and the choice are staged and saved with its one Save): a
  * device from before the choice existed is served with every value; a new
@@ -107,7 +109,7 @@ try {
   await page.evaluate(() => { try { localStorage.setItem('mbg-lang', 'ro'); } catch (e) {} });
   await openOutputs('pump2');
   const ro = await page.locator('#outDetail').innerText();
-  check('in Romanian', /Doar valorile pe care le aleg/.test(ro) && /Publică acest echipament/.test(ro) && !/devices\.sink/.test(ro), ro.slice(0, 200));
+  check('in Romanian', /Doar valorile pe care le aleg/.test(ro) && /Publică acest dispozitiv/.test(ro) && !/devices\.sink/.test(ro), ro.slice(0, 200));
   await page.evaluate(() => { try { localStorage.setItem('mbg-lang', 'en'); } catch (e) {} });
   check('no page errors', errs.length === 0, errs.slice(0, 2).join(' | '));
 } catch (e) { check('script ran to the end', false, String(e).slice(0, 300)); }

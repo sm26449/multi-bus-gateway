@@ -1454,6 +1454,13 @@
         "link": "https://github.com/sm26449/heatpump"
       },
       {
+        "level": "info",
+        "text": "A rule that drives the compressor limit must name 0 (no limit) as its normal value: left empty (normal: null) nothing ever lifts the limit — the last one is sent again every 30 minutes (refresh_s) for as long as the rule stands.",
+        "fields": [
+          "compressor_limit"
+        ]
+      },
+      {
         "level": "warning",
         "text": "Quiet mode and the compressor limit (FR control, NASA 0x42F1) have no effect on an HE hydro kit: the write is accepted and nothing changes. Samsung documents FR control for hydro units with an integrated tank only.",
         "fields": [

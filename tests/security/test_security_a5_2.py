@@ -256,7 +256,8 @@ def test_the_bundle_writer_stages_beside_a_save_not_on_its_tmp(tmp_path, monkeyp
         snapshots.write_bundle_files(zf, cfg_dir=tmp_path, user_tpl_dir=tmp_path / "tpl",
                                      registers_path_for=lambda d: tmp_path / d / "r.json",
                                      replace_config=True)
-    assert seen and all(s.endswith(".bundle-tmp") for s in seen)
+    # (the journal of the swap is the only other file it moves into place)
+    assert seen and all(s.endswith((".bundle-tmp", ".restore-journal.tmp")) for s in seen)
     assert yaml.safe_load((tmp_path / "config.yaml").read_text()) == {"devices": []}
 
 

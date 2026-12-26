@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """Field devices for new_user_e2e.mjs, with KNOWN values — one process, four
 protocols. Run it INSIDE the gateway container as the app user (uid 10001), so
 the gateway can open the PTY and reach the ports on loopback:

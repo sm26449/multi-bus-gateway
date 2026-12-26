@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """Commands through an MQTT source: the source's
 publishing, keepalive and last values; the run's verdicts; the template's
 write side; the Victron GX template."""

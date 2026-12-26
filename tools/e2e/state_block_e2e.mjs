@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* UX-14: one shared non-data state component. app._stateBlock renders a consistent
  * loading/empty/no-sample/no-permission/error block with an honest title + reason,
  * an optional single action, and role=status for async announcement without stealing

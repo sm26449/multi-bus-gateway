@@ -73,6 +73,7 @@ ignore_imports =
     # direction-checks the other 42 route modules against any NEW up-import.
     multibus.routes.status_routes -> multibus.api
     multibus.vendors.backfill -> multibus.outputs.influxdb_publisher
+    multibus.vendors.backfill -> multibus.outputs.history_archive
 
 # ADR-0052: the Virtual BMS is an independent sibling of control/outputs/devices (the layers
 # contract above: no import either way, less its listed ignores). This contract names the layers above it.

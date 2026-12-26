@@ -66,9 +66,11 @@ def test_build_manager_reads_live_through_the_adapters():
     now = 500.0
     reg = FakeRegistry({
         "seplos-adr1": {"a": _entry("soc", 90, now), "b": _entry("pack_voltage", 53.5, now),
-                        "c": _entry("battery_current", 10.0, now), "d": _entry("total_capacity", 280, now)},
+                        "c": _entry("battery_current", 10.0, now), "d": _entry("total_capacity", 280, now),
+                        "e": _entry("temp_max", 24, now), "f": _entry("temp_min", 22, now)},
         "seplos-adr2": {"a": _entry("soc", 70, now), "b": _entry("pack_voltage", 53.4, now),
-                        "c": _entry("battery_current", 8.0, now), "d": _entry("total_capacity", 280, now)},
+                        "c": _entry("battery_current", 8.0, now), "d": _entry("total_capacity", 280, now),
+                        "e": _entry("temp_max", 24, now), "f": _entry("temp_min", 22, now)},
     })
     cfg = {"virtual_bms": [{"id": "vb", "profile": "pylontech_can_inverter",
                             "packs": ["seplos-adr1", "seplos-adr2"],
@@ -163,9 +165,11 @@ def _state_manager():
     now = 1000.0
     reg = FakeRegistry({
         "seplos-adr1": {"a": _entry("soc", 90, now), "b": _entry("pack_voltage", 53.5, now),
-                        "c": _entry("battery_current", 10.0, now), "d": _entry("total_capacity", 280, now)},
+                        "c": _entry("battery_current", 10.0, now), "d": _entry("total_capacity", 280, now),
+                        "e": _entry("temp_max", 24, now), "f": _entry("temp_min", 22, now)},
         "seplos-adr2": {"a": _entry("soc", 70, now), "b": _entry("pack_voltage", 53.4, now),
-                        "c": _entry("battery_current", 8.0, now), "d": _entry("total_capacity", 280, now)},
+                        "c": _entry("battery_current", 8.0, now), "d": _entry("total_capacity", 280, now),
+                        "e": _entry("temp_max", 24, now), "f": _entry("temp_min", 22, now)},
     })
     cfg = {"virtual_bms": [{"id": "vb", "profile": "pylontech_can_inverter",
                             "packs": ["seplos-adr1", "seplos-adr2"],

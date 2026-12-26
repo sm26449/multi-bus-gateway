@@ -20,6 +20,7 @@ const fx = {
   sec: { allowlist: [], allow_writes: true, allow_nonlan_http_devices: false, your_ip: '192.0.2.50' },
   ui: { tls_enabled: false, tls_cert: '', tls_key: '', auth_enabled: true, auth_username: 'admin', viewer_username: 'viewer',
         operator_username: '', canonical_url: '', nodes_url: '/nodes/', lockout_threshold: 5, lockout_minutes: 5 },
+  mqtt: { enabled: true, broker: 'b', port: 1883, username: 'u', password_set: true, allow_write_entities: false },
   passkeys: { passkeys: [{ id: 'p1', label: 'Laptop', user: 'admin', role: 'admin', rp_id: 'gw.lan', created: NOW - 86400 }] },
   tokens: { tokens: [{ name: 'ems', role: 'admin', created: NOW - 50 * 86400, last_used: NOW - 30 },
                      { name: 'forgotten', role: 'viewer', created: NOW - 45 * 86400, last_used: null }] },
@@ -41,14 +42,16 @@ async function open(width, height) {
   page.on('pageerror', e => errs.push(String(e)));
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errs.push(m.text()); });
   const json = (route, body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-  await page.route(u => ['/api/config/security', '/api/config/ui-security', '/api/auth/passkeys', '/api/auth/service-tokens', '/api/audit']
+  await page.route(u => ['/api/config/security', '/api/config/ui-security', '/api/config/mqtt', '/api/auth/passkeys', '/api/auth/service-tokens', '/api/audit']
     .includes(new URL(u).pathname), route => {
     const path = new URL(route.request().url()).pathname, m = route.request().method();
     if (m === 'POST') {
       const body = JSON.parse(route.request().postData() || '{}');
       posts.push([path, body]);
+      if (body.dry_run) return json(route, { status: 'dry_run', your_ip: fx.sec.your_ip, covers_you: !body.allowlist.length || body.allowlist.includes(fx.sec.your_ip) });
       if (path === '/api/config/security') Object.assign(fx.sec, body);
       if (path === '/api/config/ui-security') Object.assign(fx.ui, body);
+      if (path === '/api/config/mqtt') Object.assign(fx.mqtt, body);
       return json(route, { ok: true });
     }
     if (path === '/api/audit') {
@@ -56,7 +59,7 @@ async function open(width, height) {
       const user = new URL(route.request().url()).searchParams.get('user');
       return json(route, { entries: fx.audit.entries.filter(e => !user || e.user === user) });
     }
-    return json(route, { '/api/config/security': fx.sec, '/api/config/ui-security': fx.ui, '/api/auth/passkeys': fx.passkeys,
+    return json(route, { '/api/config/security': fx.sec, '/api/config/ui-security': fx.ui, '/api/config/mqtt': fx.mqtt, '/api/auth/passkeys': fx.passkeys,
                          '/api/auth/service-tokens': fx.tokens, '/api/audit': fx.audit }[path]);
   });
   await page.addInitScript(() => { try { localStorage.removeItem('mbg-security-tab'); } catch (e) {} });
@@ -126,6 +129,69 @@ try {
   // writes
   await page.click('#secTab-writes');
   check('writes: the switches', await page.locator('#cfgAllowWrites').isVisible() && await page.locator('#cfgAllowNonlanHttp').isVisible());
+
+  // turning writes on asks first; refused, nothing is stored
+  fx.sec.allow_writes = false;
+  await page.evaluate(() => window.app.loadSettingsConfig({ force: true }));
+  await page.waitForTimeout(800);
+  const stored = () => posts.filter(([p, b]) => p.startsWith('/api/config/') && !b.dry_run).length;
+  let before = stored(), asked = page.dlg.seen.length;
+  await page.check('#cfgAllowWrites');
+  page.dlg.answers.push(false);
+  await page.click('[data-action="saveSecurity"]');
+  await page.waitForTimeout(800);
+  check('writes on: asked, and "no" saves nothing', page.dlg.seen.length === asked + 1 && stored() === before
+    && /Nothing was saved/.test(await page.locator('#securitySaveFeedback').innerText()));
+  page.dlg.answers.push(true);
+  await page.click('[data-action="saveSecurity"]');
+  await page.waitForTimeout(1200);
+  check('writes on: "yes" saves it', fx.sec.allow_writes === true);
+
+  // writes over MQTT: a switch of their own, asked before, stored with the broker's settings
+  const mqttPosts = () => posts.filter(([p]) => p === '/api/config/mqtt');
+  await page.check('#cfgAllowWriteEntities');
+  page.dlg.answers.push(false);
+  await page.click('[data-action="saveSecurity"]');
+  await page.waitForTimeout(800);
+  check('writes over MQTT: "no" saves nothing', mqttPosts().length === 0);
+  page.dlg.answers.push(true);
+  await page.click('[data-action="saveSecurity"]');
+  await page.waitForTimeout(1200);
+  check('writes over MQTT: "yes" sends only that switch', JSON.stringify(mqttPosts().map(x => x[1])) === '[{"allow_write_entities":true}]', JSON.stringify(mqttPosts()));
+
+  // a new password is typed twice; a rename says what it ends
+  await page.click('#secTab-accounts');
+  const uiPosts = () => posts.filter(([p]) => p === '/api/config/ui-security').length;
+  before = uiPosts();
+  await page.fill('#cfgViewerPass', 'one-long-password');
+  await page.fill('#cfgViewerPass2', 'another-password');
+  await page.click('[data-action="saveSecurity"]');
+  await page.waitForTimeout(800);
+  check('two different passwords: nothing is sent', uiPosts() === before && await page.getAttribute('#cfgViewerPass2', 'aria-invalid') === 'true');
+  await page.fill('#cfgViewerPass', ''); await page.fill('#cfgViewerPass2', '');
+  await page.fill('#cfgViewerUser', 'guest');
+  page.dlg.answers.push(false);
+  await page.click('[data-action="saveSecurity"]');
+  await page.waitForTimeout(800);
+  check('a rename asks first, and names the account', uiPosts() === before && /viewer/.test(page.dlg.seen.at(-1).title) && /passkeys/.test(page.dlg.seen.at(-1).message));
+  await page.fill('#cfgViewerUser', 'viewer');
+
+  // an allowlist without the one who saves it
+  await page.click('#secTab-network');
+  await page.fill('#cfgAllowlist', '198.51.100.0/24');
+  before = stored();
+  page.dlg.answers.push(false);
+  await page.click('[data-action="saveSecurity"]');
+  await page.waitForTimeout(800);
+  check('a list that shuts you out: "no" saves nothing', stored() === before);
+  page.dlg.answers.push(true);
+  await page.click('[data-action="saveSecurity"]');
+  await page.waitForTimeout(1200);
+  check('a list that shuts you out: "yes" adds your address', fx.sec.allowlist.join() === '198.51.100.0/24,192.0.2.50', fx.sec.allowlist.join());
+  asked = page.dlg.seen.length;
+  await page.click('[data-action="saveSecurity"]');
+  await page.waitForTimeout(1200);
+  check('a list that covers you asks nothing', page.dlg.seen.length === asked);
 
   // audit: scrolls, filters
   await page.click('#secTab-audit');

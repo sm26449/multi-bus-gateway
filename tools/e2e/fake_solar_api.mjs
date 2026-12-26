@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* A Fronius Solar API stand-in for e2e: enough of the DataManager to be
  * discovered and polled. Port from FAKE_PORT (default 18099). */
 import http from 'http';

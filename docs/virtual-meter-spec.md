@@ -177,6 +177,22 @@ Semantics (`add_instance` / `update_instance`; UI: the Add/Edit instance modal's
   to the event ring and the process log (`warn` on drop to a lower-priority
   source, `info` on recovery), naming meter, register and both sources.
 
+## In a high-availability pair (`ha_mode`)
+
+Two gateways, one active and one standby, behind a load balancer:
+
+* `failover` (default, absent) — only the active gateway serves the meter.
+  The standby stops it when it becomes standby and starts it when it
+  becomes active; the balancer moves the clients (it asks `GET /api/role`).
+* `balanced` — both serve it. The standby serves its copy of the partner's
+  values, as fresh as the copy (the meter's staleness policy still
+  applies); the balancer may send a client to either. For readers that
+  must never see a gap.
+
+`ha_mode: balanced` on the instance in `virtual_meters.yaml`, or *In a
+high-availability pair* in the instance's edit dialog. Without a pair it
+changes nothing.
+
 ## Published state (`<mqtt prefix>/vmeter/<id>/state`, retained)
 
 Beyond health/throughput, the retained state document carries the staleness

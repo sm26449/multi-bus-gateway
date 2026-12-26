@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """fresh(), count_fresh(), absent(), age() and steps(): what a formula can say
 about the freshness of its inputs, and a step function — in the expression
 language shared by calculated fields and rules."""
@@ -245,3 +247,48 @@ def test_a_formula_of_a_formula_does_not_become_a_measurement():
     assert [n for n in by if by[n].get('evaluated')] == ['a', 'b', 'c']
     assert by['b']['evaluated'] <= by['a']['evaluated']            # as old as what it read
     assert eng.resolver(store).is_stale('u') is True
+
+
+# -- CALC-FRESH-1: a unit read two ways has one name at two addresses --------
+
+@pytest.mark.parametrize('order', [(1, 2), (2, 1)])
+def test_the_newest_of_two_entries_of_one_name_is_the_value(order):
+    """The way that lost leaves its old entry behind: it hid the live one until a restart."""
+    from multibus.devices.calc_engine import CalcEngine
+    now = time.monotonic()
+    entries = {
+        1: {'name': 'power', 'value': 3000.0, 'timestamp': '2026-12-21T10:00:00', 'mono': now - 1, 'interval': 5},
+        2: {'name': 'power', 'value': 12.0, 'timestamp': '2026-12-21T07:00:00', 'mono': now - 9000, 'interval': 60},
+    }
+    unit, store = {k: entries[k] for k in order}, {}
+    eng = CalcEngine(SimpleNamespace(load_calculated=lambda d: [
+        {'name': 'pv', 'expr': 'pv-u1.power if fresh(pv-u1.power) else absent()'},
+        {'name': 'n', 'expr': 'count_fresh(pv-u1.power)'}]),
+        store_for=lambda d: unit if d == 'pv-u1' else store, publishers=lambda: (None, None))
+    eng.load('dev')
+    eng.run('dev', 'normal', store, topic_prefix='', bucket=None, device_tag=None,
+            device_id='dev', mqtt_on=False, influx_on=False)
+    by = {e['name']: e['value'] for e in store.values() if e.get('calculated')}
+    assert by == {'pv': 3000.0, 'n': 1}
+
+
+@pytest.mark.parametrize('order', [(1, 2), (2, 1)])
+def test_every_reader_by_name_takes_the_newest_entry(order):
+    """The energy overview, a virtual meter and a Virtual BMS took the first one: old, or nothing."""
+    from multibus.devices.energy_overview import entry_of
+    from multibus.outputs.virtual_meter_manager import _lookup
+    from multibus.vbms.vbms_wiring import make_read_value
+    now = time.monotonic()
+    entries = {1: {'name': 'power', 'value': 3000.0, 'mono': now - 1, 'interval': 5},
+               2: {'name': 'power', 'value': 12.0, 'mono': now - 9000, 'interval': 5}}
+    store = {k: entries[k] for k in order}
+    assert entry_of(store, 'power')['value'] == 3000.0
+    assert _lookup(store, 'power')[0] == 3000.0
+    assert make_read_value(SimpleNamespace(store_for=lambda d: store))('pv-u1', 'power') == 3000.0
+
+
+def test_an_entry_without_a_measurement_time_never_hides_a_dated_one():
+    dated, undated = {'name': 'p', 'value': 1, 'mono': 5.0}, {'name': 'p', 'value': 2, 'mono': None}
+    assert ex.newest_of({1: dated, 2: undated}, 'p') is dated
+    assert ex.newest_of({1: undated, 2: dated}, 'p') is dated
+    assert ex.newest_of({1: undated}, 'p') is undated and ex.newest_of(None, 'p') is None

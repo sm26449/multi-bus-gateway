@@ -6,6 +6,7 @@ harness (fake ctx, real VbmsManager + TemplateRegistry, monkeypatched CAN interf
 router without the full create_api device stack or the auth middleware."""
 import threading
 import types
+from pathlib import Path
 
 import pytest
 
@@ -38,6 +39,8 @@ class _Dev:
 
 
 class _Cfg:
+    config_path = Path('/nonexistent/config.yaml')
+
     def __init__(self):
         self.virtual_bms = []
         self.devices = [_Dev("pack1", "Pack 1", "seplos_bms_v2_tap"),
@@ -125,6 +128,15 @@ def test_edit_and_delete(client):
     assert r.status_code == 200 and client.cfg.virtual_bms[0]["floor"]["charge_current_limit"] == 10
     r = client.delete("/api/vbms/deye-vbms")
     assert r.status_code == 200 and client.cfg.virtual_bms == [] and "deye-vbms" not in client.mgr.instances
+
+
+def test_an_edit_clears_a_name_with_null(client):
+    """The form sends null for a field emptied while editing; a field left out keeps its value."""
+    client.post("/api/vbms", json=_new(name="Bank", manufacturer="ACME", inverter="deye"))
+    r = client.patch("/api/vbms/deye-vbms", json={"name": None, "manufacturer": None})
+    assert r.status_code == 200, r.text
+    stored = client.cfg.virtual_bms[0]
+    assert "name" not in stored and "manufacturer" not in stored and stored["inverter"] == "deye"
 
 
 def test_preview_endpoint_and_send_optional(client):

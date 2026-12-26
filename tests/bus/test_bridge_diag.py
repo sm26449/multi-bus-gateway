@@ -362,7 +362,7 @@ def test_an_unanswering_bridge_is_no_data():
     clock[0] += 30
     d.poll_once()
     v = d.port_view("pi", 7001)
-    assert v["diagnosis"]["code"] == "no_data" and "no answer" in v["error"]
+    assert v["diagnosis"]["code"] == "no_data" and "connection refused" in v["error"]
 
 
 def _line_kinds(am, kind="line"):

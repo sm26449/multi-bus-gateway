@@ -28,16 +28,18 @@ Object.assign(JanitzaMonitor.prototype, {
                 </div>
             </div>`;
         }
-        if (!s.pending) return '';
+        if (!s.pending && !s.reading) return '';
         const t = (k, d, p) => this.t(k, d, p);
         const parts = [];
         if (s.new) parts.push(this.tn('tplu.nNew', s.new, '{n} new fields'));
         if (s.changes) parts.push(this.tn('tplu.nChanges', s.changes, '{n} changes'));
+        // a scale the template corrected is told, and left to the operator (it may be theirs)
+        if (s.reading) parts.push(this.tn('tplu.nRead', s.reading, '{n} values read differently'));
         return `
         <div class="tpl-update-notice" role="status">
-            <i aria-hidden="true" class="bi bi-stars"></i>
+            <i aria-hidden="true" class="bi ${s.pending ? 'bi-stars' : 'bi-rulers'}"></i>
             <div class="tpl-update-text">
-                <b>${this._esc(t('tplu.noticeTitle', 'The template has been updated'))}</b>
+                <b>${this._esc(s.pending ? t('tplu.noticeTitle', 'The template has been updated') : t('tplu.readNotice', 'The template reads some values differently'))}</b>
                 <span>${this._esc(parts.join(' · '))}${s.units_affected ? ' · ' + this._esc(this.tn('tplu.nUnits', s.units_affected, '{n} units affected')) : ''}</span>
                 <span class="tpl-update-viewer">${this._esc(t('tplu.adminApplies', 'An admin can review and apply it.'))}</span>
             </div>
@@ -71,11 +73,31 @@ Object.assign(JanitzaMonitor.prototype, {
         body.innerHTML = this._tplUpdateHtml(plan, kind);
     },
 
+    // the ticked "how it is read" fields; Apply waits for one when nothing else is there to apply
+    _tplUpdateRead() {
+        return [...document.querySelectorAll('#tplUpdateBody [data-tplu-read]:checked')].map(b => b.dataset.tpluRead);
+    },
+    _tplUpdateSync() {
+        const apply = document.getElementById('tplUpdateApply');
+        if (apply) apply.disabled = !this._tplUpdate?.plan?.pending && !this._tplUpdateRead().length;
+        const all = document.getElementById('tplUpdateAllRead');
+        if (all) {
+            const n = document.querySelectorAll('#tplUpdateBody [data-tplu-read]').length, on = this._tplUpdateRead().length;
+            all.checked = n > 0 && on === n;
+            all.indeterminate = on > 0 && on < n;
+        }
+    },
+    _tplUpdateAll(el) {
+        document.querySelectorAll('#tplUpdateBody [data-tplu-read]').forEach(b => { b.checked = el.checked; });
+        this._tplUpdateSync();
+    },
+
     _tplUpdateHtml(plan, kind) {
         const t = (k, d, p) => this.t(k, d, p);
         const esc = v => this._esc(v);
         const tpl = (plan.templates || []).map(x => `${esc(x.name)}${x.version ? ' <span class="dev-chip">' + esc(x.version) + '</span>' : ''}`).join(', ');
-        if (!plan.pending) {
+        const reading = plan.reading || [];
+        if (!plan.pending && !reading.length) {
             return `<p><i aria-hidden="true" class="bi bi-check-circle"></i> ${esc(t('tplu.upToDate', 'Up to date with its template — nothing to apply.'))}</p>`;
         }
         const whole = kind === 'endpoint'
@@ -85,6 +107,9 @@ Object.assign(JanitzaMonitor.prototype, {
             label: t('tplu.k.label', 'Name'), unit: t('tplu.k.unit', 'Unit'),
             description: t('tplu.k.description', 'Description'), category: t('tplu.k.category', 'Section'),
             aggregates: t('tplu.k.aggregates', 'Installation totals'),
+            address: t('tplu.k.address', 'Address'), register_type: t('tplu.k.registerType', 'Register table'),
+            data_type: t('tplu.k.dataType', 'Data type'), scale: t('tplu.k.scale', 'Scale'),
+            offset: t('tplu.k.offset', 'Offset'), scale_from: t('tplu.k.scaleFrom', 'Scale factor from'),
         };
         const show = v => {
             if (v == null || v === '') return `<span class="tplu-none">${esc(t('tplu.none', 'none'))}</span>`;
@@ -115,6 +140,24 @@ Object.assign(JanitzaMonitor.prototype, {
                 <td class="tplu-after">${show(c.after)}</td></tr>`).join('')}
             </tbody></table>`;
         }
+        if (reading.length) {
+            const fields = new Map();
+            reading.forEach(c => fields.set(c.field, [...(fields.get(c.field) || []), c]));
+            html += `<h4 class="tplu-h">${esc(t('tplu.readTitle', 'How values are read'))}</h4>
+            <p class="field-hint">${esc(t('tplu.readHint', 'The template reads these fields in another way than the device does: it was corrected since, or you changed it here on purpose. Nothing below is applied unless you tick it.'))}</p>
+            <label class="tplu-check"><input type="checkbox" id="tplUpdateAllRead" ${this._act('_tplUpdateAll', [], { el: true, on: 'change' })}>
+                ${esc(t('tplu.readAll', 'Select all'))}</label>
+            <table class="tplu-table"><thead><tr>
+                <th>${esc(t('tplu.field', 'Field'))}</th><th>${esc(t('tplu.what', 'What'))}</th>
+                <th>${esc(t('tplu.now', 'Now'))}</th><th>${esc(t('tplu.becomes', 'Becomes'))}</th></tr></thead><tbody>
+            ${[...fields].map(([field, list]) => list.map((c, i) => `<tr>
+                <td>${i ? '' : `<label class="tplu-check"><input type="checkbox" data-tplu-read="${esc(field)}" ${this._act('_tplUpdateSync', [], { on: 'change' })}
+                    aria-label="${esc(t('tplu.readTick', 'Read {field} as the template does', { field }))}"> <code>${esc(field)}</code></label>`}${units(c.units)}</td>
+                <td>${esc(KEY[c.key] || c.key)}</td>
+                <td class="tplu-before">${show(c.before)}</td>
+                <td class="tplu-after">${show(c.after)}</td></tr>`).join('')).join('')}
+            </tbody></table>`;
+        }
         html += `<p class="field-hint tplu-kept"><i aria-hidden="true" class="bi bi-shield-check"></i>
             ${esc(t('tplu.kept', 'Kept as you set them: which fields are read, dashboard choices, MQTT/InfluxDB outputs, thresholds and every formula. The units restart for a few seconds.'))}</p>`;
         return html;
@@ -122,7 +165,8 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async applyTemplateUpdate() {
         const st = this._tplUpdate;
-        if (!st || !st.plan || !st.plan.pending) return;
+        const read = this._tplUpdateRead();
+        if (!st || !st.plan || (!st.plan.pending && !read.length)) return;
         const t = (k, d, p) => this.t(k, d, p);
         const btn = document.getElementById('tplUpdateApply');
         const fb = document.getElementById('tplUpdateFeedback');
@@ -134,8 +178,8 @@ Object.assign(JanitzaMonitor.prototype, {
             // a device's refresh is a device write (its tag: ADR-0030); an
             // installation's is not
             const r = st.kind === 'endpoint'
-                ? await fetch(`/api/endpoints/${e}/refresh-from-template${qs}`, { method: 'POST' })
-                : await window.DeviceStore.devWrite(st.id, 'POST', `/api/devices/${e}/refresh-from-template${qs}`);
+                ? await fetch(`/api/endpoints/${e}/refresh-from-template${qs}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ read }) })
+                : await window.DeviceStore.devWrite(st.id, 'POST', `/api/devices/${e}/refresh-from-template${qs}`, { read });
             const d = await r.json().catch(() => ({}));
             if (!r.ok) {
                 const det = d.detail;

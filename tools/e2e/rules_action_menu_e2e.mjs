@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* UX-07: a rule card separates routine navigation from consequential actions. The
  * read-only "Decisions" leads and is prominent; the overrides (clamp/pause/force)
  * live under one explicit "Overrides" control menu; edit/delete stay secondary

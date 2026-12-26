@@ -18,6 +18,9 @@ from datetime import datetime
 from typing import Dict, Set
 
 from multibus import __version__
+from multibus.core import storage
+from multibus.core.expressions import newest_by_name
+from multibus.core.why import said
 
 logger = logging.getLogger("multibus.api")  # preserve caplog logger name
 
@@ -34,16 +37,19 @@ class EventHarvester:
             alerts off them: source read failures, per-device up/down, MQTT/InfluxDB
             connect transitions, sustained high latency, InfluxDB buffer backlog and
             virtual-meter last errors. Deduped so an event/alert is emitted once."""
-            seen: Set = set()
+            seen: Dict[str, Set] = {}         # source → what its ring held at the last look
             drop_prev = {"schema": None, "buffer": None}
             last_err: Dict[str, str] = {"msg": ""}
+            disk_was = [None]                 # what storage.look said last
 
-            def note(src, evs):
+            def note(src, evs, skip=(), key=None):
+                key = key or src                  # two devices may carry one name
+                before, seen[key] = seen.get(key, set()), set()
                 for e in (evs or []):
-                    k = (src, round(e.get('ts') or 0, 1), e.get('message') or e.get('kind') or '')
-                    if k in seen:
+                    k = (round(e.get('ts') or 0, 1), e.get('message') or e.get('kind') or '')
+                    seen[key].add(k)
+                    if k in before or e.get('kind') in skip:
                         continue
-                    seen.add(k)
                     event_log.add(e.get('level', 'warn'), src,
                                   e.get('message') or e.get('kind') or 'event',
                                   e.get('kind', ''), e.get('ts'))
@@ -187,6 +193,21 @@ class EventHarvester:
                 except Exception:  # noqa: BLE001 — never stop the harvester
                     logger.debug("episode reconcile failed", exc_info=True)
 
+            def _sweep_alarms():
+                """The alarm list's own look at what nobody will clear (ADR-0073)."""
+                alarms = getattr(alert_mgr, 'alarms', None)
+                if alarms is None:
+                    return
+                try:
+                    if alarms.counts()['active']:
+                        ctx = _episode_context()
+                        alarms.sweep(probe=lambda e: _episode_probe(e, ctx), held=_episode_held,
+                                     forget=_episode_forget,
+                                     edges=threshold_engine.bands() if alert_mgr.sig_threshold and gw_role.active else {})
+                    alarms.flush()
+                except Exception:  # noqa: BLE001 — never stop the harvester
+                    logger.debug("alarm sweep failed", exc_info=True)
+
             def _alarm_transitions(dev_cfg, name, seen):
                 try:
                     decl = [a for a in (_display_of(dev_cfg).get('alarms') or [])
@@ -201,17 +222,20 @@ class EventHarvester:
                 except Exception:  # noqa: BLE001 — an alarm check must not stop the harvester
                     logger.debug("alarm check for %s failed", dev_cfg.id, exc_info=True)
 
-            def _health_word(client):
+            def _health_said(client):
+                """(status, reason) of a client, '' for what it does not say."""
                 try:
-                    return str((client.data_health() or {}).get('status') or '')
+                    hv = client.data_health() or {}
+                    return str(hv.get('status') or ''), str(hv.get('reason') or '')
                 except Exception:  # noqa: BLE001 — a health probe never stops the harvester
-                    return ''
+                    return '', ''
 
-            def transition(pk, src, connected, signal, idle=False):
+            def transition(pk, src, connected, signal, idle=False, why=''):
                 links.update(pk, src, connected, signal,
                              enabled=(signal == 'device' and alert_mgr.sig_device) or
-                                     (signal == 'sink' and alert_mgr.sig_sink),
-                             idle=idle)
+                                     # one that is switched off is not down, and once on again it is judged anew
+                                     (signal == 'sink' and alert_mgr.sig_sink and _sink_configured(pk)),
+                             idle=idle, why=why)
 
             def _vmeter_alerts(mgr):
                 """Fire/clear the virtual-meter conditions. A standby serves only
@@ -230,6 +254,20 @@ class EventHarvester:
                     vm_tracker.update(s, {**alert_mgr.vmeter_thresholds,
                                           **(s.get("alerts") or {})}, now)
                 vm_tracker.retain(s.get("id") for s in samples)
+
+            def _tell_disabled(live_pairs) -> None:
+                """A device switched off is not online: its retained liveness says so — nobody polls
+                it, so nobody else would (AUD-DEV-1). Said once, on change."""
+                m = _pub.mqtt
+                if not m or not gw_role.active:
+                    return
+                # a disabled device stays in the registry, without a client
+                used = {getattr(c, 'mqtt_topic_prefix', '') for c, cl in live_pairs if c is not None and cl is not None}
+                for d in list(config.devices):
+                    if d.enabled or not d.mqtt_topic_prefix or d.mqtt_topic_prefix in used or d.primary:
+                        continue
+                    m.publish_device_availability(d.mqtt_topic_prefix, False)
+                    m.publish_device_runtime(d.mqtt_topic_prefix, False, None)
 
             while not harvester_stop.is_set():
                 try:
@@ -255,7 +293,8 @@ class EventHarvester:
                         did = dev_cfg.id if dev_cfg else 'modbus'
                         clients[did] = client
                         name = (dev_cfg.name or dev_cfg.id) if dev_cfg else 'Modbus'
-                        note(name, st.get('events'))
+                        # a device the page shows down says its return once, below, with its length
+                        note(name, st.get('events'), skip=('recovered',) if links.prev.get('dev:' + did) is False else (), key='dev:' + did)
                         # ONE liveness verdict (see device_registry.client_is_live):
                         # data freshness, not socket state. The transport flag said
                         # "connected" for hours after an endpoint vanished, so a
@@ -263,9 +302,9 @@ class EventHarvester:
                         live = client_is_live(client)
                         # a device with nothing selected is not live but not down:
                         # it must not raise a boot "down" (A3-02, ADR-0060)
-                        idle = (not live and links.prev.get('dev:' + did) is None
-                                and _health_word(client) == 'idle')
-                        transition('dev:' + did, name, live, 'device', idle=idle)
+                        word, why = ('', '') if live else _health_said(client)
+                        idle = not live and links.prev.get('dev:' + did) is None and word == 'idle'
+                        transition('dev:' + did, name, live, 'device', idle=idle, why=why)
                         # feed the per-device HA connectivity binary_sensor (publishes
                         # only on change). The PRIMARY publishes too (audit DP-1): it
                         # was the only device without an availability topic, so its
@@ -295,10 +334,16 @@ class EventHarvester:
                         if alert_mgr.sig_threshold:
                             store = registry.store_for(did) or {}
                             from multibus.outputs.alerting.threshold_engine import gate_open
-                            _by_name = {e.get('name'): e.get('value') for e in list(store.values())}
+                            _now = newest_by_name(store)
+                            judged: Set = set()
                             for reg in getattr(client, 'registers', None) or []:
+                                # a unit read two ways: one limit per name, the first source's row (the
+                                # one its page shows), on the value whichever source brought it
+                                if reg.name in judged:
+                                    continue
+                                judged.add(reg.name)
                                 th = getattr(reg, 'thresholds', None)
-                                entry = store.get(reg.key) if th else None
+                                entry = _now.get(reg.name) if th else None
                                 if not entry:
                                     continue
                                 key = f'thr:{did}:{reg.key}'
@@ -314,7 +359,7 @@ class EventHarvester:
                                     key, entry.get('value'), th, source=name,
                                     label=(reg.label or reg.name),
                                     unit=getattr(reg, 'unit', ''),
-                                    gated=not gate_open(th, _by_name.get))
+                                    gated=not gate_open(th, lambda n: (_now.get(n) or {}).get('value')))
                                 if ev:
                                     # band CHANGES are edge-triggered: the clear
                                     # must not be swallowed by the per-key rate
@@ -322,10 +367,13 @@ class EventHarvester:
                                     alert_mgr.fire(ev['severity'], ev['key'],
                                                    ev['source'], ev['message'],
                                                    transition=True)
+                    _tell_disabled(pairs)
                     if alert_mgr.sig_threshold:
                         # drop band state for registers/devices that went away, so a
                         # removed threshold can't leave a stuck alarm behind
                         threshold_engine.retain(thr_seen)
+                    else:                       # switched on again, it judges anew
+                        threshold_engine.retain(set())
                     # deleted devices, and alarms a template no longer declares
                     alarm_tracker.retain({d.id for d, _c in pairs if d is not None},
                                          seen=alarm_seen, evaluated=alarm_evaluated)
@@ -341,6 +389,18 @@ class EventHarvester:
                                        if getattr(config, '_reload_refused', False) else
                                        'config.yaml failed to load — running on '
                                        'last-known-good/defaults; saves disabled until repaired')
+                    disk = storage.look_at(config)
+                    if not disk['ok']:
+                        alert_mgr.fire('error', 'config-storage', 'Config', disk['text'])
+                    elif disk['state'] == 'low':
+                        alert_mgr.fire('warn', 'config-storage', 'Config', disk['text'])
+                    if disk['state'] != disk_was[0]:         # the event log: once, on the change
+                        if disk['state'] != 'ok':
+                            event_log.add('error' if not disk['ok'] else 'warn', 'config', disk['text'])
+                        elif disk_was[0] is not None:
+                            event_log.add('info', 'config', 'there is room on the disk again' if disk_was[0] == 'low'
+                                          else 'the configuration directory can be written again')
+                        disk_was[0] = disk['state']
                     if getattr(config, 'config_written_by_newer', False):
                         # downgrade detected: the file carries a newer gateway's
                         # stamp — a save from this version silently drops any
@@ -351,10 +411,16 @@ class EventHarvester:
                                        f'{__version__} is running — saving from '
                                        f'this version drops newer settings')
                     if _pub.mqtt:
-                        transition('mqtt', 'MQTT', bool(_pub.mqtt.get_stats().get('connected')), 'sink')
+                        mst = _pub.mqtt.get_stats()
+                        err = mst.get('last_error')
+                        # the broker's own name and port, never a login written before it
+                        at = f"{str(mst.get('broker') or '').rsplit('@', 1)[-1]}:{mst.get('port')}"
+                        transition('mqtt', 'MQTT', bool(mst.get('connected')), 'sink',
+                                   why=said(err, at) if err else '')
                     if _pub.influx:
                         ist = _pub.influx.get_stats()
-                        transition('influx', 'InfluxDB', bool(ist.get('connected')), 'sink')
+                        transition('influx', 'InfluxDB', bool(ist.get('connected')), 'sink',
+                                   why=ist.get('last_error') or '')
                         if ist.get('auth_failed'):
                             # rotated token / missing bucket: writes 401/403/404
                             # while /ping stays green (audit DP-3) — the operator
@@ -364,6 +430,9 @@ class EventHarvester:
                                            'token rotated or bucket missing; points '
                                            'are buffering until fixed')
                         if alert_mgr.sig_buffer:
+                            worker = getattr(app.state, 'history_archive', None)
+                            for bucket, wrong in (worker.troubles() if worker else []):
+                                alert_mgr.fire('warn', f'archive:{bucket}', 'InfluxDB', f'{bucket}: {wrong}' if bucket else wrong)
                             bp = ist.get('buffer_points') or 0
                             if bp > alert_mgr.buffer_points:
                                 alert_mgr.fire('warn', 'buffer', 'InfluxDB',
@@ -395,18 +464,12 @@ class EventHarvester:
                                 le = i.get('last_error')
                                 nm = i.get('name') or i.get('template') or ''
                                 if le:
-                                    k = ('vmeter:' + nm, round(le.get('ts') or 0, 1), le.get('message') or le.get('kind') or '')
-                                    if k not in seen:
-                                        seen.add(k)
-                                        event_log.add(le.get('level', 'error'), 'vMeter ' + nm,
-                                                      le.get('message') or le.get('kind') or 'error',
-                                                      le.get('kind', ''), le.get('ts'))
+                                    note('vMeter ' + nm, [{'level': 'error', **le}], key=f"vm:{i.get('id') or nm}")
                         except Exception:  # noqa: BLE001
                             pass
                     _vmeter_alerts(mgr)
                     _reconcile_episodes()
-                    if len(seen) > 3000:
-                        seen.clear()
+                    _sweep_alarms()
                     last_err["msg"] = ""               # a clean pass resets the dedupe
                 except Exception as e:  # noqa: BLE001
                     # Inner operations already guard themselves, so a top-level error

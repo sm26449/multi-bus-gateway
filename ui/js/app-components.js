@@ -19,13 +19,12 @@ Object.assign(JanitzaMonitor.prototype, {
     _componentChildrenHtml(parent, kids) {
         if (!kids.length) return '';
         const open = this._componentOpenState(parent.id);
-        const online = kids.filter(k => k.connected).length;
         const word = kids.length === 1 ? this.t('components.one', 'component') : this.t('components.many', 'components');
         return `
         <div class="component-toggle" role="button" tabindex="0" data-component-toggle="${this._esc(parent.id)}" data-key-enter
              aria-expanded="${open}" aria-controls="compUnits-${this._esc(parent.id)}" style="margin:-4px 0 4px 34px;font-size:12px;color:var(--text-secondary);cursor:pointer;display:inline-flex;gap:6px;align-items:center;">
             <i aria-hidden="true" class="bi bi-chevron-right component-chevron" style="transition:transform .15s;${open ? 'transform:rotate(90deg);' : ''}"></i>
-            <i aria-hidden="true" class="bi bi-boxes"></i> ${kids.length} ${word} · ${online}/${kids.length} ${this.t('endpoints.answeringShort', 'answering')}
+            <i aria-hidden="true" class="bi bi-boxes"></i> ${kids.length} ${word} · ${this._onlineHtml(kids)}
         </div>
         <div data-component-units="${this._esc(parent.id)}" id="compUnits-${this._esc(parent.id)}" style="display:${open ? '' : 'none'};
              margin-left:22px;border-left:2px solid var(--border,#e5e7eb);padding-left:8px;">
@@ -66,7 +65,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = this.t.bind(this);
         const parent = (this._devices || []).find(x => x.id === s.component_of) || { id: s.component_of };
         const reach = this._reachWords(parent);
-        const fact = (label, val) => `<div><div style="color:var(--text-secondary);font-size:11.5px;">${label}</div><div style="font-weight:600;font-size:13.5px;word-break:break-all;">${val}</div></div>`;
+        const fact = (label, val) => `<div><div style="color:var(--text-secondary);font-size:12px;">${label}</div><div style="font-weight:600;font-size:13.5px;word-break:break-all;">${val}</div></div>`;
         return `
         <div class="settings-card">
             <div class="settings-card-header"><h3><i aria-hidden="true" class="bi bi-diagram-3"></i> ${t('devices.tab.readVia', 'Read via')}</h3></div>
@@ -186,21 +185,22 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async addComponentUi(type, instance, name) {
         const s = this._devDetail;
-        if (!s) return;
+        if (!s || this._compAdding) return;              // one add at a time
         const body = {
             type: type || document.getElementById('compType')?.value,
             instance: String(instance ?? document.getElementById('compInstance')?.value ?? '').trim(),
         };
         const nm = (name ?? document.getElementById('compName')?.value ?? '').trim();
         if (nm) body.name = nm;
+        this._compAdding = true;
         try {
             const res = await this._componentCall(s.id, `/api/devices/${encodeURIComponent(s.id)}/components`, 'POST', body);
             this.showToast('success', this.t('components.added', 'Component added'), res.component?.name || '');
             await this.renderComponentsCard();
             if (this._compFoundLast) this._paintFoundComponents(this._compFoundLast);
         } catch (e) {
-            this.showToast('error', this.t('components.addFail', 'Could not add the component'), e.message);
-        }
+            this.showToast('error', this.t('components.addFail', 'Could not add the component'), this._errMsg(e));
+        } finally { this._compAdding = false; }
     },
 
     // Rename…, Disable… / Enable, Remove… of a component: from its page, its

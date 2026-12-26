@@ -390,15 +390,24 @@ def test_one_job_per_bus_a_preview_included_and_delete_cancels(tmp_path, slave, 
     r = client.post("/api/previews", json={"connection": {**_tcp(s.port), "unit_id": 1},
                                            "template": "eastron_sdm120", "confirm_open": True})
     assert r.status_code == 409 and "scan" in r.text
+    # a dialog opened again finds the scan that runs
+    mine = client.get("/api/bus-scan").json()["scans"]
+    assert [(x["job"], x["state"], x["total"]) for x in mine if x["state"] == "running"] == [(job["job"], "running", 30)]
+    assert mine[0]["bus"] == job["bus"] and "found" not in mine[0]
     assert client.delete(f"/api/bus-scan/{job['job']}").json()["cancelled"] is True
     ans = _wait(client, job["job"])
+    assert client.get("/api/bus-scan").json()["scans"][0]["state"] == "cancelled"
+    # and the bus is free again
+    again = _scan(client, {"connection": _tcp(s.port), "from": 1, "to": 1, "timeout": 0.2, "confirm_open": True})
+    assert _wait(client, again["job"])["state"] == "done"
     assert ans["state"] == "cancelled" and ans["done"] < 30
     assert client.get("/api/previews/" + job["job"]).status_code == 404     # a scan is not a preview
     assert client.get("/api/bus-scan/nope").status_code == 404
 
 
 @needs_tc
-def test_the_operator_may_scan_the_viewer_may_not_and_each_scan_is_audited(tmp_path, slave):
+def test_the_operator_may_scan_the_viewer_may_not_and_each_scan_is_audited(tmp_path, slave, monkeypatch):
+    monkeypatch.setattr("multibus.commissioning.preview.one_client_likely", lambda *_a: True)   # it asks, so the answer is audited
     from tests.security.test_operator_role import _build_clients
     s = slave(units={1: sdm_words()})
     c = _build_clients(tmp_path)

@@ -228,7 +228,11 @@ compatibility.
   `alertd_episodes.json` and retried, in order, until Klopot answers — so an
   outage and its recovery survive a Klopot restart, a network blip and a
   gateway restart (an episode left open by a restart is closed once the
-  gateway sees the device read, the sink connected, the alarm cleared…). A
+  gateway sees the device read, the sink connected, the alarm cleared…). An
+  opening that Klopot held back (a snooze, quiet hours, a throttle) or could
+  not deliver on any channel is sent again every 15 minutes while it lasts, so
+  it is announced once nothing holds it; one that was announced is never sent
+  again. A
   `400`/`403`/`404`/`422` is not retried. Other events are posted once: a 2xx
   (Klopot answers 202) is delivered and Klopot's outbox owns it from there; a
   failed post is written to the event log. Redirects are refused, so the API

@@ -250,6 +250,19 @@ const deafView = { state: 'done', mode: 'listen', values: [], groups: { total: 5
 check('check: a value read = checked', M.checkVerdict(okView) === 'ok');
 check('check: nothing answered = not checked', M.checkVerdict(deadView) === 'none');
 check('check: listening, groups heard = checked', M.checkVerdict(heardView) === 'ok');
+{
+  const c = (line_kind, code, mode = 'poll') => M.noAnswerChecks({ line_kind, mode, why: code ? { code } : null });
+  check('nothing answered, serial: A/B, address, line, termination, master', eq(c('serial', 'no_answer'), ['power', 'ab', 'unit', 'line', 'termination', 'master']));
+  check('nothing answered, a bridge: the same wires', eq(c('bridge', 'no_answer'), c('serial', 'no_answer')));
+  check('a bridge that refuses: its port, not the wires', c('bridge', 'refused')[0] === 'portClosed');
+  check('a port that is missing: the adapter, not the wires', eq(c('serial', 'port_missing'), ['port', 'holder']));
+  check('Modbus TCP without an answer: the unit first', eq(c('tcp', 'no_answer'), ['unit', 'oneClient', 'behind']));
+  check('no route: the address', c('tcp', 'no_route')[0] === 'ip' && c('http', 'timed_out')[0] === 'ip');
+  check('it answers with an exception: the model', c('serial', 'exception')[0] === 'model');
+  check('a listener: the other master must ask', eq(c('serial', 'silent', 'listen'), ['asks', 'ab', 'unit', 'line', 'termination']));
+  check('CAN, MQTT, HTTP have their own', c('can', 'silent')[0] === 'canHL' && c('mqtt', 'silent')[0] === 'topic' && c('http', 'not_json')[0] === 'url');
+  check('nothing known: no list', eq(M.noAnswerChecks(null), []));
+}
 check('check: listening, nothing heard = not checked', M.checkVerdict(deafView) === 'none');
 check('check: failed / cancelled / running', M.checkVerdict({ state: 'failed' }) === 'failed' && M.checkVerdict({ state: 'cancelled' }) === 'failed'
       && M.checkVerdict({ state: 'running' }) === 'running' && M.checkVerdict(null) === 'idle');
@@ -427,6 +440,14 @@ check('review: outputs off said off', (() => {
   const g = M.reviewStrip(Object.assign({}, would), t, { mqtt: false, influx: false });
   const r = Object.fromEntries(g.find(x => x.id === 'outputs').rows.map(x => [x.k, x.v]));
   return r.mqtt === 'off' && r.influxdb === 'off' && r.ha === 'off';
+})());
+check('review: an output whose service is off in Settings is reserved, not on (FE-10)', (() => {
+  const g = M.reviewStrip(Object.assign({}, would), t, { mqtt: true, influx: true, ha: true, svc: { mqtt: false, influx: true, ha: false } });
+  const r = Object.fromEntries(g.find(x => x.id === 'outputs').rows.map(x => [x.k, x.v]));
+  const names = { mqtt: 'a/b', influx: 'c', ha: 'on' }, all = { mqtt: true, influx: true, ha: true };
+  return r.mqtt === 'mbg/devices/hall · off in Settings' && r.influxdb === 'hall · hall' && r.ha === 'mbg_gw_dev_hall · off in Settings'
+    && eq(M.outWords(all, { mqtt: false, influx: true, ha: false }, names, t).mqtt, { on: false, text: 'a/b · off in Settings' })
+    && M.outWords(all, null, names, t).mqtt.on && eq(M.outWords({ mqtt: false, ha: true }, null, names, t).ha, { on: false, text: 'off' });
 })());
 check('dirty: a connection answered is something to lose', M.isDirty(Object.assign(M.blank(), { conn: seplosConn })));
 

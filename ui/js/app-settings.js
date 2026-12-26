@@ -115,6 +115,73 @@ Object.assign(JanitzaMonitor.prototype, {
             <button type="button" class="btn btn-ghost btn-sm" ${this._act('cfgReload', [f.name])}>${this._esc(this.t('common.retry', 'Try again'))}</button>`;
     },
 
+    // ── how long each bucket keeps its points (ADR-0078) ──
+    _keepText(s) {
+        return s ? this.tn('keep.days', Math.round(s / 86400), '{n} days') : this.t('keep.forever', 'for ever');
+    },
+
+    _keepArchive(b) {
+        const day = (ts) => new Date(ts * 1000).toLocaleDateString(this._loc(), { day: 'numeric', month: 'short', year: 'numeric' });
+        if (b.why === 'no_bucket') return '⚠ ' + this.t('keep.noBucket', 'none: the bucket does not exist, or the token may not see it');
+        const why = b.why || (b.last && b.last.state === 'error' ? 'error' : '');
+        if (why === 'name_taken') return '⚠ ' + this.t('keep.nameTaken', 'none: a bucket named {name} exists and is not the gateway’s', { name: b.bucket + '_5m' });
+        if (why === 'archive_expires') return '⚠ ' + this.t('keep.archiveExpires', 'none: {name} has an expiry; remove it in InfluxDB', { name: b.bucket + '_5m' });
+        if (why) return '⚠ ' + this.t('keep.archiveError', 'the last run failed; the next one is within the hour');
+        return b.archived_until ? this.t('keep.until', 'up to {date}', { date: day(b.archived_until) }) : this.t('keep.notYet', 'not begun');
+    },
+
+    async loadHistoryStorage(enabled = true) {
+        const box = document.getElementById('historyStorage');
+        if (!box) return;
+        const seq = this._keepSeq = (this._keepSeq || 0) + 1;
+        const say = (html) => { if (seq === this._keepSeq) box.innerHTML = html; };
+        if (!enabled) return say(`<p class="field-hint">${this._esc(this.t('keep.off', 'InfluxDB is off.'))}</p>`);
+        say(`<p class="field-hint">${this._esc(this.t('common.loading', 'Loading…'))}</p>`);
+        try {
+            const r = await fetch('/api/history/storage');
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(this._respError(r, d));
+            const rows = d.buckets.map(b => {
+                const blocked = b.change === 'shorter' && b.blocked;
+                const btn = !b.change ? '' : blocked
+                    ? `<span class="field-hint">${this._esc(this.t('keep.wait', 'can be shortened to {want} once the archive is complete', { want: this._keepText(b.wanted_s) }))}</span>`
+                    : `<button type="button" class="btn btn-ghost btn-sm" data-admin ${this._act('keepBucket', [b.bucket, b.change, b.wanted_s, b.refused || 0])}>${this._esc(this.t('keep.set', 'Keep {want}', { want: this._keepText(b.wanted_s) }))}</button>`;
+                return `<tr><td style="font-weight:500;">${this._esc(b.bucket)}</td>
+                    <td>${b.change === 'longer' ? '⚠ ' : ''}${this._esc(b.keep_s === null ? '—' : this._keepText(b.keep_s))}</td>
+                    <td>${this._esc(d.archive ? this._keepArchive(b) : this.t('keep.archiveOff', 'off'))}</td><td>${btn}</td></tr>`;
+            }).join('');
+            say(`<p class="field-hint">${this._esc(this.t('keep.hint', 'Every point is kept for the first period; what is older stays as one row every 5 minutes. The archive is brought up to date once an hour.'))}</p>
+                <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th scope="col" style="text-align:left;">${this._esc(this.t('keep.bucket', 'Bucket'))}</th>
+                <th scope="col" style="text-align:left;">${this._esc(this.t('keep.points', 'Every point'))}</th><th scope="col" style="text-align:left;">${this._esc(this.t('keep.archive', '5-minute archive'))}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`);
+        } catch (e) {
+            say(`<p class="field-hint" role="alert">${this._esc(this.t('keep.failed', 'The buckets could not be read: {why}', { why: this._loadWhy(e) }))}</p>
+                <button type="button" class="btn btn-ghost btn-sm" ${this._act('loadHistoryStorage')}>${this._esc(this.t('common.retry', 'Try again'))}</button>`);
+        }
+    },
+
+    async keepBucket(bucket, change, wanted, refused = 0) {
+        const want = this._keepText(wanted);
+        if (change === 'shorter') {
+            const before = new Date(Date.now() - wanted * 1000).toLocaleDateString(this._loc(), { day: 'numeric', month: 'long', year: 'numeric' });
+            const ok = await this.confirmAction({
+                title: this.t('keep.shortTitle', 'Delete the full resolution before {date}?', { date: before }),
+                message: this.t('keep.shortText', '{bucket} will keep every point for {want}. What is older is deleted for good; one row every 5 minutes stays in the archive.', { bucket, want })
+                    + (refused ? ' ' + this.tn('keep.refused', refused, 'InfluxDB refused {n} rows of the archive: those are lost.') : ''),
+                confirmLabel: this.t('keep.set', 'Keep {want}', { want }),
+            });
+            if (!ok) return;
+        }
+        try {
+            const r = await fetch(`/api/history/storage/${encodeURIComponent(bucket)}/keep`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keep_s: wanted }) });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(this._respError(r, d));
+            this.showToast('success', this.t('keep.done', '{bucket}: every point is kept {want}', { bucket, want }));
+        } catch (e) {
+            this.showToast('error', this.t('keep.notDone', '{bucket} was not changed: {why}', { bucket, why: this._loadWhy(e) }));
+        }
+        this.loadHistoryStorage();
+    },
+
     // get() → what fill(…) shows. Edits not saved yet stay (unless force); an
     // answer older than the last read or save is dropped.
     async _cfgLoad(name, get, fill, { force = false } = {}) {
@@ -140,6 +207,47 @@ Object.assign(JanitzaMonitor.prototype, {
             f.state = 'failed'; f.why = this._loadWhy(e);
         }
         this._cfgPaint(f);
+    },
+
+    // ── one answer to "is anything here not saved?" for every settings form: asked on
+    // leaving the page, on a change of tab, and by the browser on a reload ──
+    _cfgDirtyForms() {
+        if (this._isAdminView && !this._isAdminView()) return [];      // nothing this account could save
+        const forms = Object.keys(this._CFG_FORMS).filter(n => {
+            const f = (this._cfgFormsNow || {})[n];
+            return !!f && f.state === 'ready' && !!(n === 'security' ? this._secDirty : f.dirty);
+        });
+        // the site's attributes have an editor of their own, on the Site tab
+        if (this._attrState?.host?.closest('#configPage') && this._attrDirty()) forms.push('site');
+        return forms;
+    },
+
+    // the tabs those forms are on, as their buttons name them
+    _cfgDirtyNames(forms) {
+        return [...new Set(forms.map(n => {
+            const root = n === 'site' ? this._attrState.host : this._cfgForm(n).root;
+            const tab = root?.closest('[data-cfgpanel]')?.dataset.cfgpanel;
+            return document.querySelector(`#configSubtabs [data-cfgtab="${tab}"]`)?.textContent.trim() || n;
+        }))].join(', ');
+    },
+
+    _cfgAskLeave() {
+        return this.confirmAction({
+            title: this.t('security.leaveTitle', 'Leave without saving?'),
+            message: this.t('settings.leaveUnsaved', 'There are changes not saved in: {tabs}. Leaving puts the saved values back.', { tabs: this._cfgDirtyNames(this._cfgDirtyForms()) }),
+            confirmLabel: this.t('security.leave', 'Leave'),
+            cancelLabel: this.t('security.stay', 'Stay'),
+        });
+    },
+
+    // reload: the page stays open, so the stored values are read back into it
+    _cfgDiscard({ reload = false } = {}) {
+        for (const n of this._cfgDirtyForms()) {
+            if (n === 'security') { this._secDiscard(); continue; }
+            if (n === 'site') { this.attrCancel(); continue; }
+            this._cfgForm(n).dirty = false;
+            if (reload) this.cfgReload(n);
+        }
     },
 
     cfgReload(name) {
@@ -196,6 +304,8 @@ Object.assign(JanitzaMonitor.prototype, {
     _cfgWhy(r, d) {
         const det = d && d.detail;
         if (Array.isArray(det)) return det.map(x => [(x.loc || []).slice(1).join('.'), x.msg].filter(Boolean).join(': ')).join('; ');
+        const why = this._whySaid(det);
+        if (why) return why;
         const said = det && typeof det === 'object' ? [...Object.values(det.fields || {}), ...(det.errors || [])] : [];
         return [...new Set(said)].join('; ') || (typeof det === 'string' && det) || `HTTP ${r.status}`;
     },
@@ -279,6 +389,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 setVal('cfgMqttBroker', mqtt.broker || '');
                 setVal('cfgMqttPort', mqtt.port ?? 1883);
                 setVal('cfgMqttUsername', mqtt.username || '');
+                this._secretShow('mqtt', mqtt.password_set);
                 setVal('cfgMqttPublishMode', mqtt.publish_mode || 'changed');
                 setVal('cfgMqttQos', mqtt.qos || 0);
                 setChk('cfgMqttRetain', mqtt.retain !== false);
@@ -300,12 +411,16 @@ Object.assign(JanitzaMonitor.prototype, {
             this._cfgLoad('influx', read('/api/config/influxdb', ID), ([influx, identity]) => {
                 setChk('cfgInfluxEnabled', influx.enabled);
                 setVal('cfgInfluxUrl', influx.url || '');
+                this._secretShow('influx', influx.token_set);
                 setVal('cfgInfluxOrg', influx.org || '');
                 setVal('cfgInfluxBucket', influx.bucket || '');
                 setVal('cfgInfluxWriteInterval', influx.write_interval ?? 5);      // 0 = no minimum gap
                 setVal('cfgInfluxPublishMode', influx.publish_mode || 'changed');
                 // the stored value, 0 included — never a blank that means "built in" (ADR-0029)
                 setVal('cfgInfluxHeartbeat', influx.heartbeat_interval ?? '');
+                setVal('cfgInfluxRawDays', influx.raw_days ?? '');
+                setChk('cfgInfluxArchive', influx.archive !== false);
+                this.loadHistoryStorage(influx.enabled);
                 this._identityPattern('cfgInfluxDefaultBucket', identity, 'bucket');
                 this.toggleSettingsBody('influx', influx.enabled);
             }, { force }),
@@ -352,11 +467,11 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async loadSecurity({ force = false } = {}) {
         await this._cfgLoad('security',
-            () => Promise.all([this._getJson('/api/config/security'), this._getJson('/api/config/ui-security')]),
-            ([sec, ui]) => {
-                this._secData = { sec, ui };
+            () => Promise.all(['/api/config/security', '/api/config/ui-security', '/api/config/mqtt'].map(u => this._getJson(u))),
+            ([sec, ui, mqtt]) => {
+                this._secData = { sec, ui, mqtt };
                 this._secError = '';
-                this._secFill(sec, ui);
+                this._secFill(sec, ui, mqtt);
             }, { force });
         const f = this._cfgForm('security');
         if (f.state === 'failed') {
@@ -369,11 +484,14 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     // puts the stored values in the form (on load, and when edits are dropped)
-    _secFill(sec, ui) {
+    _secFill(sec, ui, mqtt) {
         const v = id => document.getElementById(id);
         v('cfgAllowlist').value = (sec.allowlist || []).join('\n');
+        v('cfgMetricsAllow').value = (sec.metrics_allowlist || []).join('\n');
+        this._secMetricsError([]);
         if (v('cfgAllowWrites')) v('cfgAllowWrites').checked = !!sec.allow_writes;
         if (v('cfgAllowNonlanHttp')) v('cfgAllowNonlanHttp').checked = !!sec.allow_nonlan_http_devices;
+        v('cfgAllowWriteEntities').checked = !!(mqtt || {}).allow_write_entities;
         const ipEl = v('allowlistYourIp');
         if (ipEl) ipEl.textContent = sec.your_ip
             ? this.t('security.allowlist.yourIp', 'Your current IP:') + ' ' + sec.your_ip : '';
@@ -391,9 +509,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (v('cfgNodesUrl')) v('cfgNodesUrl').value = ui.nodes_url || '';
         v('cfgLockoutN').value = ui.lockout_threshold ?? 5;
         v('cfgLockoutMin').value = ui.lockout_minutes ?? 5;
-        v('cfgAuthPass').value = '';
-        v('cfgViewerPass').value = '';
-        v('cfgOperatorPass').value = '';
+        this._secClearPasswords();
         v('authFields').style.display = ui.auth_enabled ? '' : 'none';
         this._secSnap = this._secFormState();
         this._secCheckDirty();
@@ -409,11 +525,24 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // "leave without saving": the form goes back to what is stored
     _secDiscard() {
-        if (this._secData) this._secFill(this._secData.sec, this._secData.ui);
+        if (this._secData) this._secFill(this._secData.sec, this._secData.ui, this._secData.mqtt);
         this._secDirty = false;
     },
 
-    // listeners wired once: the dirty check, the tab keys, and a reload guard
+    _secClearPasswords() {
+        for (const id of ['cfgAuthPass', 'cfgViewerPass', 'cfgOperatorPass']) {
+            for (const el of [id, id + '2']) document.getElementById(el).value = '';
+        }
+    },
+
+    // a new password, typed twice: undefined when the field is blank
+    _secPassword(id) {
+        const one = document.getElementById(id), two = document.getElementById(id + '2');
+        if (one.value === two.value) return one.value || undefined;
+        throw Object.assign(new Error(this.t('security.auth.mismatch', 'The two passwords are not the same.')), { field: two });
+    },
+
+    // listeners wired once: the dirty check and the tab keys
     _secWire() {
         const tabs = document.getElementById('secTabs');
         if (!tabs || tabs._wired) return;
@@ -432,10 +561,6 @@ Object.assign(JanitzaMonitor.prototype, {
             if (j < 0) return;
             ev.preventDefault();
             this.securityTab(names[j]);
-        });
-        // a reload, a logout or a re-login would drop the edits silently
-        window.addEventListener('beforeunload', ev => {
-            if (this._secDirty) { ev.preventDefault(); ev.returnValue = ''; }
         });
     },
 
@@ -494,7 +619,7 @@ Object.assign(JanitzaMonitor.prototype, {
             return;
         }
         const P = SecurityModel.posture(D.sec, D.ui, {
-            https: location.protocol === 'https:', passkeys: this._secPasskeys || [], tokens: this._secTokens || [] });
+            https: location.protocol === 'https:', passkeys: this._secPasskeys || [], tokens: this._secTokens ?? null });
         const note = document.getElementById('secAccessNote');
         if (note) note.hidden = P.login;
         const cls = P.warnings ? 'st-warn' : '';
@@ -544,11 +669,62 @@ Object.assign(JanitzaMonitor.prototype, {
         }
     },
 
+    // the entries of the /metrics list that are not an address, said under it
+    _secMetricsError(bad) {
+        const box = document.getElementById('cfgMetricsAllow'), p = document.getElementById('cfgMetricsAllowError');
+        p.textContent = bad.length ? this.t('security.metrics.bad', 'Not an IP address or a subnet: {list}', { list: bad.join(', ') }) : '';
+        p.hidden = !bad.length;
+        box.toggleAttribute('aria-invalid', !!bad.length);
+        if (bad.length) box.setAttribute('aria-invalid', 'true');
+    },
+
     saveSecurity() {
         const v = id => document.getElementById(id);
         return this._cfgSave('security', async f => {
+            const list = v('cfgAllowlist').value.split('\n').map(s => s.trim()).filter(Boolean);
+            const was = (this._secData && this._secData.sec) || {};
+            const metrics = v('cfgMetricsAllow').value.split('\n').map(s => s.trim()).filter(Boolean);
+            // asked before anything is stored: the accounts are saved first
+            this._secMetricsError([]);
+            try {
+                if (metrics.length) await this._cfgPost('/api/config/security', { metrics_allowlist: metrics, dry_run: true });
+            } catch (e) {
+                const bad = [...String(e.message).matchAll(/invalid IP\/CIDR: ([^·;]+)/g)].map(m => m[1].trim());
+                if (!bad.length) throw e;
+                this._secMetricsError(bad);
+                this.securityTab('network');
+                v('cfgMetricsAllow').focus({ preventScroll: true });
+                v('cfgMetricsAllow').scrollIntoView({ block: 'center' });      // not under the save bar
+                this._cfgSay(f, this.t('security.notSaved', 'Nothing was saved'), 'err');
+                return;
+            }
+            if (list.length) {
+                const chk = await this._cfgPost('/api/config/security', { allowlist: list, dry_run: true });
+                if (!chk.covers_you) {
+                    const add = await this.confirmAction({
+                        title: this.t('security.lockoutTitle', 'This list shuts you out'),
+                        message: this.t('security.lockoutMsg', 'Your address, {ip}, is not in the list. Once saved, this browser is refused and the list can only be corrected in the file on the host.', { ip: chk.your_ip }),
+                        confirmLabel: this.t('security.lockoutAdd', 'Add my address and save'),
+                    });
+                    if (!add) { this._cfgSay(f, this.t('security.notSaved', 'Nothing was saved'), 'err'); return; }
+                    v('cfgAllowlist').value = [...list, chk.your_ip].join('\n');
+                }
+            }
+            if (v('cfgAllowWrites')?.checked && was.allow_writes === false && !await this.confirmAction({
+                title: this.t('security.writesOnTitle', 'Turn writes on?'),
+                message: this.t('security.writesOnMsg', 'Armed rules, enabled commands and an armed virtual BMS start writing to the devices as soon as this is saved.'),
+                confirmLabel: this.t('security.writesOnGo', 'Turn writes on'), danger: true,
+            })) { this._cfgSay(f, this.t('security.notSaved', 'Nothing was saved'), 'err'); return; }
+            const mqttWas = !!((this._secData && this._secData.mqtt) || {}).allow_write_entities;
+            const mqttOn = v('cfgAllowWriteEntities').checked;
+            if (mqttOn && !mqttWas && !await this.confirmAction({
+                title: this.t('security.mqttWritesOnTitle', 'Allow writes over MQTT?'),
+                message: this.t('security.mqttWritesOnMsg', 'Whoever may publish on the broker, Home Assistant included, can then write to the devices that are not write-locked. The broker login is the only check on those messages.'),
+                confirmLabel: this.t('security.mqttWritesOnGo', 'Allow writes over MQTT'), danger: true,
+            })) { this._cfgSay(f, this.t('security.notSaved', 'Nothing was saved'), 'err'); return; }
             const net = {
                 allowlist: v('cfgAllowlist').value.split('\n').map(s => s.trim()).filter(Boolean),
+                metrics_allowlist: metrics,
                 allow_writes: v('cfgAllowWrites') ? v('cfgAllowWrites').checked : undefined,
                 allow_nonlan_http_devices: v('cfgAllowNonlanHttp') ? v('cfgAllowNonlanHttp').checked : undefined,
             };
@@ -565,37 +741,56 @@ Object.assign(JanitzaMonitor.prototype, {
                 lockout_threshold: this._cfgNum('cfgLockoutN', { min: 1, int: true }),
                 lockout_minutes: this._cfgNum('cfgLockoutMin', { min: 1, int: true }),
             };
-            if (v('cfgAuthPass').value) ui.auth_password = v('cfgAuthPass').value;
-            if (v('cfgViewerPass').value) ui.viewer_password = v('cfgViewerPass').value;
-            if (v('cfgOperatorPass').value) ui.operator_password = v('cfgOperatorPass').value;
+            for (const [id, key] of [['cfgAuthPass', 'auth_password'], ['cfgViewerPass', 'viewer_password'], ['cfgOperatorPass', 'operator_password']]) {
+                const pass = this._secPassword(id);
+                if (pass) ui[key] = pass;
+            }
             // two endpoints. Accounts first: they are the ones refused for more than a
             // typo. But turning login or HTTPS on may end this page's session (a Secure
             // cookie does not come back over HTTP), so then they go last
             const had = (this._secData && this._secData.ui) || {};
+            // the server drops what belongs to a name that is gone; an empty admin name keeps the old one
+            const gone = ['auth_username', 'viewer_username', 'operator_username']
+                .filter(k => had[k] && ui[k] !== had[k] && (ui[k] || k !== 'auth_username')).map(k => had[k]);
+            if (gone.length && !await this.confirmAction({
+                title: this.t('security.renameTitle', 'Rename or remove: {names}?', { names: gone.join(', ') }),
+                message: this.t('security.renameMsg', 'The passkeys of this account are deleted and everyone signed in, except you, has to sign in again.'),
+                confirmLabel: this.t('security.renameGo', 'Save and end the sessions'), danger: true,
+            })) { this._cfgSay(f, this.t('security.notSaved', 'Nothing was saved'), 'err'); return; }
+            // turning login on ends the live connection of every page, this one too: expected, not an outage
+            if (ui.auth_enabled && !had.auth_enabled) this._outageSaid = true;
             const last = (ui.auth_enabled && !had.auth_enabled) || (ui.tls_enabled && !had.tls_enabled);
             const steps = [['ui', '/api/config/ui-security', ui], ['sec', '/api/config/security', net]];
             if (last) steps.reverse();
+            // the MQTT switch is stored with the broker's settings; before the accounts when those go last
+            if (mqttOn !== mqttWas) steps.splice(last ? 1 : 2, 0, ['mqtt', '/api/config/mqtt', { allow_write_entities: mqttOn }]);
             const done = {};
             for (const [key, url, body] of steps) {
                 try {
                     done[key] = await this._cfgPost(url, body);
                 } catch (e) {
-                    const half = Object.keys(done)[0];
-                    if (!half) throw e;
+                    const halves = Object.keys(done);
+                    if (!halves.length) throw e;
                     // half is stored: "leave without saving" must go back to that, not
                     // to what was before it, and saved passwords are not sent twice
-                    if (half === 'ui') ['cfgAuthPass', 'cfgViewerPass', 'cfgOperatorPass'].forEach(id => { v(id).value = ''; });
-                    await this._getJson(half === 'ui' ? '/api/config/ui-security' : '/api/config/security')
-                        .then(now => { if (this._secData) this._secData[half] = now; }).catch(() => {});
+                    if (done.ui) this._secClearPasswords();
+                    for (const h of halves) {
+                        await this._getJson(steps.find(s => s[0] === h)[1])
+                            .then(now => { if (this._secData) this._secData[h] = now; }).catch(() => {});
+                    }
                     this._secCheckDirty();
                     const why = this._loadWhy(e);
-                    throw new Error(half === 'ui'
+                    if (key === 'mqtt') throw new Error(done.ui
+                        ? this.t('security.halfSavedMqtt', 'everything else was saved; the switch for writes over MQTT was not: {why}', { why })
+                        : this.t('security.halfSavedOnlyNet', 'only the network list and the main write switch were saved; writes over MQTT, login and HTTPS were not: {why}', { why }));
+                    throw new Error(done.ui
                         ? this.t('security.halfSaved', 'login and HTTPS were saved; the network list and the write switches were not: {why}', { why })
                         : this.t('security.halfSavedNet', 'the network list and the write switches were saved; login and HTTPS were not: {why}', { why }));
                 }
             }
             const res = done.ui;
             this._secDirty = false;
+            if (!!ui.auth_enabled !== !!had.auth_enabled && await this._checkAuth()) this._paintLogout();
             await this.loadSecurity({ force: true });
             this._cfgSay(f, '✓ ' + this.t('common.saved', 'Saved'), 'ok');
             this.showToast('success', this.t('security.saved', 'Security updated'),
@@ -723,11 +918,22 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     // Show one Config sub-tab panel (mqtt|influxdb|backup|security).
-    switchConfigTab(name) {
+    switchConfigTab(name, { leave = false } = {}) {
         if (!name) name = 'mqtt';
+        if (!leave && this._cfgTab && name !== this._cfgTab && this._cfgDirtyForms().length) {
+            this._cfgAskLeave().then(ok => {
+                if (!ok) return;
+                this._cfgDiscard({ reload: true });
+                this.switchConfigTab(name, { leave: true });
+            });
+            return;
+        }
         this._cfgTab = name;
-        document.querySelectorAll('#configSubtabs .config-main-tab').forEach(t =>
-            t.classList.toggle('active', t.dataset.cfgtab === name));
+        document.querySelectorAll('#configPage .cfg-panel').forEach(p => { p.id = p.id || 'cfgPanel-' + p.dataset.cfgpanel; });
+        document.querySelectorAll('#configSubtabs .config-main-tab').forEach(t => {
+            t.dataset.panelId = document.querySelector(`#configPage .cfg-panel[data-cfgpanel="${CSS.escape(t.dataset.cfgtab)}"]`)?.id || '';
+            t.classList.toggle('active', t.dataset.cfgtab === name);
+        });
         this._tabAria('#configSubtabs');
         document.querySelectorAll('#configPage .cfg-panel').forEach(p =>
             p.style.display = p.dataset.cfgpanel === name ? '' : 'none');
@@ -750,7 +956,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const rb = document.getElementById('cfgCanRefresh');
         if (rb && !rb._wired) { rb._wired = true; rb.addEventListener('click', () => this.loadCanInterfaces()); }
         let data;
-        try { data = await (await fetch('/api/can-interfaces')).json(); }
+        try { data = await this._getJson('/api/can-interfaces'); }
         catch (e) { el.innerHTML = `<p style="color:var(--danger,#c0392b);">${this._esc(this._errMsg(e))}</p>`; return; }
         const itfs = data.interfaces || [];
         if (!itfs.length) {
@@ -772,10 +978,9 @@ Object.assign(JanitzaMonitor.prototype, {
             : `<span class="field-hint">${this._esc(t('can.noReaders', 'none'))}</span>`;
         return `
         <div class="settings-card" data-can="${this._esc(i.name)}">
-            <div class="settings-card-header" style="flex-wrap:wrap;gap:8px;">
-                <h3 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                    <span class="status-dot" style="--dot:${dot}" aria-hidden="true"></span>
-                    <code>${this._esc(i.name)}</code>
+            <div class="settings-card-header card-head">
+                <h3>
+                    <span class="card-name"><span class="status-dot" style="--dot:${dot}" aria-hidden="true"></span><code>${this._esc(i.name)}</code></span>
                     <span class="sink-pill ${pill}">${this._esc(mode)}</span>
                     ${i.up === false ? `<span class="sink-pill off">${this._esc(t('can.down', 'down'))}</span>` : ''}
                 </h3>
@@ -794,14 +999,23 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async switchCanMode(name, mode) {
         const t = (k, d, p) => this.t(k, d, p);
+        if (mode === 'listen_only' && !await this.confirmAction({
+            title: t('can.toListenTitle', 'Switch {name} to Listen-only?', { name }),
+            message: t('can.toListenMsg', 'The interface stops sending at once. A Virtual BMS armed on it goes silent, and the inverter sees the loss of its BMS. Reading goes on.'),
+            confirmLabel: t('can.toListen', 'Switch to Listen-only'),
+        })) return;
         if (mode === 'transmit' && !await this.confirmAction({
             title: t('can.toTransmitTitle', 'Switch {name} to Transmit?', { name }),
             message: t('can.toTransmitMsg', 'The interface will be able to send on the bus. A Virtual BMS armed on it will then transmit to the inverter.'),
             confirmLabel: t('can.toTransmit', 'Switch to Transmit'), danger: true,
         })) return;
         try {
-            const r = await fetch(`/api/can-interfaces/${encodeURIComponent(name)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) });
-            const d = await r.json().catch(() => ({}));
+            const send = () => fetch(`/api/can-interfaces/${encodeURIComponent(name)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) });
+            let r = await send(), d = await r.json().catch(() => ({}));
+            if (!r.ok && d.detail?.prerequisites) {            // the guided dialog (ADR-0046)
+                if (!await this._resolvePrerequisites(d.detail.prerequisites)) return;
+                r = await send(); d = await r.json().catch(() => ({}));
+            }
             if (!r.ok) { this.showToast('error', t('can.switchFail', 'Could not switch {name}', { name }), d.detail?.errors ? d.detail.errors.join(' ') : this._errMsg(d)); return; }
             this.showToast('success', t('can.switched', '{name} switched', { name }), '');
             this.loadCanInterfaces();
@@ -873,6 +1087,42 @@ Object.assign(JanitzaMonitor.prototype, {
             const f = document.getElementById('mqttTlsFields');
             if (f) f.style.display = e.target.checked ? '' : 'none';
         });
+        // a reload, a logout or a re-login would drop the edits silently
+        window.addEventListener('beforeunload', ev => {
+            if (this.currentPage === 'config' && this._cfgDirtyForms().length) { ev.preventDefault(); ev.returnValue = ''; }
+        });
+    },
+
+    // ── a stored secret: the server says whether there is one, never what it is ──
+    _SECRETS: {
+        mqtt:   ['cfgMqttPassword', 'password'],
+        influx: ['cfgInfluxToken', 'token'],
+    },
+
+    _secretShow(section, stored) {
+        const el = document.getElementById(this._SECRETS[section][0]);
+        el.value = '';
+        // the attribute too: a language switch writes the placeholder from it
+        el.setAttribute('data-i18n-placeholder', stored ? 'common.phStored' : section === 'influx' ? 'common.phRequired' : 'common.phOptional');
+        el.placeholder = stored ? this.t('common.phStored', 'stored, leave blank to keep')
+            : section === 'influx' ? this.t('common.phRequired', '(required)') : this.t('common.phOptional', '(optional)');
+        document.getElementById(el.id + 'Remove').style.display = stored ? '' : 'none';    // .btn's display beats [hidden]
+    },
+
+    async removeSecret(section) {
+        const [id, field] = this._SECRETS[section], broker = section === 'mqtt';
+        const name = document.querySelector(`label[for="${id}"]`)?.textContent.trim() || field;
+        if (!await this.confirmAction({
+            title: this.t('secret.removeTitle', 'Remove the stored value: {name}?', { name }),
+            message: this.t('secret.removeMsg', 'It is deleted from the configuration now. A connection that is open keeps it until the next Save & Apply or restart.'),
+            confirmLabel: this.t('common.remove', 'Remove'), danger: true,
+            submit: async () => {
+                try { await this._cfgPost(broker ? '/api/config/mqtt' : '/api/config/influxdb', { [field]: '' }); return null; } catch (e) { return this._loadWhy(e); }
+            },
+        })) return;
+        this._secretShow(section, false);
+        (this._cfgUnapplied = this._cfgUnapplied || {})[section] = true;
+        this.showToast('success', this.t('secret.removed', 'Removed: {name}', { name }));
     },
 
     // Build [endpoint, body] for one settings section from its form fields.
@@ -903,6 +1153,8 @@ Object.assign(JanitzaMonitor.prototype, {
             publish_mode: val('cfgInfluxPublishMode'),
             // a blank field keeps the stored value, as its hint says
             heartbeat_interval: this._cfgNum('cfgInfluxHeartbeat', { min: 0, max: 86400, int: true, blank: true }),
+            raw_days: this._cfgNum('cfgInfluxRawDays', { min: Number(val('cfgInfluxRawDays')) === 0 ? 0 : 30, max: 3650, int: true, blank: true }),
+            archive: chk('cfgInfluxArchive', true),
         }];
     },
 
@@ -926,7 +1178,10 @@ Object.assign(JanitzaMonitor.prototype, {
         if (enabled) {
             const key = this._applyResultKey[section] || section;
             const svc = applyData?.results ? applyData.results[key] : undefined;
-            if (svc === false) return { state: 'not_applied', reason: 'service' };
+            if (svc === false) {
+                const why = applyData?.reasons?.[key];
+                return why ? { state: 'not_applied', reason: 'service', why } : { state: 'not_applied', reason: 'service' };
+            }
         }
         return { state: 'applied' };
     },
@@ -939,11 +1194,19 @@ Object.assign(JanitzaMonitor.prototype, {
     // response must be inspected, not awaited-and-ignored.
     saveAndApply(section) {
         return this._cfgSave(section, async f => {
+            // nothing typed and the last apply took: applying again only drops and
+            // makes again a connection that works, so it takes a second press
+            if (!f.dirty && !(this._cfgUnapplied || {})[section] && this._cfgServiceUp(section)) {
+                (this._cfgUnapplied = this._cfgUnapplied || {})[section] = true;
+                this._cfgSay(f, this.t('settings.nothingToSave', 'Nothing changed, so nothing was sent. Press again to reconnect anyway.'), 'ok');
+                return;
+            }
             // 1. Save the section. A refusal throws: nothing was persisted — not a
             // saved-but-not-applied state.
             const [url, body] = this._gatherSettings(section);
             await this._cfgPost(url, body);
             f.saved();
+            if (body[this._SECRETS[section][1]]) this._secretShow(section, true);
             // 2. Apply, and inspect the outcome instead of assuming success.
             let applyOk = false, applyData = {};
             try {
@@ -955,17 +1218,28 @@ Object.assign(JanitzaMonitor.prototype, {
             }
             const outcome = this._applyOutcome(section, body.enabled !== false, applyOk, applyData);
             await this.loadStatus();   // reflect the real connection state either way
+            if (section === 'influx') this.loadHistoryStorage(body.enabled);     // the list is judged by what was saved
+            (this._cfgUnapplied = this._cfgUnapplied || {})[section] = outcome.state !== 'applied';
             if (outcome.state === 'applied') {
                 this._cfgSay(f, '✓ ' + this.t('settings.saved', 'Saved & applied'), 'ok');
             } else {
                 // Saved to config.yaml, but the running service was NOT updated. Keep
                 // the message visible (no auto-fade) — the re-enabled button is the retry.
-                const tail = outcome.reason === 'service'
+                const told = { token_missing: this.t('settings.influxNoToken', 'InfluxDB refuses the write: no token is set. Enter the token and apply again'),
+                               refused: this.t('settings.influxRefused', 'InfluxDB refuses the write with this token: it is wrong, or it may not write to this bucket'),
+                               not_found: this.t('settings.influxNotFound', 'InfluxDB does not know this bucket or this organisation'),
+                               unreachable: this.t('settings.influxUnreachable', 'InfluxDB does not answer at this address') }[outcome.why];
+                const tail = told || (outcome.reason === 'service'
                     ? this.t('settings.applyServiceFailed', 'the service did not reconnect — check the settings and apply again')
-                    : (outcome.reason || this.t('settings.applyFailedGeneric', 'the running service was not updated'));
+                    : (outcome.reason || this.t('settings.applyFailedGeneric', 'the running service was not updated')));
                 this._cfgSay(f, `⚠ ${this.t('settings.savedNotApplied', 'Saved, but not applied')}: ${tail}`, 'warn');
             }
         });
+    },
+
+    // the service of a section works now (so an unchanged save has nothing to do)
+    _cfgServiceUp(section) {
+        return !!(this._svcUp || {})[section];
     },
 
     // General settings (report timezone): validated server-side against the
@@ -1046,23 +1320,8 @@ Object.assign(JanitzaMonitor.prototype, {
         const editor = document.getElementById('rawConfigEditor');
 
         // Prepare config data for display
-        const configData = this.selectedRegisters.map(reg => ({
-            address: reg.address,
-            name: reg.name,
-            label: reg.label,
-            unit: reg.unit,
-            description: reg.description,
-            data_type: reg.data_type,
-            poll_group: reg.poll_group,
-            mqtt_enabled: reg.mqtt_enabled,
-            mqtt_topic: reg.mqtt_topic,
-            influxdb_enabled: reg.influxdb_enabled,
-            influxdb_measurement: reg.influxdb_measurement,
-            influxdb_tags: reg.influxdb_tags,
-            ui_show_on_dashboard: reg.ui_show_on_dashboard,
-            ui_widget: reg.ui_widget,
-            ui_config: reg.ui_config
-        }));
+        // every field of a row: one left out here went back to its default at the save (AUD-UI-2)
+        const configData = this.selectedRegisters;
 
         editor.value = JSON.stringify(configData, null, 2);
         this.openModal('rawConfigModal');
@@ -1092,26 +1351,26 @@ Object.assign(JanitzaMonitor.prototype, {
             const parsed = JSON.parse(editor.value);
 
             if (!Array.isArray(parsed)) {
-                throw new Error('Configuration must be an array');
+                throw new Error(this.t('raw.notList', 'the configuration must be a list'));
             }
 
             // Validate each register
             for (let i = 0; i < parsed.length; i++) {
                 const reg = parsed[i];
-                if (!reg.address || typeof reg.address !== 'number') {
-                    throw new Error(`Register ${i + 1}: missing or invalid 'address'`);
+                if (!Number.isInteger(reg?.address)) {
+                    throw new Error(this.t('raw.badAddress', "row {n}: 'address' must be a whole number", { n: i + 1 }));
                 }
                 if (!reg.name || typeof reg.name !== 'string') {
-                    throw new Error(`Register ${i + 1}: missing or invalid 'name'`);
+                    throw new Error(this.t('raw.badName', "row {n}: 'name' is missing", { n: i + 1 }));
                 }
             }
 
-            statusEl.textContent = `Valid JSON - ${parsed.length} measurements`;
+            statusEl.textContent = this.t('raw.valid', 'Valid, measurements: {n}', { n: parsed.length });
             statusEl.className = 'editor-status valid';
             return true;
 
         } catch (e) {
-            statusEl.textContent = `Error: ${e.message}`;
+            statusEl.textContent = this.t('raw.invalid', 'Not valid: {why}', { why: e.message });
             statusEl.className = 'editor-status invalid';
             return false;
         }
@@ -1132,7 +1391,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const response = await this._selSave(this._rawSel, this._regDeviceQS(), parsed);
 
             if (!response.ok) {
-                throw new Error('Save failed');
+                throw new Error(this._respError(response, await response.json().catch(() => ({}))));
             }
 
             this.closeRawConfigModal();
@@ -1144,19 +1403,52 @@ Object.assign(JanitzaMonitor.prototype, {
         } catch (error) {
             this.showToast('error', this.t('toast.saveFailed', 'Save Failed'), error.message);
         } finally {
-            this.setButtonLoading(btn, false, 'Save & Apply');
+            this.setButtonLoading(btn, false);
         }
     },
 
     // ── Backup / Restore ────────────────────────────────────────────────────
-    exportConfig() {
+    async exportConfig() {
+        if (this._exporting) return;
+        this._exporting = true;
         const secrets = document.getElementById('backupSecrets')?.checked ? 'true' : 'false';
-        const a = document.createElement('a');
-        a.href = `/api/config/export?include_secrets=${secrets}`;
-        a.download = 'modbus-gateway-config-backup.zip';
-        a.click();
-        this.showToast('info', this.t('backup.exported', 'Backup downloaded'),
-                       this.t('backup.exportedMsg', 'Keep it somewhere safe.'));
+        let left = '';
+        try {
+            // fetched, not linked: a refusal (secrets are the administrator's) is said, never saved as a file
+            const r = await fetch(`/api/config/export?include_secrets=${secrets}`);
+            if (!r.ok) throw new Error(this._respError(r, await r.json().catch(() => ({}))));
+            left = r.headers.get('X-Backup-Left-Out');
+            const url = URL.createObjectURL(await r.blob());
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'multibus-config-backup.zip';
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+        } catch (e) {
+            this.showToast('error', this.t('backup.exportFail', 'Backup not made'), this._loadWhy(e));
+            return;
+        } finally { this._exporting = false; }
+        if (left) this.showToast('warning', this.t('backup.exported', 'Backup downloaded'),
+            this.t('backup.leftOut', 'These files could not be read and are not in the backup: {list}. Repair them and export again.', { list: left }), 12000);
+        else this.showToast('info', this.t('backup.exported', 'Backup downloaded'),
+            this.t('backup.exportedMsg', 'Keep it somewhere safe.'));
+    },
+
+    // what a backup does to the rules and the sequences (ADR-0077), a sentence a line
+    _backupControlText(res) {
+        const r = res?.rules, s = res?.sequences, out = [];
+        if (!r || !s) return '';
+        if (!r.in_backup && !s.in_backup) return this.t('backup.noRules', 'This backup holds no rules and no sequences (an older version made it, or it could not read them). Yours stay as they are.');
+        const names = l => l.map(x => x.id || x).join(', ');
+        const came = [...r.added, ...r.replaced], armed = came.filter(id => r.were_armed.includes(id));
+        const seqs = s.added, refused = [...r.refused, ...s.refused];
+        if (came.length) out.push(this.t('backup.rulesShadow', 'Rules that arrive in shadow, to be checked and armed by you: {list}.', { list: names(came) }));
+        if (armed.length) out.push(this.t('backup.wereArmed', 'Armed when the backup was made: {list}.', { list: names(armed) }));
+        if (r.kept_armed.length) out.push(this.t('backup.keptArmed', 'Armed here, so not replaced: {list}.', { list: names(r.kept_armed) }));
+        if (seqs.length) out.push(this.t('backup.seqs', 'Sequences added: {list}.', { list: names(seqs) }));
+        if (s.kept?.length) out.push(this.t('backup.seqsKept', 'Sequences that are here with other steps, so not replaced: {list}.', { list: names(s.kept) }));
+        if (refused.length) out.push(this.t('backup.refused', 'Left out, because they are not valid: {list}.', { list: names(refused) }));
+        return out.join('\n');
     },
 
     importConfig() {
@@ -1166,17 +1458,23 @@ Object.assign(JanitzaMonitor.prototype, {
             input.value = '';
             if (!file) return;
             const bytes = await file.arrayBuffer();
-            let unlock = null;
+            let unlock = null, control = '';
             try {
                 const dr = await fetch('/api/config/import?dry_run=true', {
                     method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: bytes });
-                if (dr.ok) unlock = (await dr.json()).would_unlock;
-            } catch (e) { /* the real call will surface a bundle problem */ }
+                const dd = await dr.json().catch(() => ({}));
+                if (!dr.ok) throw new Error(this._respError(dr, dd));
+                unlock = dd.would_unlock;
+                control = this._backupControlText(dd);
+            } catch (e) {            // a file that cannot be restored: said now, not after the questions
+                this.showToast('error', this.t('backup.cannotRestore', 'This file cannot be restored: {name}', { name: file.name }), this._loadWhy(e), 9000);
+                return;
+            }
             const ans = await this.askValues({
                 title: this.t('backup.importTitle', 'Restore backup'),
                 message: this.t('backup.importConfirm',
-                    'It overwrites the current devices, measurement selections, templates and virtual meters, then reloads.'),
-                details: this._f20DisclosureText(unlock, false),
+                    'It overwrites the current devices, measurement selections, templates and virtual meters, then reloads. Rules and sequences are added to yours; a rule always arrives in shadow, and an armed rule is never replaced.'),
+                details: [...control.split('\n'), this._f20DisclosureText(unlock, false)],
                 fields: [this._f20LockField()],
                 confirmLabel: this.t('backup.restoreGo', 'Restore'), danger: true, typed: file.name,
             });
@@ -1190,11 +1488,16 @@ Object.assign(JanitzaMonitor.prototype, {
                     body: bytes,
                 });
                 const res = await r.json();
-                if (!r.ok) throw new Error((res.detail?.errors || ['import failed']).join('; '));
+                if (!r.ok) throw new Error(this._respError(r, res));
                 if (fb) { fb.textContent = '✓ ' + this.t('backup.restored', 'Backup restored'); fb.className = 'save-feedback ok'; }
                 this.showToast('success', this.t('backup.restored', 'Backup restored'),
-                    `${res.device_registers} device selections · ${res.templates} templates` +
+                    this.t('backup.restoredCounts', 'Devices with measurements: {devices} · templates: {templates}', { devices: res.device_registers, templates: res.templates }) +
                     (res.note && res.note.includes('restart') ? ' · ' + this.t('backup.restartHint', 'restart recommended for new devices') : ''));
+                if (res.kept?.length) this.showToast('warning', this.t('backup.restored', 'Backup restored'),
+                    this.t('snap.kept', 'Not in this restore point, so left as they are and still in use: {list}', { list: res.kept.join(', ') }));
+                const said = this._backupControlText(res);
+                if (said) this.showToast(res.rules?.refused?.length || res.sequences?.refused?.length ? 'warning' : 'info',
+                    this.t('backup.restored', 'Backup restored'), said, 12000);
                 await this.loadSettingsConfig({ force: true });
                 await this.loadSelectedRegisters();
             } catch (e) {
@@ -1209,13 +1512,28 @@ Object.assign(JanitzaMonitor.prototype, {
 // ── Config snapshots & rollback ──
 Object.assign(JanitzaMonitor.prototype, {
 
+    // the change before a snapshot ("PATCH /api/devices/em2") in words
+    _snapWhat(trigger) {
+        const m = /^(GET|POST|PUT|PATCH|DELETE) \/api\/([^/?]+)(?:\/([^/?]+))?/.exec(String(trigger || ''));
+        if (!m) return String(trigger || '');
+        const t = (k, d, p) => this.t(k, d, p), area = m[2], id = m[3] ? decodeURIComponent(m[3]) : '';
+        const what = ({ devices: t('snap.w.device', 'Device'), endpoints: t('snap.w.installation', 'Installation'), bridges: t('snap.w.bridge', 'Bridge'),
+            buses: t('snap.w.bus', 'Bus line'), 'device-templates': t('snap.w.template', 'Template'), rules: t('snap.w.rule', 'Rule'),
+            sequences: t('snap.w.sequence', 'Sequence'), 'virtual-meters': t('snap.w.vmeter', 'Virtual meter'), registers: t('snap.w.registers', 'Measurements'),
+            config: t('snap.w.settings', 'Settings'), overview: t('snap.w.overview', 'Energy overview') })[area] || area;
+        // a settings page or a list has a name, not an id
+        const part = area === 'config' ? ({ 'ui-security': t('snap.w.access', 'Login and access'), security: t('snap.w.access', 'Login and access'), mqtt: 'MQTT', influxdb: 'InfluxDB', modbus: 'Modbus' })[id] || ''
+            : area === 'registers' || area === 'overview' ? '' : id;
+        const on = [what, part].filter(Boolean).join(' ');
+        return m[1] === 'DELETE' ? t('snap.w.deleted', '{what}: deleted', { what: on })
+            : m[1] === 'POST' && !id ? t('snap.w.added', '{what}: added', { what: on }) : t('snap.w.changed', '{what}: changed', { what: on });
+    },
+
     async loadSnapshots() {
         const body = document.getElementById('snapTableBody');
         if (!body) return;
         try {
-            const r = await fetch('/api/config/snapshots');
-            const data = await r.json();
-            const rows = data.snapshots || [];
+            const rows = (await this._getJson('/api/config/snapshots')).snapshots || [];
             if (!rows.length) {
                 body.innerHTML = `<tr><td colspan="5" class="diag-empty">${this._esc(
                     this.t('snap.empty', 'No snapshots yet — one is taken automatically after the first config change.'))}</td></tr>`;
@@ -1230,10 +1548,10 @@ Object.assign(JanitzaMonitor.prototype, {
                                'pre-import': this.t('snap.trigPreImport', 'before import'),
                                'pre-restore': this.t('snap.trigPreRestore', 'before rollback'),
                                'recovered': this.t('snap.trigRecovered', 'found again (the list was damaged)'),
-                               'healthy-boot': this.t('snap.trigLkg', 'healthy boot') }[s.trigger] || s.trigger;
+                               'healthy-boot': this.t('snap.trigLkg', 'healthy boot') }[s.trigger] || this._snapWhat(s.trigger);
                 return `<tr>
                     <td style="white-space:nowrap;">${this._esc(when)}${lkg}</td>
-                    <td class="mono" style="font-size:11.5px;">${this._esc(trig)}</td>
+                    <td title="${this._esc(s.trigger || '')}">${this._esc(trig)}</td>
                     <td>${this._esc(s.note || '')}</td>
                     <td class="mono">${kb}</td>
                     <td style="white-space:nowrap;text-align:right;">
@@ -1241,15 +1559,28 @@ Object.assign(JanitzaMonitor.prototype, {
                                 ${this._ib(this.t('snap.diff', 'What changed since'), when)}><i aria-hidden="true" class="bi bi-file-diff"></i></button>
                         <button data-admin class="btn btn-ghost btn-sm" ${this._act('restoreSnapshot', [s.id])}
                                 ${this._ib(this.t('snap.restore', 'Restore'), when)}><i aria-hidden="true" class="bi bi-arrow-counterclockwise"></i></button>
-                        <a href="/api/config/snapshots/${encodeURIComponent(s.id)}/download" class="btn btn-ghost btn-sm"
-                                ${this._ib(this.t('snap.download', 'Download'), when)}><i aria-hidden="true" class="bi bi-download"></i></a>
+                        <button data-admin class="btn btn-ghost btn-sm" ${this._act('downloadSnapshot', [s.id])}
+                                ${this._ib(this.t('snap.download', 'Download'), when)}><i aria-hidden="true" class="bi bi-download"></i></button>
                         ${s.lkg ? '' : `<button data-admin class="btn btn-ghost btn-sm" ${this._act('deleteSnapshot', [s.id])}
                                 ${this._ib(this.t('common.delete', 'Delete'), when)}><i aria-hidden="true" class="bi bi-trash"></i></button>`}
                     </td></tr>`;
             }).join('');
         } catch (e) {
-            body.innerHTML = `<tr><td colspan="5" class="err">${this._esc(String(e.message || e))}</td></tr>`;
+            body.innerHTML = `<tr><td colspan="5">${this._loadFailed(this.t('snap.loadFailed', 'The snapshots could not be loaded'), e,
+                `<button type="button" class="btn btn-ghost btn-sm" ${this._act('loadSnapshots', [])}>${this._esc(this.t('common.retry', 'Try again'))}</button>`)}</td></tr>`;
         }
+    },
+
+    // the file is the whole configuration, secrets with it: said before it leaves
+    async downloadSnapshot(id) {
+        if (!await this.confirmAction({
+            title: this.t('snap.downloadTitle', 'Download snapshot {id}?', { id }),
+            message: this.t('snap.downloadSecrets', 'The file holds the whole configuration, secrets included: password hashes, access tokens, the MQTT and InfluxDB credentials. Keep it as you keep a password.'),
+            confirmLabel: this.t('snap.download', 'Download'),
+        })) return;
+        const a = document.createElement('a');
+        a.href = `/api/config/snapshots/${encodeURIComponent(id)}/download`;
+        a.click();
     },
 
     async createSnapshot() {
@@ -1323,10 +1654,26 @@ Object.assign(JanitzaMonitor.prototype, {
             const data = await r.json();
             if (!r.ok) throw new Error((data.detail?.errors || [data.detail || r.statusText]).join('; '));
             if (fb) fb.textContent = '';
+            const kept = (data.summary?.kept || data.restored?.kept || data.kept || []);
+            if (kept.length) {
+                this.showToast('warning', this.t('snap.title', 'Snapshots & Rollback'),
+                    this.t('snap.kept', 'Not in this restore point, so left as they are and still in use: {list}', { list: kept.join(', ') }));
+            }
             this.showToast('success', this.t('snap.title', 'Snapshots & Rollback'),
                            lock ? this.t('snap.restoredLocked', 'Rolled back — writes are LOCKED. Reloading…')
                                 : this.t('snap.restored', 'Configuration rolled back. Reloading…'));
-            setTimeout(() => window.location.reload(), 1200);
+            this._cfgDiscard();                    // what was typed here belongs to the configuration just replaced
+            if (data.restart_required) {
+                // read before the page goes: the devices running now keep what they started with
+                await this.confirmAction({
+                    title: this.t('snap.restartTitle', 'Restart the gateway to finish'),
+                    message: this.t('snap.restartMsg', 'The configuration is rolled back, but the devices running now still read with the settings from before. Restart the gateway (its container or service): they start with the restored ones.'),
+                    confirmLabel: this.t('snap.restartOk', 'Understood, reload the page'),
+                });
+                window.location.reload();
+                return;
+            }
+            setTimeout(() => window.location.reload(), kept.length ? 8000 : 1200);
         } catch (e) {
             if (fb) fb.textContent = '';
             this.showToast('error', this.t('snap.title', 'Snapshots & Rollback'), String(e.message || e));
@@ -1380,6 +1727,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     this.t('audit.adminOnly', 'The audit trail requires the admin role.'))}</td></tr>`;
                 return;
             }
+            if (!r.ok) throw new Error('HTTP ' + r.status);
             const rows = (await r.json()).entries || [];
             if (seq !== this._auditSeq) return;
             this._auditRows = rows;
@@ -1436,10 +1784,10 @@ Object.assign(JanitzaMonitor.prototype, {
         body.innerHTML = shown.map(e => `<tr>
             <td class="num st-muted">${this._esc(this._stWhen ? this._stWhen(e.ts) : new Date(e.ts * 1000).toLocaleString(this._loc()))}</td>
             <td>${this._esc(e.user || '-')}</td>
-            <td class="mono st-muted st-hide-sm" style="font-size:11.5px;">${this._esc(e.ip || '-')}</td>
-            <td class="mono" style="font-size:11.5px;">${this._esc(e.action)}${e.target ? ' · ' + this._esc(e.target) : ''}</td>
+            <td class="mono st-muted st-hide-sm" style="font-size:12px;">${this._esc(e.ip || '-')}</td>
+            <td class="mono" style="font-size:12px;">${this._esc(e.action)}${e.target ? ' · ' + this._esc(e.target) : ''}</td>
             <td><span class="st-badge ${badge[SecurityModel.auditResult(e.status, e.action)]}">${this._esc(e.status)}</span></td>
-            <td class="mono st-hide-sm" style="font-size:11px;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+            <td class="mono st-hide-sm" style="font-size:12px;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
                 title="${this._esc(e.detail || '')}">${this._esc((e.detail || '').slice(0, 160))}</td>
         </tr>`).join('');
     },
@@ -1503,8 +1851,8 @@ Object.assign(JanitzaMonitor.prototype, {
                 const arrow = (oldv && newv) ? ' → ' : '';
                 return `<tr>
                     <td><span class="badge ${cls}">${sym}</span></td>
-                    <td class="mono" style="font-size:11.5px;">${this._esc(c.path)}</td>
-                    <td class="mono" style="font-size:11.5px;word-break:break-all;">${oldv}${arrow}${newv}</td>
+                    <td class="mono" style="font-size:12px;">${this._esc(c.path)}</td>
+                    <td class="mono" style="font-size:12px;word-break:break-all;">${oldv}${arrow}${newv}</td>
                 </tr>`;
             }).join('');
             return `<div class="snap-diff-file">

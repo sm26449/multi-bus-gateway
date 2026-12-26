@@ -17,7 +17,7 @@
 """Config backup / restore (ZIP) — export and import the whole configuration.
 
 Two endpoints (GET /api/config/export, POST /api/config/import) plus their
-create_api helpers and constants (BACKUP_VERSION, _SECRET_PATHS,
+create_api helpers and constants (_SECRET_PATHS,
 _IDENTITY_PATHS, _strip_device_secrets, _strip_paths — all used only here) moved
 VERBATIM out of create_api (P0.8b Lot G) into a ``build(ctx) -> APIRouter``
 module. Bodies are byte-identical; the reload/restore tail is shared with
@@ -39,6 +39,7 @@ from pathlib import Path as _Path
 import yaml as _yaml
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
+from multibus.lifecycle import bundle_stores
 
 logger = logging.getLogger("multibus.api")
 
@@ -57,12 +58,12 @@ def build(ctx) -> APIRouter:
     _dangling_after_restore = ctx.dangling_after_restore
     _reissued_response = ctx.reissued_response
 
-    BACKUP_VERSION = 1
     # secret keys stripped from config.yaml on export unless include_secrets=true
     _SECRET_PATHS = [("mqtt", "password"), ("influxdb", "token"),
                      ("ui", "auth", "password"), ("ui", "auth", "viewer_password"),
                      ("ui", "auth", "operator_password"),
                      ("alerts", "webhook_headers"),   # holds the webhook X-API-Key/bearer
+                     ("alerts", "webhook_body"),      # an SMS or push body: credentials in free text
                      ("rest_push", "headers")]        # primary device REST-push auth headers
 
     def _strip_device_secrets(data: dict):
@@ -113,9 +114,10 @@ def build(ctx) -> APIRouter:
     def export_config(request: Request,
                       include_secrets: bool = Query(default=False),
                       include_identity: bool = Query(default=False)):
-        """Download a ZIP backup: config.yaml (secrets/identity stripped by
-        default), every device's selected_registers.json, user device
-        templates, and virtual_meters.yaml. Restores via /api/config/import."""
+        """Download a ZIP backup of everything a person configures (secrets/identity stripped
+        by default; the rules in shadow). What it leaves out is named in its manifest
+        (``not_included``); a file that cannot be read is named there (``unreadable``) and in
+        the header ``X-Backup-Left-Out``. Restores via /api/config/import."""
         # A backup WITH secrets carries the MQTT/InfluxDB credentials and the
         # admin/viewer password hashes, so it always needs a credential — a
         # read-only viewer must not walk away with the admin hash. Export is a GET,
@@ -141,11 +143,12 @@ def build(ctx) -> APIRouter:
                                      "include_identity": include_identity})
         cfg_dir = config.config_path.parent
         buf = io.BytesIO()
-        manifest = {"backup_version": BACKUP_VERSION,
+        manifest = {"backup_version": bundle_stores.BACKUP_VERSION,
                     "app_version": __import__("multibus").__version__,
                     "include_secrets": include_secrets,
                     "include_identity": include_identity,
-                    "devices": [d.id for d in config.devices]}
+                    "devices": [d.id for d in config.devices],
+                    "not_included": bundle_stores.not_included(include_secrets)}
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             # config.yaml (sanitized copy — never mutate the live file)
             if config.config_path.exists():
@@ -192,13 +195,11 @@ def build(ctx) -> APIRouter:
                         z.writestr(f"templates/{f.name}", f.read_text())
             # calculated presets and the asset attributes travel with every
             # backup; the passkey registry (identity) only when secrets do.
-            # (rules.yaml / sequences.yaml are not in this export: an import
-            # would replace the live rules, armed modes included — a decision
-            # of its own, not a side effect)
-            for name in ("calculated_templates.json",):
+            for name in ("calculated_templates.json", "canonical_fields_user.json", "mqtt_discovery.json"):
                 p = cfg_dir / name
                 if p.exists():
                     z.writestr(name, p.read_text())
+            manifest.update(bundle_stores.write_control(z, cfg_dir))      # the rules and the sequences
             _attrs_p = cfg_dir / "attributes.yaml"
             if _attrs_p.exists():
                 from multibus.lifecycle.snapshots import strip_attribute_locations as _strip_locs
@@ -208,6 +209,7 @@ def build(ctx) -> APIRouter:
                     z.writestr("attributes.yaml", _raw_attrs if include_identity else _strip_locs(_raw_attrs))
                 except ValueError as e:      # a broken file is left out, never half-stripped
                     logger.error("export: %s — attributes.yaml left out", e)
+                    manifest["unreadable"].append("attributes.yaml")
             if include_secrets:
                 p = cfg_dir / "passkeys.json"
                 if p.exists():
@@ -216,7 +218,8 @@ def build(ctx) -> APIRouter:
         buf.seek(0)
         return Response(
             content=buf.getvalue(), media_type="application/zip",
-            headers={"Content-Disposition": 'attachment; filename="multibus-config-backup.zip"'})
+            headers={"Content-Disposition": 'attachment; filename="multibus-config-backup.zip"',
+                     **({"X-Backup-Left-Out": ", ".join(manifest["unreadable"])} if manifest["unreadable"] else {})})
 
     @r.post("/api/config/import")
     async def import_config(request: Request, apply: bool = Query(default=True),
@@ -228,7 +231,9 @@ def build(ctx) -> APIRouter:
         Writes the files back under the config dir (paths validated — no
         traversal), reloads config and hot-applies. Secrets/identity absent
         from the backup keep their current values (the live config.yaml is
-        merged, not blindly overwritten)."""
+        merged, not blindly overwritten). Rules and sequences are added to those
+        that are here: a rule always in shadow, never over an armed one; the answer
+        (``rules``, ``sequences``) names each, and says when the backup holds none."""
         # Bound the input: a config backup is tiny, so cap the body and the total
         # uncompressed size to refuse an oversized upload / ZIP bomb (OOM guard).
         _MAX_IMPORT = 25 * 1024 * 1024        # 25 MB compressed
@@ -251,14 +256,18 @@ def build(ctx) -> APIRouter:
                                                    BundleInvalid as _BundleInvalid,
                                                    BundleAppliedReloadFailed as _ReloadFailed,
                                                    PreopSnapshotFailed as _PreopFailed)
-        # F20: what the backup would unlock. is_restore=False — an import bundle carries
-        # no rules.yaml, so it can never re-arm a rule (R omitted).
+        # F20: what the backup would unlock. is_restore=False — an import arms no rule
+        # (ADR-0077), so none is counted.
         try:
             unlock = _disclosure(raw, is_restore=False)
         except Exception:  # noqa: BLE001 — a malformed bundle fails validation below anyway
             unlock = None
         if dry_run:
-            return {"status": "dry-run", "would_unlock": unlock, "lock_writes_default": True}
+            try:
+                control = bundle_stores.ControlPlan(zf, cfg_dir).said()
+            except ValueError as e:
+                raise HTTPException(status_code=422, detail={"errors": [str(e)]})
+            return {"status": "dry-run", "would_unlock": unlock, "lock_writes_default": True, **control}
         # runs inside the reload, before its registry resync binds the locked config
         _lock_fn = config.force_lock_all_writes
 
@@ -291,13 +300,16 @@ def build(ctx) -> APIRouter:
                                                          "snapshot": e.pre_label, "written": True})
         except ValueError as e:
             raise HTTPException(status_code=422, detail={"errors": [str(e)]})
-        # a non-primary device materializes only on (re)start — only the legacy
-        # primary is hot-applied — so ANY non-primary device present means the
-        # import needs a restart (REFAC-RESTART-1: `len > 1` missed a lone
-        # non-primary device, where len == 1 but it is not the primary).
+        # devices the file adds or removes were started / stopped just now (an
+        # added one only on an apply; api/reload.py → reconcile_runtime); one kept
+        # whose connection or registers changed still runs on the old ones, and
+        # the legacy primary changes only on a start. The flag says "may be needed" for any non-primary device
+        # (REFAC-RESTART-1), the note says when (RESTORE-RR-1).
         _restart = any(not d.primary for d in config.devices) or _reload_state['primary_changed']
-        summary["note"] = ("imported; a restart is recommended so newly-added "
-                           "devices start polling") if _restart else "imported"
+        summary["note"] = "imported" if not _restart else (
+            "imported; added and removed devices are applied already — "
+            "restart the gateway if one already here changed (its connection or what it reads)" if apply else
+            "imported, not applied — restart the gateway to start newly added devices")
         if _reload_state['primary_changed']:
             summary["note"] = ("imported; the legacy primary device (primary_device) "
                                "changed — restart the gateway to apply it")

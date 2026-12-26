@@ -18,6 +18,7 @@ from __future__ import annotations
 import time
 from typing import Callable, Dict, Optional, Set
 
+from multibus.core.why import lasted
 from multibus.outputs.alerting import sun_sleep
 
 DOWN_GRACE_S = 45.0
@@ -42,6 +43,7 @@ class LinkAlertTracker:
         self.up_since: Dict[str, float] = {}
         self.live_elev: Dict[str, float] = {}     # the sun's elevation when last live
         self.quiet_since: Dict[str, float] = {}   # when it last went quiet (never refreshed)
+        self.asleep: Set[str] = set()             # its quiet is the night's
         self.alerted_down: Set[str] = set()
         self.grace: Dict[str, float] = {}         # a first-observation down waits longer
 
@@ -58,10 +60,11 @@ class LinkAlertTracker:
         return pk if pk.startswith("dev:") else f"sink:{pk}"
 
     def update(self, pk: str, src: str, connected: bool, signal: str, enabled: bool,
-               idle: bool = False) -> None:
+               idle: bool = False, why: str = '') -> None:
         """One observation of link ``pk`` (``dev:<id>``, ``mqtt``, ``influx``). ``enabled``:
         the signal (``alerts.signals.device`` / ``sink``) is on. ``idle``: the device has
-        nothing selected to read — not live, but not down either."""
+        nothing selected to read — not live, but not down either. ``why``: the reason
+        its driver gives, in words."""
         now = self._clock()
         elev = self._elevation(pk)
         # never judged yet: not seen, or seen only while it had nothing to read
@@ -78,9 +81,12 @@ class LinkAlertTracker:
         if self.prev.get(pk) is not None and connected != self.prev[pk]:
             if asleep:
                 self.event_log.add('info', src, 'asleep — the sun is down', 'transition')
+            elif not connected:
+                self.event_log.add('error', src, f'disconnected — {why}' if why else 'disconnected', 'transition')
             else:
-                self.event_log.add('info' if connected else 'error', src,
-                                   'connected' if connected else 'disconnected', 'transition')
+                # the end of an outage is one line, with its length
+                away = '' if pk in self.asleep else lasted(now - self.quiet_since.get(pk, now))
+                self.event_log.add('info', src, f'connected again after {away}' if away else 'connected', 'transition')
             if not connected:
                 self.down_since[pk] = now
                 self.quiet_since[pk] = now
@@ -90,6 +96,10 @@ class LinkAlertTracker:
                 self.down_since.pop(pk, None)
                 self.quiet_since.pop(pk, None)
                 self.up_since[pk] = now
+        if asleep:
+            self.asleep.add(pk)
+        elif connected:
+            self.asleep.discard(pk)
         if first_down:
             self.down_since[pk] = now
             self.grace[pk] = FIRST_DOWN_GRACE_S
@@ -106,7 +116,7 @@ class LinkAlertTracker:
             if (not connected and pk in self.down_since and pk not in self.alerted_down
                     and now - self.down_since[pk] >= self.grace.get(pk, DOWN_GRACE_S)):
                 self.alerted_down.add(pk)
-                self._fire('error', f'{pk}:down', src, 'down — not responding', context=ctx,
+                self._fire('error', f'{pk}:down', src, f"down — {why or 'not responding'}", context=ctx,
                            episode=self.episode(pk))
             elif connected and pk in self.alerted_down and (
                     not sun_sleep.sun_low(elev)
@@ -139,3 +149,4 @@ class LinkAlertTracker:
             self.quiet_since.pop(k, None)
             self.grace.pop(k, None)
             self.alerted_down.discard(k)
+            self.asleep.discard(k)

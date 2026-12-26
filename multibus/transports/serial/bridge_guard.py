@@ -40,6 +40,8 @@ import urllib.request
 from typing import Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
+from multibus.core.why import said
+
 logger = logging.getLogger(__name__)
 
 CACHE_S = 3.0                # one /adapters answer serves a reconnect burst
@@ -50,6 +52,7 @@ _bridges: Dict[str, Dict] = {}              # host → {url, token, bridge}
 _learned: Dict[Tuple[str, int], str] = {}   # backfilled bindings (this run)
 _state: Dict[Tuple[str, int], Dict] = {}    # last verdict per bus
 _cache: Dict[str, Tuple[float, Optional[List[Dict]], str]] = {}
+_asking: Dict[str, threading.Lock] = {}
 _recorder: Optional[Callable[[str, int, str], None]] = None
 _fetch: Optional[Callable[[str, str], List[Dict]]] = None   # tests swap it
 
@@ -92,17 +95,20 @@ def _get_adapters(url: str, token: str) -> List[Dict]:
 
 
 def _adapters(host: str) -> Tuple[Optional[List[Dict]], str]:
-    b = _bridges[host]
-    now = time.monotonic()
-    hit = _cache.get(host)
-    if hit and now - hit[0] < CACHE_S:
-        return hit[1], hit[2]
-    try:
-        got, err = _get_adapters(b["url"], b["token"]), ""
-    except Exception as e:  # noqa: BLE001
-        got, err = None, str(e)
-    _cache[host] = (now, got, err)
-    return got, err
+    # one question at a time PER bridge: one that is off keeps nobody else waiting (AUD-ACQ-8)
+    with _lock:
+        b = _bridges.get(host) or {"url": "", "token": ""}
+        asking = _asking.setdefault(host, threading.Lock())
+    with asking:
+        hit = _cache.get(host)
+        if hit and time.monotonic() - hit[0] < CACHE_S:
+            return hit[1], hit[2]
+        try:
+            got, err = _get_adapters(b["url"], b["token"]), ""
+        except Exception as e:  # noqa: BLE001
+            got, err = None, str(said(e, host))
+        _cache[host] = (time.monotonic(), got, err)      # after the answer: a time-out is an answer too
+        return got, err
 
 
 def check(host: str, port: int, expected: str) -> Dict:
@@ -110,7 +116,7 @@ def check(host: str, port: int, expected: str) -> Dict:
     status: ok | moved | missing | unverified | unbound."""
     adapters, err = _adapters(host)
     base = {"host": host, "port": port, "adapter": expected, "now_at": None,
-            "bridge": _bridges[host].get("bridge", "")}
+            "bridge": (_bridges.get(host) or {}).get("bridge", "")}
     if adapters is None:
         if not expected:
             return {**base, "allowed": True, "status": "unbound",
@@ -162,7 +168,8 @@ def allow(cfg) -> bool:
         return True
     with _lock:
         expected = str(getattr(cfg, "adapter", "") or "") or _learned.get((host, port), "")
-        st = check(host, port, expected)
+    st = check(host, port, expected)               # asks the bridge: never under the shared lock
+    with _lock:
         prev = _state.get((host, port))
         _state[(host, port)] = {**st, "ts": time.time()}
         if st.get("backfill"):

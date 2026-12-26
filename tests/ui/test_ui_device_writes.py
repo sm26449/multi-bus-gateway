@@ -97,8 +97,9 @@ def test_no_raw_write_to_a_device_url():
 _NOT_A_DEVICE = {
     ('app-rules.js', '_ruleOp'): r'/api/(rules|sequences)',
     ('app-rules.js', '_ruleYamlCall'): r'/api/rules/yaml/(load|dump)$',   # state-free helpers (ADR-0051)
-    ('app-endpoints.js', 'saveEndpoint'): r'/api/endpoints',
-    ('app-bridges.js', 'saveBridge'): r'/api/bridges',
+    ('app-endpoints.js', '_saveEndpointNow'): r'/api/endpoints',
+    ('app-bridges.js', '_saveBridgeNow'): r'/api/bridges',
+    ('app-bridges.js', '_scanStart'): r'/api/(bus-scan$|bridges/)',
     ('app-attributes.js', 'attrSave'): r'/api/attributes/',
     ('app-attributes.js', 'attrDelete'): r'/api/attributes/',
     ('app-usedby.js', '_ubRawDelete'): r'/api/(endpoints|device-templates)/',
@@ -277,9 +278,9 @@ def test_the_settings_helper_only_writes_settings():
     methods, seen, bad = _all_methods(), 0, []
     for p in _files():
         for name, _params, body in _methods(p.read_text(encoding='utf-8')):
-            if name == 'saveSecurity':               # its two, one after the other
-                assert set(re.findall(r"\['\w+', '(/api/[^']+)', \w+\]", body)) == {
-                    '/api/config/ui-security', '/api/config/security'}
+            if name == 'saveSecurity':               # its own, one after the other
+                assert set(re.findall(r"\['\w+', '(/api/[^']+)', (?:\w+|\{[^}]*\})\]", body)) == {
+                    '/api/config/ui-security', '/api/config/security', '/api/config/mqtt'}
                 continue
             for m in re.finditer(r'this\._cfgPost\s*\(', body):
                 url = _first_arg(_call_args(body, m.end() - 1)).strip()
@@ -290,6 +291,6 @@ def test_the_settings_helper_only_writes_settings():
                 if not urls or any(not re.match(r'/api/(config/|opcua$)', u) for u in urls):
                     bad.append(f"{p.name} {name}(): _cfgPost({url[:60]}) → {urls}")
             for m in re.finditer(r'\b_fetchT\s*\(', body):
-                if _WRITE.search(_call_args(body, m.end() - 1)) and name != '_cfgPost':
+                if _WRITE.search(_call_args(body, m.end() - 1)) and name not in ('_cfgPost', 'logout'):
                     bad.append(f"{p.name} {name}(): a write through _fetchT")
     assert seen >= 6 and not bad, "\n".join(bad)

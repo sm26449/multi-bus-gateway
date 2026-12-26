@@ -48,6 +48,9 @@ COPY main.py .
 # Ship the default config + meter templates so the prebuilt image is
 # self-contained (a host ./config volume still overlays user edits).
 COPY config/ ./config/
+# ...and the meter templates again where a mounted ./config cannot hide them
+# (VirtualMeterManager.shipped_dir reads them when the user has no file of that id)
+COPY config/templates/ ./multibus/vmeter_templates/
 
 # Expose ports: Web UI, the published virtual-meter range, and standard Modbus.
 EXPOSE 8080 1502-1512 502
@@ -64,7 +67,7 @@ ENV UI_HOST=0.0.0.0
 # Port follows UI_PORT (audit MEDIUM-1: the 8080 hardcode made any
 # UI_PORT!=8080 deploy permanently 'unhealthy').
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
-    CMD python -c "import os, urllib.request, sys; p = os.environ.get('UI_PORT', '8080'); sys.exit(0 if urllib.request.urlopen(f'http://localhost:{p}/health', timeout=5).status == 200 else 1)" || exit 1
+    CMD python -I multibus/healthcheck.py || exit 1
 
 # chown-then-drop entrypoint (see the user comment above)
 COPY entrypoint.sh /entrypoint.sh

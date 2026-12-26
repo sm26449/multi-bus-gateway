@@ -37,14 +37,14 @@
     .types-table td { display: block; grid-column: 1 / -1; padding: 3px 0; border: 0; }
     .types-table td:first-child { grid-column: 1; }
     .types-table td.types-acts { grid-column: 2; grid-row: 1; }
-    .types-table td[data-label]::before { content: attr(data-label) ": "; color: var(--text-secondary); font-size: 11px; }
+    .types-table td[data-label]::before { content: attr(data-label) ": "; color: var(--text-secondary); font-size: 12px; }
 }
 
 .data-table th {
     background: var(--bg-tertiary);
     font-weight: 500;
     color: var(--text-secondary);
-    font-size: 11px;
+    font-size: 12px;
     text-transform: uppercase;
     letter-spacing: 0.5px;
 }
@@ -83,7 +83,7 @@
 
 .reg-name-mono {
     font-family: 'SF Mono', Monaco, Consolas, monospace;
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-secondary);
     background: var(--bg-tertiary);
     padding: 2px 6px;
@@ -143,7 +143,7 @@
 .pagination .page-item.active .page-link {
     background: var(--accent);
     border-color: var(--accent-text);
-    color: white;
+    color: var(--on-accent);
 }
 
 .pagination button:disabled,
@@ -156,7 +156,8 @@
 /* ==================== CONFIG TOOLBAR ==================== */
 .config-toolbar {
     display: flex;
-    gap: 16px;
+    align-items: flex-start;       /* the search box keeps its height when the chips wrap */
+    gap: 8px 16px;
     margin-bottom: 16px;
     flex-wrap: wrap;
 }
@@ -173,6 +174,7 @@
 }
 
 .config-tab {
+    min-height: 36px;
     padding: 6px 12px;
     background: var(--bg-secondary);
     border: 1px solid var(--border);
@@ -192,11 +194,10 @@
 .config-tab.active {
     background: var(--accent);
     border-color: var(--accent-text);
-    color: white;
+    color: var(--on-accent);
 }
 
 .config-tab .count {
-    opacity: 0.7;
     margin-left: 4px;
 }
 
@@ -216,7 +217,7 @@
     padding: 10px 12px;
     background: var(--bg-tertiary);
     border-bottom: 1px solid var(--border);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.5px;
@@ -244,11 +245,10 @@
     font-weight: 500;
 }
 
-.selected-registers-table .label-cell {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-}
+/* the cells stay cells: a flex <td> leaves its row's line and border */
+.selected-registers-table .address { overflow-wrap: anywhere; }
+.selected-registers-table .label-cell { min-width: 150px; }
+.selected-registers-table .label-cell > span { display: block; overflow-wrap: anywhere; }
 
 .selected-registers-table .reg-label {
     font-weight: 500;
@@ -256,7 +256,7 @@
 }
 
 .selected-registers-table .reg-name {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-tertiary);
     font-family: 'SF Mono', Monaco, Consolas, monospace;
 }
@@ -269,10 +269,8 @@
     text-align: center;
 }
 
-.selected-registers-table .actions-cell {
-    display: flex;
-    gap: 8px;
-}
+.selected-registers-table .actions-cell { white-space: nowrap; }
+.selected-registers-table .actions-cell > * + * { margin-left: 8px; }
 
 /* Status Icon */
 .status-icon {
@@ -282,7 +280,7 @@
     width: 20px;
     height: 20px;
     border-radius: 50%;
-    font-size: 11px;
+    font-size: 12px;
     background: rgba(255, 69, 58, 0.15);
     color: var(--danger-text);
 }
@@ -309,6 +307,12 @@
 #devTplModal .data-table td { padding: 6px 5px; }
 #devTplModal .tpl-cell { min-width: 0; }
 #devTplModal .data-table input.tpl-cell:not([style*="width"]) { width: 100%; min-width: 70px; }
+/* a name is read whole; the row's buttons stay in sight when the table is wider than its box */
+#devTplModal .data-table input.tpl-cell[data-f="name"] { min-width: 165px; }
+#devTplModal .data-table input.tpl-cell[data-f="label"] { min-width: 145px; }
+#devTplModal .tpl-table tr > :last-child { position: sticky; right: 0; }
+#devTplModal .tpl-table tr > td:last-child { background: var(--bg-secondary); }
+#devTplModal .tpl-table tr > th:last-child { background: var(--bg-tertiary); }
 /* selects (type / FC) must never truncate their shortest option */
 #devTplModal select.tpl-cell { min-width: 62px; }
 #devTplModal select.tpl-cell[data-f="data_type"] { min-width: 86px; }
@@ -489,7 +493,7 @@
 }
 
 .threshold-fields .form-label {
-    font-size: 10px;
+    font-size: 12px;
     color: var(--text-tertiary);
     margin-bottom: 4px;
 }
@@ -519,13 +523,13 @@
 .calc-preset-card:hover { border-color: var(--accent); background: var(--accent-tint); }
 .calc-preset-name { font-weight: 600; font-size: 13px; }
 .calc-preset-expr { font-family: var(--font-mono); font-size: 12px; color: var(--accent-text); }
-.calc-preset-hint { color: var(--text-secondary); font-size: 11.5px; }
+.calc-preset-hint { color: var(--text-secondary); font-size: 12px; }
 
 /* ==================== MEASUREMENTS: grouped, ticked in place ==================== */
 .reg-table tr.reg-group td {
     background: var(--bg-tertiary);
     color: var(--text-secondary);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: .4px;
@@ -534,9 +538,30 @@
 .reg-table th.reg-tick, .reg-table td.reg-tick { width: 34px; padding-right: 0; }
 .reg-table td.reg-tick input { width: 16px; height: 16px; cursor: pointer; }
 .reg-table th.num, .reg-table td.num { text-align: right; white-space: nowrap; }
-.reg-table .reg-age { color: var(--text-tertiary); font-size: 11px; margin-left: 4px; }
+.reg-table .reg-age { color: var(--text-tertiary); font-size: 12px; margin-left: 4px; }
 .reg-table .reg-interval { white-space: nowrap; color: var(--text-secondary); }
 .reg-lock { color: var(--text-tertiary); padding: 0 6px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* a phone: one block per measurement — its name and its pencil side by side,
+   the value and where it is read under them; nothing off the screen (L8) */
+@media (max-width: 600px) {
+    .reg-table, .reg-table tbody { display: block; width: 100%; }
+    .reg-table thead { display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .reg-table thead :is(tr, th) { display: inline; white-space: nowrap; }
+    .reg-table tr { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 2px 8px; align-items: center;
+                    padding: 8px 0; border-bottom: 1px solid var(--border-light); }
+    .reg-table tr.reg-group { display: block; padding: 0; }
+    .reg-table td { display: block; padding: 0 !important; border: 0; min-width: 0; max-width: none; overflow-wrap: anywhere; grid-column: 2 / -1; }
+    .reg-table tr.reg-group td { padding: 6px 8px !important; }
+    .reg-table td.reg-tick { grid-column: 1; grid-row: 1; width: auto; text-align: center; }
+    .reg-table td.label-cell, .reg-table td.description-cell { grid-column: 2; grid-row: 1; }
+    .reg-table td.actions-cell { grid-column: 3; grid-row: 1; white-space: nowrap; text-align: right; }
+    .reg-table td.num { grid-column: 3; text-align: right; }
+    .reg-table td:nth-child(3) { grid-column: 2; }
+    /* not editing: no tick, so no column kept for it */
+    #deviceDetailView [data-dpanel="measurements"]:not(.ddv-editing) .reg-table tr:not(.reg-group) { grid-template-columns: 0 minmax(0, 1fr) auto; column-gap: 0; }
+    .reg-table td.center { display: none; }
+    .reg-table td.reg-tick input { width: 22px; height: 22px; }
+}
 /* the map's tools in the Measurements editor (ADR-0032 §4): a row, no menu */
 .reg-tools { display: inline-flex; gap: 4px; flex-wrap: wrap; }

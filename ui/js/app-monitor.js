@@ -7,11 +7,26 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // ============ Monitor Page ============
 
+    // The lines on the graph are one device's: another device's values under the same address are
+    // not their continuation (AUD-UI-12).
+    _monGraphFor(deviceId) {
+        if (this._monGraphDev === deviceId) return;
+        this._monGraphDev = deviceId;
+        if (!Object.keys(this.monitorData).length) return;
+        this.monitorData = {};
+        this.monitorColorIndex = 0;
+        this.updateMonitorTable();
+        this.updateMonitorLegend();
+        this.updateDropzoneHint();
+        this.drawMonitorGraph();
+    },
+
     initMonitorPage() {
         // Initialize canvas
         this.monitorCanvas = document.getElementById('monitorCanvas');
         this.monitorCtx = this.monitorCanvas.getContext('2d');
 
+        this._monGraphFor(this._viewDeviceId());
         // Device selector (Tier 2): pick which device the Monitor shows.
         this._renderViewDeviceSelector('monViewDevice', () => this._reloadMonitorForDevice());
         // If a non-primary device is being viewed, load its registers + start its
@@ -41,7 +56,7 @@ Object.assign(JanitzaMonitor.prototype, {
         });
 
         // Show onboarding hint on first visit
-        if (!localStorage.getItem('mbg-monitor-visited')) {
+        if (!this._stLoad('mbg-monitor-visited', '')) {
             this.showMonitorOnboarding();
         }
     },
@@ -75,7 +90,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     dismissMonitorHint() {
-        localStorage.setItem('mbg-monitor-visited', 'true');
+        this._stSave('mbg-monitor-visited', 'true');
         document.getElementById('monitorHint')?.remove();
     },
 
@@ -136,7 +151,7 @@ Object.assign(JanitzaMonitor.prototype, {
                                      data-description="${this._esc(item.label || item.description || item.name)}"
                                      data-unit="${this._esc(item.unit || '')}"
                                      data-datatype="${this._esc(item.data_type || 'float')}">
-                                    <span class="item-name" title="${this._esc(item.name)}">${this._esc(item.label || item.description || this._humanizeKey(item.name))}</span>
+                                    <span class="item-name" title="${this._esc(item.name)}">${this._esc(this._labelWord(item.label || item.description || this._humanizeKey(item.name), item.name))}</span>
                                     <span class="item-unit">${this._esc(item.unit || '')}</span>
                                 </div>
                             `;
@@ -263,8 +278,8 @@ Object.assign(JanitzaMonitor.prototype, {
         if (pauseBtn) {
             pauseBtn.addEventListener('click', () => {
                 this.monitorPaused = !this.monitorPaused;
-                pauseBtn.innerHTML = this.monitorPaused ? '&#9654;' : '&#9208;';
-                pauseBtn.title = this.monitorPaused ? 'Resume' : 'Pause';
+                const on = this.monitorPaused, key = on ? 'monitor.resume' : 'monitor.pause';
+                pauseBtn.innerHTML = `<i aria-hidden="true" class="bi bi-${on ? 'play' : 'pause'}-fill"></i> <span data-i18n="${key}">${this._esc(on ? this.t('monitor.resume', 'Resume') : this.t('monitor.pause', 'Pause'))}</span>`;
             });
         }
 
@@ -432,7 +447,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 tooltipLines.push(`
                     <div class="tooltip-row">
                         <span class="tooltip-color" style="background:${info.color}"></span>
-                        <span class="tooltip-name">${this._esc(info.name)}</span>
+                        <span class="tooltip-name">${this._esc(this._labelWord(info.name, info.field))}</span>
                         <span class="tooltip-value">${closest.value.toFixed(2)} ${this._esc(info.unit)}</span>
                     </div>
                 `);
@@ -551,6 +566,7 @@ Object.assign(JanitzaMonitor.prototype, {
         // Add to monitor data
         this.monitorData[data.address] = {
             name: data.description || data.name,
+            field: data.name,
             unit: data.unit,
             color: color,
             data: [],
@@ -615,7 +631,7 @@ Object.assign(JanitzaMonitor.prototype, {
         }
 
         let html = '';
-        const vals = this._monValMap();
+        const vals = this._monValMap(), held = this._heldDev(this._viewDeviceId());
         for (const [address, info] of Object.entries(this.monitorData)) {
             const current = vals[address]?.value;
             const currentDisplay = typeof current === 'number' ? current.toFixed(3) : '--';
@@ -627,13 +643,13 @@ Object.assign(JanitzaMonitor.prototype, {
                     <td class="color-cell">
                         <div class="color-dot" style="background: ${info.color}"></div>
                     </td>
-                    <td>${this._esc(info.name)}</td>
-                    <td class="value-cell">${currentDisplay}</td>
+                    <td>${this._esc(this._labelWord(info.name, info.field))}</td>
+                    <td class="value-cell ${held ? 'held-value' : ''}">${currentDisplay}</td>
                     <td class="min-cell">${minDisplay}</td>
                     <td class="max-cell">${maxDisplay}</td>
                     <td class="unit-cell">${this._esc(info.unit)}</td>
                     <td class="actions-cell">
-                        <button class="btn-remove" data-address="${address}" title="${this._esc(this.t('common.remove', 'Remove'))}" aria-label="${this._esc(this.t('common.remove', 'Remove'))}">&#10005;</button>
+                        <button type="button" class="btn-action btn-remove" data-address="${address}" ${this._ib(this.t('common.remove', 'Remove'), this._labelWord(info.name, info.field))}><i aria-hidden="true" class="bi bi-x-lg"></i></button>
                     </td>
                 </tr>
             `;
@@ -658,7 +674,7 @@ Object.assign(JanitzaMonitor.prototype, {
             html += `
                 <div class="legend-item">
                     <span class="legend-color" style="background: ${info.color}"></span>
-                    <span>${this._esc(info.name)}</span>
+                    <span>${this._esc(this._labelWord(info.name, info.field))}</span>
                 </div>
             `;
         }
@@ -674,13 +690,18 @@ Object.assign(JanitzaMonitor.prototype, {
 
         for (const [address, info] of Object.entries(this.monitorData)) {
             const value = vals[address]?.value;
+            const ts = vals[address]?.ts;
 
-            if (typeof value === 'number') {
+            // a reading once: a device that went silent draws no more line (AUD-UI-6)
+            if (typeof value === 'number' && (ts == null || ts !== info.lastTs)) {
+                info.lastTs = ts;
                 // Add data point
                 info.data.push({ time: now, value: value });
 
-                // Keep max points
-                if (info.data.length > this.monitorMaxPoints) {
+                // the last 120 readings, or two minutes when it is read
+                // faster than once a second (REL-1)
+                while (info.data.length > this.monitorMaxPoints
+                       && (now - info.data[0].time > 120000 || info.data.length > 10 * this.monitorMaxPoints)) {
                     info.data.shift();
                 }
 
@@ -855,6 +876,8 @@ Object.assign(JanitzaMonitor.prototype, {
 
             // Sort data by time to ensure correct line drawing
             const sortedData = [...info.data].sort((a, b) => a.time - b.time);
+            const steps = sortedData.slice(1).map((p, i) => p.time - sortedData[i].time).sort((a, b) => a - b);
+            const gap = Math.max(10000, 4 * steps[Math.floor(steps.length / 2)]);     // longer: no reading, no line
 
             ctx.strokeStyle = info.color;
             ctx.lineWidth = 2;
@@ -866,7 +889,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 const x = timeToX(point.time);
                 const y = valueToY(point.value);
 
-                if (idx === 0) {
+                if (idx === 0 || point.time - sortedData[idx - 1].time > gap) {
                     ctx.moveTo(x, y);
                 } else {
                     ctx.lineTo(x, y);
@@ -902,7 +925,7 @@ Object.assign(JanitzaMonitor.prototype, {
             ctx.fillStyle = theme.text;
             ctx.font = '12px Inter, sans-serif';
             ctx.textAlign = 'right';
-            ctx.fillText(`${this.monitorZoom.toFixed(1)}x (scroll to zoom, drag to pan, dblclick to reset)`, width - marginRight, marginTop - 5);
+            ctx.fillText(this.t('monitor.zoomHint', '{x}x (scroll to zoom, drag to pan, double-click to reset)', { x: this.monitorZoom.toFixed(1) }), width - marginRight, marginTop - 5);
         }
 
         // Store graph params for tooltip
@@ -922,6 +945,7 @@ Object.assign(JanitzaMonitor.prototype, {
     // Device changed on the Monitor: reload its register sidebar + value source.
     async _reloadMonitorForDevice() {
         this._stopMonitorPoll();
+        this._monGraphFor(this._viewDeviceId());
         if (this._viewDeviceId() === this._primaryDeviceId()) {
             this._monRegs = null; this._monValues = null;   // fall back to WS-fed globals
             this.renderMonitorCategories();
@@ -955,6 +979,7 @@ Object.assign(JanitzaMonitor.prototype, {
             if (dev === this._primaryDeviceId()) return;      // primary uses WS
             try {
                 const d = await (await fetch('/api/values?device=' + encodeURIComponent(dev))).json();
+                if (dev !== this._viewDeviceId()) return;      // another device was opened meanwhile
                 this._monValues = d.values || {};
                 this.updateMonitorData();
                 this.updateMonitorTableValues();
@@ -991,16 +1016,21 @@ Object.assign(JanitzaMonitor.prototype, {
     updateMonitorTableValues() {
         const tbody = document.getElementById('monitorTableBody');
         if (!tbody) return;
+        const vals = this._monValMap(), held = this._heldDev(this._viewDeviceId());
+        // the device is down or asleep: what the table shows is the last it said
+        const say = document.getElementById('monitorHeld');
+        if (say && say.textContent !== (held ? held.text : '')) say.textContent = held ? held.text : '';
 
         for (const [address, info] of Object.entries(this.monitorData)) {
             const tr = tbody.querySelector(`tr[data-address="${address}"]`);
             if (!tr) continue;
 
-            const current = this.currentValues[address]?.value;
+            const current = vals[address]?.value;
             const currentCell = tr.querySelector('.value-cell');
             const minCell = tr.querySelector('.min-cell');
             const maxCell = tr.querySelector('.max-cell');
 
+            currentCell?.classList.toggle('held-value', !!held);
             if (currentCell && typeof current === 'number') {
                 currentCell.textContent = current.toFixed(3);
             }
@@ -1045,9 +1075,9 @@ Object.assign(JanitzaMonitor.prototype, {
     // live value store (flagged `calculated`). Surface them in the picker so they
     // can be charted like any measurement; they carry their own name/unit/label.
     _monCalcRegs() {
-        const out = [];
+        const out = [], listed = new Set(this._monRegList().map(r => String(this._rk(r))));
         for (const [addr, info] of Object.entries(this._monValMap())) {
-            if (!info || !info.calculated) continue;
+            if (!info || !info.calculated || listed.has(addr)) continue;      // the selection names them too
             out.push({ address: parseInt(addr), name: info.name || ('calc_' + addr),
                        label: info.label || info.name, unit: info.unit || '',
                        data_type: 'float', influxdb_measurement: 'calculated' });

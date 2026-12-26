@@ -100,12 +100,14 @@ def test_fleet_alarms_explicit_thresholds_only(tmp_path):
     store = app.state.current_values
     store[19000] = {"value": 245.0, "unit": "V", "name": "voltage_l1_n"}
     d = client.get("/api/fleet").json()["devices"][0]
-    assert d["alarms"] == {"danger": 0, "warning": 1}
+    assert d["alarms"] == {
+        "danger": 0, "warning": 1, "active": [{"field": "voltage_l1_n", "label": "L1 voltage", "severity": "warning",
+                                                 "value": 245.0, "unit": "V", "side": "above", "limit": 240.0}]}
     assert d["hero"][0]["value"] == 245.0
 
     store[19000]["value"] = 260.0
     d = client.get("/api/fleet").json()["devices"][0]
-    assert d["alarms"] == {"danger": 1, "warning": 0}
+    assert (d["alarms"]["danger"], d["alarms"]["warning"]) == (1, 0) and d["alarms"]["active"][0]["limit"] == 250.0
 
     # disabled block -> no alarm even far beyond the numbers
     thr_off = dict(thr, enabled=False)

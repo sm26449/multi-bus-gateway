@@ -20,6 +20,7 @@
     --accent-text: #45d3e0;
     --accent-tint: rgba(18, 163, 178, 0.16);
     --accent-ink: #8fe6ef;
+    --on-accent: #04252a;        /* text on an accent fill: white was 3.04:1 on this teal (CX-A11Y-03) */
     /* Status palette — muted, instrument-panel tones (softened 2026-07-06:
        the raw iOS system colors #32d74b/#ff453a read neon against the teal
        accent; these keep the semantic hue but sit much quieter). */
@@ -68,6 +69,7 @@
     --accent-text: #0a5b65;
     --accent-tint: rgba(14, 125, 138, 0.10);
     --accent-ink: #0a5b65;
+    --on-accent: #ffffff;
     /* Status palette — deeper on the light ground (these overrides were
        missing: the neon dark-theme values were bleeding into light mode). */
     --success: #2f8f55;
@@ -99,7 +101,11 @@
     box-sizing: border-box;
 }
 
+/* hidden is hidden, whatever display a class gives (M8) */
+[hidden]:not([hidden="until-found"]) { display: none !important; }
+
 body {
+    display: flow-root;      /* the window's margin stays inside: the page itself never scrolls */
     font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
     background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
     color: var(--text-primary);
@@ -194,7 +200,7 @@ body {
 .nav-submenu.mbg-menu { min-width: 190px; }
 .nav-submenu .nav-tab { width: 100%; }
 .nav-submenu .nav-tab.active,
-.nav-submenu .nav-tab[aria-current="page"] { background: var(--accent); color: white; }
+.nav-submenu .nav-tab[aria-current="page"] { background: var(--accent); color: var(--on-accent); }
 
 .nav-tab {
     display: flex;
@@ -241,7 +247,7 @@ body {
 .nav-tab.active,
 .nav-tab[aria-current="page"] {
     background: var(--accent);
-    color: white;
+    color: var(--on-accent);
 }
 
 .nav-tab i {
@@ -253,12 +259,13 @@ body {
     display: flex;
     gap: 6px;
 }
+#statusAll { display: none; }        /* the phone's; a wide header shows every pill */
 
 .status-item {
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-tertiary);
     background: none;
     border: none;
@@ -322,13 +329,13 @@ body {
     display: none;
 }
 
-/* 1440–1599 px: a short label (Dev 7/8 · MQTT · DB · VM) so the state is
+/* 1480–1599 px: a short label (Dev 7/8 · MQTT · DB · VM) so the state is
    not color-only; the full words from 1600 px. Narrower, the nav tabs need
-   the room (measured: the labels push them into a scroll below 1440) and
+   the room (measured, an alarm counted: the labels meet the tabs at 1440) and
    the dots keep the state in their title and accessible name. */
 .status-abbr { display: none; }
 
-@media (min-width: 1440px) and (max-width: 1599px) {
+@media (min-width: 1480px) and (max-width: 1599px) {
     .status-label { display: inline; }
     .status-word { display: none; }
     .status-abbr { display: inline; }
@@ -403,6 +410,8 @@ body {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;           /* a long title sends the buttons under it, never squeezes them */
+    gap: 8px 16px;
     margin-bottom: 16px;
 }
 
@@ -421,28 +430,31 @@ body {
 
 .header-actions {
     display: flex;
-    gap: 12px;
+    flex-wrap: wrap;
+    gap: 8px;
     align-items: center;
 }
+.header-actions .btn { white-space: nowrap; }
 
 /* ==================== BUTTONS ==================== */
 .btn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 8px 16px;
+    min-height: 36px;             /* one height for buttons and fields: 36, small 30, a finger's 40 */
+    padding: 7px 16px;
     border-radius: var(--radius-sm);
     font-size: 13px;
     font-weight: 500;
     cursor: pointer;
     transition: all 0.2s;
-    border: none;
+    border: 1px solid transparent;
     text-decoration: none;
 }
 
 .btn-primary {
     background: var(--accent);
-    color: white;
+    color: var(--on-accent);
 }
 
 .btn-primary:hover {
@@ -485,9 +497,13 @@ body {
 }
 
 .btn-sm {
-    padding: 6px 12px;
+    min-height: 30px;
+    padding: 5px 12px;
     font-size: 12px;
 }
+/* a small button beside a field takes the field's height */
+:is(.header-actions, .config-toolbar, .diag-toolbar, .points-filters):has(> :is(.input, .form-input, .form-select, .cbx)) > .btn-sm { min-height: 36px; }
+@media (max-width: 768px) { :is(.header-actions, .config-toolbar, .diag-toolbar, .points-filters):has(> :is(.input, .form-input, .form-select, .cbx)) > :is(.btn, .btn-sm) { min-height: 40px; } }
 
 .btn:disabled {
     opacity: 0.4;
@@ -513,7 +529,7 @@ body {
 .btn-action:hover {
     background: var(--accent);
     border-color: var(--accent-text);
-    color: white;
+    color: var(--on-accent);
 }
 
 .btn-action.danger:hover {
@@ -527,7 +543,8 @@ body {
 .form-input,
 .form-select {
     width: 100%;
-    padding: 8px 12px;
+    min-height: 36px;
+    padding: 7px 12px;
     background: var(--bg-primary);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
@@ -545,6 +562,11 @@ body {
        (2.4.7); accent-tint keeps it quiet on both themes */
     box-shadow: 0 0 0 3px var(--accent-tint);
 }
+
+/* a colour is shown, not a line of it */
+input[type="color"].input { padding: 3px; cursor: pointer; }
+input[type="color"].input::-webkit-color-swatch-wrapper { padding: 0; }
+input[type="color"].input::-webkit-color-swatch { border: 0; border-radius: 4px; }
 
 .input::placeholder,
 .form-input::placeholder {
@@ -775,6 +797,18 @@ input[type="time"].input {
     border-top: 1px solid var(--border-light);
 }
 
+/* one form style in every dialog: its text, its labels, its buttons in sight */
+.modal-body { font-size: 13.5px; }
+.modal-body .form-group > label:not([class]) { display: block; margin-bottom: 6px; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.modal-content > .modal-footer { position: sticky; bottom: 0; z-index: 3; background: var(--bg-secondary); }
+.modal-content:has(> .modal-footer) { scroll-padding-bottom: 72px; }      /* a focused field is never under them */
+/* a button in a row of labelled fields: on the fields' line, whatever hint is under them */
+@media (min-width: 769px) { .form-row > .row-btn { flex: none; align-self: flex-start; padding-top: 24px; } .form-row > .row-btn .btn { min-height: 36px; } }
+.check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0 16px; }
+.field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0 12px; }
+.check-grid .checkbox-label { margin-bottom: 6px; }
+.check-grid .checkbox-label input { flex: none; }
+
 .modal-divider {
     border: none;
     border-top: 1px solid var(--border-light);
@@ -833,13 +867,13 @@ input[type="time"].input {
     margin-top: 12px;
     background: rgba(128, 128, 128, 0.1);
     border-radius: var(--radius-sm);
-    font-size: 10px;
+    font-size: 12px;
     color: var(--text-tertiary);
 }
 
 .status-detail-hint i {
     color: var(--text-tertiary);
-    font-size: 10px;
+    font-size: 12px;
     opacity: 0.7;
 }
 
@@ -879,7 +913,7 @@ input[type="time"].input {
     padding: 8px 16px;
     background: var(--bg-tertiary);
     border-top: 1px solid var(--border-light);
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-tertiary);
 }
 
@@ -891,7 +925,7 @@ input[type="time"].input {
 }
 
 #connectionStatus i {
-    font-size: 8px;
+    font-size: 12px;
     margin-right: 4px;
 }
 
@@ -923,7 +957,7 @@ input[type="time"].input {
 }
 
 .poll-item i {
-    font-size: 10px;
+    font-size: 12px;
     opacity: 0.7;
 }
 
@@ -937,6 +971,9 @@ input[type="time"].input {
     flex-direction: column;
     gap: 8px;
 }
+
+/* a full editor's Save and Done live at the top: messages wait at the bottom (L4) */
+body:has(#ddvEditBar:not([hidden])) .toast-container { top: auto; bottom: 52px; }
 
 .toast {
     background: var(--bg-secondary);
@@ -1005,7 +1042,7 @@ input[type="time"].input {
 .toast-undo-s {
     display: inline-block; min-width: 1.6em; margin-left: 4px; padding: 0 4px;
     border-radius: 8px; background: var(--bg-tertiary, rgba(127,127,127,.15));
-    font-variant-numeric: tabular-nums; font-size: 11px; text-align: center;
+    font-variant-numeric: tabular-nums; font-size: 12px; text-align: center;
 }
 .toast-undo-bar { height: 2px; margin-top: 8px; background: var(--border); border-radius: 1px; overflow: hidden; }
 .toast-undo-bar span { display: block; height: 100%; width: 100%; background: var(--accent); transition: width .25s linear; }
@@ -1042,7 +1079,7 @@ input[type="time"].input {
     z-index: 3000;
     padding: 8px 14px;
     background: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     border-radius: var(--radius-sm);
     text-decoration: none;
     font-size: 13px;
@@ -1069,7 +1106,7 @@ input[type="time"].input {
 .badge {
     display: inline-block;
     padding: 3px 8px;
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 600;
     border-radius: var(--radius-sm, 6px);
     background: var(--bg-tertiary);
@@ -1181,7 +1218,7 @@ input[type="time"].input {
     border-radius: var(--radius-sm);
     cursor: pointer;
 }
-.empty-state-action:hover { background: var(--accent); color: #fff; }
+.empty-state-action:hover { background: var(--accent); color: var(--on-accent); }
 
 /* Loading */
 .loading {
@@ -1229,6 +1266,42 @@ input[type="time"].input {
     .nav-tab { padding: 8px 10px; }
 }
 
+/* The tabs, the brand and the pills need 1260 px side by side (measured every
+   20 px, in both languages, with an alarm counted; tools/e2e/layout_e2e.mjs
+   holds it). Narrower, the whole list folds behind the "Navigation"
+   disclosure: the current section is named, the rest are one tap away. */
+@media (max-width: 1279px) {
+    .nav-group { position: relative; justify-content: flex-start; }
+    .nav-disclosure { display: inline-flex; flex: 0 1 260px; width: auto; min-width: 0; min-height: 36px; padding: 6px 12px; }
+    .nav-disclosure .nav-current { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .status-item { padding: 4px 6px; }
+    .nav-group .nav-tabs {
+        display: none;         /* collapsed; the disclosure reveals it */
+        position: absolute;
+        top: calc(100% + 4px);
+        left: 0;
+        min-width: 280px;
+        z-index: 60;
+        flex-direction: column;
+        align-items: stretch;
+        flex-wrap: nowrap;
+        gap: 2px;
+        background: var(--bg-secondary, var(--bg-tertiary));
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        box-shadow: var(--shadow-md, 0 8px 24px rgba(0, 0, 0, 0.2));
+        padding: 6px;
+        max-height: 70vh;
+        overflow-y: auto;
+    }
+    .nav-group .nav-tabs.nav-open { display: flex; }
+    /* the submenus flattened into the one list */
+    .nav-submenu-wrap { display: contents; }
+    .nav-submenu-btn { display: none; }
+    .nav-group .nav-tabs.nav-open .nav-submenu.mbg-menu { display: contents !important; }
+    .nav-tab { width: 100%; min-height: 44px; justify-content: flex-start; flex: none; }
+}
+
 @media (max-width: 768px) {
     .titlebar {
         flex-wrap: wrap;
@@ -1242,44 +1315,29 @@ input[type="time"].input {
        sit together instead of spilling onto a third row. */
     .logo { font-size: 13px; }
     .logo i { font-size: 18px; }
-    .titlebar-right { gap: 8px; margin-left: auto; }
-    .status-indicators { display: none; }
-    .lang-select { height: 30px; }
-    .theme-toggle { width: 30px; height: 30px; }
+    /* row 1: the brand and the page's own controls; row 2: the menu and the pills */
+    .titlebar-right { display: contents; }
+    .titlebar-left { flex: 1 1 auto; }
+    .nav-group { order: 3; flex: 1 1 60%; }
+    .nav-disclosure { width: 100%; min-width: 0; min-height: 40px; }
+    .nav-group .nav-tabs { right: 0; min-width: 0; }
+    .status-indicators { order: 4; }
+    /* …but an active alarm and one sign for all the links stay in sight (M11) */
+    .status-indicators { gap: 2px; }
+    .status-indicators .status-item { display: none; min-width: 40px; min-height: 40px; justify-content: center; }
+    .status-indicators #statusAll, .status-indicators #statusAlarms:not([hidden]) { display: flex; }
+    .status-indicators #statusAll .bi { font-size: 16px; }
+    .status-indicators .status-label, .status-indicators .status-abbr { display: inline; }
+    .status-indicators .status-word { display: none; }
+    .lang-select { height: 40px; width: 40px; padding: 0 8px; font-size: 16px; appearance: none; text-overflow: clip; }   /* its flag; the list has the names */
+    .theme-toggle, .logout-btn { width: 40px; height: 40px; }
+    /* fingers (L8) */
+    .btn, .btn-sm, .btn-action, .modal-close, .toast-close, .input, select.input { min-height: 40px; }
+    .btn-action, .modal-close, .toast-close { min-width: 40px; justify-content: center; }
+    input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; }
+    label.checkbox-label { min-height: 40px; }
 
-    /* UX-13 phone: the WHOLE list (the "More" submenu flattened in) folds behind a
-       "Navigation" disclosure, so the current section is named and the rest are one
-       tap away. The titlebar wraps so the disclosure gets its own line under the brand. */
-    .nav-group { position: relative; flex: 1 1 100%; order: 3; justify-content: flex-start; }
-    .nav-disclosure { display: inline-flex; }
-    .nav-group .nav-tabs {
-        display: none;         /* collapsed; the disclosure reveals it */
-        position: absolute;
-        top: 100%;
-        left: 0;
-        right: 0;
-        z-index: 60;
-        flex-direction: column;
-        flex-wrap: nowrap;
-        gap: 2px;
-        background: var(--bg-secondary, var(--bg-tertiary));
-        border: 1px solid var(--border);
-        box-shadow: var(--shadow-md, 0 8px 24px rgba(0, 0, 0, 0.2));
-        padding: 6px;
-        max-height: 70vh;
-        overflow-y: auto;
-    }
-    .nav-group .nav-tabs.nav-open { display: flex; }
-    /* flatten the "More" submenu into the single list on a phone */
-    .nav-submenu-wrap { display: contents; }
-    .nav-submenu-btn { display: none; }
-    .nav-group .nav-tabs.nav-open .nav-submenu.mbg-menu { display: contents; }
-
-    .nav-tab {
-        min-height: 44px;      /* touch target */
-        justify-content: flex-start;
-        flex: none;
-    }
+    .diag-toolbar :is(.form-input, .form-select), .attr-add > * { min-height: 40px; }
 
     .form-row {
         flex-direction: column;
@@ -1291,7 +1349,7 @@ input[type="time"].input {
        Config page anyway — connection, last update and version win on phones */
     .statusbar {
         gap: 8px;
-        font-size: 10.5px;
+        font-size: 12px;
     }
     .poll-groups-status { display: none; }
 
@@ -1327,7 +1385,7 @@ input[type="time"].input {
        cleanly instead of the name clipping to a few letters and the source
        chip wrapping mid-word into a tall grey box */
     .vm-acc-head .vm-head-l { flex: 1 1 100%; flex-wrap: wrap; row-gap: 6px; }
-    .vm-acc-head .vm-head-l h3 { min-width: 0; }
+    .vm-acc-head .vm-head-l h3 { min-width: 0; flex: 1 1 calc(100% - 40px); }
     .vm-acc-head .vm-head-r {
         flex: 1 1 100%;
         justify-content: space-between;
@@ -1376,6 +1434,7 @@ input[type="time"].input {
 /* a toolbar's controls take their own width (the .input base is 100%) */
 .diag-toolbar .form-input,
 .diag-toolbar .form-select { width: auto; }
+@media (min-width: 769px) { .diag-toolbar :is(.form-input, .form-select), .attr-add > * { min-height: 36px; } }
 .diag-table-wrap { overflow-x: auto; }
 .diag-table td, .diag-table th { white-space: nowrap; }
 .diag-table tbody tr[data-seq] { cursor: pointer; }
@@ -1437,9 +1496,9 @@ input[type="time"].input {
     font-family: 'SF Mono', 'Cascadia Code', Consolas, monospace;
     white-space: nowrap;
 }
-.mqtt-browse-count { color: var(--text-tertiary); font-size: 11px; }
+.mqtt-browse-count { color: var(--text-tertiary); font-size: 12px; }
 .mqtt-browse-payload {
-    color: var(--text-tertiary); font-size: 11.5px;
+    color: var(--text-tertiary); font-size: 12px;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     margin-left: auto; max-width: 45%;
 }
@@ -1488,7 +1547,7 @@ body.role-operator [data-admin] { display: none !important; }
     position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%);
     z-index: 60; pointer-events: none; white-space: nowrap; max-width: 280px;
     overflow: hidden; text-overflow: ellipsis;
-    padding: 4px 8px; border-radius: 4px; font-size: 11.5px; font-weight: 500; line-height: 1.3;
+    padding: 4px 8px; border-radius: 4px; font-size: 12px; font-weight: 500; line-height: 1.3;
     color: var(--bg-primary); background: var(--text-primary);
     box-shadow: 0 2px 6px rgba(0, 0, 0, .18);
 }
@@ -1499,11 +1558,11 @@ body.role-operator [data-admin] { display: none !important; }
    right, an optional one-paragraph lead under the title ── */
 .section-header.page-head { align-items: flex-start; gap: 16px; flex-wrap: wrap; }
 .section-header.page-head > div:first-child { flex: 1 1 320px; min-width: 0; }
-.section-header h2[tabindex="-1"]:focus { outline: none; }
-.section-header h2[tabindex="-1"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
-/* the ring a keyboard user sees hugs the heading's words, not the whole row */
-h1[tabindex="-1"], h2[tabindex="-1"] { width: fit-content; max-width: 100%; }
-h1[tabindex="-1"]:focus:not(:focus-visible), h2[tabindex="-1"]:focus:not(:focus-visible) { outline: none; }
+/* a heading takes the focus on arrival, so a screen reader says where one is;
+   it is no control, and draws no frame (every control keeps its own) */
+:is(h1, h2, h3, h4)[tabindex="-1"]:focus { outline: none; }
+.energy-controls input[type="month"] { width: 190px; }
+.energy-controls .cbx { flex: 1 1 200px; max-width: 320px; }
 .page-lead { margin: 6px 0 0; color: var(--text-secondary); font-size: 13px; line-height: 1.5; max-width: 760px; }
 .route-missing p { margin: 0 0 12px; color: var(--text-secondary); }
 
@@ -1564,7 +1623,7 @@ h1[tabindex="-1"]:focus:not(:focus-visible), h2[tabindex="-1"]:focus:not(:focus-
              width: 12px; text-align: center; vertical-align: middle; }
 .state-dot.st-lv-critical { font-size: 12px; }
 .state-badge { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 0 6px;
-               border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 16px;
+               border-radius: 999px; font-size: 12px; font-weight: 700; line-height: 16px;
                color: var(--st-ink); background: var(--st-tint); }
 .state-badge[hidden] { display: none; }
 .state-chip-lg .state-chip { font-size: 14px; padding: 3px 12px 3px 9px; line-height: 20px; }

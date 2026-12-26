@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* UX-12: a raw register key used as a primary label gets a readable form while the
  * raw key stays available; an administrator-authored label is never overridden.
  * app._humanizeKey (ui/js/app-core.js) turns snake_case keys into words and keeps a

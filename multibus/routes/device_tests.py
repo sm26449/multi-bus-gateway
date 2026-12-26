@@ -30,10 +30,14 @@ from typing import Dict   # noqa: F401 — verbatim route bodies
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
+from multibus.core import why as _why
+from multibus.devices.device_seed import seeded_rows
 from multibus.devices.device_validation import _vmap_mode_missing
 from multibus.core.config import (CAN_PROTOCOLS, NETWORK_PROTOCOLS, SERIAL_PROTOCOLS,
                                   VIRTUAL_MAP_PROTOCOLS)
 from multibus.devices.save_merge import MASKED, BridgeConflict, merge_connection
+
+from multibus.payload import number
 
 from ._shared import may_use_secrets
 
@@ -122,7 +126,10 @@ def build(ctx) -> APIRouter:
                     # fail CLOSED (external audit): falling through would send
                     # the operator's broker credentials over cleartext and
                     # report the TLS config as working
-                    return {"ok": False, "error": f"TLS setup failed: {e}"}
+                    # the text of an OS error would say which files exist here (AUD-SEC-8)
+                    why = ("the CA file cannot be used" if conn.get('tls_ca') and isinstance(e, (OSError, ValueError))
+                           else str(e))
+                    return {"ok": False, "error": f"TLS setup failed: {why}"}
 
             def _oc(c, u, f, rc, props=None):
                 got["connected"] = True
@@ -139,7 +146,8 @@ def build(ctx) -> APIRouter:
                 cli.loop_start()
                 ev.wait(timeout=3.0)
             except Exception as e:  # noqa: BLE001
-                return {"ok": False, "error": f"connect failed: {e}"}
+                said = _why.said(e, f"{broker}:{conn.get('port', 1883)}")
+                return {"ok": False, "error": f"connect failed: {said}", "why": _why.wire(said)}
             finally:
                 # both halves, on EVERY path — a connect that half-succeeded
                 # must not leak its socket/network thread
@@ -196,9 +204,23 @@ def build(ctx) -> APIRouter:
             raise HTTPException(status_code=422, detail={"errors": ["connection.serial_port required"]})
         if protocol in NETWORK_PROTOCOLS and not str(conn.get('host', '')).strip():
             raise HTTPException(status_code=422, detail={"errors": ["connection.host required"]})
-        return _modbus_probe(conn, int(conn.get('unit_id', 1)),
-                             float(conn.get('timeout', 3)),
-                             int(payload.get('address', 0)))
+        # the first value the model reads, from its own table; an address the
+        # caller names is a holding register unless it says otherwise
+        _tpl = template_registry.get(_tid) if _tid and payload.get('address') is None else None
+        address, table = ctx.first_read(seeded_rows(_tpl) or _tpl.registers if _tpl else [])
+        if payload.get('address') is not None:
+            address = number(payload, 'address', 0, low=0, high=65535, whole=True)
+            table = str(payload.get('register_type') or 'holding').lower()
+            if table not in ('holding', 'input', 'coil', 'discrete'):
+                raise HTTPException(status_code=422, detail={"errors": [
+                    "register_type: holding, input, coil or discrete"]})
+        return _modbus_probe({**conn, 'port': number(conn, 'port', 502, low=1, high=65535, whole=True),
+                              'baudrate': number(conn, 'baudrate', 9600, low=300, high=4_000_000, whole=True),
+                              'stopbits': number(conn, 'stopbits', 1, low=1, high=2, whole=True),
+                              'bytesize': number(conn, 'bytesize', 8, low=5, high=8, whole=True)},
+                             number(conn, 'unit_id', 1, low=0, high=255, whole=True),
+                             number(conn, 'timeout', 3.0, low=0.1, high=60),
+                             address, table)
 
 
     @r.post("/api/devices/{device_id}/test")

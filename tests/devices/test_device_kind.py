@@ -330,11 +330,15 @@ NEW_TEMPLATE_IDS = {"fronius_solar_api_meter",
                     # the Pylontech CAN link (can-listen lot)
                     "pylontech_can_inverter",
                     # the Seplos V2 inter-pack tap (the master's 0x5A summary)
-                    "seplos_bms_v2_tap"}
+                    "seplos_bms_v2_tap",
+                    # relay boards and EV chargers (2026-12-25)
+                    "waveshare_relay_8ch", "waveshare_relay_8ch_di", "go_e_charger", "abb_terra_ac"}
 # values changed on purpose since the golden: three bundled Fronius files name
 # their maker `manufacturer`, now listed as their vendor (findability review M7)
 CHANGED_TEMPLATE_VALUES = {tid: {"vendor": "Fronius"} for tid in
                            ("fronius_solar_api_inverter", "fronius_solar_api_inverter_3p", "fronius_solar_api_site")}
+# ABB B21 1.0.1: its units had changed under 1.0.0 (CX-TPL-07)
+CHANGED_TEMPLATE_VALUES["abb_b21"] = {"version": "1.0.1"}
 # Delta VFD-EL 0.4.0: its alarm reads a calculated igbt_hot (ALM-1)
 CHANGED_TEMPLATE_VALUES["delta_vfd_el"] = {"version": "0.4.0"}
 # Seplos V3 tap 1.10.0: valid_min/valid_max on its telemetry rows (TAP-PLAUS-1)
@@ -346,6 +350,8 @@ CHANGED_TEMPLATE_VALUES["eastron_sdm120"] = {"version": "0.10.0", "registers": 3
 CHANGED_TEMPLATE_VALUES["schneider_iem3000"] = {"version": "1.1.0", "registers": 76}
 # iEM3000 1.1.1: an iEM3150 in the field — 11 registers per read, not-available counters (TPL-IEM3155-1)
 CHANGED_TEMPLATE_VALUES["schneider_iem3000"].update(version="1.1.1", model="iEM3150 / iEM3155 / iEM3255 / iEM3455 / iEM3555")
+# Fronius SunSpec inverter 2.3.1: its "Restore full power" asks before it writes (CMD-RESTORE-ASK-1)
+CHANGED_TEMPLATE_VALUES["fronius_sunspec_inverter"] = {"version": "2.3.1"}
 # ADR-0027 (L2): every bundled template declares its kind — the four that did
 # not now say what their device kind always was (generic maps: other)
 for _tid, _k in (("delta_vfd_el", "drive"), ("samsung_mim_b19n", "heat_pump"),

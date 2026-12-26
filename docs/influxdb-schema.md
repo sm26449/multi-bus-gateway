@@ -14,16 +14,22 @@ series) and the feature modules named per section. Configuration keys are in
 
 | Writer | Bucket | Knob |
 |---|---|---|
-| primary device | `influxdb.bucket` (default `multibus`) | Config → InfluxDB |
+| primary device | `influxdb.bucket` (default `multibus`) | System → Settings → InfluxDB |
 | every other device | `devices[].influxdb.bucket`; seeded for a **new** device from `influxdb.default_bucket_pattern` (`{device}` = device id, `{gateway}` = `gateway.id`). Without a pattern the `identity_scope` decides: `<gateway.id>-<device id>` under `gateway` (a fresh install), the device id itself under `legacy` (every install before 3.97) | fixed once persisted; changing the scope or the id names new devices only |
 | endpoint units | `endpoints[].influxdb.bucket` with `${unit_id}` / `${device_id}` / `${endpoint_id}` substituted per unit | |
 | endpoint aggregates | the same key with every placeholder resolved to the **endpoint id**; no key → a bucket named after the endpoint id (never the global default) | `endpoints[].aggregates` |
 | rule events | the target unit's bucket | |
 | PQ recorder | `pq_recorder.bucket` if set, else the device's bucket | `pq_recorder.bucket` |
 
-A missing bucket is created on first use with a **90-day** `expire`
-retention (`InfluxDBPublisher.ensure_bucket`); an existing bucket is never
-altered, so set retention yourself for anything that must outlive 90 days.
+A missing bucket is created on first use with `influxdb.raw_days` (365) as its `expire`
+retention (`InfluxDBPublisher.ensure_bucket`); an existing bucket is never altered by itself.
+
+**The 5-minute archive**, `<bucket>_5m` (no expiry; description `mbg-archive-of:<bucket>`): the same measurement and tags
+without `address` and `poll_group`, stamped with the start of the window. A number keeps its field (`value`, or a total's
+name) as the mean over time, with `__min`, `__max`, `__last` `__secs` (how long it was known, up to 300) and `__sum` (mean × seconds:
+a longer mean is sum of `__sum` / sum of `__secs`). Text and
+`_code` fields: a point when they change, and the first of each day. Rule events and `pq_*`: as they are. The measurement `mbg_archive` (one point, stamped
+2000-01-01) says how far it got: `until`.
 Per-device `influxdb.enabled: false` stops that device's points, its
 aggregates and its rule events.
 
@@ -38,7 +44,7 @@ One point per register per write, built by `build_point()`:
 | tag `address` | the register address as a string (`"19026"`) | |
 | tag `name` | the register name exactly as selected (`power_active_total`) | |
 | tag `poll_group` | the poll group that produced the read (`realtime`, `normal`, `slow`, or a per-device group); calculated registers carry their own group (`normal` if unset) | `write_register_data` |
-| extra tags | per-register `influxdb.tags` | |
+| extra tags | per-register `influxdb.tags` | never `device`, `address` or `name`: those say whose value it is and are not replaced |
 | field `<field name>` | the value as **float**; the field name is the register name lower-cased, `[`→`_`, `]` removed, a leading `_g_` stripped — for a canonical name this is the name itself | |
 | field `value` | the same float, duplicated under a fixed name so a query can address any register uniformly (`r["_field"] == "value"`) | |
 | timestamp | the **poll time** of the read, nanosecond precision (`WritePrecision.NS`) — not the flush time, so batching latency and outage replay never skew a series | |
@@ -252,8 +258,11 @@ from(bucket: "multibus")
 
 A day with no point at all is a day the counter did not change (or was
 entirely held), not a missing day; `spread` yields nothing for it. For the
-exact month total the UI uses `last − first` over the month
-(`energy_report` in `influxdb_publisher.py`).
+month and its days the Energy page adds up the steps between readings, one every
+15 minutes: a counter that starts again (replaced, reset) counts on both sides of
+the break and the figure says so, and energy counted while nothing was recorded
+over a midnight is in the month's total and in no day (`energy_report` in
+`influxdb_publisher.py`, `energy_month.py`).
 
 Endpoint totals for a plant (aggregates only, not its units):
 

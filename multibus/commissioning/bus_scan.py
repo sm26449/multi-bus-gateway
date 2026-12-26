@@ -457,6 +457,8 @@ def drain(client, grace: float = DRAIN_GRACE_S) -> int:
         if hasattr(sock, 'reset_input_buffer'):           # a serial line (pyserial)
             n = int(getattr(sock, 'in_waiting', 0) or 0)
             sock.reset_input_buffer()
+            if n:
+                logger.info("bus scan: %d late bytes thrown away on the serial line", n)
             return n
         prev = sock.gettimeout()
         sock.setblocking(False)
@@ -740,6 +742,15 @@ def start(env, plan, on_done=None) -> ScanJob:
 
 def get(job_id: str) -> Optional[Dict[str, Any]]:
     return _pv.get(job_id, scans=True)
+
+
+def jobs() -> List[Dict[str, Any]]:
+    """The scans that run and the ones that ended lately, newest first: how a
+    dialog that is opened again finds its own."""
+    with _pv._LOCK:
+        mine = [j for j in _pv._JOBS.values() if j.plan.kind in _pv.SCAN_KINDS]
+    keep = ('job', 'state', 'mode', 'where', 'bus', 'shared_with', 'done', 'total', 'started', 'finished')
+    return [{k: v.get(k) for k in keep} for v in (j.view() for j in sorted(mine, key=lambda j: -j.started))]
 
 
 def cancel(job_id: str) -> Optional[bool]:

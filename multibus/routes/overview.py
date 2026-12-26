@@ -33,9 +33,8 @@ def build(ctx) -> APIRouter:
     save_lock = threading.Lock()
 
     def _night(dev, quiet_for: float) -> bool:
-        # the rule its alerts follow (NIGHT-DEV-1); at dusk it reads "no recent value" for a while
-        return (templates is not None and sun_sleep.sleeps_with_sun(dev, templates.get)
-                and sun_sleep.asleep(sun_at(dev.id), None, quiet_for))
+        # the rule its alerts and its state on every page follow (NIGHT-DEV-1)
+        return templates is not None and sun_sleep.quiet_is_sleep(dev, templates.get, quiet_for, sun_at)
 
     def _dark_from(place: str):
         loc = attributes.place_location(place) if attributes is not None else None
@@ -62,7 +61,7 @@ def build(ctx) -> APIRouter:
         midnight, day = eo.midnight_of(config.ui.timezone or "Europe/Bucharest")
         rows = eo.items(config, registry, _night, cfg, midnight, _dark_from)
         influx = ctx.influxdb_publisher                       # request-time (rebindable)
-        ask = [x for x in rows if not x['daily'] and x['factor'] is not None]
+        ask = [x for x in rows if (x.get('off') or not x['daily']) and x['factor'] is not None]
         got: Dict[int, Any] = {}
         if ask and influx is not None and influx.config.enabled:
             answers = influx.counters_around(

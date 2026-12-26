@@ -8,7 +8,7 @@ import stat
 
 import pytest
 
-from multibus.outputs.alerting.episodes import EpisodeLedger, EpisodeSender
+from multibus.outputs.alerting.episodes import REPEAT_S, EpisodeLedger, EpisodeSender
 
 CTX = {"message": "down — not responding", "severity": "warning"}
 OK_CTX = {"message": "recovered — connected", "severity": "info"}
@@ -31,6 +31,8 @@ class FakeKlopot:
         a = self.answers.pop(0) if self.answers else "ok"
         if a == "ok":
             return {"ok": True, "status_code": 202, "transport": False}
+        if a in ("sent", "partial", "pending", "suppressed", "failed"):    # Klopot's own status
+            return {"ok": True, "status_code": 202, "transport": False, "status": a}
         if a == "transport":
             return {"ok": False, "status_code": None, "transport": True, "error": "timed out"}
         return {"ok": False, "status_code": int(a), "transport": False, "error": f"HTTP {a}"}
@@ -283,6 +285,111 @@ def test_after_a_restart_every_op_is_due_at_once(tmp_path):
     k = FakeKlopot()
     EpisodeSender(led2, k, clock=Clock()).step()
     assert k.calls == [("mbg:s:dev:a", "open")]
+
+
+# ── an opening nobody was told of (KLOPOT-EP-9) ──────────────────────────────
+def _said_again(sender, clock, after=REPEAT_S):
+    sender.step()                                     # sees the muted episode, starts its wait
+    clock.t += after
+    return sender.step()
+
+
+@pytest.mark.parametrize("held", ["suppressed", "failed"])
+def test_an_opening_nobody_was_told_of_is_repeated_until_it_is_announced(held):
+    led, clock = EpisodeLedger(), Clock()
+    k = FakeKlopot(held, held, "sent")
+    s = EpisodeSender(led, k, clock=clock)
+    _open(led)
+    s.step()
+    assert _said_again(s, clock, REPEAT_S - 1) == 0   # not before its time
+    clock.t += 1
+    assert s.step() == 1 and s.step() == 0            # still held: once per REPEAT_S
+    clock.t += REPEAT_S
+    assert s.step() == 1                              # nothing mutes it any more: announced
+    for _ in range(5):
+        clock.t += REPEAT_S
+        assert s.step() == 0                          # and never said again
+    assert k.calls == [("mbg:s:dev:a", "open"), ("mbg:s:dev:a", "repeat"), ("mbg:s:dev:a", "repeat")]
+
+
+@pytest.mark.parametrize("told", ["sent", "partial", "pending", "ok"])
+def test_an_announced_opening_is_never_repeated(told):
+    # somebody may have closed the incident in Klopot since: a repeat would open and
+    # announce a second one to a person who already knows
+    led, clock = EpisodeLedger(), Clock()
+    k = FakeKlopot(told)
+    s = EpisodeSender(led, k, clock=clock)
+    _open(led)
+    s.step()
+    assert _said_again(s, clock) == 0 and len(k.calls) == 1
+
+
+def test_a_muted_episode_that_ends_is_closed_and_not_repeated():
+    led, clock = EpisodeLedger(), Clock()
+    k = FakeKlopot("suppressed")
+    s = EpisodeSender(led, k, clock=clock)
+    _open(led)
+    s.step()
+    led.note_resolve("mbg:s:dev:a", OK_CTX)
+    s.step()
+    assert _said_again(s, clock) == 0
+    assert k.calls == [("mbg:s:dev:a", "open"), ("mbg:s:dev:a", "resolve")] and led.entries() == []
+
+
+def test_many_muted_episodes_go_one_per_step_and_after_what_is_new():
+    led, clock = EpisodeLedger(), Clock()
+    k = FakeKlopot("suppressed", "suppressed", "suppressed")
+    s = EpisodeSender(led, k, clock=clock)
+    for i in range(3):
+        _open(led, f"k{i}", f"dev:{i}")
+    s.step()
+    s.step()
+    clock.t += REPEAT_S
+    _open(led, "new", "dev:new")
+    s.step()
+    assert k.calls[3:] == [("new", "open")]
+    s.step()
+    assert k.calls[4:] == [("k0", "repeat")]
+
+
+def test_a_repeat_that_cannot_be_sent_pauses_the_sender_and_stays_owed():
+    led, clock = EpisodeLedger(), Clock()
+    k = FakeKlopot("suppressed", "transport", "sent")
+    s = EpisodeSender(led, k, clock=clock)
+    _open(led)
+    s.step()
+    assert _said_again(s, clock) == 1 and s.step() == 0
+    clock.t += REPEAT_S
+    assert s.step() == 1 and led.muted() == []
+
+
+def test_a_repeat_refused_for_good_is_given_up():
+    led, clock = EpisodeLedger(), Clock()
+    s = EpisodeSender(led, FakeKlopot("suppressed", "403"), clock=clock)
+    _open(led)
+    s.step()
+    assert _said_again(s, clock) == 1 and led.muted() == [] and led.is_open("mbg:s:dev:a")
+
+
+def test_with_alerts_off_nothing_muted_is_said_again():
+    led, clock, on = EpisodeLedger(), Clock(), {"v": False}
+    k = FakeKlopot("suppressed")
+    s = EpisodeSender(led, k, clock=clock, may_open=lambda: on["v"])
+    _open(led)
+    s.step()
+    assert _said_again(s, clock) == 0
+    on["v"] = True
+    assert s.step() == 1
+
+
+def test_a_muted_episode_survives_a_restart(tmp_path):
+    p = tmp_path / "alertd_episodes.json"
+    led = EpisodeLedger(path=p)
+    _open(led)
+    EpisodeSender(led, FakeKlopot("suppressed"), clock=Clock()).step()
+    led2, clock, k = EpisodeLedger(path=p), Clock(), FakeKlopot("sent")
+    assert _said_again(EpisodeSender(led2, k, clock=clock), clock) == 1
+    assert k.calls == [("mbg:s:dev:a", "repeat")] and EpisodeLedger(path=p).muted() == []
 
 
 def test_the_thread_starts_flushes_and_stops():

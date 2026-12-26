@@ -8,17 +8,18 @@ trap to know about before going *backwards*.
 An upgrade is just a new image over the same mounted config:
 
 ```bash
-# published image (default): pick the release, pull it, restart on it
-MBG_VERSION=3.102.1 docker compose pull multi-bus-gateway
-MBG_VERSION=3.102.1 docker compose up -d multi-bus-gateway
+# published image (default): pin the release in .env, pull it, restart on it
+sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.102.1' >> .env
+docker compose pull multi-bus-gateway
+docker compose up -d multi-bus-gateway
 
 # from source: same, with a local build
 git pull && docker compose build multi-bus-gateway && docker compose up -d multi-bus-gateway
 ```
 
-Put `MBG_VERSION=<version>` (e.g. `3.102.1`) in `.env` to pin the tag for every later
-`docker compose up`; `latest` follows the newest release. **Rolling back** is
-the same command with the previous tag (`MBG_VERSION=3.98.2 …`) — read the
+The line in `.env` holds for every later `docker compose up`; `latest` follows
+the newest release. (Written in front of one command, `MBG_VERSION=…` counts for that
+command only.) **Rolling back** is the same with the previous version — read the
 downgrade warning below first, then restore the matching config snapshot
 (§Snapshots) if the newer version had migrated your config.
 
@@ -319,7 +320,7 @@ Going back to an older version is where data can be lost — **silently**:
 
 So before downgrading:
 
-1. Take a snapshot (**Config → Backup & Restore → Snapshots & Rollback → Create**) or download a
+1. Take a snapshot (**System → Settings → Backup & Restore → Snapshots & Rollback → Create**) or download a
    backup export.
 2. Downgrade and run.
 3. If something newer went missing after a save on the old version, restore the
@@ -345,7 +346,7 @@ snapshots itself:
   until it's repaired (surfaced in `/api/status` → `config`).
 
 Restore, download, diff ("what changed since this snapshot") and delete are all
-in **Config → Backup & Restore → Snapshots & Rollback**.
+in **System → Settings → Backup & Restore → Snapshots & Rollback**.
 
 ## Non-root containers (3.24.1+)
 

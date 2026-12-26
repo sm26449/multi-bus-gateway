@@ -20,6 +20,7 @@ import contextlib
 import time
 import logging
 import random
+import sys
 import threading
 from collections import deque
 from typing import Dict, List, Optional, Callable, Any
@@ -30,7 +31,7 @@ from pymodbus.client import ModbusSerialClient, ModbusTcpClient, ModbusUdpClient
 from multibus.transports.modbus import bus_trace
 from multibus.transports.serial import bridge_guard
 from multibus.transports.health import age_s, health
-from multibus.core import role as gateway_role
+from multibus.core import role as gateway_role, why as _why
 from multibus.core.config import (BUS_OVER_TCP_PROTOCOLS, SERIAL_PROTOCOLS, WIRE_FRAMING, ModbusConfig,
                      PollGroup, SelectedRegister, store_key)
 from multibus.codec.counter_filter import DailyCounterFilter, MonotonicFilter
@@ -39,6 +40,9 @@ from multibus.codec.value_decode import apply_corrections
 
 BUSY_WINDOW_S = 60.0     # occupancy is measured over the last minute
 BUSY_MIN_S = 5.0         # and said only once that much has been seen
+# one late sweep is a hiccup (a retry, a busy bus); a group that cannot keep
+# up is late again and again
+OVERRUN_LATE_SWEEPS = 3
 # LOG-OVR-1: an overrun episode clears only after this many in-time sweeps in
 # a row that also span this long — one in-time sweep re-armed it ~48×/h
 OVERRUN_CLEAR_SWEEPS = 5
@@ -63,13 +67,14 @@ class _WireMeter:
     O(1) amortised: one append, one add, trimmed as it goes; the lock is held
     for exactly that, and readers take it only to sum."""
 
-    __slots__ = ('_lock', '_held', '_sum', '_missed', '_born')
+    __slots__ = ('_lock', '_held', '_sum', '_missed', '_born', '_lost')
 
     def __init__(self, now: Optional[float] = None):
         self._lock = threading.Lock()
         self._held = deque()          # (t_end_mono, held_s)
         self._sum = 0.0
         self._missed = deque()        # t_mono of each turn given up waiting
+        self._lost = deque()          # (t_end_mono, held_s, who) of the turns nobody answered
         self._born = time.monotonic() if now is None else now
 
     def _trim(self, now: float) -> None:
@@ -80,12 +85,18 @@ class _WireMeter:
         missed = self._missed
         while missed and missed[0] < start:
             missed.popleft()
+        lost = self._lost
+        while lost and lost[0][0] < start:
+            lost.popleft()
 
-    def add(self, held_s: float, now: Optional[float] = None) -> None:
+    def add(self, held_s: float, now: Optional[float] = None, lost_by=None) -> None:
+        """``lost_by``: (device, unit) that did not answer in this turn."""
         now = time.monotonic() if now is None else now
         with self._lock:
             self._held.append((now, held_s))
             self._sum += held_s
+            if lost_by is not None:
+                self._lost.append((now, held_s, lost_by))
             self._trim(now)
 
     def miss(self, now: Optional[float] = None) -> None:
@@ -95,8 +106,9 @@ class _WireMeter:
             self._trim(now)
 
     def snapshot(self, now: Optional[float] = None) -> Optional[Dict[str, float]]:
-        """{busy_s, window_s, missed} over the window, or None before
-        BUSY_MIN_S has been observed."""
+        """{busy_s, window_s, missed, lost} over the window (lost: seconds spent
+        waiting for an answer that did not come, per (device, unit)), or None
+        before BUSY_MIN_S has been observed."""
         now = time.monotonic() if now is None else now
         with self._lock:
             self._trim(now)
@@ -108,8 +120,11 @@ class _WireMeter:
                 # the oldest transaction may have started before the window
                 t_end, held = self._held[0]
                 busy -= max(0.0, (now - window) - (t_end - held))
+            lost: Dict[Any, float] = {}
+            for t_end, held, who in self._lost:
+                lost[who] = lost.get(who, 0.0) + min(held, max(0.0, t_end - (now - window)))
             return {'busy_s': max(0.0, busy), 'window_s': window,
-                    'missed': len(self._missed)}
+                    'missed': len(self._missed), 'lost': lost}
 
     def share(self, now: Optional[float] = None) -> Optional[float]:
         snap = self.snapshot(now)
@@ -203,14 +218,14 @@ class _EndpointArbiter:
             self._busy = True
             self.turns += 1
 
-    def release(self, held_s: float = None) -> None:
+    def release(self, held_s: float = None, lost_by=None) -> None:
         with self._cv:
             self._busy = False
             if self.min_gap > 0:
                 self._free_at = time.monotonic() + self.min_gap
             if held_s is not None:
                 self.samples.append(held_s)
-                self.wire.add(held_s)
+                self.wire.add(held_s, lost_by=lost_by)
             self._cv.notify_all()
 
     def cost(self):
@@ -260,10 +275,35 @@ class _EndpointTransport:
         # The pause after every (re)connect (connect_settle_s). Like the gap,
         # it belongs to the access point: the most cautious unit wins.
         self.settle_s = 0.0
+        self.wire = _WireMeter()      # a serial line's: a network one is measured at its arbiter
 
 
 _TRANSPORTS: Dict[str, _EndpointTransport] = {}
 _TRANSPORTS_LOCK = threading.Lock()
+
+
+_LINE_NAMES: Dict[str, str] = {}               # configured path -> the name its transport is shared under
+
+
+def _line_name(canonical, path) -> str:
+    """The name a serial line's transport is shared under. The device node behind a path changes
+    (an adapter absent at start, pulled out, numbered again after a replug): a line in use keeps
+    the name it was opened under, another path to the same node joins it, and a node number that
+    now belongs to another adapter is not taken for the old one (AUD-ACQ-7)."""
+    path = str(path or '').strip()
+    if not path:
+        return 'serial:'
+    node = canonical(path)
+    with _TRANSPORTS_LOCK:
+        for p in [p for p, n in _LINE_NAMES.items() if lane_key(n, 0, 0) not in _TRANSPORTS]:
+            del _LINE_NAMES[p]                 # nobody has that line open any more
+        name = _LINE_NAMES.get(path) or next((n for p, n in _LINE_NAMES.items() if canonical(p) == node), None)
+        if name is None:
+            name = f"serial:{node}"
+            if lane_key(name, 0, 0) in _TRANSPORTS:       # of a line that has another node now
+                name = f"serial:{path}"
+        _LINE_NAMES[path] = name
+        return name
 
 
 def lane_key(host: str, port: int, lane: int) -> str:
@@ -356,13 +396,26 @@ def bus_occupancy(host: str, port: int) -> Optional[Dict[str, Any]]:
     anything has been measured."""
     prefix = f"{host}:{port}#"
     with _ARBITERS_LOCK:
-        lanes = [a for k, a in _ARBITERS.items() if k.startswith(prefix)]
+        wires = [a.wire for k, a in _ARBITERS.items() if k.startswith(prefix)]
+    return _occupancy(wires)
+
+
+def line_occupancy(path: str) -> Optional[Dict[str, Any]]:
+    """The same for a serial line of this host that is open."""
+    name = _LINE_NAMES.get(str(path or '').strip())
+    with _TRANSPORTS_LOCK:
+        tp = _TRANSPORTS.get(lane_key(name, 0, 0)) if name else None
+    return _occupancy([tp.wire]) if tp is not None else None
+
+
+def _occupancy(wires) -> Optional[Dict[str, Any]]:
+    lost: Dict[Any, float] = {}
     busy_s = share = 0.0
     window = 0.0
     missed = 0
     seen = False
-    for a in lanes:
-        snap = a.wire.snapshot()
+    for wire in wires:
+        snap = wire.snapshot()
         if snap is None:
             continue
         seen = True
@@ -370,10 +423,15 @@ def bus_occupancy(host: str, port: int) -> Optional[Dict[str, Any]]:
         window = max(window, snap['window_s'])
         share += snap['busy_s'] / snap['window_s']
         missed += snap['missed']
+        for who, s in snap['lost'].items():
+            lost[who] = lost.get(who, 0.0) + s / snap['window_s']
     if not seen:
         return None
     return {'share': min(1.0, share), 'busy_s': round(busy_s, 3),
-            'window_s': round(window, 1), 'missed': missed, 'lanes': len(lanes)}
+            'window_s': round(window, 1), 'missed': missed, 'lanes': len(wires),
+            'lost_share': min(1.0, sum(lost.values())),
+            'lost_by': [{'device': who[0], 'unit': who[1], 'share': round(s, 4)}
+                        for who, s in sorted(lost.items(), key=lambda x: -x[1])]}
 
 
 def endpoint_arbiter(host: str, port: int, lane: int = 0,
@@ -425,6 +483,42 @@ def coil_truthy(v) -> bool:
     return bool(v)
 
 
+class _SaysWhy:
+    """pymodbus answers False for a connect that failed and only logs the error:
+    keep it (``connect_error``), so what is said names the cause."""
+    connect_error: Optional[BaseException] = None
+    _connecting = False
+
+    def connect(self):
+        self.connect_error, self._connecting = None, True
+        try:
+            return super().connect()
+        finally:
+            self._connecting = False
+
+    def close(self):
+        if self._connecting:                 # pymodbus closes inside its own except block
+            self.connect_error = sys.exc_info()[1] or self.connect_error
+        super().close()
+
+
+_SAYING: Dict[type, type] = {}
+
+
+def _saying(cls):
+    if cls not in _SAYING:
+        _SAYING[cls] = type(cls.__name__, (_SaysWhy, cls), {})
+    return _SAYING[cls]
+
+
+def read_table(client, table: str, address: int, count: int, unit_id: int):
+    """One request to the table a value lives in: FC1 coils, FC2 discrete
+    inputs, FC3 holding registers, FC4 input registers."""
+    ask = {'coil': client.read_coils, 'discrete': client.read_discrete_inputs,
+           'input': client.read_input_registers}.get(table, client.read_holding_registers)
+    return ask(address=address, count=count, device_id=unit_id)
+
+
 def _build_client(config: ModbusConfig):
     """Create a pymodbus client for the configured transport:
       - tcp      → ModbusTcpClient (native Modbus/TCP)
@@ -442,7 +536,11 @@ def _build_client(config: ModbusConfig):
     # link that compounded to (1+3)×timeout per call, ~38s per batch, ~76s
     # per 0.25s realtime cycle (audit DP-20). MBG owns the retry policy.
     if proto in ('rtu', 'ascii'):
-        return ModbusSerialClient(
+        from multibus.transports.serial.bus_claims import serial_path_error
+        why = serial_path_error(config.serial_port)
+        if why:
+            raise ValueError(why)
+        return _saying(ModbusSerialClient)(
             port=config.serial_port,
             framer=FramerType.ASCII if proto == 'ascii' else FramerType.RTU,
             baudrate=int(config.baudrate),
@@ -453,14 +551,14 @@ def _build_client(config: ModbusConfig):
             retries=0,
         )
     if proto in ('rtu-tcp', 'ascii-tcp'):
-        return ModbusTcpClient(host=config.host, port=config.port,
-                               framer=FramerType.ASCII if proto == 'ascii-tcp' else FramerType.RTU,
-                               timeout=config.timeout, retries=0)
+        return _saying(ModbusTcpClient)(host=config.host, port=config.port,
+                                        framer=FramerType.ASCII if proto == 'ascii-tcp' else FramerType.RTU,
+                                        timeout=config.timeout, retries=0)
     if proto == 'udp':
-        return ModbusUdpClient(host=config.host, port=config.port,
-                               timeout=config.timeout, retries=0)
-    return ModbusTcpClient(host=config.host, port=config.port,
-                           timeout=config.timeout, retries=0)
+        return _saying(ModbusUdpClient)(host=config.host, port=config.port,
+                                        timeout=config.timeout, retries=0)
+    return _saying(ModbusTcpClient)(host=config.host, port=config.port,
+                                    timeout=config.timeout, retries=0)
 
 
 def _endpoint(config: ModbusConfig) -> str:
@@ -523,7 +621,7 @@ class ModbusConnection:
         if _serial:
             # keyed by the line itself, so an alias shares it (ADD-15)
             from multibus.transports.serial.bus_claims import canonical_serial
-            self._tp_args = (f"serial:{canonical_serial(getattr(config, 'serial_port', ''))}", 0,
+            self._tp_args = (_line_name(canonical_serial, getattr(config, 'serial_port', '')), 0,
                              _shared and bool(getattr(config, 'serial_port', '')), 0, self.settle_s)
         else:
             # datagrams to host:port are not the stream to host:port
@@ -561,6 +659,7 @@ class ModbusConnection:
         # this connection's own wire time in the last minute: its share of
         # the bus, whether it shares the bus or has it to itself
         self._wire = _WireMeter()
+        self._turn_lost = False
         # Retired connections never touch the wire again (audit DP-5): after a
         # config reconnect swaps in a NEW ModbusConnection, an orphan poller
         # still finishing its cycle would otherwise REOPEN this one on demand —
@@ -570,6 +669,9 @@ class ModbusConnection:
         # Failed batches (retry budget exhausted) — the per-batch loss that
         # data_health's connection-level timestamp can't see (audit DP-8).
         self.batch_failures = 0
+        # why the last attempt failed, in words (None: it was answered)
+        self.why: Optional[_why.Reason] = None
+        self._guard_detail = ''
         # First-class dropout observability (mirrors VMeterStats.record_event):
         # a timestamped ring of read failures + last success/failure times, so a
         # Janitza comms loss leaves a record in the app, not just docker logs.
@@ -592,6 +694,7 @@ class ModbusConnection:
         # ONE info when it recovers, staying quiet (debug) while down — a flaky
         # link would otherwise spam a warning per failed batch × poll group.
         self._reachable = True
+        self._lost_mono = time.monotonic()      # when it was last found gone
 
     @contextlib.contextmanager
     def _endpoint_gate(self):
@@ -600,11 +703,16 @@ class ModbusConnection:
         a device failure: the cycle is skipped, exactly as if it had not come
         round yet, so a busy gateway never masquerades as a dead one."""
         if self._arbiter is None:
-            _t0 = time.perf_counter()
-            try:
-                yield True
-            finally:
-                self._wire.add(time.perf_counter() - _t0)
+            with self.lock:                  # the caller's own lock, taken first: waiting is not wire time
+                self._turn_lost = False
+                _t0 = time.perf_counter()
+                try:
+                    yield True
+                finally:
+                    held = time.perf_counter() - _t0
+                    by = (self.trace_label, self.config.unit_id) if self._turn_lost else None
+                    self._wire.add(held, lost_by=by)
+                    self._tp.wire.add(held, lost_by=by)
             return
         try:
             self._arbiter.acquire(self.config.endpoint_wait_s)
@@ -612,13 +720,15 @@ class ModbusConnection:
             self._note_bus_busy()
             yield False
             return
+        self._turn_lost = False
         _t0 = time.perf_counter()
         try:
             yield True
         finally:
             held = time.perf_counter() - _t0
-            self._arbiter.release(held)
-            self._wire.add(held)
+            by = (self.trace_label, self.config.unit_id) if self._turn_lost else None
+            self._arbiter.release(held, by)
+            self._wire.add(held, lost_by=by)
 
     @contextlib.contextmanager
     def transaction(self, label: Optional[str] = None):
@@ -642,6 +752,7 @@ class ModbusConnection:
     def _note_bus_busy(self) -> None:
         """One event per episode of endpoint congestion — the operator needs to
         know the gateway is the bottleneck, not to have the ring filled with it."""
+        self.why = _why.reason('no_turn', where=self.bus, s=f'{self.config.endpoint_wait_s:.0f}')
         if self._bus_busy_logged:
             return
         self._bus_busy_logged = True
@@ -672,7 +783,8 @@ class ModbusConnection:
                 hook()
             except Exception:  # noqa: BLE001 — a hook never breaks the read path
                 logger.debug("recovery hook failed", exc_info=True)
-        self.record_event("info", "recovered", "device reachable again")
+        self.record_event("info", "recovered",
+                          f"device reachable again after {_why.lasted(time.monotonic() - self._lost_mono)}")
 
     def _note_unreachable(self, reason: str) -> None:
         """A read that exhausted its retries — announce the drop once, then stay
@@ -684,6 +796,7 @@ class ModbusConnection:
             if not self._reachable:
                 return
             self._reachable = False
+            self._lost_mono = time.monotonic()
         logger.warning("Modbus device unreachable (%s): %s", _endpoint(self.config), reason)
         self.record_event("warn", "unreachable", reason)
 
@@ -692,10 +805,29 @@ class ModbusConnection:
         try:
             kind = _classify_error(obj)
             self._read_tl().kind = kind          # THIS thread's read, which the setup check reads
+            self.why = self._why_failed(kind, obj)
+            self._turn_lost = kind in ('timeout', 'connection')     # said by the turn that holds the bus
             with self._ev_lock:
                 self.error_counts[kind] = self.error_counts.get(kind, 0) + 1
         except Exception:  # noqa: BLE001
             pass
+
+    def _why_failed(self, kind: str, obj) -> _why.Reason:
+        """One failed attempt in words: the ones a Test of this device says."""
+        where, unit = self.bus or _endpoint(self.config), self.config.unit_id
+        if isinstance(obj, str) and kind == 'connection':
+            if self._guard_detail:
+                return _why.Reason(self._guard_detail)
+            e = getattr(self.client, 'connect_error', None)
+            return _why.said(e, where) if e else _why.reason('connect_failed', where=where)
+        if kind.startswith('exception_'):
+            return _why.reason('exception', unit=unit, where=where, exc=kind[len('exception_'):])
+        if kind == 'timeout':
+            return _why.reason('no_answer', unit=unit, where=where)
+        if isinstance(obj, str):
+            return _why.reason('short_answer', unit=unit, where=where)
+        said = _why.said(obj, where)
+        return said if said.code or kind != 'connection' else _why.reason('closed', where=where)
 
     def snapshot_errors(self) -> Dict[str, int]:
         with self._ev_lock:
@@ -781,9 +913,12 @@ class ModbusConnection:
                 if self.connected:
                     logger.info(f"Modbus connected to {_endpoint(self.config)}")
                     self._settle()
+                else:
+                    self.why = self._why_failed('connection', 'connect refused')
                 return self.connected
             except Exception as e:
                 logger.error(f"Modbus connection error: {e}")
+                self.why = _why.said(e, self.bus)
                 return False
 
     def _claim(self) -> None:
@@ -890,6 +1025,7 @@ class ModbusConnection:
                             self.last_success_mono = time.monotonic()
                             self.last_latency_ms = round((time.perf_counter() - _t0) * 1000, 1)
                             self._consecutive_fail = 0
+                            self.why = None
                             self._note_reachable()
                             return result.registers
                         elif result.isError():
@@ -919,7 +1055,7 @@ class ModbusConnection:
 
         self.record_event('error', 'batch_failed',
                           f'{count} registers at {address} failed after '
-                          f'{self.config.retry_attempts} attempt(s)')
+                          f'{self.config.retry_attempts} attempt(s)' + (f': {self.why}' if self.why else ''))
         with self.lock:                        # counter RMW shared across pollers
             self.failed_reads += 1
             self.batch_failures += 1
@@ -949,8 +1085,8 @@ class ModbusConnection:
         # per-batch loss stays visible via batch_failures + error_counts +
         # per-group staleness in data_health.
         if _link_down:
-            self._note_unreachable(f"addr {address} count {count} — no response after "
-                                   f"{self.config.retry_attempts} attempts")
+            self._note_unreachable(str(self.why or f"addr {address} count {count} — no response after "
+                                                   f"{self.config.retry_attempts} attempts"))
         else:
             logger.debug("%sbatch failed addr %s count %s (%d attempts)",
                          f"[{self.trace_label}] ", address, count,
@@ -996,6 +1132,7 @@ class ModbusConnection:
         status = st.get("status", "ok") if st else "ok"
         if status in ("unbound",):
             status = "ok"
+        self._guard_detail = '' if ok else str(st.get("detail") or "the bridge serves another adapter on this port")
         prev = getattr(self, '_guard_status', "ok")
         if status == prev:                 # one event per episode, not per connect
             return ok
@@ -1026,6 +1163,7 @@ class ModbusConnection:
 
         Lock released during the retry backoff sleep — same fairness fix as
         ``read_registers`` so a slow bit-read can't stall another poll group."""
+        self._read_tl().kind = None
         for attempt in range(self.config.retry_attempts):
             if self._retired or (stop_event is not None and stop_event.is_set()):
                 return None                       # audit DP-5, same as read_registers
@@ -1053,6 +1191,7 @@ class ModbusConnection:
                             # failures + bits successes on a mixed device
                             # interfere and trip a bogus forced reopen
                             self._consecutive_fail = 0
+                            self.why = None
                             self._note_reachable()
                             return list(result.bits)[:count]
                         self._count_error(result)
@@ -1072,7 +1211,7 @@ class ModbusConnection:
         # batch, the exact flapping read_registers was cured of in DP-8).
         self.record_event('error', 'batch_failed',
                           f'{count} coil(s)/discrete(s) at {address} failed '
-                          f'after {self.config.retry_attempts} attempt(s)')
+                          f'after {self.config.retry_attempts} attempt(s)' + (f': {self.why}' if self.why else ''))
         with self.lock:                    # counter RMW shared across pollers
             self.failed_reads += 1
             self.batch_failures += 1
@@ -1093,13 +1232,17 @@ class ModbusConnection:
                                       f'{self._reopen_after_fails} consecutive failures')
         self.last_failure_ts = time.time()
         if _link_down:
-            self._note_unreachable(f"bits addr {address} — no response after "
-                                   f"{self.config.retry_attempts} attempts")
+            self._note_unreachable(str(self.why or f"bits addr {address} — no response after "
+                                                   f"{self.config.retry_attempts} attempts"))
         else:
             logger.debug("%sbits batch failed addr %s count %s (%d attempts)",
                          f"[{self.trace_label}] ", address, count,
                          self.config.retry_attempts)
         return None
+
+    # the last failed write may be on the device all the same: it was sent and nothing answered.
+    # Whoever arms a dead-man asks it, under the same lane that wrote.
+    last_write_unsure = False
 
     def write(self, address: int, *, register_type: str = "holding",
               values: Optional[List[int]] = None, coils=None,
@@ -1140,13 +1283,15 @@ class ModbusConnection:
                    prefer_fc6: bool = False):
         # a write queues on the shared endpoint like any read: a command that
         # barges in mid-sweep is exactly what makes a cheap gateway stumble
+        self.last_write_unsure, asked = False, False
         with self._endpoint_gate() as _turn, self.lock:
             if not _turn:
                 return False, "shared endpoint busy"
             try:
                 if not self._ensure_connected():
                     return False, "not connected"
-                slave = self.config.unit_id
+                slave, done = self.config.unit_id, 0
+                asked = True                      # from here the request may be on the wire
                 try:
                     if register_type == "coil":
                         if isinstance(coils, (list, tuple)) and len(coils) != 1:
@@ -1166,6 +1311,7 @@ class ModbusConnection:
                                 result = self.client.write_register(address=address + i, value=v, device_id=slave)
                                 if hasattr(result, "isError") and result.isError():
                                     break
+                                done += 1
                         elif len(vals) == 1 and prefer_fc6:
                             result = self.client.write_register(address=address, value=vals[0], device_id=slave)
                         else:
@@ -1176,12 +1322,56 @@ class ModbusConnection:
                     bus_trace.trace.commit(self.client, self.trace_label, self.bus)
                 if hasattr(result, "isError") and result.isError():
                     self._count_error(result)
+                    # the device's own refusal is an answer; silence is not (AUD-CMD-2)
+                    refused = getattr(result, 'exception_code', None) is not None
+                    self.last_write_unsure = not refused or done > 0
                     return False, str(result)
                 return True, None
             except Exception as e:  # noqa: BLE001
                 self._count_error(e)
                 self.connected = False
+                self.last_write_unsure = asked
                 return False, str(e)
+
+
+def plan_reads(registers, parser, max_read: int = 0, config=None, provided=()) -> tuple:
+    """``(groups, skipped)``: the reads that bring these registers, and those that cannot be read.
+
+    One read is one table (the four share an address space and nothing else), at most ``max_read``
+    words (0: 120, a margin under the protocol's 125 — a wider one is always refused), over gaps of
+    ``config.max_gap`` words at most (0 for a strict device), never across an address of
+    ``config.illegal_registers`` nor into or out of a range of ``provided`` (first, last)."""
+    limit = max_read if 0 < max_read < 120 else 120
+    max_gap = max(0, int(getattr(config, 'max_gap', 10)))
+    illegal = set(getattr(config, 'illegal_registers', None) or [])
+
+    def seg(addr):
+        return next((i for i, (lo, hi) in enumerate(provided) if lo <= addr <= hi), -1)
+
+    def refused(lo, hi):
+        return bool(illegal) and any(a in illegal for a in range(lo, hi))
+
+    groups: List[Dict] = []
+    skipped, cur = [], None
+    for reg in sorted(registers, key=lambda r: r.address):
+        table = getattr(reg, 'register_type', 'holding')
+        # coils and discrete inputs are single bits, not words
+        words = 1 if table in ('coil', 'discrete') else parser.get_register_count(reg.data_type)
+        end = reg.address + words
+        if refused(reg.address, end):
+            skipped.append(reg)
+            continue
+        if (cur is not None and table == cur['register_type'] and seg(reg.address) == seg(cur['start'])
+                and reg.address <= cur['end'] + max_gap and max(cur['end'], end) - cur['start'] <= limit
+                and not refused(cur['end'], reg.address)):
+            cur['end'] = max(cur['end'], end)
+            cur['registers'].append(reg)
+        else:
+            cur = {'start': reg.address, 'end': end, 'register_type': table, 'registers': [reg]}
+            groups.append(cur)
+    for g in groups:
+        g['count'] = g['end'] - g['start']
+    return groups, skipped
 
 
 class RegisterPoller(threading.Thread):
@@ -1255,6 +1445,7 @@ class RegisterPoller(threading.Thread):
         self.overruns = 0
         self._overrun_logged = False
         # LOG-OVR-1: in-time sweeps since the last late one, and since when
+        self._late_n = 0                 # late sweeps in a row
         self._in_time_n = 0
         self._in_time_since: Optional[float] = None
 
@@ -1295,14 +1486,17 @@ class RegisterPoller(threading.Thread):
         LOG-OVR-1: one in-time sweep used to close the episode, so a group
         hovering at its interval re-warned ~48 times an hour. The episode now
         clears only after ``OVERRUN_CLEAR_SWEEPS`` in-time sweeps in a row
-        spanning at least ``OVERRUN_CLEAR_S``. The poll cadence is untouched.
+        spanning at least ``OVERRUN_CLEAR_S``. It opens after
+        ``OVERRUN_LATE_SWEEPS`` late ones in a row; ``overruns`` counts each.
+        The poll cadence is untouched.
         """
         if elapsed > self.interval:
             # can't keep up: the caller still leaves a breather rather than
             # polling back-to-back
             self.overruns += 1
+            self._late_n += 1
             self._in_time_n, self._in_time_since = 0, None
-            if not self._overrun_logged:
+            if not self._overrun_logged and self._late_n >= OVERRUN_LATE_SWEEPS:
                 self._overrun_logged = True
                 logger.warning(
                     "%sPoller %s: a sweep takes %ss but the interval is "
@@ -1317,6 +1511,7 @@ class RegisterPoller(threading.Thread):
                              f'{_fmt_s(elapsed)}s, interval is '
                              f'{_fmt_s(self.interval)}s')
             return
+        self._late_n = 0
         if not self._overrun_logged:
             return
         if self._in_time_since is None:
@@ -1355,87 +1550,15 @@ class RegisterPoller(threading.Thread):
         if not self.registers:
             return []
 
-        # Sort by address
-        sorted_regs = sorted(self.registers, key=lambda r: r.address)
-
-        groups = []
-        current_group = None
-
-        # Modbus caps one read at 125 registers (FC3/FC4). A merged span wider
-        # than that would ALWAYS fail (exception from the slave) and silently
-        # never populate any register inside it — split instead.
-        MAX_READ = 120   # small safety margin under the 125 protocol limit
-        if 0 < self.max_read < MAX_READ:
-            MAX_READ = self.max_read     # an interface that answers less per read
         # a register a setup step provides exists only once the step is written:
         # never batch it with one the device always answers, or a refusal (the
         # setup not written yet, writes off, a power cut) loses both
-        _prov = [p for p in (self.setup.ranges() if self.setup else [])]
-
-        def _seg(addr):
-            return next((i for i, (lo, hi) in enumerate(_prov) if lo <= addr <= hi), -1)
-        # How far apart two registers may sit and still share one batch read.
-        # Default 10 (optimize contiguous maps); set modbus.max_gap=0 for strict
-        # slaves that reject a read spanning unmapped addresses (exception 02).
-        _cfg = getattr(self.connection, 'config', None)
-        max_gap = max(0, int(getattr(_cfg, 'max_gap', 10)))
-        # addresses the slave rejects (exception 02) — never bridge a merged read
-        # across one, and skip a register that sits on one.
-        illegal = set(getattr(_cfg, 'illegal_registers', None) or [])
-
-        def _spans_illegal(lo, hi):
-            return bool(illegal) and any(a in illegal for a in range(lo, hi))
-
-        for reg in sorted_regs:
-            reg_type = getattr(reg, 'register_type', 'holding')
-            # coils/discrete inputs are single bits, not 16-bit registers
-            reg_count = 1 if reg_type in ('coil', 'discrete') else \
-                self.parser.get_register_count(reg.data_type)
-
-            # a selected register whose own span hits an illegal address can't be
-            # read at all — drop it (loudly) rather than fail its whole batch
-            if _spans_illegal(reg.address, reg.address + reg_count):
-                logger.warning(f"{self._tag}skipping {reg.name}@{reg.address}: "
-                               f"on the illegal-register skip-list")
-                continue
-
-            if current_group is None:
-                # Start new group
-                current_group = {
-                    'start': reg.address,
-                    'end': reg.address + reg_count,
-                    'register_type': reg_type,
-                    'registers': [reg]
-                }
-            elif (reg_type == current_group['register_type']
-                  and _seg(reg.address) == _seg(current_group['start'])
-                  and reg.address <= current_group['end'] + max_gap
-                  and (max(current_group['end'], reg.address + reg_count)
-                       - current_group['start']) <= MAX_READ
-                  # don't merge if the bridged gap covers an illegal address
-                  and not _spans_illegal(current_group['end'], reg.address)):
-                # Extend group (same FC type, small gap, within one legal read).
-                # Holding (FC3) and input (FC4) share an address space but are
-                # distinct blocks — never merge across types.
-                current_group['end'] = max(current_group['end'], reg.address + reg_count)
-                current_group['registers'].append(reg)
-            else:
-                # Different type, gap too large, or read would exceed the limit
-                groups.append(current_group)
-                current_group = {
-                    'start': reg.address,
-                    'end': reg.address + reg_count,
-                    'register_type': reg_type,
-                    'registers': [reg]
-                }
-
-        if current_group:
-            groups.append(current_group)
-
-        # Add count to each group
-        for g in groups:
-            g['count'] = g['end'] - g['start']
-
+        groups, skipped = plan_reads(self.registers, self.parser, self.max_read,
+                                     getattr(self.connection, 'config', None),
+                                     list(self.setup.ranges()) if self.setup else [])
+        for reg in skipped:
+            logger.warning(f"{self._tag}skipping {reg.name}@{reg.address}: "
+                           f"on the illegal-register skip-list")
         return groups
 
     def _poll_registers(self) -> Dict[int, Any]:
@@ -1607,6 +1730,7 @@ class RegisterPoller(threading.Thread):
             logger.info(f"{self._tag}Poller {self.poll_group_name}: stopped before first poll")
             return
         self.running = True                    # observability mirror only
+        self.started_mono = time.monotonic()
         reg_addrs = [r.address for r in self.registers]
         logger.info(f"{self._tag}Poller {self.poll_group_name}: started with {len(self.registers)} registers, interval {self.interval}s")
         logger.debug(f"{self._tag}Poller {self.poll_group_name}: addresses {reg_addrs[:10]}...")
@@ -1918,7 +2042,8 @@ class ModbusClient:
                                         values=words, prefer_fc6=prefer_fc6)
         return ok, err, words
 
-    def read_registers_batch(self, registers: List[Dict]) -> Dict[int, Any]:
+    def read_registers_batch(self, registers: List[Dict],
+                             failed: Optional[Dict[int, str]] = None) -> Dict[int, Any]:
         """
         Read multiple registers in optimized batches.
 
@@ -1926,71 +2051,39 @@ class ModbusClient:
             registers: List of dicts with 'address' and 'data_type'
 
         Returns:
-            Dict mapping store key (address + its table's offset) -> parsed value
+            Dict mapping store key (address + its table's offset) -> parsed value;
+            ``failed`` is filled with why each of the others has none
         """
         if not registers:
             return {}
 
-        # by table, then address: a batch never spans two tables
-        sorted_regs = sorted(registers, key=lambda r: (str(r.get('register_type', 'holding')), r['address']))
-
-        results = {}
-        current_batch_start = None
-        current_batch_end = None
-        current_batch_type = 'holding'
-        current_batch_regs = []
-
-        def flush_batch():
-            nonlocal current_batch_start, current_batch_end, current_batch_regs
-            if current_batch_start is None:
-                return
-
-            count = current_batch_end - current_batch_start
-            raw_data = self.connection.read_registers(current_batch_start, count, current_batch_type)
-
-            if raw_data:
-                for reg in current_batch_regs:
-                    offset = reg['address'] - current_batch_start
-                    reg_count = self.parser.get_register_count(reg.get('data_type', 'float'))
-                    if offset + reg_count <= len(raw_data):
-                        reg_values = raw_data[offset:offset + reg_count]
-                        value = self.parser.parse_value(reg_values, reg.get('data_type', 'float'),
-                                                        nan=reg.get('nan'))
-                        if value is not None:
-                            results[store_key(reg['address'], reg.get('register_type', 'holding'))] = value
-
-            current_batch_start = None
-            current_batch_end = None
-            current_batch_regs = []
-
-        # Group into batches (never merge holding + input into one read)
-        for reg in sorted_regs:
-            reg_count = self.parser.get_register_count(reg.get('data_type', 'float'))
-            reg_end = reg['address'] + reg_count
-            reg_type = reg.get('register_type', 'holding')
-
-            if current_batch_start is None:
-                current_batch_start = reg['address']
-                current_batch_end = reg_end
-                current_batch_type = reg_type
-                current_batch_regs = [reg]
-            elif (reg_type == current_batch_type
-                    and reg['address'] <= current_batch_end + 10
-                    and (max(current_batch_end, reg_end) - current_batch_start) <= 125):
-                # Extend batch — but never past the Modbus 125-register-per-read
-                # limit (matches the poll-group grouping); over-long reads are
-                # rejected wholesale by many devices.
-                current_batch_end = max(current_batch_end, reg_end)
-                current_batch_regs.append(reg)
-            else:
-                # Flush and start new
-                flush_batch()
-                current_batch_start = reg['address']
-                current_batch_end = reg_end
-                current_batch_type = reg_type
-                current_batch_regs = [reg]
-
-        flush_batch()
+        from types import SimpleNamespace
+        rows = [SimpleNamespace(address=r['address'], data_type=r.get('data_type', 'float'), nan=r.get('nan'),
+                                register_type=r.get('register_type', 'holding')) for r in registers]
+        results: Dict[int, Any] = {}
+        failed = {} if failed is None else failed
+        # the poller's own planning: this device's span, gaps and refused addresses (CX-BUS-03)
+        groups, skipped = plan_reads(rows, self.parser, self.max_read, self.connection.config,
+                                     list(self.setup.ranges()) if self.setup else [])
+        for row in skipped:
+            failed[store_key(row.address, row.register_type)] = 'on the illegal-register skip-list'
+        for g in groups:
+            bits = g['register_type'] in ('coil', 'discrete')
+            raw = (self.connection.read_bits if bits else self.connection.read_registers)(
+                g['start'], g['count'], g['register_type'])
+            for row in g['registers']:
+                key, off = store_key(row.address, row.register_type), row.address - g['start']
+                if raw is None:
+                    failed[key] = (None if bits else self.connection.last_read_error()) or 'not read'
+                elif bits:
+                    results[key] = bool(raw[off]) if off < len(raw) else None
+                else:
+                    n = self.parser.get_register_count(row.data_type)
+                    results[key] = (self.parser.parse_value(raw[off:off + n], row.data_type, nan=row.nan)
+                                    if off + n <= len(raw) else None)
+                if key in results and results[key] is None:
+                    del results[key]
+                    failed[key] = 'no value'
         return results
 
     def update_config(self, new_config: ModbusConfig):
@@ -2175,7 +2268,8 @@ class ModbusClient:
             # refused, or the client was never started. That is not idle: the
             # caller's connection gate turns this ``ok`` into degraded.
             return health("ok", stale=False, staleness_age_s=None,
-                          last_success_ts=last, connected=connected)
+                          last_success_ts=last, connected=connected,
+                          **({} if connected else self._why_said()))
         fastest = min((p.interval for p in self.pollers if p.running),
                       default=stale_threshold_s)
         threshold = max(float(stale_threshold_s), fastest * 3 + 2)
@@ -2199,11 +2293,14 @@ class ModbusClient:
         # 3× its own interval (+2s slack) degrades the verdict.
         stale_groups = []
         for p in self.pollers:
-            _mono = getattr(p, 'last_poll_mono', None)
+            _mono, slack = getattr(p, 'last_poll_mono', None), 2
+            if _mono is None:
+                # never answered: counted from its start, with time for a crowded bus (AUD-ACQ-3)
+                _mono, slack = getattr(p, 'started_mono', None), 30
             if not p.running or _mono is None:
                 continue
             g_age = time.monotonic() - _mono
-            if g_age > p.interval * 3 + 2:
+            if g_age > p.interval * 3 + slack:
                 stale_groups.append({"group": p.poll_group_name,
                                      "age_s": round(g_age, 1),
                                      "interval_s": p.interval})
@@ -2217,4 +2314,9 @@ class ModbusClient:
                       # how many groups poll: some stale is "partial", all is
                       # the whole device late (ADR-0054)
                       groups_running=sum(1 for p in self.pollers if p.running),
-                      batch_failures=self.connection.batch_failures)
+                      batch_failures=self.connection.batch_failures,
+                      **(self._why_said() if status != "ok" else {}))
+
+    def _why_said(self) -> Dict[str, Any]:
+        said = getattr(self.connection, 'why', None)
+        return {'reason': said} if said else {}

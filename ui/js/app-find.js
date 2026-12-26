@@ -155,7 +155,7 @@ Object.assign(JanitzaMonitor.prototype, {
         st.q = params.get('q') || '';
         const alias = { system: 'site', gx: 'site', heatpump: 'heat_pump', vfd: 'drive' };
         // the values a filter can take; anything else in a link is dropped and said
-        const known = { kind: this._KIND_ORDER, state: ['online', 'offline', 'disabled'], origin: ['builtin', 'custom'] };
+        const known = { kind: this._KIND_ORDER, state: this._DEV_STATES, origin: ['builtin', 'custom'] };
         st.ignored = [];
         for (const f of Object.keys(st.sel)) {
             // repeated (kind=a&kind=b); a closed list also takes a comma list
@@ -202,7 +202,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     <label class="sr-only" for="${id}FindQ">${this._esc(page === 'devices' ? t('find.devLabel', 'Find devices') : t('find.tplLabel', 'Find templates'))}</label>
                     <input type="search" id="${id}FindQ" ${page === 'templates' ? 'data-alias="tmSearch"' : ''} autocomplete="off" spellcheck="false"
                            placeholder="${this._esc(place)}" value="${this._esc(st.q)}" aria-describedby="${id}FindCount">
-                    <kbd class="find-kbd" aria-hidden="true">/</kbd>
+                    <kbd class="find-kbd" aria-hidden="true">Ctrl K</kbd>
                 </div>
                 <button type="button" class="btn btn-ghost btn-sm find-facets-toggle" aria-expanded="false" aria-controls="${id}FindFacets">
                     <i aria-hidden="true" class="bi bi-funnel"></i> <span>${t('find.filters', 'Filters')}</span><span class="find-active-n"></span></button>
@@ -232,7 +232,8 @@ Object.assign(JanitzaMonitor.prototype, {
     _findValueLabel(f, v) {
         const t = (k, d) => this.t(k, d);
         if (f === 'kind') return this._kindLabel(v);
-        if (f === 'state') return ({ online: t('find.state.online', 'Online'), offline: t('find.state.offline', 'Offline'),
+        if (f === 'state') return ({ online: t('find.state.online', 'Online'), offline: t('find.state.offline', 'Not responding'),
+                                     listening: t('find.state.listening', 'Listening, nothing heard'), waiting: t('find.state.waiting', 'Waiting for a first value'),
                                      disabled: t('find.state.disabled', 'Disabled') })[v] || v;
         if (f === 'proto') return (v === 'none' && this._protoLabel) ? this._protoLabel(v) : (this._PROTO_LABEL && this._PROTO_LABEL[v]) || ({ modbus: 'Modbus', http: 'HTTP', mqtt: 'MQTT' })[v] || v;
         if (f === 'origin') return v === 'builtin' ? t('find.origin.builtin', 'Built-in') : t('find.origin.custom', 'Mine');
@@ -245,7 +246,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const bar = document.querySelector(`.find-bar[data-find="${page}"]`);
         const box = bar?.querySelector('.find-facets');
         if (!box) return;
-        const order = { kind: this._KIND_ORDER, state: ['online', 'offline', 'disabled'] };
+        const order = { kind: this._KIND_ORDER, state: this._DEV_STATES };
         const MANY = 8;
         box.innerHTML = Object.keys(st.sel).map(f => {
             const counts = this._findCounts(st, st.items, f);
@@ -387,29 +388,42 @@ Object.assign(JanitzaMonitor.prototype, {
         if (this._routeReplace) this._routeReplace();
     },
 
-    // "/" puts the cursor in the search of the page in front
-    _findWireSlash() {
-        if (this._findSlashWired) return;
-        this._findSlashWired = true;
+    // Ctrl+K (⌘K) puts the cursor in the search of the page in front. Not a bare "/": dictated
+    // text and a stray key moved the focus out of what one was doing (CX-A11Y-05)
+    _findWireKey() {
+        if (this._findKeyWired) return;
+        this._findKeyWired = true;
         document.addEventListener('keydown', e => {
-            if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
-            const a = document.activeElement;
-            if (a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
-            if (document.querySelector('.modal.active')) return;
-            const id = this.currentPage === 'devices' && document.getElementById('devicesListView')?.style.display !== 'none' ? 'devFindQ'
-                : this.currentPage === 'templates' ? 'tplFindQ' : null;
-            const el = id && document.getElementById(id);
-            if (!el || !el.offsetParent) return;
+            if (String(e.key).toLowerCase() !== 'k' || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+            const login = document.getElementById('loginOverlay');
+            if (document.querySelector('.modal.active') || (login && login.offsetParent)) return;
             e.preventDefault();
-            el.focus();
-            el.select();
+            this._findOpen();
         });
     },
 
+    // the search of what is on screen; a page without one: the device list's
+    async _findOpen() {
+        const go = el => { el.focus(); el.select(); return true; };
+        const seen = () => [...document.querySelectorAll('.page.active input[type="search"], .page.active #monitorSearch, .page.active #histSearch, .page.active #registerSearch, .page.active #configSearch')]
+            .find(x => x.offsetParent && !x.disabled);
+        const here = seen();
+        if (here) return go(here);
+        if (this.currentPage === 'dashboard' && document.getElementById('deviceSwitcherBtn')?.offsetParent) return this._deviceSwitchOpen(true);
+        this.navigateTo('devices', { fromNav: true });      // asks first when something is not saved
+        for (let i = 0; i < 100; i++) {
+            const q = document.getElementById('devFindQ');
+            if (this.currentPage === 'devices' && q && q.offsetParent && !document.querySelector('.modal.active')) return go(q);
+            await new Promise(r => setTimeout(r, 100));
+        }
+    },
+
     // ── Devices ───────────────────────────────────────────────────────────
+    _DEV_STATES: ['online', 'offline', 'listening', 'waiting', 'disabled'],
+
+    // the count's own groups (device-state.js): a chip and the header never differ
     _devState(e) {
-        if (e.enabled === false) return 'disabled';
-        return e.connected ? 'online' : 'offline';
+        return DeviceState.group(e, { standby: document.body.classList.contains('role-standby') });
     },
 
     // a unit read through its installation's sources is read the way those
@@ -460,7 +474,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!bar || bar.dataset.lang !== (this._lang || 'en')) {
             host.innerHTML = this._findBarHtml('devices');
             this._findWireBar('devices', (viewChanged) => this._devFindApply(viewChanged));
-            this._findWireSlash();
+            this._findWireKey();
             const empty = document.getElementById('devFindEmpty');
             if (empty) empty.innerHTML = '';
         } else {
@@ -642,7 +656,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const rows = (st.items || []).map(it => st.byId[it.id]).filter(Boolean);
         const val = (d, k) => ({
             name: String(d.name || d.id).toLowerCase(), kind: this._KIND_ORDER.indexOf(d.kind || 'other'),
-            state: ['online', 'offline', 'disabled'].indexOf(this._devState(d)), proto: this._devProtos(d).join(','),
+            state: this._DEV_STATES.indexOf(this._devState(d)), proto: this._devProtos(d).join(','),
             template: String(d.template || ''), age: d.staleness_age_s ?? Infinity, part: partOf(d).toLowerCase(),
         })[k];
         rows.sort((a, b) => {
@@ -665,7 +679,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     <td>${this._verdictChip(d)}</td>
                     <td>${this._esc(this._devProtos(d).map(p => this._protoLabel(p)).join(' + '))}</td>
                     <td>${this._esc(d.template || '—')}</td>
-                    <td class="num">${d.enabled === false ? '—' : d.staleness_age_s != null ? this._esc(t('find.ago', '{s} s ago', { s: d.staleness_age_s })) : '—'}</td>
+                    <td class="num">${d.enabled === false ? '—' : d.staleness_age_s != null ? this._esc(this._ago(d.staleness_age_s)) : '—'}</td>
                     <td>${this._esc(partOf(d) || '—')}</td>
                     <td class="find-act">${this._devRowMenuHtml(d, 'table')}</td>
                 </tr>`).join('')}</tbody>
@@ -696,7 +710,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const d = st.byId && st.byId[s.id];
             // the gated word, its cause and the night (ADR-0054): one state
             const live = { connected: s.connected, data_health: s.health || s.data_health, health: s.health,
-                           health_cause: s.health_cause, health_reason: s.health_reason, asleep: !!s.asleep,
+                           health_cause: s.health_cause, health_reason: s.health_reason, health_why: s.health_why, asleep: !!s.asleep,
                            enabled: s.enabled, staleness_age_s: s.staleness_age_s };
             if (d) Object.assign(d, live);
             const e = Object.assign({}, d || {}, s, live);
@@ -716,7 +730,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 const chip = cells[2] && cells[2].querySelector('.state-chip');
                 if (cells[2] && (!chip || chip.dataset.state !== state)) cells[2].innerHTML = this._verdictChip(e, state);
                 if (cells[5]) cells[5].textContent = s.enabled === false ? '—'
-                    : s.staleness_age_s != null ? this.t('find.ago', '{s} s ago', { s: s.staleness_age_s }) : '—';
+                    : s.staleness_age_s != null ? this._ago(s.staleness_age_s) : '—';
             }
         }
         const bar = document.querySelector('.find-bar[data-find="devices"]');

@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* UX-02: an "Armed" badge is a configured mode, not proof that protection is
  * operating. app._ruleCardHtml must show "Armed · input unavailable" (amber), not
  * a reassuring green "Armed", when an armed device-reading rule has no current

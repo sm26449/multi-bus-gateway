@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* UX-01: Save & Apply feedback must be HONEST. A configuration save that returns
  * 200 followed by an apply that fails — an apply HTTP error, or the enabled
  * service failing to reconnect — must NOT reach "Saved & applied". fetch does not

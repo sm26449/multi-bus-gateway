@@ -109,6 +109,51 @@ def test_revoke_disarms_every_armed_instance_synchronously():
         m.stop_all()
 
 
+# ── the profile as it is saved (FINDINGS R2D-LIFE-1) ─────────────────────────────────────
+
+def test_arming_reads_the_profile_as_saved_and_an_armed_one_is_left_alone():
+    saved = {"rows": _load("x")}
+    txs = []
+
+    def factory(channel):
+        txs.append(CountingTx(channel))
+        return txs[-1]
+    m = VbmsManager(CONFIG, _read, lambda _p: saved["rows"], tx_factory=factory, gate=lambda: None)
+    iid = next(iter(m.instances))
+    built = m.instances[iid]
+    first = saved["rows"][0]["can_id"] if isinstance(saved["rows"][0], dict) else saved["rows"][0].can_id
+    keep = [r for r in saved["rows"] if (r["can_id"] if isinstance(r, dict) else r.can_id) != first]
+    assert keep and len(keep) < len(saved["rows"])
+    try:
+        saved["rows"] = keep                            # the profile is edited: one frame is gone
+        assert m.instances[iid] is built and not built.armed      # an edit arms nothing
+        m.arm(iid)
+        now = m.instances[iid]
+        assert now is not built and now.armed and now.rows == keep
+        assert first not in now.vbms._active_frames()
+        assert built.armed is False
+        saved["rows"] = _load("x")                      # edited again while it transmits
+        m.arm(iid)
+        assert m.instances[iid] is now and now.rows == keep
+    finally:
+        m.stop_all()
+
+
+def test_a_profile_that_is_gone_is_not_armed_on_its_old_rows():
+    saved = {"rows": _load("x")}
+
+    def load(_p):
+        if saved["rows"] is None:
+            raise KeyError("no such template")
+        return saved["rows"]
+    m = VbmsManager(CONFIG, _read, load, tx_factory=CountingTx, gate=lambda: None)
+    iid = next(iter(m.instances))
+    saved["rows"] = None
+    with pytest.raises(VbmsGateClosed, match="cannot be used as saved"):
+        m.arm(iid)
+    assert m.instances[iid].armed is False and m.instances[iid].running is False
+
+
 # ── through the real app: the two switches every hardware write obeys ────────────────────
 
 def _armed_app(tmp_path):
@@ -196,7 +241,8 @@ def _bank(store, **over):
 def _store(*packs):
     out = {}
     for dev in packs:
-        out.update({(dev, "soc"): 80, (dev, "pack_voltage"): 53.0, (dev, "battery_current"): 5.0})
+        out.update({(dev, "soc"): 80, (dev, "pack_voltage"): 53.0, (dev, "battery_current"): 5.0,
+                    (dev, "temp_max"): 24, (dev, "temp_min"): 22})
     return out
 
 

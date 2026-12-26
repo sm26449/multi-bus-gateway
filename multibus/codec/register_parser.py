@@ -16,8 +16,37 @@
 #
 """Register parser for Janitza UMG 512-PRO Modbus data."""
 
+import re
 import struct
 from typing import List, Optional, Any
+
+
+# every way a data type is written (a CSV map, a query), and the one the parser reads
+DATA_TYPE_ALIASES = {
+    'float': 'float', 'float32': 'float', 'real': 'float', 'real32': 'float', 'ieee754': 'float', 'f32': 'float',
+    'double': 'double', 'float64': 'double', 'real64': 'double', 'f64': 'double',
+    'int16': 'int16', 's16': 'int16', 'short': 'int16', 'int': 'int16', 'sint': 'int16',
+    'uint16': 'uint16', 'u16': 'uint16', 'word': 'uint16', 'ushort': 'uint16', 'uint': 'uint16',
+    'int32': 'int32', 's32': 'int32', 'long': 'int32', 'dint': 'int32', 'long32': 'int32',
+    'uint32': 'uint32', 'u32': 'uint32', 'dword': 'uint32', 'udint': 'uint32', 'ulong': 'uint32',
+    'int64': 'int64', 's64': 'int64', 'long64': 'int64', 'lint': 'int64',
+    'uint64': 'uint64', 'u64': 'uint64', 'ulint': 'uint64',
+    'string': 'string', 'str': 'string', 'char': 'string', 'ascii': 'string',
+    # signed-magnitude (3.17.0): sign bit + magnitude, decoded by RegisterParser
+    'sm16': 'sm16', 'sm32': 'sm32', 'signmagnitude16': 'sm16', 'signmagnitude32': 'sm32',
+}
+
+
+def known_data_type(v) -> str:
+    """The data type a caller named, as the parser knows it, or ValueError: an unknown name would be
+    read as a 2-word float and answer a plausible wrong number (CX-BUS-02)."""
+    s = str(v or 'float').strip().lower()
+    if s in RegisterParser.REGISTER_COUNTS or re.fullmatch(r'string(:[1-9]\d{0,2})?', s):
+        return s
+    got = DATA_TYPE_ALIASES.get(s.replace(' ', '').replace('_', '').replace('-', ''))
+    if got is None:
+        raise ValueError(f"data_type {v!r}: one of {', '.join(RegisterParser.REGISTER_COUNTS)}, string:<words>")
+    return got
 
 
 class RegisterParser:
@@ -47,6 +76,7 @@ class RegisterParser:
         'long64': 4,
         'uint64': 4,
         'double': 4,
+        'float64': 4,
         # signed-magnitude: the top bit is a sign flag, not two's complement
         # (some meters encode a direction bit this way, e.g. reactive power)
         'sm16': 1,
@@ -100,7 +130,6 @@ class RegisterParser:
         carries its length in the type — ``string:7`` = 7 registers (14 bytes)."""
         dt = str(data_type).lower()
         if dt.startswith('string'):
-            import re
             m = re.search(r'(\d+)', dt)
             return int(m.group(1)) if m else 1
         return self.REGISTER_COUNTS.get(dt, 2)
@@ -164,7 +193,7 @@ class RegisterParser:
         try:
             if data_type in ('float', 'float32'):
                 val = self._parse_float(registers)
-            elif data_type == 'double':
+            elif data_type in ('double', 'float64'):
                 val = self._parse_double(registers)
             elif data_type == 'int32':
                 val = self._parse_int32(registers)

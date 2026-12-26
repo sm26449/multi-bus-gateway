@@ -7,6 +7,7 @@
 //
 //   MBG_URL=http://127.0.0.1:18087 node tools/e2e/settings_save_e2e.mjs
 import { chromium } from 'playwright';
+import { watchDialogs } from './lib/dialogs.mjs';
 
 const BASE = process.env.MBG_URL || 'http://127.0.0.1:18087';
 const OUT = process.env.OUT || process.env.SHOTS_DIR || '';
@@ -31,6 +32,7 @@ for (const locale of ['en', 'ro']) {
   await ctx.addInitScript(l => localStorage.setItem('mbg-lang', l), locale);
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push(String(e)));
+  const dlg = await watchDialogs(page);          // "leave without saving?" is answered yes, unless a step says no
   const down = new Set(), sent = [];
   let hold = null;
   await page.route('**/api/**', async r => {
@@ -51,7 +53,10 @@ for (const locale of ['en', 'ro']) {
     await page.evaluate(() => { location.hash = '#/config'; });
     await page.waitForFunction(() => window.app && app._cfgFormsNow && app._cfgFormsNow.mqtt && app._cfgFormsNow.mqtt.state !== 'loading' && app._cfgFormsNow.security && app._cfgFormsNow.security.state !== 'loading');
   };
-  const tab = t => page.click(`#configSubtabs [data-cfgtab="${t}"]`);
+  const tab = async t => {
+    await page.click(`#configSubtabs [data-cfgtab="${t}"]`);
+    await page.waitForFunction(x => app._cfgTab === x, t);
+  };
 
   await open();
   // 1. a section that cannot be read
@@ -127,8 +132,18 @@ for (const locale of ['en', 'ro']) {
   await tab('alerts');
   await page.evaluate(() => app.loadAlerts({ force: true }));
   await page.fill('#cfgAlertLatency', '777');
-  await tab('general'); await tab('alerts');
-  check(`${locale}: a tab switch keeps an edit not saved yet`, await page.inputValue('#cfgAlertLatency') === '777');
+  let asked = dlg.seen.length;
+  dlg.answers.push(false);
+  await page.click('#configSubtabs [data-cfgtab="general"]');
+  await page.waitForTimeout(400);
+  check(`${locale}: a tab switch asks, and "stay" keeps the edit`, dlg.seen.length === asked + 1
+        && await page.evaluate(() => app._cfgTab) === 'alerts' && await page.inputValue('#cfgAlertLatency') === '777', dlg.seen.slice(asked));
+  await tab('general');
+  check(`${locale}: "leave" drops it: nothing is left to ask about`, dlg.seen.length === asked + 2
+        && await page.evaluate(() => app._cfgDirtyForms().length) === 0, dlg.seen.slice(asked));
+  await tab('alerts');
+  await page.waitForFunction(() => app._cfgForm('alerts').state === 'ready');
+  check(`${locale}: …and the stored value is back`, await page.inputValue('#cfgAlertLatency') !== '777');
   let go; hold = { path: '/api/config/alerts', until: new Promise(res => { go = res; }) };
   await page.evaluate(() => { app._cfgForm('alerts').dirty = false; app.loadAlerts(); });
   await page.fill('#cfgAlertLatency', '888');

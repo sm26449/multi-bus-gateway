@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* A NEW USER, start to finish: register maps written from a spec (CSV import,
  * YAML import, the visual editor), one device over every protocol added with
  * Add Device (What · Connection · Check · Name & save), EXACT decoded values checked against simulators that
@@ -473,6 +475,7 @@ try {
   check('vmeter template saved (2 rows)', (vmt.registers || []).length === 2, JSON.stringify(vmt).slice(0, 160));
 
   await openPage(page, 'vmeters');
+  await page.click('#vmSubtabs [data-vmtab="meters"]');      // the page stays on the tab one saved from
   await page.waitForSelector('#vmAddInstanceBtn:not([disabled])');
   await page.click('#vmAddInstanceBtn');
   await page.waitForSelector('#vmAddInstanceModal.active');

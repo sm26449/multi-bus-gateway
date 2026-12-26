@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* The plant page end to end: groups, sources, and every button that changes
  * them. A PV plant holds inverters AND the meter at its grid connection, each
  * group with its own units, sources and total — this walks an operator's whole

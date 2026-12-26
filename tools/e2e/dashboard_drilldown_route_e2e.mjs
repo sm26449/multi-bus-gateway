@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* Dashboard drill-in is a REAL route (#/dashboard/<device>), not a hidden mode flag.
  * Bug fixed: select a device on the dashboard, go to another section, return via the
  * Dashboard tab → the OVERVIEW shows (not the stale device). Back/Forward, refresh and
@@ -58,6 +60,17 @@ try {
   await page.goForward(); await page.waitForTimeout(400);
   m = await mode();
   check('browser Forward returns to the device', m.hash === `#/dashboard/${firstId}` && m.device, m);
+
+  // the switcher changes the address too: Back returns to the device before
+  await page.click('#deviceSwitcherBtn');
+  const other = page.locator('#deviceSwitchList .dsw-row:not(.active):not(.dsw-off)').first();
+  const otherId = await other.getAttribute('data-id');
+  await other.click(); await page.waitForTimeout(600);
+  m = await mode();
+  check('the switcher puts the device in the address', m.hash === `#/dashboard/${otherId}` && m.device, m);
+  await page.goBack(); await page.waitForTimeout(600);
+  m = await mode();
+  check('Back returns to the device shown before', m.hash === `#/dashboard/${firstId}` && m.device, m);
 
   // refresh on the device URL → the device is shown (deep-linkable)
   await page.reload(); await page.waitForLoadState('networkidle'); await page.waitForTimeout(800);

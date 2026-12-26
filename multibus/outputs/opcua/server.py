@@ -87,6 +87,11 @@ def _patch_sessions() -> None:
     InternalSession._mbg_caller = True
 
 
+# what a Boolean node takes for true and false, whatever way its source writes it (CX-NORTH-03)
+_BOOLEANS = {**dict.fromkeys(('true', 'on', 'yes', '1', '1.0'), True),
+             **dict.fromkeys(('false', 'off', 'no', '0', '0.0'), False)}
+
+
 def quality_of(entry: Optional[Dict[str, Any]], live: bool, now_mono: float) -> str:
     """good | stale | down | waiting — what a value's StatusCode says."""
     if not entry or entry.get('value') is None:
@@ -176,6 +181,8 @@ class OpcUaServer:
         self._nodes: Dict[Tuple[str, str], Tuple[Any, str]] = {}    # (dev, name) → (node, variant type)
         self._last: Dict[Tuple[str, str], Tuple] = {}              # what was last written
         self._dev_nodes: Dict[str, Any] = {}
+        self._dev_names: Dict[str, str] = {}             # the label each was last given
+        self._missing: Dict[Tuple[str, str], float] = {}  # (dev, name) → since when the device has no such value
         self._unread: set = set()                        # (dev, name) made before their first value
         self.updates = 0
         OpcUaServer._instances.add(self)
@@ -210,6 +217,8 @@ class OpcUaServer:
         self._last.clear()
         self._unread.clear()
         self._dev_nodes.clear()
+        self._dev_names.clear()
+        self._missing.clear()
         self._cmd_nodes.clear()
         self._cmd_values.clear()
         self._cmd_folders.clear()
@@ -334,6 +343,10 @@ class OpcUaServer:
             await node.write_attribute(ua.AttributeIds.DisplayName,
                                        ua.DataValue(ua.Variant(ua.LocalizedText(name or dev), ua.VariantType.LocalizedText)))
             self._dev_nodes[dev] = node
+        elif self._dev_names.get(dev) != (name or dev):      # renamed: same node, new label (CX-NORTH-06)
+            await node.write_attribute(ua.AttributeIds.DisplayName,
+                                       ua.DataValue(ua.Variant(ua.LocalizedText(name or dev), ua.VariantType.LocalizedText)))
+        self._dev_names[dev] = name or dev
         return node
 
     async def _variable(self, parent, idx, dev: str, name: str, value, label: str, unit: str, ua,
@@ -375,13 +388,19 @@ class OpcUaServer:
                 vt = actual
                 self._nodes[key] = (var, vt)
         if actual != vt:                                  # the type a node was born with stays
-            v = str(value) if vt == 'String' else (float(value) if vt == 'Double' and isinstance(value, (int, float))
-                                                    else (bool(value) if vt == 'Boolean' else v))
-            if vt == 'Double' and not isinstance(v, float):
-                v, quality = 0.0, 'waiting'
+            if vt == 'String':
+                v = str(value)
+            elif vt == 'Double' and isinstance(value, (int, float)) and math.isfinite(value):
+                v = float(value)
+            elif vt == 'Boolean' and str(value).strip().lower() in _BOOLEANS:
+                v = _BOOLEANS[str(value).strip().lower()]
+            else:                                         # no such value there: said, never guessed
+                v, quality = {'Double': 0.0}.get(vt, False), 'mismatch'
         code = {'good': ua.StatusCodes.Good, 'stale': ua.StatusCodes.UncertainLastUsableValue,
                 'down': ua.StatusCodes.UncertainNoCommunicationLastUsableValue,
-                'waiting': ua.StatusCodes.BadWaitingForInitialData}[quality]
+                'waiting': ua.StatusCodes.BadWaitingForInitialData,
+                'mismatch': ua.StatusCodes.BadTypeMismatch,
+                'gone': ua.StatusCodes.BadDataUnavailable}[quality]
         dv = ua.DataValue(ua.Variant(v, getattr(ua.VariantType, vt)), StatusCode_=ua.StatusCode(code),
                           SourceTimestamp=datetime.fromtimestamp(ts, timezone.utc) if ts else None,
                           ServerTimestamp=datetime.now(timezone.utc))
@@ -415,8 +434,10 @@ class OpcUaServer:
                 if (dev, name) not in self._nodes and (chosen is None or name in chosen):
                     var, vt = await self._variable(node, idx, dev, name, None, label, unit, ua, vt=vt)
                     await self._put(server, (dev, name), var, vt, None, 'waiting', None, ua)
+            served = set()
             for entry in list((store or {}).values()):
                 name = entry.get('name')
+                served.add(name)
                 if not name or chosen is not None and name not in chosen:
                     continue
                 if entry.get('value') is None and (dev, name) not in self._nodes:
@@ -425,6 +446,20 @@ class OpcUaServer:
                                                entry.get('label') or '', entry.get('unit') or '', ua)
                 await self._put(server, (dev, name), var, vt, entry.get('value'),
                                 quality_of(entry, live, now), entry.get('ts'), ua)
+            # a value the device no longer has keeps its node (a client's subscription) and says so;
+            # for a minute only as old: the store is empty while the device is reloaded (CX-NORTH-02)
+            # one still declared is only not computed yet, however long that takes
+            expected = {d[0] for d in declared or ()}
+            for key in [k for k in self._nodes if k[0] == dev and k not in self._unread]:
+                if key[1] in served or key[1] in ('_Online', '_Health') or key[1].startswith('Attributes.'):
+                    self._missing.pop(key, None)
+                    continue
+                since = self._missing.setdefault(key, now)
+                last = self._last.get(key)
+                if last is not None and last[0] is not None:
+                    var, vt = self._nodes[key]
+                    await self._put(server, key, var, vt, last[0], 'gone' if now - since > 60 and key[1] not in expected else 'stale',
+                                    last[2], ua)
             # its asset attributes (docs/attributes.md): Attributes.<category>.<field>,
             # facts that change only when someone edits them
             names = set()
@@ -443,8 +478,11 @@ class OpcUaServer:
                     await server.delete_nodes([self._nodes.pop(key)[0]])
                     self._last.pop(key, None)
                     self._unread.discard(key)
+        for key in [k for k in self._missing if k not in self._nodes]:
+            self._missing.pop(key, None)
         for dev in [d for d in self._dev_nodes if d not in seen]:       # off on OPC UA, or gone
             await server.delete_nodes([self._dev_nodes.pop(dev)], recursive=True)
+            self._dev_names.pop(dev, None)
             for key in [k for k in self._nodes if k[0] == dev]:
                 self._nodes.pop(key, None)
                 self._last.pop(key, None)

@@ -100,6 +100,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _pickStateWord(s) {
         return ({ online: this.t('pick.online', 'reading'), offline: this.t('pick.offline', 'not reading'),
+                  listening: this.t('pick.listening', 'listening, nothing heard'), waiting: this.t('pick.waiting', 'waiting for a first value'),
                   disabled: this.t('pick.disabled', 'disabled') })[s] || '';
     },
 
@@ -605,6 +606,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const it = o ? { ...base, ...(c.opts.meta ? c.opts.meta(o.value, o, base) || {} : {}) } : null;
         c.label = it && it.value !== '' ? (c.opts.boxLabel ? c.opts.boxLabel(it) : (it.label || '')) : '';
         if (document.activeElement !== c.input || !c.open) c.input.value = c.label;
+        c.wrap.title = c.label;                    // the whole name, when the box is too narrow for it
         const empty = [...sel.options].find(x => x.value === '');
         c.input.placeholder = empty ? empty.textContent.trim() : (c.opts.placeholder || this.t('pick.choose', 'Choose…'));
         const ico = c.wrap.querySelector('.cbx-ico');

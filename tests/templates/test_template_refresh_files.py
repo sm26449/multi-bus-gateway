@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """Codex lot L06: a template refresh and a template save lose nothing."""
 import json
 import os
@@ -72,6 +74,43 @@ def test_the_janitza_map_keeps_the_meaning_of_an_address(tmp_path):
     p = _file(tmp_path, {"name": want.name, "address": 6108, "label": "x", "description": "x"})
     refresh_file(p, tpl)
     assert json.loads(p.read_text())["registers"][0]["description"] == want.description
+
+
+# ── how a value is read: told, and changed only when asked ─────────────────────
+
+def test_a_scale_corrected_in_the_template_is_told_and_left_alone(tmp_path):
+    tpl = _tpl(_row("u", unit="V", scale=10, data_type="uint16"))
+    p = _file(tmp_path, {"name": "u", "address": 1, "unit": "mV", "scale": 100, "data_type": "u16"})
+    plan = plan_file(p, tpl)
+    assert plan["changes"] == []                                   # nothing to apply by itself
+    assert [(c["key"], c["before"], c["after"]) for c in plan["reading"]] == [("scale", 100, 10), ("unit", "mV", "V")]
+    refresh_file(p, tpl)
+    assert json.loads(p.read_text())["registers"][0]["scale"] == 100
+    assert refresh_file(p, tpl, read=["u"])["registers"] == 1
+    row = json.loads(p.read_text())["registers"][0]
+    assert (row["scale"], row["unit"]) == (10, "V") and plan_file(p, tpl)["reading"] == []
+
+
+def test_only_the_field_asked_for_is_read_the_new_way(tmp_path):
+    tpl = _tpl(_row("a", 1, offset=5), _row("b", 2, offset=5))
+    p = _file(tmp_path, {"name": "a", "address": 1, "unit": "V"}, {"name": "b", "address": 2, "unit": "V"})
+    refresh_file(p, tpl, read=["b"])
+    assert [r.get("offset") for r in json.loads(p.read_text())["registers"]] == [None, 5]
+
+
+def test_an_address_taken_by_another_field_is_refused_and_nothing_is_written(tmp_path):
+    tpl = _tpl(_row("a", 7))
+    p = _file(tmp_path, {"name": "a", "address": 1, "unit": "V"}, {"name": "mine", "address": 7})
+    was = p.read_text()
+    with pytest.raises(ValueError):
+        refresh_file(p, tpl, read=["a"])
+    assert p.read_text() == was
+
+
+def test_a_value_read_by_topic_has_no_address_to_correct(tmp_path):
+    tpl = _tpl(_row("soc", 3, topic="~/soc", json_path="value"))
+    p = _file(tmp_path, {"name": "soc", "address": 9, "unit": "V", "topic": "~/soc", "json_path": "value"})
+    assert plan_file(p, tpl)["reading"] == []
 
 
 @pytest.mark.parametrize("mode", [0o600, 0o640])

@@ -47,7 +47,7 @@ class JanitzaMonitor {
         this.monitorColors = ['#12a3b2', '#30d158', '#ff453a', '#ffd60a', '#bf5af2', '#ff9f0a'];
         this.monitorColorIndex = 0;
         this.monitorPaused = false;
-        this.monitorMaxPoints = 120;  // 2 minutes at 1s interval
+        this.monitorMaxPoints = 120;  // at least; two minutes of a faster reading (app-monitor.js)
         this.monitorCanvas = null;
         this.monitorCtx = null;
         this.monitorSearch = '';
@@ -153,11 +153,14 @@ Object.assign(JanitzaMonitor.prototype, {
 
         // Setup toggle buttons
         this.setupThemeToggle();
+        // a chart keeps the width it was drawn at: a turned phone or a resized window squashes its text
+        window.addEventListener('resize', () => { clearTimeout(this._chartsLater);
+            this._chartsLater = setTimeout(() => document.querySelectorAll('canvas').forEach(c => { if (c._redraw && c.clientWidth) c._redraw(); }), 150); });
     },
 
     applyTheme(theme) {
         this.theme = theme;
-        localStorage.setItem('mbg-theme', theme);
+        this._stSave('mbg-theme', theme);
 
         let effectiveTheme = theme;
         if (theme === 'auto') {
@@ -213,6 +216,12 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // ============ Error text hygiene ============
 
+    // a refusal that carries its reason as a code (core/why.py): the sentence, in the page's language
+    _whySaid(det) {
+        const w = det && typeof det === 'object' && det.why;
+        return w && w.code ? this.t('why.' + w.code, det.error || det.detail || (det.errors || []).join(' ') || w.code, w) : '';
+    },
+
     _errMsg(x) {
         // Human-readable error text for toasts/panels: network failures get a
         // friendly line instead of "TypeError: Failed to fetch", FastAPI
@@ -221,6 +230,8 @@ Object.assign(JanitzaMonitor.prototype, {
         if (x instanceof TypeError) return this.t('err.network', 'Cannot reach the gateway.');
         if (x instanceof Error) return x.message || String(x);
         const d = (x && typeof x === 'object' && 'detail' in x) ? x.detail : x;
+        const why = this._whySaid(d);
+        if (why) return why;
         if (d === null || d === undefined || d === '') return this.t('err.generic', 'Request failed.');
         if (Array.isArray(d)) return d.map(i => (i && (i.msg || i.error)) || JSON.stringify(i)).join('; ');
         if (typeof d === 'object') return d.error || d.msg || JSON.stringify(d);
@@ -240,9 +251,16 @@ Object.assign(JanitzaMonitor.prototype, {
             if (p.met) continue;
             const name = t('prereq.' + p.id + '.title', p.title || p.id);
             const where = t('prereq.' + p.id + '.where', p.where || '');
+            if (this._isAdminView && !this._isAdminView()) {      // a setting is the administrator's to change
+                this.showToast('warning', t('prereq.offTitle', 'Not done: {name} is off', { name }),
+                    t('prereq.askAdmin', 'An administrator can turn it on in {where}.', { where }));
+                return false;
+            }
             const ok = await this.confirmAction({
                 title: t('prereq.needTitle', 'Enable {name}?', { name }),
-                message: t('prereq.needMsg', '{name} is needed for this. Enable it now, or set it later in {where}.', { name, where }),
+                message: t('prereq.needMsg', '{name} is needed for this. Enable it now, or set it later in {where}.', { name, where })
+                    // the master switch arms more than what was asked for here
+                    + (p.id === 'allow_writes' ? '\n' + t('prereq.allow_writes.also', 'It also lets every other armed rule, enabled command and armed virtual BMS write to its device.') : ''),
                 confirmLabel: t('prereq.now', 'Enable now'),
                 cancelLabel: t('prereq.later', 'Later'),
             });
@@ -269,7 +287,7 @@ Object.assign(JanitzaMonitor.prototype, {
             case 'allow_writes':
                 return fetch('/api/config/security', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ allow_writes: true }) });
             case 'allow_write_entities':
-                return fetch('/api/config/security', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ allow_write_entities: true }) });
+                return fetch('/api/config/mqtt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ allow_write_entities: true }) });
             case 'can_transmit':
                 return fetch(`/api/can-interfaces/${encodeURIComponent(pr.channel)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode: 'transmit', up: true }) });
             case 'can_bitrate': {
@@ -578,7 +596,7 @@ Object.assign(JanitzaMonitor.prototype, {
             this._defaultLang = d.default || 'en';
         } catch (e) { /* no languages dir → UI stays English (hardcoded) */ }
         this._tEn = await this._fetchLang('en');
-        const saved = localStorage.getItem('mbg-lang') || this._defaultLang;
+        const saved = this._stLoad('mbg-lang', this._defaultLang);
         await this.setLanguage(saved, false);
         this._renderLangSelector();
     },
@@ -613,7 +631,7 @@ Object.assign(JanitzaMonitor.prototype, {
     // else the dictionary's name, else its key made readable ("power_factor"
     // → "Power factor") — one naming for every list grouped by category
     _catName(cat, label) {
-        if (label) return String(label);
+        if (label) return this._labelWord(label, cat);
         const c = String(cat || 'other');
         return this._catWord(c) || (c.charAt(0).toUpperCase() + c.slice(1)).replace(/_/g, ' ');
     },
@@ -669,13 +687,43 @@ Object.assign(JanitzaMonitor.prototype, {
         const sel = (code && code !== 'en') ? await this._fetchLang(code) : this._tEn;
         this._t = { ...this._tEn, ...sel };          // selected overrides the English base
         this._lang = code;
-        if (persist) localStorage.setItem('mbg-lang', code);
+        if (persist) this._stSave('mbg-lang', code);
         document.documentElement.lang = code;
         this.applyTranslations();
+        if (this._wsDown !== undefined) this.updateConnectionStatus(!this._wsDown);
         this._renderLangSelector();
         // Re-render the current page only on a user-initiated switch (persist), so
         // dynamic t() strings update without double-rendering during initial load.
-        if (persist && this.currentPage) this.navigateTo(this.currentPage);
+        if (persist && this.currentPage) {
+            await this._redrawPage();
+            this._routeAnnounce?.({ focus: false });      // the tab's title is words too
+        }
+    },
+
+    // what is on screen, drawn again where it is: same device, same tab, and
+    // nothing that was typed thrown away
+    async _redrawPage() {
+        const page = this.currentPage, v = this._view || {};
+        if (page === 'dashboard') {
+            if ((this._dashMode || 'fleet') === 'device' || !this._fleetCapable()) this.redrawDashDevice();
+            else { this.renderFleet(); this.renderOverview(); }
+            return;
+        }
+        if (page === 'devices' && v.type === 'device') {
+            if (this._devEdit?.open || this._ddvFullDirty() || (this._ddvEditing && this._ddvEditDirty())) {
+                this.showToast('info', this.t('lang.kept', 'This page is not redrawn yet'),
+                    this.t('lang.keptBody', 'It holds edits that are not saved. It changes language after you save or discard them.'));
+                return;
+            }
+            const tab = document.querySelector('#deviceWsTabs .config-main-tab.active[data-dtab]')?.dataset.dtab;
+            const y = this._scrollTop(), ok = await this.openDeviceDetail(v.id);
+            if (ok !== false && ok !== null && tab && tab !== 'overview') this._switchDeviceTab(tab);
+            this._scrollTo(y);
+            return;
+        }
+        if (page === 'devices' && v.type === 'installation') { await this.openEndpointDetail(v.id); return; }
+        if (page === 'devices' && v.type === 'missing') { this._routeMissing(v.what, v.id); return; }
+        this.navigateTo(page);
     },
 
     // a dictionary text with markup → HTML where only b, strong, em, code and
@@ -737,7 +785,16 @@ Object.assign(JanitzaMonitor.prototype, {
             t.setAttribute('aria-selected', String(on));
             t.tabIndex = t === sel1 ? 0 : -1;
             const pid = t.dataset.panelId;
-            if (pid && document.getElementById(pid)) t.setAttribute('aria-controls', pid);
+            const panel = pid && document.getElementById(pid);
+            if (panel) {
+                t.setAttribute('aria-controls', pid);
+                if (!t.id) t.id = pid + '-tab';
+                if (!panel.hasAttribute('role')) panel.setAttribute('role', 'tabpanel');
+                // several tabs may share one panel: it is named by the one that is open
+                if (panel.getAttribute('role') === 'tabpanel' && (on || !tabs.some(x => x !== t && x.dataset.panelId === pid))) {
+                    panel.setAttribute('aria-labelledby', t.id);
+                }
+            }
         });
         if (bar._keys) return;
         bar._keys = true;
@@ -772,7 +829,58 @@ Object.assign(JanitzaMonitor.prototype, {
         });
         menu.hidden = !willOpen;
         btn.setAttribute('aria-expanded', String(willOpen));
+        if (willOpen) this._menuPlace(menu, btn);
         if (willOpen) this._menuItems(menu)[0]?.focus();
+    },
+
+    // An open menu floats over the page (fixed), so no card, table or scroll
+    // box around it can cut it: under its button, above it when there is more
+    // room there, beside it when neither holds it, and never taller than the
+    // window (it scrolls inside). A phone's bottom sheet is the stylesheet's.
+    _menuPlace(menu, btn) {
+        if (!menu || menu.hidden) return;
+        btn = btn || document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`);
+        const st = menu.style, kept = menu.scrollTop;
+        for (const k of ['position', 'left', 'right', 'top', 'bottom', 'maxHeight', 'overflowY']) st[k] = '';
+        if (!btn || getComputedStyle(menu).position !== 'absolute') return;
+        Object.assign(st, { position: 'fixed', left: '0', top: '0', right: 'auto', bottom: 'auto' });
+        const b = btn.getBoundingClientRect(), m = menu.getBoundingClientRect();
+        // .window clips a fixed child too (its backdrop-filter makes it the frame)
+        const w = document.querySelector('.window')?.getBoundingClientRect() || { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+        const gap = 4, edge = 8;
+        const L = Math.max(0, w.left) + edge, T = Math.max(0, w.top) + edge;
+        const R = Math.min(innerWidth, w.right) - edge, B = Math.min(innerHeight, w.bottom) - edge;
+        const below = B - b.bottom - gap, above = b.top - gap - T;
+        let x = b.right - m.width, y, h = m.height;
+        if (h <= below) y = b.bottom + gap;
+        else if (h <= above) y = b.top - gap - h;
+        else if (b.left - gap - m.width >= L) {
+            h = Math.min(h, B - T);
+            x = b.left - gap - m.width;
+            y = Math.min(Math.max(b.top, T), B - h);
+        } else {
+            h = Math.min(h, Math.max(below, above));
+            y = below >= above ? b.bottom + gap : b.top - gap - h;
+        }
+        x = Math.max(L, Math.min(x, R - m.width));
+        if (h < m.height) { st.maxHeight = `${h}px`; st.overflowY = 'auto'; }
+        st.left = `${x - m.left}px`;
+        st.top = `${y - m.top}px`;
+        menu.scrollTop = kept;
+    },
+
+    // the page moved under an open menu: it follows its button, and closes
+    // when the button is out of sight
+    _menuFollow(ev) {
+        for (const m of document.querySelectorAll('.mbg-menu:not([hidden])')) {
+            if (ev && ev.target === m) continue;                       // its own scroll
+            const btn = document.querySelector(`[aria-controls="${CSS.escape(m.id)}"]`);
+            const r = btn && btn.getBoundingClientRect();
+            const box = document.getElementById('mainContent')?.getBoundingClientRect();
+            const inPage = btn && btn.closest('#mainContent');
+            if (r && inPage && box && (r.bottom < box.top || r.top > box.bottom)) this._menuClose(m, m.contains(document.activeElement));
+            else this._menuPlace(m, btn);
+        }
     },
 
     _menuItems(menu) {
@@ -783,12 +891,14 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!menu || menu.hidden) return;
         menu.hidden = true;
         const btn = document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`);
-        if (btn) { btn.setAttribute('aria-expanded', 'false'); if (focusBtn) btn.focus(); }
+        if (btn) { btn.setAttribute('aria-expanded', 'false'); if (focusBtn) btn.focus({ preventScroll: true }); }
     },
 
     _menuWire() {
         if (this._menuWired) return;
         this._menuWired = true;
+        window.addEventListener('resize', () => this._menuFollow());
+        document.addEventListener('scroll', e => this._menuFollow(e), true);
         // capture: the item closes its menu and hands the focus to its button
         // before the item's own action runs
         document.addEventListener('click', e => {
@@ -845,13 +955,7 @@ Object.assign(JanitzaMonitor.prototype, {
             return;
         }
         // Authenticated (or auth off): reveal the logout button when auth is on
-        if (this._authEnabled) {
-            const lb = document.getElementById('logoutBtn');
-            if (lb) {
-                lb.classList.add('visible');
-                if (this._role === 'viewer') lb.title = 'Viewer (read-only) — log out';
-            }
-        }
+        this._paintLogout();
         // After a grace window, a still-never-connected Modbus means "unconfigured".
         setTimeout(() => { this._firstRunGraceOver = true; }, 10000);
 
@@ -882,7 +986,9 @@ Object.assign(JanitzaMonitor.prototype, {
         await this.loadSelectedRegisters();
         this._loadCanonicalFields();   // canonical dictionary for register-editor guidance
         // dashboard device dimension: restore the persisted selection (its
-        // registers + value snapshot), then render
+        // registers + value snapshot), then render. The device list first: a
+        // gateway with no primary opens on its first device, which only it names
+        await this._fetchDevices?.();
         await this._setDashDevice(this.dashDevice || null);
         // fleet overview: the dashboard's default face with 2+ devices
         await this.initFleet();
@@ -955,19 +1061,14 @@ Object.assign(JanitzaMonitor.prototype, {
             this._ddvLeave().then(ok => { if (ok) this.navigateTo(page, { ...opts, _leave: true }); });
             return;
         }
-        // unsaved security settings: ask before leaving them behind, and put
-        // the stored values back when the answer is "leave"
+        // unsaved settings, whichever form: ask before leaving them behind, and
+        // put the stored values back when the answer is "leave"
         // (navigateTo is synchronous: it stops here, and the answer "leave"
         // navigates again with _leave set)
-        if (prevPage === 'config' && page !== 'config' && this._secDirty && !opts._leave) {
-            this.confirmAction({
-                title: this.t('security.leaveTitle', 'Leave without saving?'),
-                message: this.t('security.leaveUnsaved', 'The security settings have unsaved changes. Leaving puts the saved values back.'),
-                confirmLabel: this.t('security.leave', 'Leave'),
-                cancelLabel: this.t('security.stay', 'Stay'),
-            }).then(ok => {
+        if (prevPage === 'config' && page !== 'config' && !opts._leave && this._cfgDirtyForms && this._cfgDirtyForms().length) {
+            this._cfgAskLeave().then(ok => {
                 if (!ok || this.currentPage !== 'config') return;
-                if (this._secDiscard) this._secDiscard();
+                this._cfgDiscard();
                 this.navigateTo(page, { ...opts, _leave: true });
             });
             return;
@@ -998,6 +1099,10 @@ Object.assign(JanitzaMonitor.prototype, {
             const name = activeTab.querySelector('span')?.textContent?.trim();
             if (lbl && name) lbl.textContent = name;
             if (this._navClose) this._navClose();   // close the mobile menu after a pick
+        } else {                                    // a page with no menu entry: its own heading (UI-NAV-1)
+            const lbl = document.getElementById('navCurrentLabel');
+            const own = document.getElementById(page + 'Page')?.querySelector('h1, h2')?.textContent?.trim();
+            if (lbl && own) lbl.textContent = own;
         }
 
         // leaving Devices: an open device page stops its log poll and sends
@@ -1015,6 +1120,7 @@ Object.assign(JanitzaMonitor.prototype, {
         // stop any virtual-meter observability polling when leaving the page
         if (page !== 'vmeters' && this._stopVmPolls) this._stopVmPolls();
         if (page !== 'rules' && this._stopRulesPolls) this._stopRulesPolls();
+        if (page !== 'alarms' && this._stopAlarmsPoll) this._stopAlarmsPoll();
         // stop the Monitor's non-primary value poll when leaving Monitor
         if (page !== 'monitor' && this._stopMonitorPoll) this._stopMonitorPoll();
         // stop the Status page auto-refresh when leaving it
@@ -1068,8 +1174,12 @@ Object.assign(JanitzaMonitor.prototype, {
             this.initHistoryPage();
         } else if (page === 'energy') {
             this.initEnergyPage();
+        } else if (page === 'alarms') {
+            this.renderAlarmsPage();
         } else if (page === 'vmeters') {
             this.renderVirtualMeters();
+        } else if (page === 'points') {
+            this.renderPointsPage();
         } else if (page === 'vbms') {
             this.renderVbmsPage();
         } else if (page === 'rules') {
@@ -1177,7 +1287,7 @@ Object.assign(JanitzaMonitor.prototype, {
     // duration. Returns {text, unit}; text is not escaped (numbers only,
     // or the value as given when it is not a number — escape that).
     _fmtValue(value, unit) {
-        if (typeof value !== 'number' || !isFinite(value)) return { text: value == null ? '—' : String(value), unit: unit || '', raw: true };
+        if (typeof value !== 'number' || !isFinite(value)) return { text: value == null ? '—' : this._valueWord(value), unit: unit || '', raw: true };
         const moment = this._fmtMoment(value, unit);
         if (moment) return moment;
         if (unit === 's' && Math.abs(value) >= 60) {
@@ -1187,7 +1297,7 @@ Object.assign(JanitzaMonitor.prototype, {
             return { text: (value < 0 ? '−' : '') + txt, unit: '' };
         }
         const f = this.formatValueWithUnit(value, unit || '');
-        return { text: this._fmtNum(f.value, f.decimals), unit: f.unit || '' };
+        return { text: this._fmtNum(f.value, f.decimals, f.keep), unit: f.unit || '' };
     },
 
     // Seconds that count from 1970 are a moment, not a duration (UI-TRUTH-3:
@@ -1221,6 +1331,26 @@ Object.assign(JanitzaMonitor.prototype, {
             ? this.t('err.noAnswer', 'the gateway did not answer') : this._errMsg(e);
     },
 
+    // A list that did not load is never "none yet" (CX-UI-04/05): why, and a way to ask again.
+    // `actionHtml` is trusted markup built by the caller.
+    _loadFailed(title, e, actionHtml = '') {
+        return `<div class="settings-card" role="alert" style="padding:14px;border-left:3px solid var(--danger);">
+            <b>${this._esc(title)}</b>: ${this._esc(this._loadWhy(e))} ${actionHtml}</div>`;
+    },
+
+    // a Modbus unit as typed: 1 when nothing was, and 0 stays 0 (many TCP devices answer there)
+    _unitOr1(v) {
+        const n = parseInt(v, 10);
+        return Number.isInteger(n) ? n : 1;
+    },
+
+    // …and one shown before stays, marked as old
+    _markOld(el, e) {
+        if (el.querySelector(':scope > .load-old')) return;
+        el.insertAdjacentHTML('afterbegin', `<div class="load-old settings-card text-warning" role="status" style="padding:8px 12px;margin-bottom:10px;">
+            <i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(this.t('err.oldList', 'Not refreshed ({why}) — this is what was read last', { why: this._loadWhy(e) }))}</div>`);
+    },
+
     // one empty state for every page: an icon, a short title, one sentence
     // and (optionally) the action that fills it. Strings are escaped here;
     // actionHtml is trusted markup built by the caller.
@@ -1232,11 +1362,12 @@ Object.assign(JanitzaMonitor.prototype, {
             ${actionHtml || ''}</div>`;
     },
 
-    _fmtNum(value, decimals = 2) {
+    // keep: a measurement with decimals keeps them when they are zero ('50,00 Hz' beside '50,02 Hz')
+    _fmtNum(value, decimals = 2, keep = false) {
         if (typeof value !== 'number' || isNaN(value)) return '--';
         // an integer is an integer: 'Packs online 8.00' and 'Alarms 0.00'
         // read as broken, not precise (counts, enum codes, whole mV deltas)
-        const d = Number.isInteger(value) ? 0 : decimals;
+        const d = Number.isInteger(value) && !keep ? 0 : decimals;
         return value.toLocaleString(this._loc(), {
             minimumFractionDigits: d, maximumFractionDigits: d });
     },
@@ -1247,13 +1378,88 @@ Object.assign(JanitzaMonitor.prototype, {
             .replace(/'/g, '&#39;').replace(/`/g, '&#96;');
     },
 
-    _dur(s) {
-        s = Math.max(0, Math.floor(s || 0));
-        if (s < 60) return s + 's';
-        if (s < 3600) return Math.floor(s / 60) + 'm ' + (s % 60) + 's';
-        if (s < 86400) return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm';
-        return Math.floor(s / 86400) + 'd ' + Math.floor((s % 86400) / 3600) + 'h';
+    // seconds as every page says them: "45 s", "53 min", "3 h 5 min", "4 days"; '' when not known
+    _span(s) {
+        if (s == null || s === '' || !isFinite(s)) return '';
+        s = Math.max(0, Number(s));
+        if (s < 90) return Math.round(s) + ' s';
+        const m = Math.round(s / 60), h = Math.floor(m / 60);
+        if (m < 60) return m + ' min';
+        if (h < 48) return m % 60 ? `${h} h ${m % 60} min` : h + ' h';
+        return this.tn('common.nDays', Math.floor(h / 24), '{n} days');
     },
+
+    // …and how long ago that was
+    _ago(s) {
+        const t = this._span(s);
+        return !t ? '' : s < 1 ? this.t('common.justNow', 'just now') : this.t('common.agoShort', '{t} ago', { t });
+    },
+
+    // The values shown for this device are the last ones received (it is down or
+    // reconnecting, its data is old, or it sleeps): {state, last, text} to say beside them, else null.
+    // The judgement is the device's one state (ADR-0054), the age its own.
+    _heldOf(d) {
+        const state = DeviceState.of(d);
+        if (!d || !DeviceState.held(state)) return null;
+        const ago = this._ago(d.staleness_age_s);
+        const last = ago ? this.t('held.last', 'last value {ago}', { ago }) : this.t('fleet.lastKnown', 'last known');
+        return { state, last, text: state === 'asleep' ? `${this.t('held.asleep', 'asleep')} · ${last}`
+            : state === 'reconnecting' ? `${this.t('held.reconnecting', 'reconnecting')} · ${last}` : last };
+    },
+
+    // the class of a value shown for it: grey when it is not the present one
+    _heldCls(d) { return this._heldOf(d) ? 'held-value' : ''; },
+
+    // …for a device named by its id, from the newest answer this page holds
+    _heldDev(id) {
+        return this._heldOf([...(this.status?.devices || []), ...(this._devices || [])].find(d => d.id === id));
+    },
+
+    // a word a device says as its value ("Heat", "Off"), in the page's language;
+    // a word the dictionary does not hold is shown as it came
+    _valueWord(v) { return this._termWord('vw.', String(v)) || String(v); },
+
+    // the name of a measurement, a group or a command as its template gives it
+    // (English), in the page's language: the common ones are in the dictionary,
+    // with the phase or the number of the thing kept ("Voltage L1", "Relay 2").
+    // For the screen only — what is saved or searched keeps the name as given.
+    // `name` is the field, command or category it belongs to: only the label a
+    // built-in template gives that very name is translated (template-labels.js),
+    // so a name somebody typed is always shown as typed.
+    _labelWord(label, name) {
+        const s = String(label ?? ''), own = window.TEMPLATE_LABELS || {};
+        if (!Object.hasOwn(own, s) || !own[s].includes(String(name ?? ''))) return s;
+        return this._labelHas(s) || s;
+    },
+    _labelHas(s) {
+        const whole = this._termWord('mw.', s);
+        if (whole) return whole;
+        const which = s.match(/\b(?:L[123](?:[-–]?N|[-–]L[123])?|(?:PV)?\d+)\b/g) || [];
+        const word = which.length === 1 && this._termWord('mw.', s.replace(which[0], ' '));
+        return word ? `${word} ${which[0]}` : '';
+    },
+
+    // the dictionary's word for a text, only when the text IS the entry's English
+    // one: case, spacing, a hyphenated word and the kind of dash may differ; a
+    // sign, a digit, a unit or anything else in brackets may not
+    _termWord(ns, s) {
+        if (!this._lang || this._lang === 'en' || !this._t) return '';
+        const said = this._termSaid(s), key = ns + this._termKey(said);
+        return this._t[key] && said === this._termSaid((this._tEn || {})[key]) ? this._t[key] : '';
+    },
+    _termSaid(s) {
+        return String(s ?? '').toLowerCase().replace(/[−–—]/g, '-').replace(/(\p{L})-(?=\p{L})/gu, '$1 ')
+            .replace(/\(\s*\)/g, ' ').replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ').replace(/^[ ;:,]+|[ ;:,]+$/g, '');
+    },
+    // "power (- charging)" → power_minus_charging: a sign is part of the key
+    _termKey(said) {
+        return said.replace(/(^|[ (])\+(?=[ \w])/g, '$1plus ').replace(/(^|[ (])-(?=[ \w])/g, '$1minus ')
+            .replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    },
+
+    // the actions that write: see _actBusy in the dispatcher
+    _ONCE: /^_?(save|submit|create|delete|import|upload|apply|restore)[A-Z]|[a-z](Save|Create|Delete|Revoke|Upload|Import|Apply|ImportRun)$/,
+    _actBusy: new Set(),
 
     // Delegated actions: elements rendered with a data-action attribute dispatch
     // to app.<method>(...) — the page carries no inline event handlers at all.
@@ -1300,7 +1506,16 @@ Object.assign(JanitzaMonitor.prototype, {
             }
             if ('withEl' in el.dataset) args.push(el);
             if ('withValue' in el.dataset) args.push(el.value);
-            fn.apply(this, args);
+            // one Save at a time, whoever forgot to hold its button: the same
+            // action, pressed again before the first answer, sends nothing
+            const key = type === 'click' && this._ONCE.test(el.dataset.action) ? el.dataset.action + (el.dataset.args || '') : '';
+            if (key && this._actBusy.has(key)) return;
+            const run = fn.apply(this, args);
+            if (!key || typeof run?.then !== 'function') return;
+            this._actBusy.add(key);
+            el.setAttribute('aria-busy', 'true');
+            const over = () => { this._actBusy.delete(key); el.removeAttribute('aria-busy'); };
+            run.then(over, over);
         };
         document.addEventListener('click', (ev) => dispatch(ev, 'click'));
         document.addEventListener('change', (ev) => dispatch(ev, 'change'));
@@ -1506,6 +1721,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     setupEventListeners() {
         this._wireActionDelegation();
+        this._findWireKey();          // Ctrl+K, from any page
         this._wireModalDismiss();     // ✕ on unsaved edits asks first (L3-F15)
         // Register search (debounced)
         document.getElementById('registerSearch').addEventListener('input', (e) => {
@@ -1564,10 +1780,10 @@ Object.assign(JanitzaMonitor.prototype, {
             densBtn?.setAttribute('aria-pressed', String(on));
             densBtn?.classList.toggle('active', on);
         };
-        applyDensity(localStorage.getItem('mbg-dashboard-density') === 'compact');
+        applyDensity(this._stLoad('mbg-dashboard-density', '') === 'compact');
         densBtn?.addEventListener('click', () => {
-            const on = !(localStorage.getItem('mbg-dashboard-density') === 'compact');
-            localStorage.setItem('mbg-dashboard-density', on ? 'compact' : 'normal');
+            const on = !document.getElementById('dashboardGrid')?.classList.contains('compact');
+            this._stSave('mbg-dashboard-density', on ? 'compact' : 'normal');
             applyDensity(on);
         });
 
@@ -1575,6 +1791,7 @@ Object.assign(JanitzaMonitor.prototype, {
         document.getElementById('statusDevices')?.addEventListener('click', () => this.navigateTo('devices'));
         document.getElementById('statusMqtt').addEventListener('click', () => this.showStatusDetail('mqtt'));
         document.getElementById('statusInflux').addEventListener('click', () => this.showStatusDetail('influxdb'));
+        document.getElementById('statusAlarms')?.addEventListener('click', () => this.navigateTo('alarms'));
         const vmPill = document.getElementById('statusVmeter');
         if (vmPill) vmPill.addEventListener('click', () => this.navigateTo('vmeters'));
 
@@ -1701,6 +1918,8 @@ Object.assign(JanitzaMonitor.prototype, {
                 if (this._wsToasted) this.showConnectionBanner('connected',
                     this.t('conn.restored', '✓ Connection restored'));
                 this.wasDisconnected = this._wsToasted = false;
+                // settings that could not be read meanwhile
+                Object.values(this._cfgFormsNow || {}).filter(f => f.state === 'failed').forEach(f => this.cfgReload(f.name));
                 // the counts and the fleet too, not at their next round
                 this.loadStatus();
                 if (this.currentPage === 'dashboard' && this.refreshFleet) this.refreshFleet();
@@ -1759,16 +1978,23 @@ Object.assign(JanitzaMonitor.prototype, {
                 try { localStorage.removeItem('mbg-dash-device'); } catch (e2) { /* private mode */ }
                 return this._refreshDashRegisters();
             }
+            if (!r.ok) throw new Error('HTTP ' + r.status);
             const d = await r.json();
             // last device wins: a slow answer for a device the operator has
             // already switched away from must not put ITS labels on the new
             // device's values
             if (dev !== this._dashDeviceId()) return;
             this.dashRegisters = d.registers || [];
+            this._dashRegsFor = dev;
             this._dashSel = this._selRev ? this._selRev(qs, r) : null;   // the tag of these rows (ADR-0030)
             // how the template presents this unit (sections, bitmasks, alarms)
             this.dashDisplay = d.display || {};
-        } catch (e) { this.dashRegisters = this.dashRegisters || []; }
+        } catch (e) {
+            // the rows of another device are not this one's: none are shown, and none can be saved
+            const qs = dev === this._dashDeviceId() ? this._dashQS() : null;
+            if (qs !== null && (!this._dashSel || this._dashSel.qs !== qs)) { this.dashRegisters = []; this._dashSel = null; }
+            this.dashRegisters = this.dashRegisters || [];
+        }
     },
     async _setDashDevice(id) {
         const dev = id || this._defaultDeviceId();
@@ -1813,7 +2039,9 @@ Object.assign(JanitzaMonitor.prototype, {
                             this.valueHistory[addr] = [];
                         }
                         if (typeof data.value === 'number') {
-                            this.valueHistory[addr].push({ time: timestamp, value: data.value });
+                            // when it was read: its delay counted on the server's clock, the browser's may be off (CX-FLOW-04)
+                            const late = msg.ts && data.ts ? Math.max(0, msg.ts - data.ts) * 1000 : 0;
+                            this.valueHistory[addr].push({ time: timestamp - late, value: data.value });
                             if (this.valueHistory[addr].length > this.maxHistoryPoints) {
                                 this.valueHistory[addr].shift();
                             }
@@ -1867,7 +2095,7 @@ Object.assign(JanitzaMonitor.prototype, {
             status.classList.add('connected');
             status.classList.remove('disconnected');
             status.innerHTML = '<i class="bi bi-circle-fill" aria-hidden="true"></i> '
-                + this._esc(this.t('status.connected', 'connected'));
+                + this._esc(this.t('status.uiConnected', 'connected (UI)'));
         } else {
             status.classList.remove('connected');
             status.classList.add('disconnected');
@@ -1891,7 +2119,8 @@ Object.assign(JanitzaMonitor.prototype, {
         // the socket alone still moves the fleet's main values
         document.body.classList.toggle('fleet-stale', !!(this._fleetLost && this._wsDown));
         const lost = fleet ? this._fleetLost : this._wsDown;
-        const at = fleet ? this._fleetAt : this._lastDataAt;
+        // the fleet's main values also come by the socket: with both gone, the later of the two
+        const at = !fleet ? this._lastDataAt : this._wsDown ? Math.max(this._fleetAt || 0, this._lastDataAt || 0) : this._fleetAt;
         let badge = document.getElementById('staleBadge');
         if (!lost) { if (badge) badge.remove(); return; }
         if (!badge) {

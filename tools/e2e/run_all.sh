@@ -38,9 +38,9 @@ RUN=${RUN_DIR:-${TMPDIR:-/tmp}/mbg-e2e-all/$(date +%Y%m%d-%H%M%S)}
 PORT=${E2E_PORT:-18701}
 PORT2=$((PORT + 1))
 TIMEOUT=${E2E_TIMEOUT:-900}
-FX=mbg-e2eall            # the gateway; companions are $FX-<something>
-FX2=mbg-e2eall-b         # the second gateway a few scripts want
-NET=mbg-e2eall-net       # a docker network of our own (new_user, bridges)
+FX=${E2E_NAME:-mbg-e2eall}   # the gateway (E2E_NAME: a second run beside the first); companions are $FX-<something>
+FX2=$FX-b         # the second gateway a few scripts want
+NET=$FX-net       # a docker network of our own (new_user, bridges)
 PASS_QA=e2e-pass
 # the newest Chromium Playwright installed, unless told otherwise
 newest_chromium() { ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux/chrome 2>/dev/null | sort -V | tail -n 1; }
@@ -208,7 +208,7 @@ log "run dir $RUN, image $IMAGE, tree $(git -C "$REPO" rev-parse --short HEAD), 
 for t in adddev_model_test bridge_diag_model_test bridge_ports_model_test cmd_binding_model_test \
          connform_can_model_test connform_model_test conn_step_model_test device_shell_model_test \
          device_store_model_test device_view_model_test lock_text_test security_model_test \
-         live_watch_model_test serial_ports_model_test status_model_test device_state_test template_transports_test ui_g_findings_test vbms_badge_model_test; do
+         live_watch_model_test serial_ports_model_test status_model_test device_state_test night_page_test known_ui_test template_transports_test ui_g_findings_test fresh_eyes_test final_audit_model_test vbms_badge_model_test devices_flow_test; do
   R $t 300 ''
 done
 
@@ -232,6 +232,8 @@ R device_page_e2e "$TIMEOUT" 'fx safety --writes' MBG_URL=$URL
 R used_by_e2e "$TIMEOUT" 'fx safety --writes' MBG_URL=$URL
 R installations_step3_e2e "$TIMEOUT" 'fx safety --writes && curl -s -XPOST -H "Content-Type: application/json" $URL/api/devices -d "{\"id\":\"pq1\",\"name\":\"PQ test\",\"template\":\"janitza_umg512_pro\",\"enabled\":false,\"connection\":{\"protocol\":\"tcp\",\"host\":\"127.0.0.1\",\"port\":15503,\"unit_id\":1}}"' MBG_URL=$URL
 R findability_e2e 1800 'fx safety --writes && fx_named $FX2 $PORT2 safety --writes && python3 $HERE/fixtures/scale/load_scale.py $URL2 200 100' MBG_URL=$URL SCALE_URL=$URL2
+R live_audit_e2e 900 'fx qa --writes && fx_named $FX2 $PORT2 cmdui --writes' MBG_URL=$URL CMD_URL=$URL2
+R live_audit2_e2e 900 'fx qa --writes && fx_named $FX2 $PORT2 cmdui --writes' MBG_URL=$URL CMD_URL=$URL2
 R new_user_e2e 1800 'fx safety --writes && own_net' MBG_URL=$URL CTR=$FX DOCKER_NET=$NET
 
 # ── "the sandbox" scripts: any auth-off gateway that may be written ──────
@@ -275,7 +277,7 @@ R qa_397_conformance_e2e 1800 'fx qa && docker run -d --rm --cpus 2 --name $FX-b
 R device_etag_e2e 1800 'fx qa && fx_named $FX2 $PORT2 cmdui' MBG_URL=$URL CMD_URL=$URL2
 
 # ── registered 2026-11-15 (E2E-HARNESS-1): each with the fixture its header names ──
-for t in alertd_settings_e2e dashboard_drilldown_route_e2e ux13_nav_e2e energy_overview_e2e; do
+for t in alertd_settings_e2e dashboard_drilldown_route_e2e ux13_nav_e2e energy_overview_e2e alarms_e2e points_e2e; do
   R $t "$TIMEOUT" 'fx plant' MBG_URL=$URL
 done
 for t in command_ownership_lead_e2e device_overview_order_e2e f20_disclosure_e2e fleet_attention_strip_e2e \
@@ -286,6 +288,7 @@ for t in command_ownership_lead_e2e device_overview_order_e2e f20_disclosure_e2e
 done
 R tap_bus_diag_e2e "$TIMEOUT" 'fx safety --writes' MBG_URL=$URL
 R frontend_a11y_fixes_e2e "$TIMEOUT" 'fx safety --login $PASS_QA' MBG_URL=$URL MBG_USER=admin MBG_PASS=$PASS_QA
+R load_failures_e2e "$TIMEOUT" "fx safety --login $PASS_QA" MBG_URL=$URL MBG_USER=admin MBG_PASS=$PASS_QA
 R vbms_crud_e2e "$TIMEOUT" 'fx vbms' MBG_URL=$URL
 R vbms_arm_e2e "$TIMEOUT" 'fx vbms --writes' MBG_URL=$URL
 R vbms_create_e2e "$TIMEOUT" 'MBG_FX_VCAN=1 fx vbmsdev' MBG_URL=$URL
@@ -307,6 +310,8 @@ DEMO='TMPDIR=$RUN/fx $REPO/tools/demo/demo_up.sh $PORT && sleep 10'
 R ui_g_findings_e2e "$TIMEOUT" "$DEMO" MBG_URL=$URL
 # two devices of different templates with dashboard registers
 R dashboard_fixes_e2e "$TIMEOUT" "$DEMO" MBG_URL=$URL DEV_A=ups-in DEV_B=pool-pump
+# every page of the demo plant (values, an installation, a rule; the script adds long names)
+R layout_e2e 3000 "$DEMO" MBG_URL=$URL SHOTS_DIR=$RUN
 # its simulated GX holds a battery and a sensor, and answers Find
 R device_components_e2e "$TIMEOUT" "$DEMO" MBG_URL=$URL PARENT=victron-gx
 
@@ -326,6 +331,7 @@ fi
 # ── not run, and why ─────────────────────────────────────────────────────
 S pq_e2e 'needs a real Janitza meter and a real InfluxDB (the old :8093 instance)'
 S fuxa_ui_check 'drives the FUXA container (:1881) wired to the production gateway'
+S template_labels 'a generator: rewrites ui/js/template-labels.js; known_ui_test fails when it is behind'
 S capture_docs_screenshots 'a generator: rewrites docs/img from a demo gateway, not a test'
 S ui_sweep 'a report (screenshots + report.json), not pass/fail'
 S qa_397_sweep_e2e 'a report, not pass/fail; the full walk takes hours'

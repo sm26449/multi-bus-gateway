@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """Fake Seplos pack bus on a PTY: the master asks each unit in TAP_UNITS (default 3)
 for PIA (FC4 0x1000 x18), PIB (FC4 0x1100 x26) and PIC (FC1 0x1200 x144) once a
 second and the pack answers. /tmp/ttyTAPE2E -> the PTY slave."""

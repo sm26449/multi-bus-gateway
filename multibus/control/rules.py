@@ -60,6 +60,9 @@ class Timing:
     # a change must also be wanted for this long (seconds), not only for
     # `debounce` samples — "over 55 °C for 5 minutes"
     for_s: float = 0.0
+    # how long a change to the OFF value must be wanted; absent = for_s, as in
+    # the other direction (ADR-0075: stop at once, start after ten minutes)
+    off_for_s: Optional[float] = None
     # on/off timers: "on" is any want other than the rule's off value
     min_on_s: float = 0.0          # once started, run at least this long
     min_off_s: float = 0.0         # once stopped, stay off at least this long
@@ -85,6 +88,8 @@ class Timing:
         d = {'every_s': self.every_s, 'debounce': self.debounce,
              'min_interval_s': self.min_interval_s, 'reassert_s': self.reassert_s}
         d.update({k: getattr(self, k) for k in self.TIMERS if getattr(self, k)})
+        if self.off_for_s is not None:          # 0 says something: at once
+            d['off_for_s'] = self.off_for_s
         d.update({k: getattr(self, k) for k in self.TUNING if getattr(self, k)})
         return d
 
@@ -250,6 +255,11 @@ def _f(x, default=None):
     return v if math.isfinite(v) else default
 
 
+class Unlike(str):
+    """What a device holds when no value of the rule's parameter is written like that: known, read,
+    and not what the rule wants. Its text says which register holds what."""
+
+
 def _num(x: Any) -> Optional[float]:
     """A read-back as a number, or None — a state register decoded to text
     ("On") that the runtime could not map back to its code is not a number,
@@ -409,7 +419,7 @@ def parse_rule_def(raw: Dict) -> RuleDef:
                     min_interval_s=_f(t.get('min_interval_s'), 30.0), reassert_s=_f(t.get('reassert_s'), 120.0),
                     for_s=_f(t.get('for_s'), 0.0), min_on_s=_f(t.get('min_on_s'), 0.0),
                     min_off_s=_f(t.get('min_off_s'), 0.0), max_on_s=_f(t.get('max_on_s'), 0.0),
-                    max_starts_per_h=int(_f(t.get('max_starts_per_h'), 0)),
+                    max_starts_per_h=int(_f(t.get('max_starts_per_h'), 0)), off_for_s=_f(t.get('off_for_s')),
                     boot_wait_s=tune['boot_wait_s'], urgent_retries=tune['urgent_retries'],
                     step_down_hold_s=tune['step_down_hold_s'])
     steps = []
@@ -502,7 +512,14 @@ def validate_rule_def(raw: Dict, *, validate_expr=None) -> List[str]:
         errors.append("timing.reassert_s: 0..86400 seconds (0 = never)")
     if _f(raw.get('stale_after_s', 60)) is None or not (1 <= _f(raw.get('stale_after_s', 60)) <= 86400):
         errors.append("stale_after_s: 1..86400 seconds")
-    for k in ('for_s', 'min_on_s', 'min_off_s', 'max_on_s'):
+    if t.get('off_for_s') is not None:
+        probe = parse_rule_def(raw) if isinstance(raw.get('timing'), dict) else None
+        if raw.get('kind') == 'trim':
+            errors.append("timing.off_for_s: not for a trim rule")
+        elif probe is not None and probe.off_value() is None:
+            errors.append("timing.off_for_s: needs the value that means off — set `off_value` "
+                          "(a condition takes its `else`, a steps rule its `normal`)")
+    for k in ('for_s', 'off_for_s', 'min_on_s', 'min_off_s', 'max_on_s'):
         if t.get(k) is not None and (_f(t.get(k)) is None or not (0 <= _f(t.get(k)) <= 7 * 86400)):
             errors.append(f"timing.{k}: 0..604800 seconds (0 = off)")
     if t.get('max_starts_per_h') is not None and (_f(t.get('max_starts_per_h')) is None
@@ -825,6 +842,7 @@ class RuleState:
         # the channel's referee (rules phase 3), set by the runtime:
         # gate(want, urgent) -> None | ('yield', why, winner) | ('hold', why, '')
         self.gate: Optional[Any] = None
+        self.holds: Optional[Any] = None            # (want) -> False: another register of the command disagrees
         self.yielding_to: Optional[str] = None
         # opt-in boot and urgent-retry state (ADR-0012) — never mirrored: a
         # partner that takes over starts its own boot window
@@ -1326,8 +1344,11 @@ class RuleState:
                     self._deb_count += 1                 # one more DISTINCT sample agrees
                     self._deb_sample_ts = sample_ts
                 waited = now - (self._deb_since if self._deb_since is not None else now)
-                if self._deb_count >= r.timing.debounce and waited < r.timing.for_s:
-                    return self._act(now, 'hold', f'for {int(waited)}/{int(r.timing.for_s)} s towards {d_state}', signal, actual)
+                need = r.timing.for_s
+                if r.timing.off_for_s is not None and (d_want is None or self._is_on(d_want) is False):
+                    need = r.timing.off_for_s
+                if self._deb_count >= r.timing.debounce and waited < need:
+                    return self._act(now, 'hold', f'for {int(waited)}/{int(need)} s towards {d_state}', signal, actual)
                 h = r.timing.step_down_hold_s
                 if down and h and self._deb_count >= r.timing.debounce and now - self._confirm_mono < h:
                     # the debounce is kept: the step down goes the first sample
@@ -1364,7 +1385,10 @@ class RuleState:
         jump the device was not already at."""
         r = self.rule
         if actual is not None:
-            if r.off is not None and abs(actual - r.off) <= r.tolerance:
+            # off only when nearer to off than to the range: with 0 = off and a range from 1, a
+            # device holding 1 runs at its minimum (RULE-TOL-2)
+            beyond = max(r.vmin - actual, actual - r.vmax, 0.0)
+            if r.off is not None and abs(actual - r.off) <= min(r.tolerance, beyond if beyond else -1):
                 return r.off
             if r.vmin - r.tolerance <= actual <= r.vmax + r.tolerance:
                 return min(max(actual, r.vmin), r.vmax)
@@ -1408,7 +1432,7 @@ class RuleState:
         if held is None:
             held = _num(actual)            # an old read-back still beats a jump to min
         if self._trim is None:
-            if held is None and r.target.get('_readback'):
+            if held is None and r.target.get('_readback') and not isinstance(actual, Unlike):
                 # the device can say what it holds, it has not yet (the first
                 # poll after a restart): starting from min would send the
                 # floor to an inverter at 100 % — wait for it
@@ -1630,7 +1654,8 @@ class RuleState:
             # (RULE-RB-1 — 2026-11-11 u4 sat at 70 % while the rule wanted 80)
             if fresh and self._read_after_write(now, actual_age_s) \
                     and isinstance(self.want.get(p), (int, float)) and _num(actual) is not None \
-                    and abs(_num(actual) - float(self.want[p])) <= r.tolerance:
+                    and abs(_num(actual) - float(self.want[p])) <= r.tolerance \
+                    and (self.holds is None or self.holds(self.want)):
                 # the device already holds it: nothing to send, nothing to burn on the wire
                 self._note_sent(now, self.want)
                 self.pending, self.commanded = False, dict(self.want)
@@ -1680,13 +1705,19 @@ class RuleState:
         # closed loop: only when we have commanded something and can read it back
         if self.commanded is None or not isinstance(self.want.get(p), (int, float)):
             return say('idle', 'holding')
-        if not fresh or _num(actual) is None:
+        unlike = isinstance(actual, Unlike)
+        if not fresh or (_num(actual) is None and not unlike):
             self.drift_since = None
             self._drift_unheld()
             if blind:
                 return say('stale', 'read-back missing or old')
             return Decision(ts, 'sweep', 'read-back missing or old — asking for a sweep', self.state, signal, self.want, actual)
-        if abs(_num(actual) - float(self.want[p])) > r.tolerance:
+        held_as = str(actual) if unlike else f'{_num(actual):g}'
+        off = unlike or abs(_num(actual) - float(self.want[p])) > r.tolerance
+        if not off and self.holds is not None and not self.holds(self.want):
+            # the value is there, what puts it in force is not (a limit that is not enabled)
+            off, held_as = True, f'{held_as}, not in force'
+        if off:
             self._drift_tick = True
             if self.drift_since is None:
                 self.drift_since = now
@@ -1699,11 +1730,11 @@ class RuleState:
                 if held:
                     return say('hold', f'drift seen — {held}')
                 d0, self.drift_since = self.drift_since, None
-                dec = self._send(now, 'reassert', f'read-back {_num(actual):g} ≠ want {self.want[p]:g} for {int(r.timing.reassert_s)} s', signal, actual, False)
+                dec = self._send(now, 'reassert', f'read-back {held_as} ≠ want {self.want[p]:g} for {int(r.timing.reassert_s)} s', signal, actual, False)
                 # a reassert dropped at the head is still a drift since then (LOW 9)
                 self._last_undo['drift_since'] = d0
                 return dec
-            return say('idle', f'read-back {_num(actual):g} ≠ want {self.want[p]:g}, watching')
+            return say('idle', f'read-back {held_as} ≠ want {self.want[p]:g}, watching')
         self.drift_since = None
         self._drift_unheld()
         return say('idle', 'read-back matches')

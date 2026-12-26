@@ -42,6 +42,8 @@ from typing import Callable, List, Optional
 
 from multibus.core.http_safe import NO_REDIRECT_OPENER
 from multibus.core.redact import redact_url
+from multibus.outputs.alerting.alarms import FILE_NAME as ALARMS_FILE
+from multibus.outputs.alerting.alarms import AlarmList
 from multibus.outputs.alerting.alertd_catalog import PAIRS
 from multibus.outputs.alerting.alertd_client import AlertdClient, type_for
 from multibus.outputs.alerting.episodes import FILE_NAME, EpisodeLedger, EpisodeSender, episode_key
@@ -73,9 +75,13 @@ class AlertManager:
                                       on_warn=self._ledger_warn)
         self.sender = EpisodeSender(self.episodes, self._post_episode_op,
                                     active=lambda: self.alertd.active(),
-                                    on_result=self._episode_result)
+                                    on_result=self._episode_result,
+                                    may_open=lambda: self.enabled)
+        # what is wrong now and who has seen it, whether or not a channel sends it (ADR-0073)
+        self.alarms = AlarmList(Path(state_dir) / ALARMS_FILE if state_dir else None)
         self.configure(cfg)
-        if self.episodes.heads():               # ops left by an earlier run: send them
+        # ops left by an earlier run, or an opening nobody was told of: go on with them
+        if self.episodes.heads() or self.episodes.muted():
             self.sender.start()
 
     def configure(self, cfg: Optional[dict]) -> None:
@@ -179,6 +185,11 @@ class AlertManager:
         says). MQTT and the webhook keep exactly the gates and bodies below. ``episode_only``:
         the call only closes or opens the Klopot episode (an alarm's code change)."""
         now = time.time()
+        try:
+            self.alarms.note(severity, key, source, message, transition=transition, context=context,
+                             episode=episode, resolves=resolves)
+        except Exception:  # noqa: BLE001 — the list must never stop a delivery
+            logger.warning("alarm list: %s was not noted", key, exc_info=True)
         if episode and type_for(key)[0] not in PAIRS:
             episode = None                       # not a paired type: an ordinary alert
         if episode:
@@ -186,10 +197,11 @@ class AlertManager:
         if episode_only or not self.enabled:
             return
         with self._lock:
-            last = self._last_fire.get(key)
-            if not transition and last is not None and (now - last) < self.min_interval_s:
+            # elapsed time, not the wall clock: one set back would hold it silent for hours (CX-RES-03)
+            tick, last = time.monotonic(), self._last_fire.get(key)
+            if not transition and last is not None and (tick - last) < self.min_interval_s:
                 return
-            self._last_fire[key] = now
+            self._last_fire[key] = tick
             # one entry per key ever fired — bound it (churny keys leak)
             if len(self._last_fire) > 1024:
                 for k in sorted(self._last_fire, key=self._last_fire.get)[:256]:

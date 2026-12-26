@@ -254,6 +254,8 @@ def test_gates_hold_for_commands_too(tmp_path):
     cfg.security.allow_writes = False
     r = client.post("/api/devices/pv-u1/commands/power_limit", json={"value": 50})
     assert r.status_code == 403 and inv.writes == []
+    # refused in words, and with what the guided dialog needs (ADR-0046)
+    assert r.json()['detail']['errors'] and [p['id'] for p in r.json()['detail']['prerequisites']] == ['allow_writes']
     cfg.security.allow_writes = True
     r = client.post("/api/devices/pv-u1/commands/power_limit", json={"value": 150})
     assert r.status_code == 422 and 'value' in r.json()['reason'] and inv.writes == []

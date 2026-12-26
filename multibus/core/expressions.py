@@ -294,6 +294,12 @@ def prepare_refs(expr: str, extra=()) -> str:
     return _ID_TOKEN.sub(sub, expr or '')
 
 
+def ids_in(expr: str) -> list:
+    """Every name written before a dot, hyphens and all: what may be a device id
+    (`extra` / `assume_ids`) when the devices themselves are not here yet."""
+    return sorted({m.group(1) for m in _ID_TOKEN.finditer(expr or '')})
+
+
 def unprepare_ref(name: str, extra=()) -> str:
     if '.' not in name:
         return name
@@ -469,6 +475,33 @@ def validate_expression(expr, check_places: bool = True, assume_ids=()):
     return True, None, sorted(unprepare_ref(r) for r in refs)
 
 
+
+# they ask about a value (is it there, how old), they do not compute with it
+_ABOUT_FUNCS = ('fresh', 'age', 'count_fresh')
+
+
+def value_refs(expr) -> list:
+    """The references whose VALUE the formula computes with: the refs of
+    ``validate_expression`` less those named only inside fresh() / age() /
+    count_fresh(). Empty when it does not parse (its own error says why)."""
+    ok, _err, refs = validate_expression(expr, check_places=False)
+    if not ok:
+        return []
+    asked = set()
+
+    def walk(node):
+        if isinstance(node, ast.Call) and getattr(node.func, 'id', None) in _ABOUT_FUNCS:
+            return
+        if _ref_name(node) is not None:
+            _collect_refs(node, asked)
+            return
+        for child in (node.args if isinstance(node, ast.Call) else ast.iter_child_nodes(node)):
+            walk(child)
+    walk(ast.parse(prepare_refs(expr).strip(), mode='eval').body)
+    names = {unprepare_ref(r) for r in asked}
+    return [r for r in refs if r in names]
+
+
 def evaluate(expr, resolve, *, prev_resolve=None, dt=0.0, stale=None, fresh=None, age=None, memo=None):
     """Evaluate a (validated) expression. ``resolve(name)`` returns the numeric
     value of a reference or ``None`` if it has none. ``prev_resolve(ref)`` returns
@@ -490,6 +523,33 @@ def compile_expression(expr):
         return ast.parse(prepare_refs(expr).strip(), mode='eval')
     except SyntaxError as e:
         raise ExpressionError(str(e))
+
+
+def newer(mono, than) -> bool:
+    """Is a measurement time at least as new as another? An unknown time is the oldest."""
+    return than is None or (mono is not None and mono >= than)
+
+
+def newest_of(store, name: str):
+    """The store's entry of this name, or None. A unit read two ways has one name at two
+    addresses, and the way that lost leaves its old entry behind: the newest one is the
+    value, whichever came first (CALC-FRESH-1)."""
+    found = None
+    for it in list((store or {}).values()):          # snapshot vs concurrent poller writes
+        if isinstance(it, dict) and it.get('name') == name \
+                and (found is None or newer(it.get('mono'), found.get('mono'))):
+            found = it
+    return found
+
+
+def newest_by_name(store):
+    """name -> its entry, the newest one (``newest_of`` for a whole store at once)."""
+    out = {}
+    for it in list((store or {}).values()):
+        nm = it.get('name') if isinstance(it, dict) else None
+        if nm and (nm not in out or newer(it.get('mono'), out[nm].get('mono'))):
+            out[nm] = it
+    return out
 
 
 def ageless(entry):

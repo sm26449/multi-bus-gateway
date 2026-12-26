@@ -13,7 +13,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async _attrCatalogGet() {
         if (!this._attrCatalog) {
-            try { this._attrCatalog = await (await fetch('/api/attributes/catalog')).json(); }
+            try { this._attrCatalog = await this._getJson('/api/attributes/catalog'); }
             catch (e) { this._attrCatalog = null; }
         }
         return this._attrCatalog;
@@ -44,8 +44,13 @@ Object.assign(JanitzaMonitor.prototype, {
         this._attrState = { kind, id, host, data, catalog, editing: null };
         let extra = '';
         if (kind === 'site') {
-            try { this._attrAll = await (await fetch('/api/attributes')).json(); } catch (e) { this._attrAll = null; }
-            extra = this._attrSiteExtrasHtml(this._attrAll);
+            try {
+                this._attrAll = await this._getJson('/api/attributes');
+                extra = this._attrSiteExtrasHtml(this._attrAll);
+            } catch (e) {                    // never a made-up "off": what is published is not known here
+                this._attrAll = null;
+                extra = this._loadFailed(t('attr.privacyFailed', 'The privacy settings could not be read'), e);
+            }
         }
         host.innerHTML = this._attrHtml(data, catalog) + extra;
     },
@@ -125,12 +130,26 @@ Object.assign(JanitzaMonitor.prototype, {
         if (cat) this.attrEdit(cat, true);
     },
 
+    // an editor with something typed and not saved: asked before anything
+    // else takes its place
+    _attrDirty() {
+        const st = this._attrState;
+        return !!st?.editing && !!this._attrQ('.attr-editor-host .attr-editor')
+            && JSON.stringify(this._attrCollect()) !== st.editing.was;
+    },
+
+    async _attrMayLeave() {
+        const st = this._attrState;
+        if (!this._attrDirty()) return true;
+        return await this._confirmDiscard() && this._attrState === st;
+    },
+
     // ── the editor: a form built from the catalog ───────────────────────────
-    attrEdit(cat, isNew = false) {
+    async attrEdit(cat, isNew = false) {
         const st = this._attrState;
         if (!st) return;
         const spec = st.catalog?.categories?.[cat];
-        if (!spec) return;
+        if (!spec || !await this._attrMayLeave()) return;
         let cur = st.data.attributes?.[cat];
         // coordinates shown rounded are not the stored ones: start empty
         // rather than offer the rounded values for saving
@@ -138,6 +157,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const rows = spec.repeatable ? (Array.isArray(cur) && cur.length ? cur : [{}]) : [cur || {}];
         st.editing = { cat, rows: rows.map(r => ({ ...r })) };
         this._attrRenderEditor();
+        st.editing.was = JSON.stringify(this._attrCollect());       // as the form reads it back
     },
 
     _attrFieldInput(cat, fid, f, v, i) {
@@ -281,20 +301,17 @@ Object.assign(JanitzaMonitor.prototype, {
             (body.warnings || []).forEach(w => this.showToast('warning', this.t('attr.warning', 'Check'), w));
             this.showToast('success', this.t('attr.saved', 'Saved'), this._attrLabel(st.editing.cat, '', st.editing.cat));
             await this._loadAttributes(st.kind, st.id, st.host);
-        } catch (e) { if (err) err.textContent = e.message; }
+        } catch (e) { if (err) err.textContent = this._errMsg(e); }
     },
 
     async attrDelete(cat) {
         const st = this._attrState;
-        if (!st || !await this.confirmAction({
+        if (!st || !await this._attrMayLeave() || !await this.confirmAction({
             title: this.t('attr.deleteTitle', 'Delete attribute {name}', { name: this._attrLabel(cat, '', cat) }),
             confirmLabel: this.t('common.delete', 'Delete'), danger: true,
         })) return;
-        const r = await fetch(this._attrUrl(cat), { method: 'DELETE', headers: { 'If-Match': st.data.rev || '' } });
-        if (!r.ok) {
-            const body = await r.json().catch(() => ({}));
-            this.showToast('error', this.t('attr.notDeleted', 'Not deleted'), (body.detail?.errors || [r.status]).join('; '));
-        }
+        await this._send(this.t('attr.notDeleted', 'Not deleted'),
+            () => fetch(this._attrUrl(cat), { method: 'DELETE', headers: { 'If-Match': st.data.rev || '' } }));
         await this._loadAttributes(st.kind, st.id, st.host);
     },
 
@@ -302,8 +319,11 @@ Object.assign(JanitzaMonitor.prototype, {
     async attrCopyOpen(cat) {
         const st = this._attrState;
         const t = (k, d) => this.t(k, d);
-        let devs = [];
-        try { devs = (await (await fetch('/api/devices')).json()).devices || []; } catch (e) { /* none */ }
+        if (!st || !await this._attrMayLeave()) return;
+        let devs = [], failed = null;
+        try { devs = (await this._getJson('/api/devices')).devices || []; } catch (e) { failed = e; }
+        if (this._attrState !== st) return;
+        st.editing = null;
         const self = devs.find(d => d.id === st.id);
         const same = devs.filter(d => d.id !== st.id && (self?.endpoint_id ? d.endpoint_id === self.endpoint_id : true));
         const host = this._attrQ('.attr-editor-host');
@@ -312,7 +332,8 @@ Object.assign(JanitzaMonitor.prototype, {
                 <b>${t('attr.copyTitle', 'Copy to other units')}</b>
                 <p class="field-hint">${t('attr.copyIntro', 'The values are copied, not linked: a later change on one unit stays on that unit.')}</p>
                 ${same.map(d => `<label class="form-label" style="display:flex;gap:8px;align-items:center;font-weight:normal;">
-                    <input type="checkbox" data-attr-copy="${this._esc(d.id)}"> ${this._esc(d.name || d.id)} <span class="dev-chip">${this._esc(d.id)}</span></label>`).join('') || `<div class="field-hint">${t('attr.copyNone', 'No other units.')}</div>`}
+                    <input type="checkbox" data-attr-copy="${this._esc(d.id)}"> ${this._esc(d.name || d.id)} <span class="dev-chip">${this._esc(d.id)}</span></label>`).join('') || (failed ? this._loadFailed(t('attr.copyLoadFailed', 'The other units could not be read'), failed)
+                    : `<div class="field-hint">${t('attr.copyNone', 'No other units.')}</div>`)}
                 <div class="field-error attr-err" role="alert" style="white-space:pre-line;"></div>
                 <div style="display:flex;gap:6px;margin-top:8px;">
                     <button data-admin class="btn btn-primary btn-sm" ${this._act('attrCopyRun', [cat])}><i aria-hidden="true" class="bi bi-copy"></i> ${t('attr.copy', 'Copy to…')}</button>
@@ -326,10 +347,9 @@ Object.assign(JanitzaMonitor.prototype, {
         const to = [...(this._attrState?.host || document).querySelectorAll('[data-attr-copy]:checked')].map(c => c.dataset.attrCopy);
         const err = this._attrQ('.attr-err');
         if (!to.length) { if (err) err.textContent = this.t('attr.copyPick', 'Pick at least one unit.'); return; }
-        const r = await fetch(`/api/attributes/devices/${encodeURIComponent(st.id)}/${cat}/copy`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ to }) });
-        const body = await r.json().catch(() => ({}));
-        if (!r.ok) { if (err) err.textContent = (body.detail?.errors || [r.status]).join('\n'); return; }
+        const { ok, d: body, why } = await this._send('', () => fetch(`/api/attributes/devices/${encodeURIComponent(st.id)}/${cat}/copy`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ to }) }), { quiet: true });
+        if (!ok) { if (err) err.textContent = why; return; }
         (body.warnings || []).forEach(w => this.showToast('warning', this.t('attr.warning', 'Check'), w));
         this.showToast('success', this.t('attr.copied', 'Copied'), to.join(', '));
         await this._loadAttributes(st.kind, st.id, st.host);      // the document's revision moved
@@ -366,23 +386,18 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     async attrPublishSet(mode) {
-        const r = await fetch('/api/attributes/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-                                                            body: JSON.stringify({ location_publish: mode }) });
-        if (!r.ok) this.showToast('error', this.t('attr.notSaved', 'Not saved'), String(r.status));
-        else this.showToast('success', this.t('attr.saved', 'Saved'), mode);
+        const { ok } = await this._send(this.t('attr.notSaved', 'Not saved'), () => fetch('/api/attributes/settings', {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ location_publish: mode }) }));
+        if (ok) this.showToast('success', this.t('attr.saved', 'Saved'), mode);
         const st = this._attrState;
         if (st) await this._loadAttributes(st.kind, st.id, st.host);
     },
 
     async attrSerialsSet(cb) {
         const on = !!cb.checked;
-        const r = await fetch('/api/attributes/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-                                                            body: JSON.stringify({ publish_serials: on }) });
-        if (!r.ok) {
-            cb.checked = !on;
-            this.showToast('error', this.t('attr.notSaved', 'Not saved'), String(r.status));
-            return;
-        }
+        const { ok } = await this._send(this.t('attr.notSaved', 'Not saved'), () => fetch('/api/attributes/settings', {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ publish_serials: on }) }));
+        if (!ok) { cb.checked = !on; return; }
         this.showToast('success', this.t('attr.saved', 'Saved'),
                        on ? this.t('attr.serialsOn', 'Serial numbers are published') : this.t('attr.serialsOff', 'Serial numbers stay off MQTT and OPC UA'));
         // the document's revision moved: read again (the editors send it), focus kept
@@ -397,8 +412,7 @@ Object.assign(JanitzaMonitor.prototype, {
             message: this.t('attr.orphanConfirm', 'Every attribute kept for this id is deleted.'),
             confirmLabel: this.t('common.delete', 'Delete'), danger: true,
         })) return;
-        const r = await fetch(`/api/attributes/${kind}/${encodeURIComponent(id)}`, { method: 'DELETE' });
-        if (!r.ok) this.showToast('error', this.t('attr.notDeleted', 'Not deleted'), String(r.status));
+        await this._send(this.t('attr.notDeleted', 'Not deleted'), () => fetch(`/api/attributes/${kind}/${encodeURIComponent(id)}`, { method: 'DELETE' }));
         const st = this._attrState;
         if (st) await this._loadAttributes(st.kind, st.id, st.host);
     },

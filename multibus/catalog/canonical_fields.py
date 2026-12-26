@@ -363,18 +363,50 @@ def load_user_fields(path) -> List[str]:
 
 
 def save_user_fields(path) -> None:
-    """Write the user fields atomically."""
+    """Write the user fields atomically — refused while a restore writes the same files
+    (ADR-0058): the file is part of every snapshot (SNAP-CANON-1)."""
     import json
     import os
     from pathlib import Path
+
+    from multibus.core import write_gate
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(p.suffix + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"version": 1, "fields": USER_FIELDS}, f, indent=2, ensure_ascii=False)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, p)
+    with write_gate.writing(p):
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "fields": USER_FIELDS}, f, indent=2, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, p)
+
+
+def change_user_fields(path, fields: Dict[str, Dict]) -> None:
+    """Take ``fields`` as the installation's own and store them; not stored → not taken."""
+    before = dict(USER_FIELDS)
+    set_user_fields(fields)
+    try:
+        save_user_fields(path)
+    except Exception:
+        set_user_fields(before)
+        raise
+
+
+def merge_user_fields(live_raw, incoming_raw, incoming_wins: bool = False) -> bytes:
+    """The fields of a backup join the ones here. A merge import: one that is here already keeps
+    where it is written (its history is there). A full restore (``incoming_wins``): the backup's
+    says; one added since stays, because the user templates that may use it stay too."""
+    import json
+
+    def fields(raw):
+        try:
+            got = (json.loads(raw or b"{}") or {}).get("fields")
+        except (ValueError, AttributeError):
+            return {}
+        return got if isinstance(got, dict) else {}
+    live, incoming = fields(live_raw), fields(incoming_raw)
+    return json.dumps({"version": 1, "fields": {**live, **incoming} if incoming_wins else {**incoming, **live}},
+                      indent=2, ensure_ascii=False).encode("utf-8")
 
 
 def mqtt_topic_for(name: str) -> Optional[str]:

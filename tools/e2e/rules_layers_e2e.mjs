@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* Several rules on one target (rules phase 3), in the browser: the Layer
  * field, the layer on the card, a lower rule that says it yields to the
  * higher one, the device's channels over the API, and the Romanian page.

@@ -6,7 +6,7 @@
     "vendor": "Deye",
     "model": "SUN-xK-SG0xLP1 (e.g. SUN-8K-SG05LP1-EU)",
     "kind": "inverter",
-    "version": "0.11.0",
+    "version": "0.11.1",
     "author": "Stefan Maldaianu",
     "description": "Deye single-phase low-voltage hybrid inverter (SUN-xK-SG0xLP1 family, e.g. SUN-8K-SG05LP1-EU), mostly READ-ONLY (FC03 holding registers): every telemetry row is read-only, and the only writable registers are the four battery/grid-charge set points behind the optional commands set_max_charge_current (210), set_max_discharge_current (211), set_grid_charge_current (230) and grid_charge (232) — all disabled by default, each written as a single FC16 register (the template never sets single_register_writes), so nothing is written until an admin enables a command on a device. Wire the inverter's RS485 \"Modbus\" port (not the BMS/CAN port, not the Wi-Fi logger port), Modbus RTU 9600 8N1, unit ID 1. Reads identity and serial, the running state, PV1/PV2 voltage, current and power, grid voltage, current, frequency and power, the inverter and load power, battery voltage, current, power, SOC and temperature, the GEN port (an AC-coupled microinverter there: its power, voltage and daily and total energy), the BMS block as the inverter receives it (voltage, current, temperature, SOC, charge/discharge current limits and voltages), the battery type and rated capacity settings, the load voltage, daily and total energies as counters, the inverter temperatures and the warning/fault words (bits named by the Fxx code the display shows). 32-bit totals are low word first, so the template's word order is little (CDAB); the total grid import is split across 78 and 80 (79 is the frequency) and is rebuilt as the calculated energy_active_import. Signs follow the gateway's canonical conventions: battery_power and battery_current + charging (Deye reports + discharging, so both are inverted with a negative scale), power_grid + import / - export (as Deye reports it), power_load negative = consuming (inverted). First checked on hardware on a SUN-8K-SG05LP1 (2026-10-27, no BMS connected): the rows that agreed say so, the rest are still to be verified on site against the inverter display. Version 0.4.0 adds the inverter's settings block as read-only rows (battery charge/discharge limits and SOC/voltage thresholds, grid charging, energy pattern, work mode and export, the time-of-use table, the special-functions word with the lithium-loss fault bit, the real-time clock, the grid-connected flag, the BMS alarm/fault flags and the selected BMS protocol) so the operator sees today's values; they are read, never written, and are all still to be checked on hardware.",
     "source_document": "Deye single-phase hybrid Modbus map as published by the ha-solarman project (deye_hybrid.yaml, SUN-xK-SG01LP1/SG03LP1/SG05LP1) and cross-read against kellerza/sunsynk (src/sunsynk/definitions/single_phase.py: the same Deye/Sunsynk single-phase firmware; there a negative factor marks a signed register, not an inversion) and Deye's 'Modbus RTU protocol' for single-phase energy storage inverters. Reference only, no code copied. Checked on a SUN-8K-SG05LP1 (protocol 0x0201) on 2026-10-27; each row says whether it was. The GEN port, BMS block and battery settings (0.3.0) come from the same maps; the BMS temperature (319) from the Deye document only.",
@@ -3386,6 +3386,7 @@
         "params": {
           "time": {
             "label": "Start time (HHMM)",
+            "format": "hhmm",
             "unit": "",
             "min": 0,
             "max": 2359,
@@ -3453,6 +3454,7 @@
         "params": {
           "time": {
             "label": "Start time (HHMM)",
+            "format": "hhmm",
             "unit": "",
             "min": 0,
             "max": 2359,
@@ -3520,6 +3522,7 @@
         "params": {
           "time": {
             "label": "Start time (HHMM)",
+            "format": "hhmm",
             "unit": "",
             "min": 0,
             "max": 2359,
@@ -3587,6 +3590,7 @@
         "params": {
           "time": {
             "label": "Start time (HHMM)",
+            "format": "hhmm",
             "unit": "",
             "min": 0,
             "max": 2359,
@@ -3654,6 +3658,7 @@
         "params": {
           "time": {
             "label": "Start time (HHMM)",
+            "format": "hhmm",
             "unit": "",
             "min": 0,
             "max": 2359,
@@ -3721,6 +3726,7 @@
         "params": {
           "time": {
             "label": "Start time (HHMM)",
+            "format": "hhmm",
             "unit": "",
             "min": 0,
             "max": 2359,

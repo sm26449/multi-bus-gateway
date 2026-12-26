@@ -15,9 +15,13 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
 """CSV register-map importer: parsing, aliases, and template round-trip."""
+import pytest
+
+from multibus.codec.value_decode import apply_corrections
 from multibus.csv_import import parse_csv
 from multibus.canonical_fields import guess_canonical
 from multibus.device_template import validate_template
+from multibus.yaml_import import parse_yaml
 
 
 def _template(regs):
@@ -58,8 +62,8 @@ def test_imported_csv_auto_canonicalizes():
 def test_basic_comma_with_aliases_and_hex():
     csv = ("Register,Name,Description,Unit,Type,Factor\n"
            "0x0000,V_L1,Voltage L1-N,V,float32,1\n"
-           "40,P_total,Total power,W,int32,10\n"
-           "19000,Freq,Frequency,Hz,u16,100\n")
+           "40,P_total,Total power,W,int32,0.1\n"
+           "19000,Freq,Frequency,Hz,u16,0.01\n")
     r = parse_csv(csv)
     assert r['errors'] == []
     regs = {x['name']: x for x in r['registers']}
@@ -124,3 +128,60 @@ def test_sm16_sm32_validate_as_template_types():
     assert [x['data_type'] for x in r['registers']] == ['sm16', 'sm32']
     assert not r['warnings']
     assert validate_template(_template(r['registers'])) == []
+
+
+def _read(header, factor, raw=830):
+    """raw, read through the map a CSV with this factor column makes."""
+    r = parse_csv(f"address;name;unit;type;{header}\n52;watts;W;float;{factor}\n")
+    assert r['errors'] == [] and not r['refused'], r
+    assert validate_template(_template(r['registers'])) == []
+    return apply_corrections(raw, r['registers'][0])
+
+
+@pytest.mark.parametrize('header', ['multiplier', 'Multiply by', 'GAIN', 'factor'])
+@pytest.mark.parametrize('factor, value', [('0.1', 83), ('0,1', 83), ('-0,1', -83), ('10', 8300), ('1', 830), ('1e-2', 8.3), ('', 830), ('-', 830)])
+def test_a_multiplier_multiplies(header, factor, value):
+    """FE-01: 830 × 0.1 is 83 W, not 8300."""
+    assert _read(header, factor) == pytest.approx(value, rel=1e-12)
+
+
+@pytest.mark.parametrize('factor, value', [('0.1', 8300), ('10', 83), ('-10', -83), ('2,5', 332)])
+def test_a_scale_stays_the_divisor(factor, value):
+    assert _read('scale', factor) == pytest.approx(value) and _read('Divisor', factor) == pytest.approx(value)
+
+
+def test_a_small_multiplier_is_stored_as_a_round_divisor():
+    assert parse_csv("addr,name,gain\n1,a,0.00001\n")['registers'][0]['scale'] == 100000.0
+
+
+@pytest.mark.parametrize('header, factor, said', [
+    ('multiplier', '0', "multiplier '0' is zero"), ('scale', '0,0', "scale '0,0' is zero"),
+    ('gain', '1,000', "gain '1,000' can be read as 1000 or as 1.000"), ('factor', 'x10', "factor 'x10' is not a number"),
+    ('scale', 'nan', "scale 'nan' is not a number"), ('Scale factor', '0.1', "'Scale factor' does not say")])
+def test_a_factor_that_cannot_be_taken_is_refused_by_name(header, factor, said):
+    r = parse_csv(f"address;name;{header}\n1;bad;{factor}\n2;ok;\n")
+    assert [x['name'] for x in r['registers']] == ['ok']
+    assert len(r['refused']) == 1 and r['refused'][0].startswith('line 2 (bad): ') and said in r['refused'][0]
+    assert r['refused'][0] in r['warnings']
+
+
+def test_two_factor_columns():
+    r = parse_csv("address,name,scale,multiplier\n1,both,10,0.1\n2,one,1,0.1\n3,other,10,\n4,none,,\n")
+    assert {x['name']: x.get('scale') for x in r['registers']} == {'one': 10.0, 'other': 10.0, 'none': None}
+    assert "'scale' (10) and 'multiplier' (0.1) both give a factor" in r['refused'][0]
+    assert 'scale' in r['columns'] and 'multiplier' in r['columns']
+    assert parse_csv("address,name,factor,gain\n1,both,2,3\n")['refused']
+
+
+def test_the_preview_works_the_factor_out_on_a_row_of_the_map():
+    r = parse_csv("address,name,unit,type,multiplier\n1,v,V,uint16,1\n2,sn,,string,0.5\n3,p,W,int32,0.1\n")
+    assert r['scaling'] == [{'column': 'multiplier', 'op': 'multiply', 'factor': 0.1, 'name': 'p', 'unit': 'W', 'raw': 1000, 'value': 100.0}]
+    assert parse_csv("address,name,scale\n1,p,10\n")['scaling'][0]['op'] == 'divide'
+    assert parse_csv("address,name\n1,p\n")['scaling'] == []
+
+
+def test_yaml_reads_a_factor_as_csv_does():
+    r = parse_yaml("- {reg: 1, name: a, factor: 0.1}\n- {reg: 2, name: b, scale: 10}\n- {reg: 3, name: c}\n"
+                   "- {reg: 4, name: d, gain: 0}\n- {reg: 5, name: e, scale: 10, gain: 0.5}\n")
+    assert {x['name']: x['scale'] for x in r['registers']} == {'a': 10.0, 'b': 10.0, 'c': 1.0}
+    assert [x.split(':')[0] for x in r['refused']] == ['d', 'e'] and [x['op'] for x in r['scaling']] == ['multiply', 'divide']

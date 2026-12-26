@@ -87,8 +87,8 @@ Defense in depth — every layer applies independently:
    files (config and its `.good`/`.bad` copies, sessions, passkeys, leases,
    audit) are written 0600.
 8. **Audit trail**: every mutating request lands in `config/audit.jsonl`
-   (rotated at ~5 MB) and is mirrored as an `AUDIT` line in the process log,
-   so a burst of requests cannot roll the evidence away.
+   (rotated at 2 MB, five older files kept; machine clients in their own
+   `audit-machine.jsonl`, so a busy controller cannot roll a person's changes away).
 
 ## By design (read before reporting)
 

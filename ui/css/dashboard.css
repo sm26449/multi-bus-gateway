@@ -29,7 +29,7 @@
 .eo-battery { --eo: var(--eo-battery); }
 .eo-grid { --eo: var(--eo-grid); }
 .eo-load { --eo: var(--eo-load); }
-.eo-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 18px 28px; }
+.eo-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 18px 24px; }
 .eo-tile { min-width: 0; }
 .eo-name { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text-secondary); }
 .eo-name i { color: var(--eo); font-size: 15px; }
@@ -92,8 +92,10 @@
 }
 .site-strip[hidden] { display: none; }
 
+.site-card-wrap { position: relative; display: flex; }
 .site-card {
-    position: relative;
+    flex: 1;
+    min-width: 0;
     background: var(--bg-secondary);
     border-radius: var(--radius-sm);
     padding: 12px 14px;
@@ -116,12 +118,16 @@
     justify-content: center;
     width: 24px;
     height: 24px;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
     border-radius: var(--radius-sm);
     color: var(--text-tertiary);
     opacity: 0;
     transition: opacity 0.15s;
 }
-.site-card:hover .site-card-edit,
+.site-card-wrap:hover .site-card-edit,
 .site-card-edit:focus-visible { opacity: 1; }
 .site-card-edit:hover { background: var(--bg-tertiary); color: var(--text-primary); }
 
@@ -129,7 +135,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 500;
     color: var(--text-tertiary);
     text-transform: uppercase;
@@ -156,7 +162,7 @@
 }
 
 .site-card-sub {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-tertiary);
     margin-top: 4px;
 }
@@ -356,9 +362,8 @@
 .gauge-range {
     display: flex;
     justify-content: space-between;
-    font-size: 9.5px;
+    font-size: 12px;
     color: var(--text-tertiary);
-    opacity: 0.75;
     margin-top: 2px;
     width: 100%;
     max-width: 96px;
@@ -413,7 +418,7 @@
 .chart-range {
     display: flex;
     justify-content: space-between;
-    font-size: 10px;
+    font-size: 12px;
     color: var(--text-tertiary);
 }
 
@@ -484,10 +489,16 @@
 }
 
 .customize-item-details {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-tertiary);
     margin-top: 2px;
 }
+
+/* past the cards' limit: said on the row, and a line where it falls */
+.customize-over-note { display: none; }
+.customize-over .customize-over-note { display: inline; }
+.customize-over { border-style: dashed; }
+.customize-cap { margin-bottom: 18px; box-shadow: 0 10px 0 -8px var(--accent-text); }
 
 .customize-item-controls {
     display: flex;
@@ -497,7 +508,7 @@
 
 .customize-select {
     padding: 4px 8px;
-    font-size: 11px;
+    font-size: 12px;
     background: var(--bg-primary);
     border: 1px solid var(--border);
     border-radius: 4px;
@@ -521,7 +532,7 @@
     border: 1px solid var(--border);
     border-radius: 4px;
     cursor: pointer;
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-tertiary);
     transition: all 0.2s;
 }
@@ -529,7 +540,7 @@
 .customize-size-toggle.active {
     background: var(--accent);
     border-color: var(--accent-text);
-    color: white;
+    color: var(--on-accent);
 }
 
 .customize-size-toggle:hover:not(.active) {
@@ -540,11 +551,12 @@
 /* ==================== RESPONSIVE ==================== */
 @media (max-width: 768px) {
     .site-strip {
-        grid-template-columns: repeat(2, 1fr);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
+    /* 0: a long word of a card is cut in the card, it never widens the page */
     .dashboard-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
 
     .widget-card.widget-wide {
@@ -590,7 +602,7 @@
 
 .dashboard-table th {
     background: var(--bg-tertiary);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.5px;
@@ -600,7 +612,7 @@
     z-index: 1;
 }
 
-.table-poll-muted { color: var(--text-tertiary); opacity: .5; }
+.table-poll-muted { color: var(--text-tertiary); }
 
 .dashboard-table tr:last-child td {
     border-bottom: none;
@@ -635,7 +647,7 @@
 }
 
 .table-poll-group {
-    font-size: 11px;
+    font-size: 12px;
 }
 
 /* Value color classes */
@@ -657,7 +669,7 @@
 
 /* Badge for poll group in table */
 .table-poll-group .badge {
-    font-size: 10px;
+    font-size: 12px;
     padding: 2px 6px;
 }
 
@@ -686,7 +698,7 @@
 }
 
 .threshold-section .form-label {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-tertiary);
 }
 
@@ -696,7 +708,7 @@
 }
 
 .hint-text-small {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-tertiary);
     margin-top: 8px;
     font-style: italic;
@@ -730,7 +742,7 @@
 }
 .device-switcher-btn:hover { border-color: var(--accent); }
 .device-switcher-btn .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.device-switcher-btn .bi-chevron-down { font-size: 10px; color: var(--text-tertiary); }
+.device-switcher-btn .bi-chevron-down { font-size: 12px; color: var(--text-tertiary); }
 .device-switcher-name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .device-switch-panel {
@@ -750,7 +762,7 @@
 
 .dsw-group-name {
     display: flex; align-items: center; gap: 6px;
-    font-size: 11px; color: var(--text-tertiary);
+    font-size: 12px; color: var(--text-tertiary);
     padding: 8px 10px 3px; text-align: left;
 }
 .dsw-row {
@@ -764,7 +776,7 @@
 .dsw-row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .dsw-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dsw-health {
-    font-size: 10px; color: var(--warning-text);
+    font-size: 12px; color: var(--warning-text);
     text-transform: uppercase; letter-spacing: 0.4px; flex: none;
 }
 
@@ -796,11 +808,15 @@ body.ws-stale .dashboard-table-container {
 .dev-state-banner .dsb-what { color: var(--text-secondary); }
 .dev-state-banner .dsb-age { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .dev-state-banner .dsb-open { margin-left: auto; }
+.dev-state-banner.dsb-asleep { background: var(--bg-tertiary); border-color: var(--border); }
 .dev-state-banner.dsb-down { background: var(--danger-tint); border-color: var(--danger-text); border-left-width: 4px; }
 
 /* ==================== FLEET OVERVIEW ==================== */
 /* One row per device, problems sorted to the top. Same flat geometry as the
    widget tiles: radius-sm, border accent on hover, numerals in mono. */
+
+.dash-first { grid-column: 1 / -1; }
+.dash-first .btn { margin: 4px; }
 
 /* the two dashboard faces toggle via [hidden] — their display classes
    (flex/grid/inline-flex) must not win over the UA's [hidden] */
@@ -838,7 +854,7 @@ body.ws-stale .dashboard-table-container {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-secondary);
     margin: 0 2px 6px;
 }
@@ -851,6 +867,7 @@ body.ws-stale .dashboard-table-container {
     gap: 6px;
 }
 
+.fleet-row-wrap { position: relative; }
 .fleet-row {
     display: flex;
     align-items: center;
@@ -870,8 +887,8 @@ body.ws-stale .dashboard-table-container {
 .fleet-row:hover { border-color: var(--accent); }
 
 /* severity is a quiet left edge, not a painted row */
-.fleet-row.sev-danger { border-left: 3px solid var(--danger-text); }
-.fleet-row.sev-warning { border-left: 3px solid var(--warning-text); }
+.fleet-row.sev-danger { border-left: 3px solid var(--danger-text); padding-left: 12px; }
+.fleet-row.sev-warning { border-left: 3px solid var(--warning-text); padding-left: 12px; }
 .fleet-row[data-disabled="1"] { opacity: 0.55; }
 
 .fleet-dot {
@@ -883,20 +900,18 @@ body.ws-stale .dashboard-table-container {
 
 .fleet-name {
     font-weight: 500;
-    flex: 0 1 220px;
-    min-width: 140px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    flex: 0 0 clamp(200px, 27%, 400px);    /* one column: the values line up */
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .fleet-metrics {
     display: flex;
     align-items: baseline;
-    gap: 18px;
-    flex: 1 1 auto;
+    flex-wrap: wrap;               /* a value goes on the next line whole, never cut */
+    gap: 2px 18px;
+    flex: 1 1 0;
     min-width: 0;
-    overflow: hidden;
 }
 
 .fleet-metric {
@@ -907,11 +922,9 @@ body.ws-stale .dashboard-table-container {
 }
 
 .fm-l {
-    font-size: 11px;
-    color: var(--text-tertiary);
-    max-width: 110px;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    font-size: 12px;
+    color: var(--text-secondary);
+    white-space: normal;
 }
 
 .fm-v {
@@ -922,14 +935,20 @@ body.ws-stale .dashboard-table-container {
 }
 
 .fm-u {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-tertiary);
 }
 
 /* UX-03: last-known (stale) hero readings — de-emphasised so they are not read
    as current. Weight + italic + muted colour, never colour alone; a clock-history
    icon precedes them and a visually-hidden "last known" labels each value. */
-.fleet-metrics--last-known .fm-v { font-weight: 400; font-style: italic; color: var(--text-secondary); }
+.fleet-metrics--last-known .fm-v,
+/* …and the same for every other value of a device that is down, stale or asleep */
+.held-value, .site-card-value.held-value, .dev-held .value-number, .dev-held .table-value, .dev-held .gauge-number,
+.dev-held .snap-val { font-weight: 400 !important; font-style: italic; color: var(--text-secondary) !important; }
+.dev-held :is(.gauge-value, .chart-svg) { filter: grayscale(1); opacity: .6; }
+.dev-held :is(.widget-unit, .ds-unit, .gauge-unit)::after { content: ' ' var(--held-age, ''); font-size: 12px; font-style: normal; letter-spacing: 0; }
+.held-age { font-weight: 400; font-size: 12px; color: var(--text-secondary); white-space: normal; }
 .fleet-lk-icon { color: var(--text-tertiary); font-size: 11px; align-self: center; }
 
 /* UX-04: the unresolved-incidents strip above the device census. */
@@ -944,7 +963,7 @@ body.ws-stale .dashboard-table-container {
 .fleet-attn-item:hover { background: var(--bg-tertiary); }
 .fleet-attn-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .fleet-attn-name { font-weight: 600; }
-.fleet-attn-what { color: var(--text-secondary); font-size: 12.5px; }
+.fleet-attn-what { color: var(--text-secondary); font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }
 .fleet-attn-item .bi-chevron-right { margin-left: auto; color: var(--text-tertiary); font-size: 12px; }
 .fleet-attn-more { margin-top: 4px; }
 
@@ -958,7 +977,7 @@ body.ws-stale .dashboard-table-container {
 
 .fleet-badge {
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 700;
     padding: 1px 7px;
     border-radius: var(--radius-sm);
@@ -968,11 +987,12 @@ body.ws-stale .dashboard-table-container {
 .fb-warning { background: var(--warning-tint, rgba(245, 158, 11, 0.15)); color: var(--warning-text); }
 
 .fleet-health {
-    font-size: 11.5px;
+    font-size: 12px;
     color: var(--text-secondary);
 }
 
-.fleet-row .bi-chevron-right {
+.fleet-row > .bi-chevron-right {
+    margin-left: 36px;                 /* the pin's place, beside the row's button */
     color: var(--text-tertiary);
     font-size: 12px;
     flex: none;
@@ -981,6 +1001,13 @@ body.ws-stale .dashboard-table-container {
 /* pin-to-overview: faintly present always (its first user couldn't find a
    hover-only affordance), full strength on hover/active */
 .fleet-pin {
+    position: absolute;
+    right: 39px;
+    top: calc(50% - 12px);
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -992,26 +1019,32 @@ body.ws-stale .dashboard-table-container {
     flex: none;
     transition: opacity 0.15s;
 }
-.fleet-row:hover .fleet-pin,
+.fleet-row-wrap:hover .fleet-pin,
 .fleet-pin:focus-visible,
 .fleet-pin.active { opacity: 1; }
 .fleet-pin:hover { background: var(--bg-tertiary); color: var(--text-primary); }
 .fleet-pin.active { color: var(--accent-text, var(--accent)); }
 
 @media (max-width: 768px) {
-    .fleet-name { flex-basis: 130px; min-width: 100px; }
-    .fleet-metrics { gap: 10px; }
-    .fm-l { display: none; }           /* narrow: value+unit carry the row */
     .fleet-controls { flex-wrap: wrap; }
+    .fleet-search { flex-basis: 160px; }
     .fleet-summary { margin-left: 0; width: 100%; }
 }
 /* phone: the name gets its own line, the values wrap below it with their
    labels — a number is never cut in half */
 @media (max-width: 600px) {
     .fleet-row { flex-wrap: wrap; row-gap: 4px; }
-    .fleet-name { flex: 1 1 0; min-width: 0; }
-    .fleet-metrics { order: 10; flex: 1 1 100%; flex-wrap: wrap; gap: 2px 14px; overflow: visible; padding-left: 20px; }
-    .fm-l { display: inline; max-width: none; }
+    .fleet-pin { top: 6px; }
+    .fleet-row { position: relative; padding-right: 30px; }
+    .fleet-row > .bi-chevron-right { position: absolute; right: 14px; top: 15px; }
+    .fleet-name { flex: 1 1 calc(100% - 24px); min-width: 0; padding-right: 40px; }      /* the pin is beside it */
+    .fleet-flags { order: 9; flex: 1 1 100%; margin-left: 0; padding-left: 20px; }          /* its state under the name */
+    .fleet-flags:empty { display: none; }
+    .fleet-metrics { order: 10; flex: 1 1 100%; gap: 2px 14px; padding-left: 20px; }
+    /* the name with its arrow, what is wrong under it, at the full width */
+    .fleet-attn-item { flex-wrap: wrap; gap: 2px 8px; }
+    .fleet-attn-name { flex: 1 1 calc(100% - 30px); min-width: 0; overflow-wrap: anywhere; }
+    .fleet-attn-what { order: 3; flex: 1 1 100%; }
 }
 
 /* ==================== DEVICE VALUE SECTIONS ==================== */
@@ -1046,7 +1079,7 @@ body.ws-stale .dashboard-table-container {
 }
 .dev-section > summary::-webkit-details-marker { display: none; }
 .dev-section > summary .bi-chevron-right {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--text-tertiary);
     transition: transform 0.15s;
 }
@@ -1085,7 +1118,7 @@ body.ws-stale .dashboard-table-container {
 }
 .ds-unit {
     color: var(--text-tertiary);
-    font-size: 11.5px;
+    font-size: 12px;
     width: 64px;
     white-space: nowrap;
 }
@@ -1111,6 +1144,14 @@ body.ws-stale .dashboard-table-container {
 [data-group-units] td.unit-acts { text-align: right; white-space: nowrap; }
 [data-group-units] .unit-acts-in { display: inline-flex; gap: 4px; align-items: center; justify-content: flex-end; }
 
+@media (max-width: 1279px) {
+    [data-group] .data-table th, [data-group] .data-table td { padding-left: 8px; padding-right: 8px; }
+    [data-group] .data-table th { text-transform: none; letter-spacing: 0; }
+}
+@media (max-width: 1099px) {
+    /* how each unit is read is said above and under the table; its buttons stay in sight */
+    [data-group] .data-table :is(th, td).col-wide:nth-last-child(2) { display: none; }
+}
 /* installation unit table on a phone: values and health stay, detail goes */
 @media (max-width: 600px) {
     [data-group-units] .unit-acts-in { flex-direction: column; gap: 2px; }
@@ -1122,20 +1163,26 @@ body.ws-stale .dashboard-table-container {
     [data-group] .data-table th.col-health { font-size: 0; }
     /* more specific than .data-table td (registers.css, loaded later), which won before */
     [data-group] .data-table th, [data-group] .data-table td { padding-left: 6px; padding-right: 6px; }
+    [data-group] .data-table th { text-transform: none; letter-spacing: 0; }
+    [data-group] .data-table th, [data-group] .data-table td { padding-left: 4px; padding-right: 4px; }
+    [data-group-units] .state-chip i { display: none; }      /* the word says it */
     [data-group-units] .sink-pill { padding: 0 4px; margin-left: 2px; }
     [data-group-units] .btn-sm { padding: 2px 6px; }
+    /* the state in words, on two lines when it must; its alarms under it */
+    [data-group-units] td:has(> .state-chip) { white-space: normal !important; }
+    [data-group-units] .state-chip { white-space: normal; padding: 1px 5px; line-height: 1.2; text-align: left; }
 }
 
 /* which rhythm a card reads at, when it differs from the rest — information,
    not a status: muted, no pill */
-.poll-hint { font-size: 10.5px; color: var(--text-tertiary, #8a94a0); font-weight: 400; white-space: nowrap; }
+.poll-hint { font-size: 12px; color: var(--text-tertiary, #8a94a0); font-weight: 400; white-space: nowrap; }
 .poll-hint .bi { font-size: 10px; }
 
 /* a template-declared grid section (a pack's cells): tiles, weakest and
    fullest marked */
 .cell-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; padding: 10px 12px; }
 .cell-tile { border: 1px solid var(--border); border-radius: var(--radius-sm, 6px); padding: 6px 8px; cursor: pointer; }
-.cell-tile .ct-label { font-size: 11px; color: var(--text-secondary); }
+.cell-tile .ct-label { font-size: 12px; color: var(--text-secondary); }
 .cell-tile .ct-val { font-weight: 600; font-variant-numeric: tabular-nums; }
 .cell-tile.ct-min { border-color: var(--warning-text); background: var(--warning-tint); }
 .cell-tile.ct-max { border-color: var(--accent); background: var(--accent-tint, rgba(18,163,178,.12)); }

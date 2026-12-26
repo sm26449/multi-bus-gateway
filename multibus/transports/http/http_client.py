@@ -39,6 +39,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from multibus.codec.counter_filter import DailyCounterFilter, MonotonicFilter
+from multibus.core import why as _why
 from multibus.core.redact import redact_url
 from multibus.codec.value_decode import apply_corrections
 from multibus.transports.health import age_s, health
@@ -346,9 +347,12 @@ class _JsonPoller(threading.Thread):
                     break                        # → never publish after disconnect
                 if doc is not None:
                     data: Dict[int, Dict] = {}
+                    resolved = 0
                     for reg in self.registers:
                         val = resolve_json_path(doc, getattr(reg, 'json_path', ''))
                         val = _coerce_numeric(val)
+                        if val is not None:
+                            resolved += 1
                         if val is None:
                             # non-numeric (dict/list/text) values NEVER go downstream:
                             # a string in a numeric InfluxDB field type-conflicts the
@@ -380,11 +384,18 @@ class _JsonPoller(threading.Thread):
                                              'interval': self.interval}
                     if data and self.publish_callback:
                         self.publish_callback(self.poll_group_name, data)
-                    self._owner._note_success(len(data))
+                    # one document for every group: a group whose own values are null now (a
+                    # sleeping inverter's power) does not make a device that still answers down
+                    if resolved or self._owner._says_something(doc):
+                        self._owner._note_success(len(data))
+                    else:
+                        # it answered, with nothing we read (an API's error page): connected, and
+                        # not a reading — the age of the last one tells (AUD-ACQ-3)
+                        self._owner._note_empty()
                 else:
                     self._owner._note_failure()
             except Exception as e:  # noqa: BLE001
-                self._owner._note_failure()
+                self._owner._note_failure(e)
                 logger.debug("HTTP poller %s error: %s", self.poll_group_name, e)
             self.poll_count += 1
             self.last_poll_time = time.time()
@@ -431,9 +442,11 @@ class HttpClient:
         self.connected = False
         self.successful_reads = 0
         self.failed_reads = 0
+        self.last_failure_ts: Optional[float] = None
         self.last_success_mono = None   # step-immune staleness
         self.last_success_ts: Optional[float] = None
         self.last_latency_ms = None
+        self.why: Optional[_why.Reason] = None      # why the last fetch gave nothing (None: it gave)
         self._lock = threading.Lock()
 
     # ── fetch ─────────────────────────────────────────────────────────────
@@ -484,23 +497,48 @@ class HttpClient:
             self.last_success_mono = time.monotonic()
             self.last_success_ts = time.time()
             self.connected = True
+            self.why = None
 
-    def _note_failure(self):
+    def _says_something(self, doc) -> bool:
+        """The document holds a value of at least one of this device's registers."""
+        return any(_coerce_numeric(resolve_json_path(doc, getattr(r, 'json_path', ''))) is not None
+                   for r in self.registers)
+
+    def _note_empty(self):
         with self._lock:
             self.failed_reads += 1
+            self.last_failure_ts = time.time()
+            self.connected = True
+            self.why = _why.reason('no_values', where=self.where)
+
+    @property
+    def where(self) -> str:
+        """host:port, never the URL: it may carry a token."""
+        try:
+            u = urlparse(self.url)
+            return f"{u.hostname}:{u.port or (443 if u.scheme == 'https' else 80)}"
+        except ValueError:
+            return ''
+
+    def _note_failure(self, e: Optional[Exception] = None):
+        with self._lock:
+            self.failed_reads += 1
+            self.last_failure_ts = time.time()
             self.connected = False
+            self.why = _why.said(e, self.where) if e else _why.reason('connect_failed', where=self.where)
 
     # ── lifecycle (ModbusClient-compatible) ───────────────────────────────
     def connect(self) -> bool:
         try:
             doc = self._fetch()
             self.connected = doc is not None
-            if self.connected:
+            if self.connected and self._says_something(doc):
                 self.last_success_mono = time.monotonic()
             return self.connected
         except Exception as e:  # noqa: BLE001
             logger.warning("HTTP device: initial fetch failed (%s) — pollers will retry", e)
             self.connected = False
+            self.why = _why.said(e, self.where)
             return False
 
     def start_polling(self):
@@ -563,6 +601,7 @@ class HttpClient:
             'url': self.url,
             'successful_reads': self.successful_reads,
             'failed_reads': self.failed_reads,
+            'last_failure_ts': self.last_failure_ts,
             'staleness_age_s': age,
             'last_success_ts': self.last_success_ts,
             'last_latency_ms': self.last_latency_ms,
@@ -578,18 +617,21 @@ class HttpClient:
         if not self.pollers:
             # selected but not running: not idle — the connection gate downstream
             # turns this into degraded
-            return health("ok", stale=False, staleness_age_s=None)
+            return health("ok", stale=False, staleness_age_s=None,
+                          **({'reason': self.why} if self.why and not self.connected else {}))
         last_mono = self.last_success_mono
         if last_mono is None:
             # cold start: down only once a fetch has actually failed
             return health("down" if self.failed_reads else "ok",
-                          stale=False, staleness_age_s=None)
+                          stale=False, staleness_age_s=None,
+                          **({'reason': self.why} if self.why else {}))
         fastest = min((p.interval for p in self.pollers), default=stale_threshold_s)
         thresh = max(stale_threshold_s, fastest * 3)
         age = time.monotonic() - last_mono          # NTP-step-proof
         stale = age > thresh
         status = "ok" if (self.connected and not stale) else ("down" if stale else "degraded")
-        return health(status, stale=stale, staleness_age_s=round(age, 1))
+        return health(status, stale=stale, staleness_age_s=round(age, 1),
+                      **({'reason': self.why} if self.why and status != "ok" else {}))
 
     def decode_document(self, doc: Any) -> List[Dict[str, Any]]:
         """Each register as one fetch decodes it, through the shared
@@ -647,4 +689,5 @@ class HttpClient:
                 if attempt + 1 < attempts:
                     time.sleep(0.6)
                     continue
-        return {"ok": False, "message": str(last_err) if last_err else "no response"}
+        said = _why.said(last_err, self.where) if last_err else _why.reason('connect_failed', where=self.where)
+        return {"ok": False, "message": said, "why": _why.wire(said)}

@@ -107,3 +107,31 @@ def device_influx(config, device: str):
         from ..devices.endpoint_aggregator import endpoint_bucket
         return endpoint_bucket(endpoint, device), device
     raise ValueError(f"unknown device or endpoint: {device!r}")
+
+
+def influx_failed(res: dict):
+    """The refusal for a history read that came back with ``error``: 503 the database is off,
+    502 it did not answer (``detail`` = ``{error, why}``, core/why.py), 400 the question is wrong."""
+    from fastapi import HTTPException
+    if res.get("why"):
+        return HTTPException(status_code=502, detail={"error": res["error"], "why": res["why"]})
+    return HTTPException(status_code=503 if "disabled" in res["error"] else 400, detail=res["error"])
+
+
+def device_asleep(dev_cfg, client, get_template) -> bool:
+    """What every page says of a device: asleep. A unit of an installation is judged by the
+    installation's totals (the same rule), a device on its own here."""
+    from multibus.core import clock
+    from multibus.devices import endpoint_aggregator
+    from multibus.devices.device_registry import client_is_live
+    from multibus.outputs.alerting import sun_sleep
+    ep = getattr(dev_cfg, "endpoint_id", "") or ""
+    if ep:
+        return dev_cfg.id in endpoint_aggregator.asleep_units(ep)
+    if client is None or not sun_sleep.sleeps_with_sun(dev_cfg, get_template) or client_is_live(client):
+        return False
+    try:
+        seen = (client.get_stats() or {}).get("last_success_ts")
+    except Exception:  # noqa: BLE001 — not known: as one never read
+        seen = None
+    return sun_sleep.quiet_is_sleep(dev_cfg, get_template, None if seen is None else max(0.0, clock.now() - seen))

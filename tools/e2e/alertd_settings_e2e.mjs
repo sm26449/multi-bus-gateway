@@ -1,3 +1,5 @@
+// Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+// Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* Lot E (ADR-0043): the Settings → Alerts tab lets an operator point MBG at the
  * alertd notification service with a simple form — enable, fire URL, API key
  * (stored masked), source — applied live on save, round-tripping the masked key.

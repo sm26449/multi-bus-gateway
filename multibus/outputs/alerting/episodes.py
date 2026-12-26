@@ -13,6 +13,11 @@ outbox of every keyed post, and the one thread that sends it.
   given up, so a late recovery can never close a newer outage. Every op is retried (a keyed
   opening is safe to retry: Klopot answers ``repeat`` if it already has it). A transport error
   pauses the whole sender with one probe per step; an HTTP error backs off that op alone.
+* **Repeat** — Klopot decides again about an episode nobody was told of only when the opening is
+  repeated. An opening it answered with ``suppressed`` or ``failed`` marks the episode
+  ``muted``; while it is open and muted its opening is sent again every ``REPEAT_S``, one post
+  per step, after everything that is due. The first answer that says otherwise (sent, partial,
+  or pending: on its way) ends it: an episode somebody was told of is never repeated.
 """
 from __future__ import annotations
 
@@ -44,6 +49,10 @@ _FAMILY = {"dev": "device", "sink": "sink", "alarm": "alarm", "bridge": "bridge"
 PERMANENT = (400, 403, 404, 422)  # retrying cannot help
 OP_BACKOFF_S, OP_BACKOFF_MAX_S = 5.0, 600.0
 PAUSE_S, PAUSE_MAX_S = 5.0, 300.0
+# an episode Klopot holds but has told nobody about (snooze, quiet hours, a throttle, every
+# channel failed) is said again this often until it is announced (KLOPOT-EP-9)
+REPEAT_S = 900.0
+UNANNOUNCED = ("suppressed", "failed")
 
 
 def episode_key(scope: str, episode: str) -> str:
@@ -192,6 +201,7 @@ class EpisodeLedger:
             if only_if_carried and e.get("boot") == self.boot:
                 return False
             e["state"] = "closed"
+            e.pop("muted", None)
             last = e["ops"][-1] if e["ops"] else None
             if last is not None and last["kind"] == "open" and last["attempts"] == 0:
                 e["ops"].pop()                         # never sent: nothing to open or close
@@ -246,13 +256,16 @@ class EpisodeLedger:
                 self._persist()                    # once per op: it may now reach Klopot
             return True
 
-    def op_done(self, key: str, op_id: int, outcome: str = "ok") -> None:
-        """The op succeeded or was given up: the next one may go."""
+    def op_done(self, key: str, op_id: int, outcome: str = "ok", muted: bool = False) -> None:
+        """The op succeeded or was given up: the next one may go. ``muted``: it opened the
+        episode in Klopot, but nobody was told."""
         with self._lock:
             e = self._eps.get(key)
             if not e:
                 return
             e["ops"] = [op for op in e["ops"] if op["id"] != op_id]
+            if muted and not e["ops"] and e.get("state") == "open":
+                e["muted"] = True
             if not e["ops"] and e.get("state") != "open":
                 del self._eps[key]
             self._persist()
@@ -270,6 +283,19 @@ class EpisodeLedger:
                 for op in e["ops"]:
                     op["next_try"] = 0.0
 
+    def muted(self) -> List[dict]:
+        """The open episodes nobody was told of, with nothing else to send."""
+        with self._lock:
+            return [copy.deepcopy(e) for e in self._eps.values()
+                    if e.get("muted") and e.get("state") == "open" and not e["ops"]]
+
+    def announced(self, key: str) -> None:
+        """Somebody was told (or Klopot refuses it for good): it is not repeated any more."""
+        with self._lock:
+            e = self._eps.get(key)
+            if e is not None and e.pop("muted", None):
+                self._persist()
+
 
 class EpisodeSender:
     """Sends the ledger's ops to Klopot, one thread, per-episode order (module docstring).
@@ -281,13 +307,15 @@ class EpisodeSender:
     def __init__(self, ledger: EpisodeLedger, post: Callable[[dict, dict], dict], clock=time.monotonic,
                  active: Callable[[], bool] = lambda: True,
                  on_result: Optional[Callable[[dict, dict, dict], None]] = None,
-                 interval: float = 1.0):
+                 interval: float = 1.0, may_open: Callable[[], bool] = lambda: True):
         self.ledger = ledger
         self.post = post
         self.clock = clock
         self.active = active
         self.on_result = on_result
         self.interval = interval
+        self.may_open = may_open               # alerts are on: a muted opening may be repeated
+        self._repeat_at: Dict[str, float] = {}    # muted episode -> when it is said again
         self._step_lock = Lock()
         self._start_lock = Lock()
         self._wake = Event()
@@ -335,11 +363,11 @@ class EpisodeSender:
                     except Exception:  # noqa: BLE001
                         pass
                 if r.get("ok"):
-                    self.ledger.op_done(e["key"], op["id"], "ok")
+                    self.ledger.op_done(e["key"], op["id"], "ok",
+                                        muted=op["kind"] == "open" and r.get("status") in UNANNOUNCED)
                     self._pause_level, self._pause_until = 0, 0.0
                 elif r.get("transport") or r.get("status_code") is None:
-                    self._pause_level += 1
-                    self._pause_until = now + min(PAUSE_S * 2 ** (self._pause_level - 1), PAUSE_MAX_S)
+                    self._pause(now)
                     break
                 elif r.get("status_code") in PERMANENT:
                     logger.warning("Klopot refused %s of %s for good (%s): given up",
@@ -347,10 +375,42 @@ class EpisodeSender:
                     self.ledger.op_done(e["key"], op["id"], "gave_up")
                 else:
                     self.ledger.op_retry(e["key"], op["id"],
-                                         now + min(OP_BACKOFF_S * 2 ** (attempts - 1), OP_BACKOFF_MAX_S))
+                                         now + min(OP_BACKOFF_S * 2 ** min(attempts - 1, 20), OP_BACKOFF_MAX_S))
                 if probing:
                     break
+            if not posted:
+                posted = self._repeat_one(now)
             return posted
+
+    def _pause(self, now: float) -> None:
+        self._pause_level += 1
+        self._pause_until = now + min(PAUSE_S * 2 ** min(self._pause_level - 1, 20), PAUSE_MAX_S)
+
+    def _repeat_one(self, now: float) -> int:
+        """Say one muted episode again, if one is due (module docstring). The same body as its
+        opening: Klopot answers ``repeat`` and lets its gates decide again."""
+        muted = {e["key"]: e for e in self.ledger.muted()}
+        self._repeat_at = {k: self._repeat_at.get(k, now + REPEAT_S) for k in muted}
+        due = [k for k, at in self._repeat_at.items() if at <= now]
+        if not due or self._stop.is_set() or not self.may_open():
+            return 0
+        key = min(due, key=self._repeat_at.__getitem__)
+        self._repeat_at[key] = now + REPEAT_S
+        entry = muted[key]
+        try:
+            r = self.post(entry, {"kind": "repeat", "context": entry.get("context") or {}})
+        except Exception as ex:  # noqa: BLE001 — a post never raises upward
+            r = {"ok": False, "status_code": None, "transport": True, "error": str(ex)}
+        if r.get("ok"):
+            self._pause_level, self._pause_until = 0, 0.0
+            if r.get("status") not in UNANNOUNCED:
+                self.ledger.announced(key)
+        elif r.get("transport") or r.get("status_code") is None:
+            self._pause(now)
+        elif r.get("status_code") in PERMANENT:
+            logger.warning("Klopot refused the repeat of %s for good (%s): given up", key, r.get("error"))
+            self.ledger.announced(key)
+        return 1
 
     def retry_now(self) -> None:
         """Forget every backoff (a new Klopot URL, a test)."""

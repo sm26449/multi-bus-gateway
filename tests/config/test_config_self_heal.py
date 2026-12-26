@@ -171,6 +171,32 @@ def test_intentional_device_removal_refreshes_good_via_save(tmp_path):
     assert len(good.get("devices") or []) == 1        # .good follows the save
 
 
+def test_first_run_without_a_broker_starts_with_mqtt_off(tmp_path, monkeypatch):
+    """L4 (live audit 2026-12): alone, the default broker name resolves nowhere:
+    MQTT is off, not failing. A name that resolves, or any MQTT_* setting, keeps it."""
+    import socket
+    import main as m
+    for k in ("MQTT_ENABLED", "MQTT_BROKER", "MQTT_USERNAME"):
+        monkeypatch.delenv(k, raising=False)
+
+    def nowhere(*a, **k):
+        raise OSError("no such name")
+
+    def first_run(name):
+        app = m.GatewayApp.__new__(m.GatewayApp)
+        app.config_path = str(tmp_path / name)
+        app._first_run_provision()
+        return yaml.safe_load((tmp_path / name).read_text())["mqtt"]["enabled"]
+
+    monkeypatch.setattr(socket, "getaddrinfo", nowhere)
+    assert first_run("alone.yaml") is False
+    monkeypatch.setenv("MQTT_USERNAME", "mbg")
+    assert first_run("compose.yaml") is True
+    monkeypatch.delenv("MQTT_USERNAME")
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [("ok",)])
+    assert first_run("found.yaml") is True
+
+
 def test_first_run_provisions_hashed_admin_password(tmp_path, capsys):
     """B5 (external audit): a fresh install must not ship ~120 open routes.
     No config.yaml → generate an admin password, store it HASHED with auth

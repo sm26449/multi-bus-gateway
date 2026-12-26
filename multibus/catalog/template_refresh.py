@@ -31,6 +31,10 @@ refreshed  label, unit, description, category, aggregates, and how a value
 kept       which rows are selected, their dashboard/ui flags, MQTT/InfluxDB
            switches and topics, thresholds, and every calculated EXPRESSION
            (a formula is logic; the operator may have tuned it)
+told       a row read another way than the template reads it (address, table,
+           data type, scale, offset, scale factor): the template may have been
+           corrected or the operator may have meant it, so it is listed and
+           changed only for the fields asked for (``read``)
 
 The file is rewritten whole and atomically, so its other keys (poll groups,
 calculated list, version) survive.
@@ -42,9 +46,11 @@ import copy
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, Iterable, List, Tuple
 
-from multibus.core.config.util import open_like
+from multibus.codec.register_parser import known_data_type
+from multibus.core.config.util import open_like, validate_register_identity
+from multibus.core.protocols import normalize_register_type
 
 REGISTER_KEYS = ("label", "unit", "description", "category", "enum", "bits", "mask", "shift", "nan")
 SILENT_FILL = ("description", "category")
@@ -52,6 +58,45 @@ SILENT_FILL = ("description", "category")
 # mask, an enum replaced by bits) is dropped from the row too
 DECODE_KEYS = ("enum", "bits", "mask", "shift", "nan")
 CALC_KEYS = ("label", "unit", "category")
+# how a value is read, with what a stored row that does not say it means
+READ_DEFAULTS = {"address": None, "register_type": "holding", "data_type": "float",
+                 "scale": 1, "offset": 0, "scale_from": ""}
+
+
+def _read_value(key: str, v: Any) -> Any:
+    """One value as the pollers understand it, so "float32" is not a change to "float"."""
+    if v in (None, ""):
+        v = READ_DEFAULTS[key]
+    try:
+        if key in ("scale", "offset"):
+            return float(v) or READ_DEFAULTS[key]
+        if key == "address":
+            return int(v)
+        if key == "register_type":
+            return normalize_register_type(v)
+        if key == "data_type":
+            return known_data_type(v)
+    except (TypeError, ValueError):
+        pass
+    return str(v)
+
+
+def _read_changes(row: Dict[str, Any], t) -> List[Tuple[str, Any, Any]]:
+    """(key, before, after) for each way this row is read unlike its template row.
+    A row read by a path, a topic or a CAN frame has only an internal address."""
+    keys = [k for k in READ_DEFAULTS if hasattr(t, k)]
+    by_path = any(row.get(k) not in (None, "") or getattr(t, k, None) not in (None, "")
+                  for k in ("json_path", "topic", "can_id"))
+    if by_path or "address" not in row:
+        keys = [k for k in keys if k not in ("address", "register_type")]
+    if _read_value("register_type", getattr(t, "register_type", "")) in ("coil", "discrete"):
+        keys = [k for k in keys if k in ("address", "register_type")]        # a bit has no type or scale
+    out = [(k, row.get(k, READ_DEFAULTS[k]), getattr(t, k)) for k in keys
+           if _read_value(k, row.get(k)) != _read_value(k, getattr(t, k))]
+    # the operator's unit goes with the operator's scale: both change together
+    if _rescaled(row, t) and getattr(t, "unit", "") and (row.get("unit") or "") != t.unit:
+        out.append(("unit", row.get("unit") or "", t.unit))
+    return out
 
 
 def _rescaled(row: Dict[str, Any], t) -> bool:
@@ -118,13 +163,16 @@ class _TemplateRows:
 
 
 def _refresh_rows(rows: List[Dict[str, Any]], tpl_rows: _TemplateRows,
-                  keys: Tuple[str, ...]) -> int:
+                  keys: Tuple[str, ...], read: Iterable[str] = ()) -> int:
     changed = 0
     for row in rows:
         t = tpl_rows.get(row)
         if t is None:
             continue
         before = json.dumps(row, sort_keys=True, default=str)
+        if row.get("name") in read:
+            for k, _old, new in _read_changes(row, t):
+                row[k] = copy.deepcopy(new)
         _apply_row(row, t, keys)
         if json.dumps(row, sort_keys=True, default=str) != before:
             changed += 1
@@ -165,12 +213,13 @@ _PLAN_CACHE: Dict[Any, Dict[str, Any]] = {}
 
 def plan_file(path: Path, tpl, with_new: bool = False) -> Dict[str, Any]:
     """What refreshing this file would do, without doing it: ``changes``
-    (one per field and key, with before/after) and, with ``with_new``, the
-    template's calculated fields the unit lacks (``new``)."""
+    (one per field and key, with before/after), ``reading`` (the same, for
+    rows read unlike the template: applied only when asked) and, with
+    ``with_new``, the template's calculated fields the unit lacks (``new``)."""
     try:
         st = path.stat()
     except OSError:
-        return {"changes": [], "new": []}
+        return {"changes": [], "reading": [], "new": []}
     key = (str(path), st.st_mtime_ns, st.st_size, id(tpl), getattr(tpl, "version", ""), with_new)
     hit = _PLAN_CACHE.get(key)
     if hit is not None:
@@ -180,24 +229,32 @@ def plan_file(path: Path, tpl, with_new: bool = False) -> Dict[str, Any]:
     calcs = data.get("calculated") or []
     changes = (_row_changes(regs, _TemplateRows(tpl.registers), REGISTER_KEYS)
                + _row_changes(calcs, _TemplateRows(tpl.calculated), CALC_KEYS))
+    by_row, reading = _TemplateRows(tpl.registers), []
+    for row in regs:
+        t = by_row.get(row)
+        if t is not None:
+            reading += [{"field": row.get("name"), "label": row.get("label") or row.get("name"),
+                         "key": k, "before": b, "after": a} for k, b, a in _read_changes(row, t)]
     new = []
     if with_new:
         have = {r.get("name") for r in regs} | {c.get("name") for c in calcs}
         new = [{"field": c.name, "label": c.label or c.name,
                 "description": getattr(c, "description", "") or ""}
                for c in (tpl.calculated or []) if c.name not in have]
-    res = {"changes": changes, "new": new}
+    res = {"changes": changes, "reading": reading, "new": new}
     if len(_PLAN_CACHE) > 512:
         _PLAN_CACHE.clear()
     _PLAN_CACHE[key] = res
     return res
 
 
-def refresh_file(path: Path, tpl, lock=None, add_new: bool = False, guard=None) -> Dict[str, int]:
+def refresh_file(path: Path, tpl, lock=None, add_new: bool = False, guard=None,
+                 read: Iterable[str] = ()) -> Dict[str, int]:
     """Refresh one selected-registers file in place. Returns how many register
     and calculated rows changed (and, with ``add_new``, how many of the
     template's calculated fields the unit did not have were added); a missing
-    file changes nothing.
+    file changes nothing. ``read`` names the fields to read as the template
+    does from now on (ValueError when two would then share an address).
 
     ``lock`` is held from the read to the replacement: a selection saved in
     between would be written over with what was read before it (CX-TPL-01).
@@ -205,16 +262,18 @@ def refresh_file(path: Path, tpl, lock=None, add_new: bool = False, guard=None) 
     with lock if lock is not None else contextlib.nullcontext():
         if guard is not None:
             guard()
-        return _refresh_locked(path, tpl, add_new)
+        return _refresh_locked(path, tpl, add_new, frozenset(read))
 
 
-def _refresh_locked(path: Path, tpl, add_new: bool) -> Dict[str, int]:
+def _refresh_locked(path: Path, tpl, add_new: bool, read: frozenset = frozenset()) -> Dict[str, int]:
     if not path.exists():
         return {"registers": 0, "calculated": 0, "added": 0}
     data = json.loads(path.read_text(encoding="utf-8"))
     regs = data.get("registers") or []
     calcs = data.get("calculated") or []
-    n_reg = _refresh_rows(regs, _TemplateRows(tpl.registers), REGISTER_KEYS)
+    n_reg = _refresh_rows(regs, _TemplateRows(tpl.registers), REGISTER_KEYS, read)
+    if read:
+        validate_register_identity(regs)
     n_calc = _refresh_rows(calcs, _TemplateRows(tpl.calculated), CALC_KEYS)
     n_add = 0
     if add_new:
@@ -254,7 +313,8 @@ def _jobs(config, dev_cfg) -> List[Tuple[Path, str, bool]]:
     return [(p, t, p == root) for p, t in jobs]
 
 
-def refresh_device(config, template_registry, dev_cfg, add_new: bool = False) -> Dict[str, Any]:
+def refresh_device(config, template_registry, dev_cfg, add_new: bool = False,
+                   read: Iterable[str] = ()) -> Dict[str, Any]:
     """Refresh every register file of one device: its own, and each source's
     against that source's template. ``add_new`` also adds the template's
     calculated fields the unit lacks — to the unit's own file, where derived
@@ -265,7 +325,7 @@ def refresh_device(config, template_registry, dev_cfg, add_new: bool = False) ->
         if tpl is None:
             continue
         res = refresh_file(path, tpl, getattr(config, "_file_lock", None),
-                           add_new=add_new and own, guard=getattr(config, "_guard_apply", None))
+                           add_new=add_new and own, guard=getattr(config, "_guard_apply", None), read=read)
         out["registers"] += res["registers"]
         out["calculated"] += res["calculated"]
         out["added"] += res["added"]
@@ -284,6 +344,7 @@ def plan_devices(config, template_registry, devs) -> Dict[str, Any]:
     ``templates`` names the template(s) and versions it would bring in."""
     devs = list(devs)
     changes: Dict[Any, Dict[str, Any]] = {}
+    reading: Dict[Any, Dict[str, Any]] = {}
     new: Dict[str, Dict[str, Any]] = {}
     templates: Dict[str, Dict[str, Any]] = {}
     missing = set()
@@ -299,13 +360,16 @@ def plan_devices(config, template_registry, devs) -> Dict[str, Any]:
             templates[tid] = {"id": tid, "name": getattr(tpl, "name", "") or tid,
                               "version": getattr(tpl, "version", "") or ""}
             plan = plan_file(path, tpl, with_new=own)
-            if plan["changes"] or plan["new"]:
+            if plan["changes"] or plan["new"] or plan["reading"]:
                 bringing.add(tid)
             for c in plan["changes"]:
                 k = (c["field"], c["key"], _same(c["before"]), _same(c["after"]))
                 entry = changes.setdefault(k, {**c, "units": 0})
                 entry["units"] += 1
                 affected.add(dev.id)
+            for c in plan["reading"]:
+                k = (c["field"], c["key"], _same(c["before"]), _same(c["after"]))
+                reading.setdefault(k, {**c, "units": 0})["units"] += 1
             for n in plan["new"]:
                 entry = new.setdefault(n["field"], {**n, "units": 0})
                 entry["units"] += 1
@@ -314,6 +378,8 @@ def plan_devices(config, template_registry, devs) -> Dict[str, Any]:
             "units_affected": len(affected),
             "templates": [t for tid, t in templates.items() if tid in bringing] or list(templates.values()),
             "changes": sorted(changes.values(), key=lambda c: (c["key"], c["field"])),
+            # never part of ``pending``: a scale the operator set stays theirs
+            "reading": sorted(reading.values(), key=lambda c: c["field"]),
             "new": list(new.values()),
             # a unit keeps working from its own copy, but cannot be updated
             "missing_templates": sorted(missing)}

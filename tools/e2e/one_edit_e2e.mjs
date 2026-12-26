@@ -212,6 +212,7 @@ try {
   if (await modalOpen()) {
     const txt = await page.locator('#devEditPanel-outputs').innerText();
     check('G said to be the installation\'s, for every unit', /PV/.test(txt) && /every unit/i.test(txt), txt.slice(0, 200));
+    check('G staged: a test push is offered in the dialog, with the saved settings', !(await page.locator('#devEditModal [data-action="testRestPush"]').count()) || /saved settings|URL/.test(await page.locator('#devEditModal #ddvRestTestHint').innerText()));
     check('G staged: no button of their own', !(await page.locator('#devEditModal [data-action="saveRestPush"], #devEditModal [data-action="savePublishing"], #devEditModal [data-action="saveOpcuaFields"]').count()));
     await closeDeviceEditor(page);
   }

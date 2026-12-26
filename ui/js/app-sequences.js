@@ -15,16 +15,22 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!el) return;
         const t = (k, d) => this.t(k, d);
         let items;
-        try { items = (await (await fetch('/api/sequences')).json()).sequences || []; }
-        catch (e) { if (!quiet) el.innerHTML = `<p style="color:var(--danger,#c0392b);">${this._esc(e.message)}</p>`; return; }
+        try { items = (await this._getJson('/api/sequences')).sequences || []; }
+        catch (e) {
+            if (this._sequences && el.children.length && !el.querySelector(':scope > [role="alert"]')) this._markOld(el, e);
+            else this._morph(el, this._loadFailed(t('seq.loadFailed', 'The sequences could not be loaded'), e,
+                `<button type="button" class="btn btn-ghost btn-sm" ${this._act('_loadSequences', [])}>${t('common.retry', 'Try again')}</button>`));
+            return;
+        }
         this._sequences = items;
+        el.querySelector(':scope > .load-old')?.remove();
         if (!items.length) {
-            el.innerHTML = this._emptyState({ icon: 'bi-list-ol', title: t('seq.noneTitle', 'No sequences yet'),
-                body: t('seq.noneBody', 'A sequence runs commands in order — open a valve, wait until it is open, start the pump — and undoes them if a step fails.') });
+            this._morph(el, this._emptyState({ icon: 'bi-list-ol', title: t('seq.noneTitle', 'No sequences yet'),
+                body: t('seq.noneBody', 'A sequence runs commands in order — open a valve, wait until it is open, start the pump — and undoes them if a step fails.') }));
             return;
         }
         const plan = this._seqPlan || {};
-        el.innerHTML = items.map(s => this._seqCardHtml(s, plan[s.id])).join('');
+        this._morph(el, items.map(s => this._seqCardHtml(s, plan[s.id])).join(''));
     },
 
     _seqStepText(st) {
@@ -55,10 +61,10 @@ Object.assign(JanitzaMonitor.prototype, {
             : last ? `${this._seqStatus(last)} ${new Date(last.ended * 1000).toLocaleString(this._loc())} · ${this._esc(last.by || '')}${last.reason ? ` — ${this._esc(last.reason)}` : ''}`
             : `<span class="field-hint">${t('seq.never', 'Not run yet.')}</span>`;
         return `
-        <div class="settings-card" data-sequence="${this._esc(s.id)}">
-            <div class="settings-card-header" style="flex-wrap:wrap;gap:8px;">
-                <h3 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">${this._esc(s.label || s.id)} <span class="dev-chip">${this._esc(s.id)}</span></h3>
-                <div class="header-actions" style="display:flex;gap:6px;flex-wrap:wrap;">
+        <div class="settings-card" data-key="${this._esc(s.id)}" data-sequence="${this._esc(s.id)}">
+            <div class="settings-card-header card-head">
+                <h3><span class="card-name">${this._esc(s.label || s.id)}</span> <span class="dev-chip">${this._esc(s.id)}</span></h3>
+                <div class="header-actions">
                     ${live ? `<button data-live class="btn btn-sm btn-secondary" ${this._act('cancelSequence', [s.id])}><i aria-hidden="true" class="bi bi-stop-circle"></i> ${t('seq.cancel', 'Cancel')}</button>`
                            : `<button data-live class="btn btn-sm btn-primary" ${this._act('runSequence', [s.id])}><i aria-hidden="true" class="bi bi-play-fill"></i> ${t('seq.run', 'Run…')}</button>`}
                     <button data-live class="btn btn-ghost btn-sm" ${this._act('dryRunSequence', [s.id])}><i aria-hidden="true" class="bi bi-eye"></i> ${t('seq.dryRun', 'Dry run')}</button>
@@ -100,7 +106,8 @@ Object.assign(JanitzaMonitor.prototype, {
         };
         const ask = {
             title: t('seq.runTitle', 'Run {name}', { name: s.label || id }),
-            message: t('seq.runConfirm', 'Its commands write to {devices}.', { devices: (s.devices || []).join(', ') || '—' }),
+            message: (s.devices || []).length ? t('seq.runConfirm', 'Its commands write to {devices}.', { devices: s.devices.join(', ') })
+                : t('seq.runNoCommands', 'It has no commands: nothing is written to a device.'),
             confirmLabel: t('seq.runGo', 'Run'),
         };
         if (fields.length) await this.askValues({ ...ask, fields, submit: v => run(this._seqParamValues(v)) });
@@ -168,7 +175,7 @@ on_abort:
   - command: { device: valve1, name: close }
 `;
         if (id) {
-            try { text = (await (await fetch(`/api/sequences/${encodeURIComponent(id)}/yaml`)).json()).yaml; }
+            try { text = (await this._getJson(`/api/sequences/${encodeURIComponent(id)}/yaml`)).yaml; }
             catch (e) { this._opError(t('seq.edit', 'Edit sequence'), e); return; }
         }
         document.getElementById('seqModalTitle').textContent = id ? `${t('seq.edit', 'Edit sequence')} · ${id}` : t('seq.add', 'Add sequence');

@@ -166,3 +166,18 @@ def test_the_primary_file_keeps_its_other_sections(tmp_path):
     p.write_text(json.dumps(data))
     cfg.save_selected_registers(data["registers"])
     assert json.loads(p.read_text())["calculated"] == [{"name": "x", "expr": "1"}]
+
+
+@needs_tc
+def test_a_custom_row_keeps_the_section_it_was_filed_under(tmp_path):
+    cfg, _pub, client = _app(tmp_path)
+    f = _device(cfg, client, tmp_path)
+    rows = client.get("/api/registers/selected?device=hp").json()["registers"]
+    rows.append({"address": 90, "name": "my_valve", "label": "Valve", "data_type": "bool", "register_type": "coil",
+                 "offset": 0, "section": "hydro", "category": "hydro"})
+    assert client.post("/api/registers/selected?device=hp", json=rows).status_code == 200
+    stored = {r["name"]: r for r in json.loads(f.read_text())["registers"]}
+    assert stored["my_valve"]["category"] == "hydro" and stored["my_valve"]["register_type"] == "coil"
+    assert stored["outdoor_temp"]["category"] == "outdoor"          # the gateway's guess is never stored over it
+    shown = client.get("/api/registers/selected?device=hp").json()["registers"]
+    assert next(r for r in shown if r["name"] == "my_valve")["category"] == "hydro"

@@ -1,3 +1,5 @@
+# Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """Command lanes and bus locks (ADR-0018, ADR-0022).
 
 A unit's commands and raw writes travel on one *lane* — the wire behind the
