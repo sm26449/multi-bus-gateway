@@ -99,8 +99,8 @@ def test_a_rule_is_enabled_and_disabled_through_the_api(tmp_path):
     from tests.rules.test_rules_api import _rule_app
     from tests.commands.test_commands import _Inverter
     cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)})
-    assert client.post("/api/rules/ov-u1/enable", json={"enabled": False}).json()["rule"]["enabled"] is False
-    assert client.post("/api/rules/ov-u1/enable", json={"enabled": True}).json()["rule"]["enabled"] is True
+    assert client.post("/api/rules/ov-inv1/enable", json={"enabled": False}).json()["rule"]["enabled"] is False
+    assert client.post("/api/rules/ov-inv1/enable", json={"enabled": True}).json()["rule"]["enabled"] is True
     assert "safe_params" in client.get("/api/rules").json()["rules"][0]
 
 
@@ -116,20 +116,20 @@ def test_a_rule_enabled_again_commands_at_once_and_releases_only_once(tmp_path):
         _feed(app, clock, 'pv-u1', {'voltage_l1_n': 252.6, 'voltage_l2_n': 230, 'voltage_l3_n': 231, 'power_limit_pct': 100})
         rt.tick(clock()); clock.t += 2
     assert inv.writes and inv.writes[-1][1][0] == 6000                     # 60 %
-    assert client.post("/api/rules/ov-u1/enable", json={"enabled": False}).status_code == 200
+    assert client.post("/api/rules/ov-inv1/enable", json={"enabled": False}).status_code == 200
     for f in list(rt.__dict__.get('_releasing', [])):
         f.result(timeout=5)
     assert inv.writes[-1][1][0] == 10000                                     # released to 100 %
     n = len(inv.writes)
     _feed(app, clock, 'pv-u1', {'voltage_l1_n': 252.6, 'voltage_l2_n': 230, 'voltage_l3_n': 231, 'power_limit_pct': 100})
     # disabled, then shadow: no second release
-    assert client.post("/api/rules/ov-u1/mode", json={"mode": "shadow"}).status_code == 200
+    assert client.post("/api/rules/ov-inv1/mode", json={"mode": "shadow"}).status_code == 200
     for f in list(rt.__dict__.get('_releasing', [])):
         f.result(timeout=5)
     assert len(inv.writes) == n
     # armed and enabled again: the want goes out on the next tick
-    client.post("/api/rules/ov-u1/mode", json={"mode": "armed"})
-    client.post("/api/rules/ov-u1/enable", json={"enabled": True})
+    client.post("/api/rules/ov-inv1/mode", json={"mode": "armed"})
+    client.post("/api/rules/ov-inv1/enable", json={"enabled": True})
     clock.t += 2
     _feed(app, clock, 'pv-u1', {'voltage_l1_n': 252.6, 'voltage_l2_n': 230, 'voltage_l3_n': 231, 'power_limit_pct': 100})
     rt.tick(clock())

@@ -308,7 +308,7 @@ the device down with the reason.
 A poll cycle that raises is logged and counted (`loop_errors`); polling goes
 on at the next due time.
 
-On a standby gateway (high availability, available in MBG Pro), a `listen` device keeps running, like `rtu_tap`
+On a standby gateway (high availability, a separate service, not published yet), a `listen` device keeps running, like `rtu_tap`
 (it never transmits); a `poll` device stops, as every polled source does.
 
 ---

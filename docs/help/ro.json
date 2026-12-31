@@ -1,0 +1,913 @@
+{
+ "titles": {
+  "s1": "Ce îți trebuie",
+  "s2": "Instalarea cu Docker",
+  "s4": "Toate paginile, pe rând",
+  "s14": "Scrieri directe în registre",
+  "s14b": "Comenzi",
+  "s14c": "Reguli",
+  "s19": "Depanare, tabelul întreg",
+  "s13": "Diagnostic: monitor și sonde",
+  "s18c": "Ce văd ceilalți când o sursă cade",
+  "s11c": "Calitatea energiei (Janitza)",
+  "s11d": "OPC UA pentru SCADA",
+  "s18b": "Pe Raspberry Pi",
+  "s15": "Copii de siguranță și revenire",
+  "s17": "Status, metrici și evenimente",
+  "s6": "Măsurători, ritm de citire și praguri",
+  "s7": "Câmpuri calculate",
+  "s11": "Contoare virtuale",
+  "g9": "Diagnostic — Sondă registru",
+  "g18": "Adaugă dispozitiv, pas cu pas",
+  "g13": "Setări — Backup și restaurare"
+ },
+ "areas": [
+  {
+   "t": "Primii pași",
+   "icon": "bi-flag",
+   "s": [
+    "s1",
+    "s2",
+    "s3",
+    "s4"
+   ]
+  },
+  {
+   "t": "Dispozitive",
+   "icon": "bi-cpu",
+   "s": [
+    "s5",
+    "s5b",
+    "r1",
+    "s5c",
+    "s6",
+    "s7"
+   ]
+  },
+  {
+   "t": "Unde ajung valorile",
+   "icon": "bi-broadcast",
+   "s": [
+    "s8",
+    "s9",
+    "s10",
+    "s11",
+    "s11d",
+    "s18c"
+   ]
+  },
+  {
+   "t": "Comenzi și reguli",
+   "icon": "bi-sliders2",
+   "s": [
+    "s14b",
+    "s14c",
+    "s14"
+   ]
+  },
+  {
+   "t": "Supraveghere",
+   "icon": "bi-activity",
+   "s": [
+    "s12",
+    "s17",
+    "s13",
+    "s11c"
+   ]
+  },
+  {
+   "t": "Administrare",
+   "icon": "bi-shield-lock",
+   "s": [
+    "s15",
+    "s16",
+    "s18",
+    "s18b"
+   ]
+  },
+  {
+   "t": "Module aparte",
+   "icon": "bi-puzzle",
+   "s": [
+    "s11e",
+    "s11b"
+   ]
+  },
+  {
+   "t": "Paginile interfeței",
+   "icon": "bi-window",
+   "s": [
+    "g1",
+    "g2",
+    "g3",
+    "g4",
+    "g5",
+    "g6",
+    "g7",
+    "g8",
+    "g9",
+    "g10",
+    "g11",
+    "g12",
+    "g13",
+    "g14",
+    "g15",
+    "g16",
+    "g17",
+    "g18",
+    "g19",
+    "g20",
+    "g21",
+    "g22",
+    "g23",
+    "g24",
+    "g25",
+    "g26",
+    "g27",
+    "g28",
+    "g29",
+    "g30"
+   ]
+  }
+ ],
+ "common": [
+  "s19-p1",
+  "s19-p2",
+  "s19-p14",
+  "s19-p7",
+  "s19-p5",
+  "s14c-5-p4"
+ ],
+ "same": {
+  "parola": "autentificare",
+  "telefon": "alerte",
+  "sms": "klopot",
+  "wifi": "reconect",
+  "copie": "backup",
+  "salvare": "backup",
+  "priza": "port",
+  "ha": "home assistant",
+  "homeassistant": "home assistant",
+  "senzor": "măsurăt",
+  "baterie": "bms"
+ },
+ "skip": "cum de la pe un una o nu si sa in cu ce fac pot imi din mai se ca al ale unei unui care este e am vreau",
+ "guides": [
+  {
+   "id": "guide-device",
+   "icon": "bi-plus-circle",
+   "t": "Adaugă un dispozitiv",
+   "d": "De la cablu până la prima valoare citită",
+   "need": "Adresa dispozitivului (unit id sau IP) și rolul de administrator",
+   "more": [
+    "s5-2",
+    "s5-1",
+    "s5-5"
+   ],
+   "ok": "Dispozitivul apare în listă cu semnul verde și valori care se schimbă.",
+   "steps": [
+    {
+     "t": "Deschide „Adaugă dispozitiv”",
+     "d": "În <b>Active → Dispozitive</b>, butonul din dreapta sus.",
+     "show": "devices:add"
+    },
+    {
+     "t": "Spune ce este",
+     "d": "Caută modelul după nume, marcă sau tip și alege-i cardul. Nu îl știi? Alege <b>Nu știu modelul — pornesc de la conexiune</b>."
+    },
+    {
+     "t": "Spune cum se ajunge la el",
+     "d": "Portul, locul magistralei, protocolul și adresa. Apoi rolul: <b>Master</b> dacă întreabă gateway-ul, <b>Listen-only</b> dacă întreabă deja altcineva.",
+     "warn": "Pe o magistrală nu pot întreba doi. Dacă un invertor citește deja contorul, alege Listen-only."
+    },
+    {
+     "t": "Verifică valorile",
+     "d": "Gateway-ul face o citire de probă și îți arată ce a primit. Nu scrie nimic în dispozitiv. „Pare cu octeții inversați” înseamnă că ordinea octeților din șablon nu se potrivește."
+    },
+    {
+     "t": "Dă-i un nume și salvează",
+     "d": "Numele îl poți schimba oricând. <b>Id-ul nu:</b> după el se numesc topicurile și istoricul."
+    },
+    {
+     "t": "Uită-te la prima citire",
+     "d": "Apasă <b>Deschide-l</b>. Dispozitivul citește, iar scrierile rămân blocate până le deblochezi tu din ⋯."
+    }
+   ]
+  },
+  {
+   "id": "guide-rule",
+   "icon": "bi-sliders2",
+   "t": "Fă o regulă",
+   "d": "Pornește, oprește sau limitează ceva după o valoare",
+   "need": "O comandă activată pe dispozitivul pe care îl conduce regula",
+   "more": [
+    "s14c-1",
+    "s14c-3",
+    "s14c-4"
+   ],
+   "ok": "Pe rândul regulii scrie „Armată”, iar „Cere” și „Dispozitivul are” arată aceeași valoare.",
+   "steps": [
+    {
+     "t": "Verifică dacă are o comandă",
+     "d": "O regulă poate conduce numai un dispozitiv cu o comandă activată. Dacă nu are, începe cu ghidul „Activează o comandă”.",
+     "guide": "guide-command"
+    },
+    {
+     "t": "Apasă „Regulă nouă”",
+     "d": "În <b>Automatizări</b>, sus în dreapta.",
+     "show": "rules:new"
+    },
+    {
+     "t": "Alege tipul",
+     "d": "<b>Condiție</b>: ceva e adevărat sau nu. <b>Trepte</b>: mai multe praguri, fiecare cu valoarea lui. <b>Ajustare</b>: pas cu pas, până când valoarea intră într-o bandă."
+    },
+    {
+     "t": "Scrie ce urmărește și ce cere",
+     "d": "Alege valorile live și pragurile. <b>Previzualizare acum</b> îți arată ce ar decide în clipa asta, fără să trimită nimic."
+    },
+    {
+     "t": "Salveaz-o și las-o de probă",
+     "d": "O regulă nouă pornește mereu <b>de probă</b>: decide și scrie în jurnal, dar nu comandă nimic. Las-o o zi și citește-i deciziile."
+    },
+    {
+     "t": "Armeaz-o",
+     "d": "Când deciziile sunt cele pe care le voiai, apasă <b>Armează…</b>. De acum comandă pe bune.",
+     "warn": "Citește confirmarea: spune ce dispozitiv comandă și ce alte reguli îl mai comandă."
+    }
+   ]
+  },
+  {
+   "id": "guide-command",
+   "icon": "bi-send",
+   "t": "Activează o comandă",
+   "d": "Ca să poți porni sau limita un dispozitiv din MBG",
+   "need": "Rolul de administrator și un șablon care are comenzi",
+   "more": [
+    "s14b-1",
+    "s14b-4",
+    "s14b-3"
+   ],
+   "ok": "Ultimul rezultat al comenzii e cel cerut, iar dispozitivul îl confirmă.",
+   "steps": [
+    {
+     "t": "Permite scrierile",
+     "d": "Trebuie trei lucruri: scrierile pornite în setările de securitate, autentificare sau cheie API, și dispozitivul deblocat (⋯ → <b>Deblochează scrierile…</b>).",
+     "show": "settings:security"
+    },
+    {
+     "t": "Deschide „Comenzi și legări…”",
+     "d": "Din meniul ⋯ al dispozitivului. Dacă șablonul nu are comenzi, lista e goală.",
+     "show": "devices:menu"
+    },
+    {
+     "t": "Încearc-o cu „Test”",
+     "d": "Citește dispozitivul și arată exact ce s-ar scrie. Nu scrie nimic, deci merge și înainte de activare."
+    },
+    {
+     "t": "Activeaz-o și salvează",
+     "d": "Bifează <b>Activată pe acest dispozitiv</b>, apoi <b>Salvează</b>."
+    },
+    {
+     "t": "Rulează comanda",
+     "d": "Din fila <b>Comenzi</b>, cu o valoare mică la început. Urmărește și dispozitivul.",
+     "warn": "Comanda ajunge la un echipament real."
+    }
+   ]
+  },
+  {
+   "id": "guide-replace",
+   "icon": "bi-arrow-left-right",
+   "t": "Înlocuiește un dispozitiv defect",
+   "d": "Fără să pierzi istoricul, regulile sau Home Assistant",
+   "need": "Un punct de restaurare făcut înainte",
+   "more": [
+    "r1"
+   ],
+   "ok": "Istoricul continuă în același loc, iar alarma s-a încheiat.",
+   "steps": [
+    {
+     "t": "Nu îl șterge",
+     "d": "După id-ul lui îl cunosc istoricul, regulile, contoarele virtuale și Home Assistant. Păstrează-l și schimbă doar ce diferă."
+    },
+    {
+     "t": "Fă un punct de restaurare",
+     "d": "<b>Sistem → Setări → Backup și restaurare</b>.",
+     "show": "settings:backup",
+     "guide": "guide-backup"
+    },
+    {
+     "t": "Oprește ce îl comandă",
+     "d": "Trece regulile care scriu în el de probă și alege ⋯ → <b>Blochează scrierile</b>.",
+     "show": "rules:list"
+    },
+    {
+     "t": "Pune aceleași setări de comunicație pe cel nou",
+     "d": "Adresa, viteza, paritatea. Le găsești la ⋯ → <b>Arată setările</b>.",
+     "warn": "Lucrul în tabloul electric e pentru un electrician autorizat."
+    },
+    {
+     "t": "Schimbă ce diferă",
+     "d": "Altă adresă: ⋯ → <b>Editează conexiunea…</b>. Alt model: ⋯ → <b>Editează dispozitivul…</b> → Model.",
+     "show": "devices:menu"
+    },
+    {
+     "t": "Compară, apoi repornește regulile",
+     "d": "Compară două-trei valori cu ecranul dispozitivului, inclusiv semnul puterii. Apoi deblochează scrierile și armează regulile."
+    }
+   ]
+  },
+  {
+   "id": "guide-ha",
+   "icon": "bi-house",
+   "t": "Trimite valorile în Home Assistant",
+   "d": "Prin MQTT, fără să scrii entitățile de mână",
+   "need": "Adresa brokerului MQTT, cu utilizator și parolă",
+   "more": [
+    "s8"
+   ],
+   "ok": "Dispozitivele apar în Home Assistant și valorile se schimbă.",
+   "steps": [
+    {
+     "t": "Pornește MQTT",
+     "d": "În <b>Sistem → Setări → MQTT</b>: broker, port, utilizator și parolă. Salvează.",
+     "show": "settings:mqtt"
+    },
+    {
+     "t": "Verifică legătura",
+     "d": "În <b>Status → Ieșiri</b>, MQTT trebuie să fie conectat.",
+     "show": "status:outputs"
+    },
+    {
+     "t": "Alege ce dispozitive trimit",
+     "d": "La fiecare dispozitiv, ⋯ → <b>Ieșiri…</b>: MQTT și Home Assistant pornite. La un dispozitiv nou sunt deja pornite.",
+     "show": "devices:menu"
+    },
+    {
+     "t": "Caută-le în Home Assistant",
+     "d": "Apar singure la integrarea MQTT, câte un dispozitiv cu senzorii lui.",
+     "warn": "Home Assistant trebuie să folosească același broker."
+    }
+   ]
+  },
+  {
+   "id": "guide-meter",
+   "icon": "bi-speedometer2",
+   "t": "Fă un contor virtual",
+   "d": "Ca un invertor să citească valorile din MBG ca de la un contor",
+   "need": "Un port liber între 1502 și 1512",
+   "more": [
+    "s11"
+   ],
+   "ok": "În jurnal se văd cereri dese, fără erori.",
+   "steps": [
+    {
+     "t": "Alege emularea",
+     "d": "Contorul pe care îl așteaptă celălalt sistem: de exemplu EM24 pentru Victron sau Smart Meter TS pentru Fronius."
+    },
+    {
+     "t": "Adaugă instanța",
+     "d": "În <b>Active → Contoare virtuale</b>: emularea, un port liber și dispozitivul sursă. Pornește oprită.",
+     "show": "vmeters:add"
+    },
+    {
+     "t": "Alege ce răspunde când sursa tace",
+     "d": "Pentru un sistem care reglează ceva, alege <b>fail</b>: refuză să dea valori vechi."
+    },
+    {
+     "t": "Probează în paralel",
+     "d": "Pornește-l și citește-l cu altceva decât sistemul final. Compară cu contorul real.",
+     "warn": "Un contor virtual poate conduce un invertor. Nu sări peste pasul ăsta."
+    },
+    {
+     "t": "Mută sistemul real pe el",
+     "d": "Abia acum pune adresa și portul în Victron sau Fronius, și urmărește fila <b>Jurnal</b>."
+    }
+   ]
+  },
+  {
+   "id": "guide-backup",
+   "icon": "bi-archive",
+   "t": "Fă o copie și întoarce-te la ea",
+   "d": "Înainte de o schimbare mare sau de o mutare",
+   "need": "Rolul de administrator",
+   "more": [
+    "s15"
+   ],
+   "ok": "Snapshot-ul apare în listă cu nota ta, iar fișierul e salvat în altă parte.",
+   "steps": [
+    {
+     "t": "Deschide „Backup și restaurare”",
+     "d": "În <b>Sistem → Setări</b>.",
+     "show": "settings:backup"
+    },
+    {
+     "t": "Fă un snapshot cu o notă",
+     "d": "E un punct de întoarcere pe același gateway. Se face și singur, la fiecare schimbare."
+    },
+    {
+     "t": "Descarcă și un fișier",
+     "d": "<b>Exportul</b> e pentru altă mașină sau pentru cazul în care se strică discul. Ține-l în altă parte.",
+     "warn": "Fără secrete, cum vine implicit, parolele se pun din nou după o restaurare."
+    },
+    {
+     "t": "Ca să te întorci, compară întâi",
+     "d": "Orice snapshot se compară cu ce ai acum. Vezi exact ce s-ar schimba, apoi restaurezi.",
+     "warn": "Lasă bifat „Blochează toate scrierile”. Asta oprește și regulile armate, până deblochezi."
+    }
+   ]
+  },
+  {
+   "id": "guide-alert",
+   "icon": "bi-bell",
+   "t": "Primește un mesaj când ceva nu merge",
+   "d": "Lista de alarme merge singură, anunțul pe telefon nu",
+   "need": "Un serviciu care duce mesajul: Klopot, un topic MQTT sau o adresă web",
+   "more": [
+    "s12"
+   ],
+   "ok": "Ai primit alerta de probă pe telefon.",
+   "steps": [
+    {
+     "t": "Pornește alertele",
+     "d": "În <b>Sistem → Setări → Alerte</b>. La o instalare nouă sunt oprite.",
+     "show": "settings:alerts"
+    },
+    {
+     "t": "Spune unde ajung",
+     "d": "Klopot pentru SMS, Telegram și e-mail, sau MQTT și webhook pentru automatizările tale."
+    },
+    {
+     "t": "Alege ce te interesează",
+     "d": "Căderile de dispozitive, alarmele lor și contoarele virtuale anunță de când pornești alertele. Magistralele seriale și pragurile au comutatorul lor, oprit la o instalare nouă.",
+     "warn": "Un prag depășit ajunge în MQTT și la webhook, nu la Klopot."
+    },
+    {
+     "t": "Apasă „Test”",
+     "d": "Trimite o alertă de probă pe fiecare cale pornită și spune dacă a plecat."
+    }
+   ]
+  }
+ ],
+ "shows": {
+  "devices:add": "Apasă aici ca să adaugi un dispozitiv.",
+  "devices:menu": "Meniul ⋯ al dispozitivului. Aici sunt conexiunea, ieșirile, comenzile și scrierile.",
+  "rules:new": "Apasă aici ca să faci o regulă.",
+  "rules:list": "Aici stau regulile. Deschizi una și o treci în probă din butoanele de sus.",
+  "settings:mqtt": "Fila MQTT, cu brokerul și comutatorul de pornire.",
+  "settings:backup": "Aici sunt snapshot-urile și exportul.",
+  "settings:security": "Aici sunt autentificarea și permisiunea de scriere.",
+  "settings:alerts": "Aici pornești alertele și alegi unde ajung.",
+  "status:outputs": "Aici vezi dacă MQTT și InfluxDB sunt conectate.",
+  "vmeters:add": "Alege emularea și apasă aici ca să adaugi un contor virtual."
+ },
+ "pages": {
+  "dashboard": {
+   "t": "Tablou de bord",
+   "p": "Ce se întâmplă acum în instalație. Un clic pe un dispozitiv îi deschide valorile.",
+   "g": [],
+   "s": [
+    "g1",
+    "s4",
+    "s18c"
+   ],
+   "q": [
+    "s19-p1",
+    "s5b-6-p5",
+    "a1-p1"
+   ]
+  },
+  "actions": {
+   "t": "Acțiuni",
+   "p": "Comenzile pe care le dai cel mai des, dintr-o singură apăsare. O acțiune cu durată se încheie singură, cu valoarea sigură a comenzii.",
+   "g": [
+    "guide-command"
+   ],
+   "s": [
+    "g25",
+    "g21",
+    "s14b",
+    "s14b-4"
+   ],
+   "q": [
+    "s19-p14",
+    "s14b-5-p2",
+    "s14b-5-p3"
+   ]
+  },
+  "history": {
+   "t": "Istoric",
+   "p": "Graficul oricărei măsurători păstrate în InfluxDB. Alegi măsurătorile din stânga și intervalul de sus.",
+   "g": [],
+   "s": [
+    "g3",
+    "s9",
+    "s6"
+   ],
+   "q": [
+    "a5-p2",
+    "a5-p3",
+    "s19-p8"
+   ]
+  },
+  "energy": {
+   "t": "Energie",
+   "p": "Totalurile de energie pe zile, din contoarele alese la „Câmpuri”.",
+   "g": [],
+   "s": [
+    "g26",
+    "s4",
+    "s9"
+   ],
+   "q": [
+    "a5-p2",
+    "s5b-6-p6"
+   ]
+  },
+  "alarms": {
+   "t": "Alarme",
+   "p": "Ce nu e în regulă acum și ce s-a întâmplat fără să confirme cineva. „Confirmă” spune că ai văzut; nu repară și nu oprește nimic.",
+   "g": [
+    "guide-alert"
+   ],
+   "s": [
+    "s12",
+    "s19"
+   ],
+   "q": [
+    "a1-p1",
+    "a1-p2",
+    "a2-p1",
+    "a5-p1",
+    "a4-p1"
+   ]
+  },
+  "devices": {
+   "t": "Dispozitive",
+   "p": "Toate aparatele citite de gateway, cu starea lor. Un clic pe rând deschide aparatul; tot ce îl schimbă e în meniul ⋯.",
+   "g": [
+    "guide-device",
+    "guide-replace",
+    "guide-command"
+   ],
+   "s": [
+    "g4",
+    "s5-2",
+    "s5-1",
+    "s6",
+    "s7"
+   ],
+   "q": [
+    "s19-p1",
+    "s19-p2",
+    "s19-p3",
+    "a2-p1",
+    "s19-p18"
+   ]
+  },
+  "device": {
+   "t": "Pagina dispozitivului",
+   "p": "Valorile, comenzile și setările unui singur aparat. Tot ce îl schimbă e în meniul ⋯ din dreapta sus.",
+   "g": [
+    "guide-command",
+    "guide-replace",
+    "guide-ha"
+   ],
+   "s": [
+    "g20",
+    "s6",
+    "s14b",
+    "s5c"
+   ],
+   "q": [
+    "s19-p1",
+    "s19-p2",
+    "s19-p15",
+    "s19-p14",
+    "s19-p16"
+   ]
+  },
+  "installation": {
+   "t": "Pagina instalației",
+   "p": "Mai multe unități citite printr-un singur aparat, cu totalurile lor.",
+   "g": [
+    "guide-replace"
+   ],
+   "s": [
+    "g19",
+    "s5b",
+    "s5b-3",
+    "s5b-5"
+   ],
+   "q": [
+    "s5b-6-p2",
+    "s5b-6-p3",
+    "s5b-6-p5",
+    "s5b-6-p6",
+    "s5b-6-p7"
+   ]
+  },
+  "templates": {
+   "t": "Șabloane",
+   "p": "Un șablon îi spune gateway-ului cum se citește și se comandă un model de aparat.",
+   "g": [
+    "guide-device"
+   ],
+   "s": [
+    "g5",
+    "s5",
+    "s5-3",
+    "s6-1"
+   ],
+   "q": [
+    "s19-p2",
+    "s14b-5-p1"
+   ]
+  },
+  "vmeters": {
+   "t": "Contoare virtuale",
+   "p": "Un contor virtual dă valorile unui dispozitiv mai departe, ca un contor Modbus obișnuit. Un invertor îl poate citi ca pe al lui.",
+   "g": [
+    "guide-meter"
+   ],
+   "s": [
+    "g7",
+    "s11",
+    "s18c"
+   ],
+   "q": [
+    "s19-p5",
+    "s19-p6",
+    "a3-p1",
+    "a3-p2",
+    "a3-p3"
+   ]
+  },
+  "vbms": {
+   "t": "Virtual BMS",
+   "p": "Mai multe baterii arătate unui invertor ca una singură. E experimental: nu îl arma pe un invertor în funcțiune.",
+   "g": [],
+   "s": [
+    "g24",
+    "s11e",
+    "s5-5"
+   ],
+   "q": [
+    "s19-p19"
+   ]
+  },
+  "points": {
+   "t": "Lista de puncte",
+   "p": "Toate măsurătorile: de unde se citesc, sub ce nume ies și ce valoare au acum. Pentru integrarea în alt sistem.",
+   "g": [],
+   "s": [
+    "s4",
+    "s6-1"
+   ],
+   "q": []
+  },
+  "drm": {
+   "t": "DRM",
+   "p": "Ce cere fiecare contact al echipamentului distribuitorului de la toată instalația și ce s-a cerut până acum. Pagina nu scrie în niciun dispozitiv; scriu regulile numite pe ea.",
+   "g": [],
+   "s": [
+    "g30",
+    "s5-8"
+   ],
+   "q": []
+  },
+  "check": {
+   "t": "Verificarea instalării",
+   "p": "Găsește cleme pe altă fază sau puse invers, scări și semne greșite, din valorile pe care gateway-ul le are deja. Nu întreabă niciun dispozitiv și nu schimbă nimic.",
+   "g": [],
+   "s": [
+    "g27",
+    "s5-7"
+   ],
+   "q": []
+  },
+  "rules": {
+   "t": "Automatizări",
+   "p": "O regulă urmărește valori live și comandă un dispozitiv. Una nouă pornește de probă: decide și spune, dar nu comandă nimic până o armezi.",
+   "g": [
+    "guide-rule",
+    "guide-command"
+   ],
+   "s": [
+    "g22",
+    "s14c-1",
+    "s14c-4",
+    "s14c-2"
+   ],
+   "q": [
+    "s14c-5-p1",
+    "s14c-5-p4",
+    "s14c-5-p6",
+    "s14c-5-p2",
+    "a4-p1"
+   ]
+  },
+  "rule": {
+   "t": "Pagina regulii",
+   "p": "Ce cere regula acum și de ce, ce a hotărât înainte și cum arăta înainte de ultima schimbare.",
+   "g": [
+    "guide-rule"
+   ],
+   "s": [
+    "g22",
+    "s14c-3",
+    "s14c-4"
+   ],
+   "q": [
+    "s14c-5-p4",
+    "s14c-5-p8",
+    "s14c-5-p9",
+    "s14c-5-p2",
+    "s14c-5-p7"
+   ]
+  },
+  "status": {
+   "t": "Status",
+   "p": "Ce cere atenție acum și starea fiecărei legături.",
+   "g": [
+    "guide-alert"
+   ],
+   "s": [
+    "g6",
+    "s17",
+    "s18c"
+   ],
+   "q": [
+    "a5-p1",
+    "a5-p2",
+    "a6-p1",
+    "a1-p1"
+   ]
+  },
+  "diagnostics": {
+   "t": "Diagnostic",
+   "p": "Ce trece pe magistrală și ce răspunde un aparat la o citire de probă. Sondele citesc, nu scriu.",
+   "g": [],
+   "s": [
+    "g8",
+    "s13",
+    "s5-1"
+   ],
+   "q": [
+    "a2-p1",
+    "a2-p2",
+    "s19-p20",
+    "s19-p17"
+   ]
+  },
+  "config/mqtt": {
+   "t": "Setări: MQTT",
+   "p": "Brokerul la care se trimit valorile. De aici le iau Home Assistant și celelalte programe.",
+   "g": [
+    "guide-ha"
+   ],
+   "s": [
+    "g11",
+    "s8",
+    "s18c"
+   ],
+   "q": [
+    "a5-p1",
+    "s19-p7",
+    "s14b-5-p8"
+   ]
+  },
+  "config/influxdb": {
+   "t": "Setări: InfluxDB",
+   "p": "Baza în care se păstrează istoricul.",
+   "g": [],
+   "s": [
+    "g12",
+    "s9"
+   ],
+   "q": [
+    "a5-p2",
+    "a5-p3",
+    "a5-p6",
+    "a6-p1"
+   ]
+  },
+  "config/backup": {
+   "t": "Setări: Backup și restaurare",
+   "p": "Puncte la care te poți întoarce și fișiere de păstrat în altă parte.",
+   "g": [
+    "guide-backup"
+   ],
+   "s": [
+    "g13",
+    "s15"
+   ],
+   "q": [
+    "s19-p13",
+    "a6-p2",
+    "a6-p3"
+   ]
+  },
+  "config/security": {
+   "t": "Setări: Securitate",
+   "p": "Cine ajunge la gateway, cine se autentifică și ce are voie gateway-ul să scrie.",
+   "g": [
+    "guide-command"
+   ],
+   "s": [
+    "g14",
+    "s16",
+    "s16-1",
+    "s16-4",
+    "s16-6"
+   ],
+   "q": [
+    "s19-p10",
+    "s19-p11",
+    "s19-p9",
+    "s19-p12",
+    "s19-p14"
+   ]
+  },
+  "config/alerts": {
+   "t": "Setări: Alerte",
+   "p": "Ce anunță gateway-ul singur și unde ajunge anunțul. La o instalare nouă, trimiterea e oprită.",
+   "g": [
+    "guide-alert"
+   ],
+   "s": [
+    "g16",
+    "s12"
+   ],
+   "q": [
+    "a1-p4",
+    "a1-p2"
+   ]
+  },
+  "config/general": {
+   "t": "Setări: General",
+   "p": "Fusul orar al rapoartelor, culorile fazelor și alte setări ale întregului gateway.",
+   "g": [],
+   "s": [
+    "g17",
+    "s18",
+    "s17"
+   ],
+   "q": [
+    "s19-p4"
+   ]
+  },
+  "config/can": {
+   "t": "Setări: CAN",
+   "p": "Modul fiecărei interfețe CAN. Listen-only doar ascultă; numai Transmit poate trimite.",
+   "g": [],
+   "s": [
+    "g23",
+    "s5-5",
+    "s11e"
+   ],
+   "q": [
+    "s19-p19"
+   ]
+  },
+  "config/opcua": {
+   "t": "Setări: OPC UA",
+   "p": "Serverul din care un SCADA sau un panou HMI citește aceleași valori.",
+   "g": [],
+   "s": [
+    "s11d"
+   ],
+   "q": []
+  },
+  "config/modbus": {
+   "t": "Setări: Modbus",
+   "p": "Cât de mult are voie citirea de probă să încarce o magistrală.",
+   "g": [],
+   "s": [
+    "s6-2",
+    "s5-2"
+   ],
+   "q": [
+    "s5b-6-p4"
+   ]
+  },
+  "config/plant": {
+   "t": "Setări: Amplasament",
+   "p": "Unde e instalația, cum e racordată și ce are pe ea. De aici se iau soarele din formule, noaptea invertoarelor și notițele pentru cine vine după tine.",
+   "g": [],
+   "s": [
+    "g29",
+    "s5c"
+   ],
+   "q": []
+  },
+  "config/modules": {
+   "t": "Setări: Module",
+   "p": "Servicii instalate lângă acest gateway, fiecare din imaginea lui, și dacă răspund.",
+   "g": [],
+   "s": [
+    "s11b"
+   ],
+   "q": []
+  }
+ }
+}

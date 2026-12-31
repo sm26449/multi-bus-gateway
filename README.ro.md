@@ -57,7 +57,7 @@ serială pentru RS-485 la distanță și înregistratorul PQ, care are un singur
 🧮 **[Template-uri, avansat: câmpuri calculate, comenzi, afișare, recunoaștere la scanare](docs/templates-advanced.md)** (EN) ·
 🔌 **[RS-485 prin rețea (bridge-uri)](docs/rtu-over-network.md)** (EN) ·
 🧠 **[Reguli: ghid și rețete](docs/rules.md)** (EN) ·
-🖼️ **[Ghid vizual UI](docs/GHID-UI.md)** ·
+🖼️ **[Ghid vizual UI](docs/GHID-UI.md)** ([in English](docs/UI-GUIDE.md)) ·
 🛡️ **[Fiabilitate & fail-safety](docs/reliability.md)** ·
 ⚙️ **[Referință configurare](docs/config-reference.md)** ·
 ⬆️ **[Ghid de upgrade](docs/upgrade-guide.md)** ·
@@ -257,7 +257,8 @@ montabil pe șină DIN la fel de bine. Fără lock-in, fără cost per cutie.
   tace, fail-safe-ul consumatorului preia).
 
 **Noduri ESP** — scrierea plăcilor ESP32/ESP8266 din browser și lista de
-noduri sunt disponibile în **MBG Pro**, în spatele login-ului gateway-ului
+noduri sunt un proiect separat, open source, [multi-bus-gateway-esphome](https://github.com/sm26449/multi-bus-gateway-esphome),
+în spatele login-ului gateway-ului
 (`/api/auth/forward`), cu link din Devices (`ui.nodes_url`). Un nod care
 publică prin MQTT e aici un dispozitiv MQTT obișnuit.
 
@@ -415,7 +416,7 @@ Cu compose aceeași imagine e implicită: `docker-compose.yml` numește
 `ghcr.io/sm26449/multi-bus-gateway:${MBG_VERSION:-latest}`, deci
 
 ```bash
-sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.102.1' >> .env
+sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.120.0' >> .env
 docker compose pull && docker compose up -d
 ```
 

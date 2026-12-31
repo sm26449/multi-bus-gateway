@@ -1,0 +1,267 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "carlo_gavazzi_et112",
+    "name": "Carlo Gavazzi ET112 / EM112 / EM111 (1-phase)",
+    "vendor": "Carlo Gavazzi",
+    "model": "ET112, EM112, EM111, EM110 with RS485 (S1)",
+    "kind": "meter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Carlo Gavazzi single-phase energy meters with Modbus RTU (the S1 versions): ET112 and EM112 up to 100 A, EM111 and EM110. HOLDING registers (FC03; FC04 gives the same), 32-bit integers with the LOW word first, 16-bit for power factor and frequency. The maker numbers the registers 3xxxxx from 1: address = register - 300001 (register 300005, active power, is address 0x0004). Energy is kept in 0.1 kWh and given in Wh. At most 50 registers in one read, the limit of the EM111 (the EM112 and ET112 take more). Connection: RS485, factory settings address 1, 9600 baud, no parity, 1 stop bit. The ET112 has no display: compare with another meter or a clamp. Read-only.",
+    "source_document": "Carlo Gavazzi, EM100 and ET100 Series Communication Protocol, version 4.0, June 2025 (https://www.gavazziautomation.com/fileadmin/images/PIM/OTHERSTUFF/COMPRO/EM100_ET100_Series_CPP.pdf); cross-read against victronenergy/dbus-cgwacs Em112Commands (https://github.com/victronenergy/dbus-cgwacs), OpenEMS MeterCarloGavazziEm100 and, for power factor and reactive energy, https://episensor.com/devices/carlo-gavazzi-et112.",
+    "protocol": {
+      "line": {
+        "baudrate": 9600,
+        "parity": "N",
+        "bytesize": 8,
+        "stopbits": 1
+      },
+      "transports": [
+        "rtu",
+        "tcp"
+      ],
+      "byte_order": "little",
+      "default_unit_id": 1,
+      "max_registers_per_read": 50,
+      "master_hint": "Often the grid meter of an inverter or a battery system, which then polls it: if one does, add this meter Listen-only."
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 5,
+        "description": "voltage, current, active power, frequency"
+      },
+      "normal": {
+        "interval": 10,
+        "description": "the other measured values"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy counters"
+      }
+    },
+    "categories": {
+      "voltage": {
+        "label": "Voltage",
+        "order": 1
+      },
+      "current": {
+        "label": "Current",
+        "order": 2
+      },
+      "power": {
+        "label": "Power",
+        "order": 3
+      },
+      "power_factor": {
+        "label": "Power factor",
+        "order": 4
+      },
+      "frequency": {
+        "label": "Frequency",
+        "order": 5
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 6
+      }
+    },
+    "canonical": true,
+    "identify": {
+      "registers": [
+        {
+          "address": 11,
+          "register_type": "holding",
+          "data_type": "uint16",
+          "in": [
+            100,
+            101,
+            102,
+            103,
+            104,
+            110,
+            114,
+            120,
+            121
+          ]
+        }
+      ]
+    },
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the meter's own display before you rely on them."
+      },
+      {
+        "level": "warning",
+        "text": "Export is seen only in measurement mode B (bidirectional). In mode A (easy connection, the factory setting of many versions) the active power is always positive, everything counts as import and the export counter stays 0: set the mode on the meter or, on the ET112, with the configuration software of the maker. The MID versions PF A always count without direction.",
+        "fields": [
+          "power_active_total",
+          "energy_active_export",
+          "energy_reactive_export"
+        ]
+      }
+    ],
+    "registers": [
+      {
+        "address": 0,
+        "name": "voltage_l1_n",
+        "label": "Voltage L1-N",
+        "unit": "V",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 300001 (address 0x0000). Voltage, 0.1 V.",
+        "nan": 2147483647
+      },
+      {
+        "address": 2,
+        "name": "current_l1",
+        "label": "Current L1",
+        "unit": "A",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 300003 (address 0x0002). Current, 0.001 A.",
+        "nan": 2147483647
+      },
+      {
+        "address": 4,
+        "name": "power_active_total",
+        "label": "Active power total",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 300005 (address 0x0004). Active power, 0.1 W, + = imported, - = exported.",
+        "nan": 2147483647
+      },
+      {
+        "address": 6,
+        "name": "power_apparent_total",
+        "label": "Apparent power total",
+        "unit": "VA",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 300007 (address 0x0006). Apparent power, 0.1 VA.",
+        "nan": 2147483647
+      },
+      {
+        "address": 8,
+        "name": "power_reactive_total",
+        "label": "Reactive power total",
+        "unit": "var",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 300009 (address 0x0008). Reactive power, 0.1 var.",
+        "nan": 2147483647
+      },
+      {
+        "address": 14,
+        "name": "power_factor_total",
+        "label": "Power factor total",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 300015 (address 0x000E). Power factor, 0.001.",
+        "nan": 32767
+      },
+      {
+        "address": 15,
+        "name": "frequency",
+        "label": "Frequency",
+        "unit": "Hz",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "frequency",
+        "poll_group": "fast",
+        "description": "Register 300016 (address 0x000F). Frequency, 0.1 Hz.",
+        "nan": 32767
+      },
+      {
+        "address": 16,
+        "name": "energy_active_import",
+        "label": "Active energy import",
+        "unit": "Wh",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.01,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 300017 (address 0x0010). Imported active energy, 0.1 kWh on the meter.",
+        "monotonic": true,
+        "nan": 2147483647
+      },
+      {
+        "address": 18,
+        "name": "energy_reactive_import",
+        "label": "Reactive energy import",
+        "unit": "varh",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.01,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 300019 (address 0x0012). Imported reactive energy, 0.1 kvarh on the meter.",
+        "monotonic": true,
+        "nan": 2147483647
+      },
+      {
+        "address": 32,
+        "name": "energy_active_export",
+        "label": "Active energy export",
+        "unit": "Wh",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.01,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 300033 (address 0x0020). Exported active energy, 0.1 kWh on the meter.",
+        "monotonic": true,
+        "nan": 2147483647
+      },
+      {
+        "address": 34,
+        "name": "energy_reactive_export",
+        "label": "Reactive energy export",
+        "unit": "varh",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.01,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 300035 (address 0x0022). Exported reactive energy, 0.1 kvarh on the meter.",
+        "monotonic": true,
+        "nan": 2147483647
+      }
+    ]
+  }
+}

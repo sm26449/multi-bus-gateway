@@ -20,6 +20,9 @@
 # script. cmd_dispatch_live and can_vcan run through their own run.sh (both
 # fully isolated, both hold /tmp/mbg-pytest.lock).
 #
+# tools/e2e/run_par.sh runs the same scripts several at a time. RUN_LIST=1 prints
+# the name and the setup of every script and runs nothing.
+#
 # Exit code: 0 only when no line is a FAIL; a RUN_ONLY name that is no script is a FAIL.
 #
 # Needs: node + tools/e2e/node_modules (playwright), chromium (CHROMIUM_PATH),
@@ -32,7 +35,7 @@ export MBG_IMAGE=$IMAGE
 # one preflight for the whole run (which code the fixtures execute); the ~130 per-script
 # fixture_up.sh calls then skip it (MBG_PREFLIGHT=0) so it is not repeated.
 # (a development-tree tool: the public tree runs without it)
-if [ -f "$HERE/../preflight.sh" ]; then MBG_TREE=$REPO MBG_IMAGE=$IMAGE sh "$HERE/../preflight.sh" >&2 || exit 2; fi
+if [ "${MBG_PREFLIGHT:-1}" != 0 ] && [ -z "${RUN_LIST:-}" ] && [ -f "$HERE/../preflight.sh" ]; then MBG_TREE=$REPO MBG_IMAGE=$IMAGE sh "$HERE/../preflight.sh" >&2 || exit 2; fi
 export MBG_PREFLIGHT=0
 RUN=${RUN_DIR:-${TMPDIR:-/tmp}/mbg-e2e-all/$(date +%Y%m%d-%H%M%S)}
 PORT=${E2E_PORT:-18701}
@@ -194,21 +197,24 @@ absent() {   # NAME SETUP
 }
 R() {
   SEEN="$SEEN$1 "
+  if [ -n "${RUN_LIST:-}" ]; then printf '%s\t%s\n' "$1" "$3"; return 0; fi
   want "$1" || return 0
   if absent "$1" "$3"; then skip "$1" 'not in this tree'; else run "$@"; fi
 }
-S() { SEEN="$SEEN$1 "; want "$1" && skip "$@"; }
+S() { SEEN="$SEEN$1 "; [ -z "${RUN_LIST:-}" ] || return 0; want "$1" && skip "$@"; }
 
+if [ -z "${RUN_LIST:-}" ]; then
 trap 'kill $CAPPID 2>/dev/null; down_all' EXIT
 trap 'exit 130' INT TERM
 cap_watch & CAPPID=$!
-log "run dir $RUN, image $IMAGE, tree $(git -C "$REPO" rev-parse --short HEAD), port $PORT"
+fi
+[ -n "${RUN_LIST:-}" ] || log "run dir $RUN, image $IMAGE, tree $(git -C "$REPO" rev-parse --short HEAD), port $PORT"
 
 # ── pure model tests (no gateway) ────────────────────────────────────────
 for t in adddev_model_test bridge_diag_model_test bridge_ports_model_test cmd_binding_model_test \
          connform_can_model_test connform_model_test conn_step_model_test device_shell_model_test \
          device_store_model_test device_view_model_test lock_text_test security_model_test \
-         live_watch_model_test serial_ports_model_test status_model_test device_state_test night_page_test known_ui_test template_transports_test ui_g_findings_test fresh_eyes_test final_audit_model_test vbms_badge_model_test devices_flow_test; do
+         live_watch_model_test serial_ports_model_test status_model_test device_state_test night_page_test known_ui_test rules_words_test rule_page_test conversion_test templates_find_test template_transports_test ui_g_findings_test fresh_eyes_test final_audit_model_test vbms_badge_model_test devices_flow_test; do
   R $t 300 ''
 done
 
@@ -230,6 +236,8 @@ R endpoint_outputs_e2e "$TIMEOUT" 'fx safety && tap_feeder 2,3' MBG_URL=$URL
 # ── safety fixture, writes on ────────────────────────────────────────────
 R device_page_e2e "$TIMEOUT" 'fx safety --writes' MBG_URL=$URL
 R used_by_e2e "$TIMEOUT" 'fx safety --writes' MBG_URL=$URL
+R templates_view_e2e "$TIMEOUT" 'fx safety' MBG_URL=$URL
+R help_e2e 900 'fx safety' MBG_URL=$URL
 R installations_step3_e2e "$TIMEOUT" 'fx safety --writes && curl -s -XPOST -H "Content-Type: application/json" $URL/api/devices -d "{\"id\":\"pq1\",\"name\":\"PQ test\",\"template\":\"janitza_umg512_pro\",\"enabled\":false,\"connection\":{\"protocol\":\"tcp\",\"host\":\"127.0.0.1\",\"port\":15503,\"unit_id\":1}}"' MBG_URL=$URL
 R findability_e2e 1800 'fx safety --writes && fx_named $FX2 $PORT2 safety --writes && python3 $HERE/fixtures/scale/load_scale.py $URL2 200 100' MBG_URL=$URL SCALE_URL=$URL2
 R live_audit_e2e 900 'fx qa --writes && fx_named $FX2 $PORT2 cmdui --writes' MBG_URL=$URL CMD_URL=$URL2
@@ -240,7 +248,7 @@ R new_user_e2e 1800 'fx safety --writes && own_net' MBG_URL=$URL CTR=$FX DOCKER_
 # (they once ran on a long-lived sandbox; a fresh safety --writes is that)
 for t in build_banner_e2e canonical_unit_e2e mqtt_commands_e2e mqtt_device_form_e2e paste_check_e2e \
          security_settings_e2e status_page_e2e ux_gaps_e2e linked_meter_e2e rule_presets_e2e \
-         template_advanced_e2e template_notes_e2e nav_slow_boot_e2e; do
+         template_advanced_e2e template_notes_e2e nav_slow_boot_e2e boot_guard_e2e; do
   R $t "$TIMEOUT" 'fx safety --writes' MBG_URL=$URL CTR=$FX
 done
 R per_fc_e2e "$TIMEOUT" 'fx safety --writes' MBG_URL=$URL CTR=$FX
@@ -256,6 +264,7 @@ R endpoint_page_e2e "$TIMEOUT" 'fx endpoint' MBG_URL=$URL ENDPOINT=sunfield
 R device_logs_e2e "$TIMEOUT" 'fx endpoint && sleep 20' MBG_URL=$URL DEVICE=sunfield-u1
 R fronius_endpoint_e2e "$TIMEOUT" 'fx fronius' MBG_URL=$URL
 R command_binding_e2e "$TIMEOUT" 'fx cmdui' MBG_URL=$URL
+R quick_actions_e2e "$TIMEOUT" 'fx cmdui --writes --login $PASS_QA' MBG_URL=$URL MBG_USER=admin MBG_PASS=$PASS_QA
 R device_types_e2e "$TIMEOUT" 'fx types' MBG_URL=$URL
 for t in rules_trim_e2e rules_schedule_e2e rules_timers_e2e device_outputs_e2e influx_heartbeat_e2e opcua_output_e2e; do
   R $t "$TIMEOUT" 'fx drive' MBG_URL=$URL
@@ -277,7 +286,8 @@ R qa_397_conformance_e2e 1800 'fx qa && docker run -d --rm --cpus 2 --name $FX-b
 R device_etag_e2e 1800 'fx qa && fx_named $FX2 $PORT2 cmdui' MBG_URL=$URL CMD_URL=$URL2
 
 # ── registered 2026-11-15 (E2E-HARNESS-1): each with the fixture its header names ──
-for t in alertd_settings_e2e dashboard_drilldown_route_e2e ux13_nav_e2e energy_overview_e2e alarms_e2e points_e2e; do
+for t in alertd_settings_e2e dashboard_drilldown_route_e2e ux13_nav_e2e energy_overview_e2e alarms_e2e points_e2e install_check_e2e csv_export_e2e preview_templates_e2e \
+         status_sign_e2e version_notice_e2e drm_e2e reduced_motion_e2e; do
   R $t "$TIMEOUT" 'fx plant' MBG_URL=$URL
 done
 for t in command_ownership_lead_e2e device_overview_order_e2e f20_disclosure_e2e fleet_attention_strip_e2e \
@@ -286,8 +296,14 @@ for t in command_ownership_lead_e2e device_overview_order_e2e f20_disclosure_e2e
          status_issues_expand_e2e device_states_e2e; do
   R $t "$TIMEOUT" 'fx drive' MBG_URL=$URL
 done
+for t in dialog_back_e2e phone_polish_e2e; do
+  R $t "$TIMEOUT" 'fx plant --writes' MBG_URL=$URL
+done
+R windows_settings_e2e 1800 'fx plant --writes' MBG_URL=$URL
 R tap_bus_diag_e2e "$TIMEOUT" 'fx safety --writes' MBG_URL=$URL
 R frontend_a11y_fixes_e2e "$TIMEOUT" 'fx safety --login $PASS_QA' MBG_URL=$URL MBG_USER=admin MBG_PASS=$PASS_QA
+R legible_e2e "$TIMEOUT" 'fx safety --login $PASS_QA' MBG_URL=$URL MBG_USER=admin MBG_PASS=$PASS_QA
+R phone_forms_e2e "$TIMEOUT" 'fx safety --login $PASS_QA' MBG_URL=$URL MBG_USER=admin MBG_PASS=$PASS_QA
 R load_failures_e2e "$TIMEOUT" "fx safety --login $PASS_QA" MBG_URL=$URL MBG_USER=admin MBG_PASS=$PASS_QA
 R vbms_crud_e2e "$TIMEOUT" 'fx vbms' MBG_URL=$URL
 R vbms_arm_e2e "$TIMEOUT" 'fx vbms --writes' MBG_URL=$URL
@@ -295,7 +311,7 @@ R vbms_create_e2e "$TIMEOUT" 'MBG_FX_VCAN=1 fx vbmsdev' MBG_URL=$URL
 
 # ── the unchanged_save sandbox ───────────────────────────────────────────
 for t in unchanged_save_e2e broken_fixes_e2e connform_e2e connform_review_e2e devices_step3_e2e \
-         dialogs_e2e rules_templates_step3_e2e; do
+         dialogs_e2e rules_templates_step3_e2e late_answers_e2e ui_truth_3120_e2e; do
   R $t "$TIMEOUT" 'us' MBG_URL=$URL
 done
 R one_edit_e2e 1800 'us' MBG_URL=$URL
@@ -306,7 +322,7 @@ R one_edit_e2e 1800 'us' MBG_URL=$URL
 R plant_wizard_e2e "$TIMEOUT" 'mkcfg $RUN/fx/$FX --set security.allow_nonlan_http_devices=true && gw $FX $PORT $RUN/fx/$FX && docker run -d --cpus 2 --name $FX-solar --network container:$FX -e FAKE_PORT=18099 -v $HERE/fake_solar_api.mjs:/fake/fake_solar_api.mjs:ro ${NODE_IMAGE:-node:24-slim} node /fake/fake_solar_api.mjs >/dev/null && sleep 3' MBG_URL=$URL FAKE=127.0.0.1:18099
 
 # ── the demo gateway (its own network, demo broker and InfluxDB) ─────────
-DEMO='TMPDIR=$RUN/fx $REPO/tools/demo/demo_up.sh $PORT && sleep 10'
+DEMO='DEMO_KEY= TMPDIR=$RUN/fx $REPO/tools/demo/demo_up.sh $PORT && sleep 10'
 R ui_g_findings_e2e "$TIMEOUT" "$DEMO" MBG_URL=$URL
 # two devices of different templates with dashboard registers
 R dashboard_fixes_e2e "$TIMEOUT" "$DEMO" MBG_URL=$URL DEV_A=ups-in DEV_B=pool-pump
@@ -314,6 +330,8 @@ R dashboard_fixes_e2e "$TIMEOUT" "$DEMO" MBG_URL=$URL DEV_A=ups-in DEV_B=pool-pu
 R layout_e2e 3000 "$DEMO" MBG_URL=$URL SHOTS_DIR=$RUN
 # its simulated GX holds a battery and a sensor, and answers Find
 R device_components_e2e "$TIMEOUT" "$DEMO" MBG_URL=$URL PARENT=victron-gx
+
+[ -z "${RUN_LIST:-}" ] || { printf 'cmd_dispatch_live\tits own\ncan_vcan\tits own\n'; exit 0; }
 
 # ── the self-contained harnesses ─────────────────────────────────────────
 if want cmd_dispatch_live && absent cmd_dispatch_live ''; then skip cmd_dispatch_live 'not in this tree'
@@ -330,7 +348,7 @@ fi
 
 # ── not run, and why ─────────────────────────────────────────────────────
 S pq_e2e 'needs a real Janitza meter and a real InfluxDB (the old :8093 instance)'
-S fuxa_ui_check 'drives the FUXA container (:1881) wired to the production gateway'
+S fuxa_ui_check 'needs a FUXA container (:1881) wired to a running gateway'
 S template_labels 'a generator: rewrites ui/js/template-labels.js; known_ui_test fails when it is behind'
 S capture_docs_screenshots 'a generator: rewrites docs/img from a demo gateway, not a test'
 S ui_sweep 'a report (screenshots + report.json), not pass/fail'

@@ -1,0 +1,608 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "carlo_gavazzi_em340",
+    "name": "Carlo Gavazzi EM340 / EM330 (3-phase)",
+    "vendor": "Carlo Gavazzi",
+    "model": "EM340, EM330, ET340, ET330 with RS485 (S1)",
+    "kind": "meter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Carlo Gavazzi three-phase energy meters with Modbus RTU (the S1 versions): EM340 and ET340, direct connection up to 65 A; EM330 and ET330, with current transformers. HOLDING registers (FC03; FC04 gives the same), 32-bit integers with the LOW word first, 16-bit for power factor and frequency. The maker numbers the registers 3xxxxx from 1: address = register - 300001 (register 300041, total active power, is address 0x0028). Energy is kept in 0.1 kWh and given in Wh. At most 20 registers in one read: the protocol document gives 50 in its text and 20 in its frame table, so the smaller one is used. Connection: RS485, factory settings address 1, 9600 baud, no parity, 1 stop bit. On the EM330 the transformer ratios are set in the meter, which then gives primary values. The EM24 and EM540 have their own templates. Read-only.",
+    "source_document": "Carlo Gavazzi, EM300 and ET300 Series Communication Protocol, version 2 revision 17 (https://www.gavazziautomation.com/fileadmin/images/PIM/OTHERSTUFF/COMPRO/EM330_EM340_ET330_ET340_CP.pdf); cross-read against volkszaehler/mbmd carlogavazzi-ex3x0.go (https://github.com/volkszaehler/mbmd/blob/master/meters/rs485/carlogavazzi-ex3x0.go), victronenergy/dbus-cgwacs (https://github.com/victronenergy/dbus-cgwacs), OpenEMS MeterCarloGavazziEm300Impl for apparent and reactive power, and https://episensor.com/devices/carlo-gavazzi-em330-em340 for line and average voltages and reactive energy.",
+    "protocol": {
+      "line": {
+        "baudrate": 9600,
+        "parity": "N",
+        "bytesize": 8,
+        "stopbits": 1
+      },
+      "transports": [
+        "rtu",
+        "tcp"
+      ],
+      "byte_order": "little",
+      "default_unit_id": 1,
+      "max_registers_per_read": 20,
+      "master_hint": "Often the grid meter of an inverter or a battery system, which then polls it: if one does, add this meter Listen-only."
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 5,
+        "description": "voltage, current, active power, frequency"
+      },
+      "normal": {
+        "interval": 10,
+        "description": "the other measured values"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy counters"
+      }
+    },
+    "categories": {
+      "voltage": {
+        "label": "Voltage",
+        "order": 1
+      },
+      "current": {
+        "label": "Current",
+        "order": 2
+      },
+      "power": {
+        "label": "Power",
+        "order": 3
+      },
+      "power_factor": {
+        "label": "Power factor",
+        "order": 4
+      },
+      "frequency": {
+        "label": "Frequency",
+        "order": 5
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 6
+      }
+    },
+    "canonical": true,
+    "identify": {
+      "registers": [
+        {
+          "address": 11,
+          "register_type": "holding",
+          "data_type": "uint16",
+          "in": [
+            331,
+            332,
+            335,
+            336,
+            341,
+            345,
+            346,
+            355
+          ]
+        }
+      ]
+    },
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the meter's own display before you rely on them."
+      },
+      {
+        "level": "warning",
+        "text": "Export is seen only in measurement mode B (bidirectional). In mode A (easy connection, the factory setting of many versions) the active power is always positive, everything counts as import and the export counter stays 0: set the mode on the meter. The MID versions PF A always count without direction.",
+        "fields": [
+          "power_active_total",
+          "power_active_l1",
+          "power_active_l2",
+          "power_active_l3",
+          "energy_active_export",
+          "energy_reactive_export"
+        ]
+      }
+    ],
+    "registers": [
+      {
+        "address": 0,
+        "name": "voltage_l1_n",
+        "label": "Voltage L1-N",
+        "unit": "V",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 300001 (address 0x0000). Phase to neutral voltage, 0.1 V.",
+        "nan": 2147483647
+      },
+      {
+        "address": 2,
+        "name": "voltage_l2_n",
+        "label": "Voltage L2-N",
+        "unit": "V",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 300003 (address 0x0002). Phase to neutral voltage, 0.1 V.",
+        "nan": 2147483647
+      },
+      {
+        "address": 4,
+        "name": "voltage_l3_n",
+        "label": "Voltage L3-N",
+        "unit": "V",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 300005 (address 0x0004). Phase to neutral voltage, 0.1 V.",
+        "nan": 2147483647
+      },
+      {
+        "address": 6,
+        "name": "voltage_l1_l2",
+        "label": "Voltage L1-L2",
+        "unit": "V",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Register 300007 (address 0x0006). Line voltage, 0.1 V.",
+        "nan": 2147483647
+      },
+      {
+        "address": 8,
+        "name": "voltage_l2_l3",
+        "label": "Voltage L2-L3",
+        "unit": "V",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Register 300009 (address 0x0008). Line voltage, 0.1 V.",
+        "nan": 2147483647
+      },
+      {
+        "address": 10,
+        "name": "voltage_l3_l1",
+        "label": "Voltage L3-L1",
+        "unit": "V",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Register 300011 (address 0x000A). Line voltage, 0.1 V.",
+        "nan": 2147483647
+      },
+      {
+        "address": 12,
+        "name": "current_l1",
+        "label": "Current L1",
+        "unit": "A",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 300013 (address 0x000C). Phase current, 0.001 A.",
+        "nan": 2147483647
+      },
+      {
+        "address": 14,
+        "name": "current_l2",
+        "label": "Current L2",
+        "unit": "A",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 300015 (address 0x000E). Phase current, 0.001 A.",
+        "nan": 2147483647
+      },
+      {
+        "address": 16,
+        "name": "current_l3",
+        "label": "Current L3",
+        "unit": "A",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 300017 (address 0x0010). Phase current, 0.001 A.",
+        "nan": 2147483647
+      },
+      {
+        "address": 18,
+        "name": "power_active_l1",
+        "label": "Active power L1",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 300019 (address 0x0012). Phase active power, 0.1 W, + = imported, - = exported.",
+        "nan": 2147483647
+      },
+      {
+        "address": 20,
+        "name": "power_active_l2",
+        "label": "Active power L2",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 300021 (address 0x0014). Phase active power, 0.1 W, + = imported, - = exported.",
+        "nan": 2147483647
+      },
+      {
+        "address": 22,
+        "name": "power_active_l3",
+        "label": "Active power L3",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 300023 (address 0x0016). Phase active power, 0.1 W, + = imported, - = exported.",
+        "nan": 2147483647
+      },
+      {
+        "address": 24,
+        "name": "power_apparent_l1",
+        "label": "Apparent power L1",
+        "unit": "VA",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 300025 (address 0x0018). Phase apparent power, 0.1 VA.",
+        "nan": 2147483647
+      },
+      {
+        "address": 26,
+        "name": "power_apparent_l2",
+        "label": "Apparent power L2",
+        "unit": "VA",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 300027 (address 0x001A). Phase apparent power, 0.1 VA.",
+        "nan": 2147483647
+      },
+      {
+        "address": 28,
+        "name": "power_apparent_l3",
+        "label": "Apparent power L3",
+        "unit": "VA",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 300029 (address 0x001C). Phase apparent power, 0.1 VA.",
+        "nan": 2147483647
+      },
+      {
+        "address": 30,
+        "name": "power_reactive_l1",
+        "label": "Reactive power L1",
+        "unit": "var",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 300031 (address 0x001E). Phase reactive power, 0.1 var.",
+        "nan": 2147483647
+      },
+      {
+        "address": 32,
+        "name": "power_reactive_l2",
+        "label": "Reactive power L2",
+        "unit": "var",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 300033 (address 0x0020). Phase reactive power, 0.1 var.",
+        "nan": 2147483647
+      },
+      {
+        "address": 34,
+        "name": "power_reactive_l3",
+        "label": "Reactive power L3",
+        "unit": "var",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 300035 (address 0x0022). Phase reactive power, 0.1 var.",
+        "nan": 2147483647
+      },
+      {
+        "address": 36,
+        "name": "voltage_ln_avg",
+        "label": "Voltage L-N average",
+        "unit": "V",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Register 300037 (address 0x0024). System phase to neutral voltage, 0.1 V.",
+        "nan": 2147483647
+      },
+      {
+        "address": 38,
+        "name": "voltage_ll_avg",
+        "label": "Voltage L-L average",
+        "unit": "V",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Register 300039 (address 0x0026). System line voltage, 0.1 V.",
+        "nan": 2147483647
+      },
+      {
+        "address": 40,
+        "name": "power_active_total",
+        "label": "Active power total",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 300041 (address 0x0028). Total active power, 0.1 W, + = imported, - = exported.",
+        "nan": 2147483647
+      },
+      {
+        "address": 42,
+        "name": "power_apparent_total",
+        "label": "Apparent power total",
+        "unit": "VA",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 300043 (address 0x002A). Total apparent power, 0.1 VA.",
+        "nan": 2147483647
+      },
+      {
+        "address": 44,
+        "name": "power_reactive_total",
+        "label": "Reactive power total",
+        "unit": "var",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 300045 (address 0x002C). Total reactive power, 0.1 var.",
+        "nan": 2147483647
+      },
+      {
+        "address": 46,
+        "name": "power_factor_l1",
+        "label": "Power factor L1",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 300047 (address 0x002E). Phase power factor, 0.001; negative = exported active power.",
+        "nan": 32767
+      },
+      {
+        "address": 47,
+        "name": "power_factor_l2",
+        "label": "Power factor L2",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 300048 (address 0x002F). Phase power factor, 0.001; negative = exported active power.",
+        "nan": 32767
+      },
+      {
+        "address": 48,
+        "name": "power_factor_l3",
+        "label": "Power factor L3",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 300049 (address 0x0030). Phase power factor, 0.001; negative = exported active power.",
+        "nan": 32767
+      },
+      {
+        "address": 49,
+        "name": "power_factor_total",
+        "label": "Power factor total",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 300050 (address 0x0031). System power factor, 0.001; negative = exported active power.",
+        "nan": 32767
+      },
+      {
+        "address": 51,
+        "name": "frequency",
+        "label": "Frequency",
+        "unit": "Hz",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "frequency",
+        "poll_group": "fast",
+        "description": "Register 300052 (address 0x0033). Frequency, 0.1 Hz.",
+        "nan": 32767
+      },
+      {
+        "address": 52,
+        "name": "energy_active_import",
+        "label": "Active energy import",
+        "unit": "Wh",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.01,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 300053 (address 0x0034). Total imported active energy, 0.1 kWh on the meter.",
+        "monotonic": true,
+        "nan": 2147483647
+      },
+      {
+        "address": 54,
+        "name": "energy_reactive_import",
+        "label": "Reactive energy import",
+        "unit": "varh",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.01,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 300055 (address 0x0036). Total imported reactive energy, 0.1 kvarh on the meter.",
+        "monotonic": true,
+        "nan": 2147483647
+      },
+      {
+        "address": 64,
+        "name": "energy_active_import_l1",
+        "label": "Active energy import L1",
+        "unit": "Wh",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.01,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 300065 (address 0x0040). Imported active energy of the phase, 0.1 kWh on the meter.",
+        "monotonic": true,
+        "nan": 2147483647
+      },
+      {
+        "address": 66,
+        "name": "energy_active_import_l2",
+        "label": "Active energy import L2",
+        "unit": "Wh",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.01,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 300067 (address 0x0042). Imported active energy of the phase, 0.1 kWh on the meter.",
+        "monotonic": true,
+        "nan": 2147483647
+      },
+      {
+        "address": 68,
+        "name": "energy_active_import_l3",
+        "label": "Active energy import L3",
+        "unit": "Wh",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.01,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 300069 (address 0x0044). Imported active energy of the phase, 0.1 kWh on the meter.",
+        "monotonic": true,
+        "nan": 2147483647
+      },
+      {
+        "address": 78,
+        "name": "energy_active_export",
+        "label": "Active energy export",
+        "unit": "Wh",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.01,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 300079 (address 0x004E). Total exported active energy, 0.1 kWh on the meter.",
+        "monotonic": true,
+        "nan": 2147483647
+      },
+      {
+        "address": 80,
+        "name": "energy_reactive_export",
+        "label": "Reactive energy export",
+        "unit": "varh",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.01,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 300081 (address 0x0050). Total exported reactive energy, 0.1 kvarh on the meter.",
+        "monotonic": true,
+        "nan": 2147483647
+      }
+    ]
+  }
+}

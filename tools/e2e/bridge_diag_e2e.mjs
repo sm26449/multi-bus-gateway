@@ -42,10 +42,10 @@ const CH_STATS = { line: null, line_note: 'the CH340/CH341 driver keeps no line 
 const RATES = { window_s: 300, line_errors_per_min: 8.8, frame_per_min: 8.2, parity_per_min: 0.6,
   overrun_per_min: 0, brk_per_min: 0, buf_overrun_per_min: 0 };
 const EVENTS = [
-  { seq: 7, ts: now - 600, kind: 'client_connected', key: 'B0045K08', tcp_port: 7001, message: 'client 172.20.0.5:40000 connected' },
-  { seq: 9, ts: now - 30, kind: 'line_errors', key: 'B0045K08', tcp_port: 7001, message: 'line errors: frame +12, parity +1' },
+  { seq: 7, ts: now - 600, kind: 'client_connected', key: 'B0012345', tcp_port: 7001, message: 'client 172.20.0.5:40000 connected' },
+  { seq: 9, ts: now - 30, kind: 'line_errors', key: 'B0012345', tcp_port: 7001, message: 'line errors: frame +12, parity +1' },
 ];
-const PORT_FTDI = { adapter: 'B0045K08', label: 'FT232R (B0045K08)', driver: 'ftdi_sio', stats: FTDI_STATS,
+const PORT_FTDI = { adapter: 'B0012345', label: 'FT232R (B0012345)', driver: 'ftdi_sio', stats: FTDI_STATS,
   sampled_ts: now - 5, mbg: { ok: 512, timeouts: 14, connection: 0, exceptions: 1, other: 0, crc: 0 },
   rates: RATES, diagnosis: WIRING, events: EVENTS, error: '', supported: true };
 const PORT_CH = { adapter: '1a86:7523@1-1', label: 'USB Serial (USB 1-1)', driver: 'ch341-uart', stats: CH_STATS,
@@ -58,12 +58,12 @@ const BRIDGES = { bridges: [{ id: 'e2e-pi', name: 'Pi garage', type: 'mbg_serial
   has_token: true, type_name: 'Our serial bridge', protocol: 'rtu-tcp', devices: 0,
   state: { status: 'online', detail: '', source: 'bridge' },
   ports: [
-    { port: 7001, adapter: 'B0045K08', devices: [], guard: null, busy: null, tapped: false, wire: null, diag: brief(PORT_FTDI) },
+    { port: 7001, adapter: 'B0012345', devices: [], guard: null, busy: null, tapped: false, wire: null, diag: brief(PORT_FTDI) },
     { port: 7002, adapter: '1a86:7523@1-1', devices: [], guard: null, busy: null, tapped: false, wire: null, diag: brief(PORT_CH) },
   ] }] };
 const params = { baud: 9600, parity: 'N', databits: 8, stopbits: 1 };
-const SCAN = { source: 'bridge', hostname: 'pi5-bench', version: '3.93.0', warnings: [], ports: [
-  { port: 7001, key: 'B0045K08', label: 'FT232R (B0045K08)', dev: '/dev/ttyUSB0', kind: 'usb', status: 'ok',
+const SCAN = { source: 'bridge', hostname: 'pi-cabinet', version: '3.93.0', warnings: [], ports: [
+  { port: 7001, key: 'B0012345', label: 'FT232R (B0012345)', dev: '/dev/ttyUSB0', kind: 'usb', status: 'ok',
     serial_params: params, serial_text: '9600 8N1', rs485: false, available: true, stats: FTDI_STATS, diag: brief(PORT_FTDI) },
   { port: 7002, key: '1a86:7523@1-1', label: 'USB Serial (USB 1-1)', dev: '/dev/ttyUSB1', kind: 'usb', status: 'ok',
     serial_params: params, serial_text: '9600 8N1', rs485: false, available: true, stats: CH_STATS, diag: brief(PORT_CH) },

@@ -25,27 +25,73 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
 from multibus.vbms.vbms import VbmsRuntime, VirtualBms
 from multibus.codec.can_signal import _get, wire_name
 from multibus.vbms.vbms import rows_by_can_id
 from multibus.vbms.vbms_admission import (CURRENT_LIMITS, RECOVERY_DEFAULTS, LimitRamp, PackAdmission,
                                              derate, flag_bits)
-from multibus.vbms.vbms_bank import SENT_AS, aggregate_bank, eligible
+from multibus.vbms.vbms_bank import SENT_AS, PackValues, aggregate_bank
 from multibus.vbms.vbms_control import CONTROL_FIELDS, VbmsControl
 
 logger = logging.getLogger(__name__)
 
-# pack value-store field  →  aggregate_bank key. Default for seplos_bms_v2/_v3; override per
-# instance with ``field_map`` when a pack template names things differently.
-DEFAULT_FIELD_MAP = {
-    "soc": "soc", "soh": "soh",
-    "pack_voltage": "voltage", "battery_current": "current",
-    "max_cell_voltage": "cell_v_max", "min_cell_voltage": "cell_v_min",
-    "temp_max": "temp_max", "temp_min": "temp_min",
-    "total_capacity": "capacity_total",
+# aggregate_bank key  →  the names the battery templates give it (same unit and sign in all of
+# them). An instance without its own ``field_map`` takes, for each pack, the first name that this
+# pack's driver reads: by what it is SET to read, never by what is fresh now, so one key never
+# jumps between two readings (ADR-0097).
+PACK_FIELDS: Dict[str, Tuple[str, ...]] = {
+    "soc": ("soc",), "soh": ("soh",),
+    "voltage": ("pack_voltage",), "current": ("battery_current", "current"),
+    "cell_v_max": ("max_cell_voltage",), "cell_v_min": ("min_cell_voltage",),
+    "temp_max": ("temp_max", "max_cell_temp"), "temp_min": ("temp_min", "min_cell_temp"),
+    "capacity_total": ("total_capacity",),
+    # the pack's own limits: one that says "0 A" is obeyed without anybody mapping it
+    "ccl": ("maxchgcurt", "charge_current_limit"), "dcl": ("maxdiscurt", "discharge_current_limit"),
+    # more than one: this "pack" is a bank
+    "modules": ("module_count", "modules_online"),
+    # the words of the CAN profile itself, from a source that speaks it
+    "protection_flags": ("protection_flags",), "alarm_flags": ("alarm_flags",),
 }
+# read only where the pack has them; every other key is asked of every pack
+_WHERE_GIVEN = frozenset({"ccl", "dcl", "modules", "protection_flags", "alarm_flags"})
+# a pack whose own sensors fail measures nothing that can be trusted (design §4.3)
+SENSOR_FAULTS = frozenset({"failure_afe", "failure_ntc", "failure_voltage_sensor", "failure_current_sensor"})
+
+
+class PackMap(NamedTuple):
+    """What is read from one pack: ``{pack field: bank key}``, the fields it is asked for and is
+    not set to read, its sensor failures, and whether the names were found (no map of the user's)."""
+    fields: Dict[str, str]
+    absent: Tuple[str, ...] = ()
+    faults: Tuple[str, ...] = ()
+    by_name: bool = False
+
+
+def pack_field_map(own: Optional[Dict[str, str]], selected: Optional[Iterable[str]]) -> PackMap:
+    """One pack's map: the instance's own as written, else by name. ``selected`` None: what the
+    pack reads is not known, and the first name of each key is tried."""
+    have = None if selected is None else set(selected)
+    faults = tuple(sorted(SENSOR_FAULTS & (have or set())))
+    if own:
+        return PackMap(dict(own), faults=faults)
+    fields, absent = {}, []
+    for key, names in PACK_FIELDS.items():
+        name = next((n for n in names if n in have), None) if have is not None else names[0]
+        if name is not None and (have is not None or key not in _WHERE_GIVEN):
+            fields[name] = key
+        elif key not in _WHERE_GIVEN:
+            absent.append(names[0])
+    return PackMap(fields, tuple(absent), faults, by_name=True)
+
+
+def _is_set(v: Any) -> bool:
+    """A failure bit as read: set, and also when it says something that is not a number."""
+    try:
+        return float(v) != 0
+    except (TypeError, ValueError):
+        return True
 
 
 _FLAGS = ("protection_flags", "alarm_flags")
@@ -109,7 +155,7 @@ class VbmsInstance:
         self.channel = cfg.get("channel", "can0")
         self.packs: List[str] = list(cfg.get("packs") or [])
         self.period_s = float(cfg.get("period_s", 1.0))
-        self.field_map = dict(cfg.get("field_map") or DEFAULT_FIELD_MAP)
+        self.own_map: Dict[str, str] = dict(cfg.get("field_map") or {})      # empty: by name, per pack
         self.manufacturer = cfg.get("manufacturer", "SHEnergy")
         self.inverter = cfg.get("inverter")        # optional: the inverter device it feeds (cross-check)
         fields = cfg.get("fields") or {}
@@ -142,12 +188,14 @@ class VbmsInstance:
                 name, bl = _get(r, "name"), _get(r, "bit_length")
                 if name in _FLAGS and isinstance(bl, int) and bl > 0:
                     self.flag_widths[name] = min(self.flag_widths.get(name, bl), bl)
-        # the temperatures this instance puts on the wire: one a pack does not give would go out as
-        # 0 °C (its bits stay zero), a real reading to an inverter (AUD-VBMS-2)
+        # the temperatures and the current this instance puts on the wire: one a pack does not give
+        # would go out as 0 °C or 0 A (its bits stay zero), a real reading to an inverter (AUD-VBMS-2)
         sent = {_get(r, "name") for rs in self.vbms._active_frames().values() for r in rs}
-        self.temps_needed = {k for k, fields in (("temp_max", {"max_cell_temp", "battery_temperature"}),
-                                                 ("temp_min", {"min_cell_temp"}))
+        self.needed = {k for k, fields in (("temp_max", {"max_cell_temp", "battery_temperature"}),
+                                                 ("temp_min", {"min_cell_temp"}),
+                                                 ("current", {"battery_current"}))
                              if fields & sent}            # mapped or not: the inverter reads the bits
+        self.limits_owed: Dict[str, frozenset] = {}      # per pack: the limits it gave while armed
         self._lock = threading.Lock()              # the executor, telemetry and the API all observe
         self._thread: Optional[threading.Thread] = None
         self._stop: Optional[threading.Event] = None
@@ -157,7 +205,26 @@ class VbmsInstance:
 
     def missing_temps(self, pack: Dict[str, Any]) -> List[str]:
         """The temperatures sent to the inverter that this pack does not give."""
-        return sorted(k for k in self.temps_needed if pack.get(k) is None)
+        return [k for k in self._missing(pack) if k != "current"]
+
+    def _missing(self, pack: Dict[str, Any]) -> List[str]:
+        return sorted(k for k in self.needed if pack.get(k) is None)
+
+    def left_out(self, pack: PackValues) -> List[Dict[str, Any]]:
+        """Why this pack may not be counted, in every reason that holds now; [] when it may."""
+        out: List[Dict[str, Any]] = []
+        beside = pack.by_name and len(self.packs) > 1
+        # a sensor failure or a module count that stopped coming is not "none": it is not known
+        gone = ([k for k in ("soc", "voltage") if pack.get(k) is None] + self._missing(pack)
+                + pack.unknown_faults + (["modules"] if beside and "modules" in pack.asked and "modules" not in pack else []))
+        if gone:
+            out.append({"why": "not_read", "fields": gone})
+        if pack.faults:
+            out.append({"why": "sensor_fault", "fields": list(pack.faults)})
+        # beside others only: a bank read as one source is what a one-source instance is for
+        if beside and pack.get("modules", 1) > 1:
+            out.append({"why": "is_a_bank", "modules": pack["modules"]})
+        return out
 
     @property
     def armed(self) -> bool:
@@ -178,8 +245,10 @@ class VbmsManager:
                  gate: Optional[Callable[[], Optional[str]]] = None,
                  clock: Callable[[], float] = time.monotonic,
                  wall: Callable[[], float] = time.time,
-                 state_path: Optional[Path] = None):
+                 state_path: Optional[Path] = None,
+                 selected: Optional[Callable[[str], Optional[Iterable[str]]]] = None):
         self.read_value = read_value          # (device_id, store_field) -> value | None
+        self._selected = selected or (lambda _dev: None)     # device_id -> the fields it is set to read
         self.load_profile = load_profile      # profile name -> CAN rows
         self._tx_factory = tx_factory         # channel -> CanTx (default: SocketCanTx)
         self._clock = clock
@@ -322,27 +391,50 @@ class VbmsManager:
                 logger.error("virtual BMS: could not save pack admission state (%s)", e)
 
     # ── live values (measured aggregation + EMS control) ──────────────────
-    def _read_packs(self, inst: VbmsInstance) -> Dict[str, Dict[str, Any]]:
-        """``{pack device: its canonical values}`` for every pack that returned anything."""
-        out: Dict[str, Dict[str, Any]] = {}
+    def map_of(self, own: Optional[Dict[str, str]], dev: str) -> PackMap:
+        return pack_field_map(own, self._selected(dev))
+
+    def _read_packs(self, inst: VbmsInstance) -> Dict[str, PackValues]:
+        """``{pack device: its canonical values}`` for every configured pack, also one that gave nothing."""
+        out = {}
         for dev in inst.packs:
-            p: Dict[str, Any] = {}
-            limits: Dict[str, List[Optional[float]]] = {}
-            for store_field, agg_key in inst.field_map.items():
-                v = self.read_value(dev, store_field)
-                if agg_key in _LIMIT_KEYS:
-                    limits.setdefault(agg_key, []).append(_amps(v))
-                elif v is not None:
-                    p[agg_key] = v
-            # a pack's own limit: the lowest of its mapped readings, and none at all unless every
-            # one of them is there and is a number — absent means 0 (``derate``), and is said
-            p.update({k: min(vs) for k, vs in limits.items() if None not in vs})
-            if p:
-                out[dev] = p
+            p = out[dev] = self._read_pack(self.map_of(inst.own_map, dev), dev)
+            # while it is armed, a limit the pack gave stays owed: taking the measurement off the
+            # pack must not raise the bank to what is left
+            p.mapped |= inst.limits_owed.get(dev, frozenset()) if inst.armed else frozenset()
+            inst.limits_owed[dev] = p.mapped
         return out
 
+    def _read_pack(self, pm: PackMap, dev: str) -> PackValues:
+        p = PackValues(asked=pm.fields.values(), mapped=_LIMIT_KEYS & set(pm.fields.values()), by_name=pm.by_name)
+        p.not_read = list(pm.absent)
+        limits: Dict[str, List[Optional[float]]] = {}
+        for field, key in pm.fields.items():
+            v = self.read_value(dev, field)
+            if key in _LIMIT_KEYS:
+                v = _amps(v)
+                limits.setdefault(key, []).append(v)
+            elif key == "modules":
+                v = _amps(v)                     # a count, as a number whatever register it comes from
+                if v is not None:
+                    p[key] = int(v)
+            elif v is not None:
+                p[key] = v
+            if v is None:
+                p.not_read.append(field)
+        # a pack's own limit: the lowest of its mapped readings, and none at all unless every
+        # one of them is there and is a number — absent means 0 (``derate``), and is said
+        p.update({k: min(vs) for k, vs in limits.items() if None not in vs})
+        for f in pm.faults:
+            v = self.read_value(dev, f)
+            if v is None:
+                p.unknown_faults.append(f)
+            elif _is_set(v):
+                p.faults.append(f)
+        return p
+
     def pack_values(self, inst: VbmsInstance) -> List[Dict[str, Any]]:
-        return list(self._read_packs(inst).values())
+        return [p for p in self._read_packs(inst).values() if p]
 
     def _evaluate(self, inst: VbmsInstance,
                   by_dev: Dict[str, Dict[str, Any]]) -> Tuple[str, List[Dict[str, Any]], float]:
@@ -357,7 +449,7 @@ class VbmsManager:
         back only after ``return_after_s`` (R2D-VBMS-3), and the limits ramp up from 0."""
         with inst._lock:
             now = self._clock()
-            fresh = [d for d, p in by_dev.items() if eligible([p]) and not inst.missing_temps(p)]
+            fresh = [d for d, p in by_dev.items() if not inst.left_out(p)]
             admitted = inst.admission.observe(fresh, now)
             changed = inst.admission.dirty
             if len(admitted) >= inst.min_packs:
@@ -383,7 +475,7 @@ class VbmsManager:
         if data_state != "ok":
             control.update(_NO_FLOW)
         else:
-            derate(control, admitted, len(inst.packs), inst.pack_limits, set(inst.field_map.values()))
+            derate(control, admitted, len(inst.packs), inst.pack_limits)
         measured = aggregate_bank([{k: v for k, v in p.items() if k not in _FLAGS}
                                    for p in admitted])
         for field in _FLAGS:
@@ -438,19 +530,22 @@ class VbmsManager:
         ``transmitting`` (whole sets reach the CAN interface; whether the inverter took them is not
         known), ``last_error`` (why the last cycle sent nothing — also after the executor ended) and
         ``limits_missing`` (packs whose own mapped limit is absent: that side is held at 0) and
-        ``temps_missing`` (packs left out: a temperature sent to the inverter is not read from them)."""
+        ``left_out`` (packs that may not be counted, each with every reason) and ``temps_missing`` (those
+        of them that do not give a temperature sent to the inverter)."""
         rt = inst.runtime
         error = getattr(rt, "revoked", None) or getattr(rt, "refused", None)
         sent_at = getattr(rt, "sent_at", None)
         ago = None if sent_at is None else round(time.monotonic() - sent_at, 1)
         missing = {field: [d for d in inst.packs
-                           if any(by_dev.get(d) is a for a in admitted) and key not in by_dev[d]]
-                   for field, key in CURRENT_LIMITS if key in inst.field_map.values()}
+                           if any(by_dev.get(d) is a for a in admitted) and key in by_dev[d].mapped
+                           and key not in by_dev[d]]
+                   for field, key in CURRENT_LIMITS}
         return {"transmitting": bool(inst.running and not error and data != "silent" and ago is not None
                                      and ago <= max(LOST_AFTER_S, 3 * inst.period_s)),
                 "sent_ago_s": ago, "last_error": error,
                 "limits_missing": {f: ds for f, ds in missing.items() if ds},
-                "temps_missing": {d: gone for d in inst.packs if d in by_dev
+                "left_out": {d: why for d in inst.packs for why in [inst.left_out(by_dev[d])] if why},
+                "temps_missing": {d: gone for d in inst.packs if by_dev[d]
                                   for gone in [inst.missing_temps(by_dev[d])] if gone}}
 
     def state(self, inst: VbmsInstance) -> Dict[str, Any]:
@@ -493,9 +588,10 @@ class VbmsManager:
             admission = inst.admission.snapshot(now)
         packs = []
         for dev in inst.packs:
-            vals = by_dev.get(dev, {})
+            vals = by_dev[dev]
             packs.append({"id": dev, "values": vals,
-                          "eligible": bool(eligible([vals])) and not inst.missing_temps(vals),
+                          "eligible": not inst.left_out(vals), "left_out": inst.left_out(vals),
+                          "not_read": sorted(vals.not_read),
                           "admission": admission[dev]["state"]})
         out = {"packs": packs, "sends": sends,
                "sent_as": dict(SENT_AS),                     # pack key → the sent field it feeds
@@ -697,5 +793,5 @@ class VbmsManager:
                         "packs": [p for p in packs if isinstance(p, str)] if isinstance(packs, list) else [],
                         "packs_live": 0, "admission": {}, "min_packs": None, "data_state": "silent",
                         "transmitting": False, "sent_ago_s": None, "last_error": None,
-                        "limits_missing": {}, "temps_missing": {}, "not_built": why}
+                        "limits_missing": {}, "temps_missing": {}, "left_out": {}, "not_built": why}
         return out

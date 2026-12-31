@@ -1,5 +1,5 @@
 # Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
-# Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
+# Copyright (C) 2024-2026 Stefan Maldaianu <ana@multibus.dev>  — AGPL-3.0-or-later
 """Security lot A5, part 2 (ADR-0057, full audit 2026-11-30).
 
 A5-05  the `ha` role is said to be admin-equivalent wherever it is described; the HA bundle route
@@ -85,13 +85,13 @@ def test_the_security_model_says_tokens_unused_for_30_days():
 def test_machine_traffic_does_not_rotate_people_out_of_the_audit(tmp_path):
     from multibus.core.audit import AuditLog
     log = AuditLog(str(tmp_path / "audit.jsonl"), rotate_bytes=4096, keep=2)
-    log.append(user="stefan", ip="10.0.0.2", action="PUT /api/rules/hp-return-room", target="hp-return-room")
+    log.append(user="ana", ip="10.0.0.2", action="PUT /api/rules/buffer-return", target="buffer-return")
     for i in range(2000):
         log.append(user="token:ems", ip="10.0.0.9", action="command", target=f"gx setpoint {i}",
                    detail={"value": i})
         log.append(user="token:mbg-ha", ip="10.0.0.8", action="POST /api/alerts/fire", target="")
-    people = [e for e in log.recent(limit=10_000) if e["user"] == "stefan"]
-    assert people and people[0]["action"] == "PUT /api/rules/hp-return-room"
+    people = [e for e in log.recent(limit=10_000) if e["user"] == "ana"]
+    assert people and people[0]["action"] == "PUT /api/rules/buffer-return"
     assert (tmp_path / "audit-machine.jsonl").exists()
     assert "command" not in (tmp_path / "audit.jsonl").read_text()
 
@@ -138,12 +138,12 @@ def test_the_audit_page_shows_people_by_default(tmp_path):
     cfg = write_config(tmp_path, extra_yaml="")
     app, _ = create_api(cfg, None, None, None, devices=[(d, None) for d in cfg.devices])
     app.state.audit_log.append(user="ems", ip="-", action="command", target="gx x")
-    app.state.audit_log.append(user="stefan", ip="-", action="PUT /api/settings")
+    app.state.audit_log.append(user="ana", ip="-", action="PUT /api/settings")
     c = TestClient(app, raise_server_exceptions=False)
     users = [e["user"] for e in c.get("/api/audit").json()["entries"]]
-    assert "stefan" in users and "ems" not in users
+    assert "ana" in users and "ems" not in users
     users = [e["user"] for e in c.get("/api/audit?stream=all").json()["entries"]]
-    assert "stefan" in users and "ems" in users
+    assert "ana" in users and "ems" in users
     assert "ems" not in c.get("/api/audit/export.csv").text
     assert "ems" in c.get("/api/audit/export.csv?stream=all").text
 

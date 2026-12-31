@@ -5,8 +5,7 @@
 An editor shows part of what a device or an installation stores. Saving it
 unchanged must change nothing — yet a form that rebuilds the config from the
 fields it shows drops everything else: a serial line's baud and parity, a
-device's bridge, a source's tuning (the 2026-10-20 bank outage was one such
-loss). The PUT routes therefore merge what is stored under what is sent:
+device's bridge, a source's tuning (a battery bank once lost its port that way). The PUT routes therefore merge what is stored under what is sent:
 
 - **same protocol → every stored key the payload does not carry is kept;**
 - **an explicit ``None`` clears a key;**

@@ -30,7 +30,8 @@ from ..payload import flag, number
 from multibus.transports.serial.bridge_diag import DEFAULT_THRESHOLDS as DEFAULT_BRIDGE_THRESHOLDS
 from multibus.outputs.alerting.vmeter_alerts import DEFAULT_VMETER_THRESHOLDS
 
-from ._shared import blind_edit as _blind_edit, saved_or_undone as _saved_or_undone, secrets_visible as _secrets_visible
+from ._shared import (blind_edit as _blind_edit, feeds_status, saved_or_undone as _saved_or_undone,
+                      secrets_visible as _secrets_visible)
 
 _TEST_FIRE_COOLDOWN_S = 10.0
 _HDR_MASK = "••••••"      # ●●●●●● — masked header value
@@ -82,14 +83,12 @@ def build(ctx) -> APIRouter:
         import csv
         import io as _io
 
-        def _safe(v):
-            # CSV formula-injection guard: a spreadsheet executes a cell that
-            # starts with = + - @ (or a tab/CR before one). Prefix a quote so
-            # audit content (usernames, targets) can't run as a formula.
-            s = "" if v is None else str(v)
-            return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
-
         from multibus.core import clock
+        from multibus.core.csv_cells import text
+
+        def _safe(v):
+            return "" if v is None else text(v)      # what people typed must not run as a formula
+
         buf = _io.StringIO()
         w = csv.writer(buf)
         w.writerow(["time", "user", "ip", "action", "target", "status", "detail"])
@@ -113,12 +112,14 @@ def build(ctx) -> APIRouter:
         """Alerting config/status + recently fired alerts."""
         return {"status": alert_mgr.status(),
                 "alerts": alert_mgr.recent(min(max(1, limit), 100))}
+    feeds_status(ctx, "alerts", lambda: {"status": alert_mgr.status()})
 
     @r.get("/api/alarms")
     async def get_alarms(history: int = 100):
         """The alarm list (ADR-0073): what is wrong or not yet acknowledged, and what
         was (newest first, up to ``history``)."""
         return alert_mgr.alarms.view(min(max(0, history), 500))
+    feeds_status(ctx, "alarmList", lambda: alert_mgr.alarms.view(0))
 
     @r.post("/api/alarms/ack")
     def acknowledge_alarms(request: Request, payload: Dict = Body(...)):

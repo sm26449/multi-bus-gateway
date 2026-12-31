@@ -47,8 +47,8 @@ const fx = {
   vm: () => ({ instances: [{ name: 'Grid meter', template: 'sdm630', port: 502, enabled: true, running: true, state: 'ok', conn_count: 1, connections: [{ ip: '192.0.2.20', port: 40001 }], req_rate: 2, requests: 900, errors: 0, bytes_rx: 2048, bytes_tx: 4096, freshness_age_s: 0.5 }] }),
   res: () => ({ cpu_pct: 3.4, rss_mb: 142, threads: 31, open_fds: 60, tcp_established: 14, uptime_s: 3 * 86400, num_cpus: 4 }),
   rules: () => ({ rules: [
-    { id: 'ov-u1', label: 'Over-voltage U1', enabled: true, mode: 'armed', kind: 'steps', target: { device: 'pv-u1', command: 'power_limit' }, live: { state: 'normal', units: { 'pv-u1': {} }, last: { ts: Date.now() / 1000 - 30, action: 'hold' } } },
-    { id: 'export-cap', label: 'Export cap', enabled: true, mode: 'shadow', kind: 'trim', target: { device: 'pv-u1', command: 'power_limit' }, live: { state: 'holding', units: {} } },
+    { id: 'ov-inv1', label: 'Over-voltage U1', enabled: true, mode: 'armed', kind: 'steps', target: { device: 'pv-u1', command: 'power_limit' }, live: { state: 'normal', units: { 'pv-u1': {} }, last: { ts: Date.now() / 1000 - 30, action: 'hold' } } },
+    { id: 'export-limit', label: 'Export cap', enabled: true, mode: 'shadow', kind: 'trim', target: { device: 'pv-u1', command: 'power_limit' }, live: { state: 'holding', units: {} } },
     { id: 'pump', label: 'Pump on sun', enabled: true, mode: 'armed', kind: 'condition', target: { device: 'vfd', command: 'run' }, live: { state: 'unbound', error: 'unknown name "x"', units: {} } },
     { id: 'old', label: 'Old rule', enabled: false, mode: 'armed', kind: 'condition', target: { device: 'vfd', command: 'run' }, live: { state: 'lowering', units: {} } },
   ] }),
@@ -59,6 +59,9 @@ const fx = {
   bus: () => ({ role: 'active', listened: [], polled: [{ bus: '/dev/ttyUSB0', devices: ['sensor-01'], answering: true }] }),
   fleet: () => ({ devices: [], endpoints: [] }),
   alerts: () => ({ status: { enabled: true, channels: ['mqtt'], thresholds: { latency_ms: 1500 } }, alerts: [{ ts: Date.now() / 1000 - 60, severity: 'error', source: 'Heat pump', message: 'down' }] }),
+  // the menu's sign asks the same views in one answer
+  attention: () => ({ failed: [], health: { role: fx.health().role }, fleet: fx.fleet(), vm: fx.vm(), rules: fx.rules(), sequences: fx.sequences(),
+    bridges: fx.bridges(), opcua: fx.opcua(), res: fx.res(), alerts: fx.alerts(), alarmList: { alarms: [] } }),
   extraEvents: [],
   events: () => ({ events: [
     ...fx.extraEvents,
@@ -70,7 +73,7 @@ const fx = {
 };
 const ROUTES = [['/api/fleet', 'fleet'], ['/api/status/resources', 'res'], ['/api/status', 'status'], ['/health', 'health'], ['/api/virtual-meters', 'vm'],
   ['/api/rules', 'rules'], ['/api/sequences', 'sequences'], ['/api/bridges', 'bridges'], ['/api/opcua', 'opcua'],
-  ['/api/role/bus', 'bus'], ['/api/alerts', 'alerts'], ['/api/events', 'events']];
+  ['/api/role/bus', 'bus'], ['/api/alerts', 'alerts'], ['/api/events', 'events'], ['/api/attention', 'attention']];
 let statusHits = 0;
 const T0 = Date.now() / 1000;      // event times are fixed: a log does not rewrite its past
 const routeHits = {};
@@ -124,8 +127,8 @@ try {
   // pills
   const pillDev = await page.locator('#stPills [data-key="devices"] .st-pill-value').innerText();
   check('pill: devices online of enabled (disabled left out)', pillDev === '21/24', pillDev);
-  const titlebar = await page.locator('#devicesOnlineCount').innerText().catch(() => '');
-  check('titlebar count agrees with the pill', titlebar === pillDev, `${titlebar} vs ${pillDev}`);
+  const sign = await page.locator('#mainNav .sign-badge').innerText(), listed = /\d+$/.exec(await page.locator('.st-attn-title').innerText())?.[0];
+  check('the menu\'s sign counts what the page lists', sign.trim() === listed, `${sign} vs ${listed}`);
   check('pill: automation counts armed and shadow', /2/.test(await page.locator('#stPills [data-key="automation"]').innerText()));
 
   // devices tab: worst first, filters, search
@@ -246,13 +249,18 @@ try {
     JSON.stringify({ firstVisible, stillVisible, rows: await evRows(), top: await page.evaluate(() => document.getElementById('stEventsBox').scrollTop) }));
   fx.extraEvents = [];
 
-  // a rule opened from Status is highlighted, and stays so after the Rules page redraws
+  // a rule opened from Status opens its own page, and stays there after the page redraws
   await page.click('#stTab-devices');
   await page.click('#stAttention .st-issue[data-key="rule:pump"] button');
-  await page.waitForSelector('[data-rule="pump"].st-highlight');
-  check('openRule: highlighted', true);
+  await page.waitForSelector('#rulePage [data-rule="pump"]');
+  await page.waitForTimeout(400);
+  const onRule = () => page.evaluate(() => ({ hash: location.hash, shown: !!document.querySelector('#rulePage [data-rule="pump"]')?.offsetParent,
+    list: !!document.getElementById('rulesContent').offsetParent, focus: !!document.activeElement?.closest('#rulePage') }));
+  let at = await onRule();
+  check('openRule: its page is open, with its address and the focus on it', at.hash === '#/rules/pump' && at.shown && !at.list && at.focus, JSON.stringify(at));
   await page.waitForTimeout(5600);
-  check('openRule: still highlighted after the Rules refresh', await page.locator('[data-rule="pump"].st-highlight').count() === 1);
+  at = await onRule();
+  check('openRule: still there, focus kept, after the page refreshes', at.hash === '#/rules/pump' && at.shown && at.focus, JSON.stringify(at));
 
   // leaving Status keeps the titlebar's own refresh alive
   await page.click('[data-page="dashboard"]');

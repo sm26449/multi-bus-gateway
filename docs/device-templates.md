@@ -155,6 +155,12 @@ Built-in templates are read-only. **Duplicate** one to start from it.
      command, a setup step or a raw write, goes out as one FC6 per
      register, in order, and stops at the first refusal. The Delta VFD-EL
      answers only FC3, FC6 and FC8 ([delta-vfd-el.md](delta-vfd-el.md)).
+   - **FC16 writes only (never FC6)** (`fc16_only`): the opposite, for a
+     device that hangs on FC6 or has no FC6 (Deye). Every write to holding
+     registers goes out as FC16, one register included, whoever asks: a
+     command, a rule, a setup step, a raw write or a lease that ends. A raw
+     write with `prefer_fc6` is refused (422). A template cannot have both
+     this and `single_register_writes`.
    - **Pause after connecting (s)** (`connect_settle_s`, Raw JSON only, in
      `protocol`): for a gateway that ignores the first seconds after a TCP
      connect, such as a Huawei SDongle or some serial bridges. Every new
@@ -476,6 +482,15 @@ imports it: it is validated row by row, and an existing id asks before
 overwriting. A template is a plain file, safe to share. It holds no
 addresses of your devices, no credentials, no values.
 
+### Preview, untested
+
+`"maturity": "preview"` in the header says that nobody has tried the map on a device yet. The gateway
+shows it wherever the template is offered, and *Templates* can filter by it. Such a map only reads: it has
+no commands. Its first note says what to compare. When somebody with the device has compared the values
+with its own display (the sign of power first), the word is removed and the version becomes 1.0.0. To say
+how one went, use the *Device template report* form on GitHub; leave out serial numbers, addresses and
+where the installation is. The editor has the same choice under *Details*.
+
 ## 9. Advanced: calculated fields, commands, display, scan recognition
 
 Everything a template carries beyond its rows is edited in the editor's
@@ -560,7 +575,9 @@ A minimal complete template:
 | `category` | — | section it is shown under |
 | `poll_group` | `normal` | which read rate |
 | `enum` / `bits` | — | decode a code into a word, or a status word into named bits |
+| `format` | — | `hhmm`: a register that holds hour × 100 + minute is shown as a time of day, `555` → `05:55`, `2400` → `24:00`; what is no time (`1290`) is shown as the number. Text in the pages, the API and MQTT; formulas, rules, thresholds and InfluxDB keep the number. A write takes `555` and `05:55`. `valid_min` / `valid_max` are checked on the number. Not together with `enum`, `bits`, `scale`, `offset` or the counter flags |
 | `valid_min` / `valid_max` | — | plausibility range of the engineering value (after scale/offset), inclusive: a value outside it is dropped as missing, never published or stored. On a listen-only tap a window where most guarded rows are out of range is discarded whole (a mis-paired frame). Counted per device as `implausible` / `implausible_windows` |
+| `part_of` | — | `{total: <name>, others: [<names>]}`: this counter is one part of a total. A device that answers the total here is not believed, the last good value stays. Needs `monotonic: true`; Modbus only |
 | `writable`, `write_min`, `write_max`, `write_allowed`, `write_safe` | — | the write envelope ([MANUAL §14](MANUAL.md#14-modbus-writes--dead-man-leases)) |
 | `json_path` | — | HTTP/MQTT: where the value is in the payload |
 | `topic` | — | MQTT: the row's own topic; `~/leaf` is relative to the device's |

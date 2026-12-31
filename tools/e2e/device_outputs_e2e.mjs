@@ -202,7 +202,7 @@ try {
   await page.evaluate(() => { try { localStorage.setItem('mbg-lang', 'en'); } catch (e) {} });
   await ctx.close();
 
-  // a phone: the list is a row, the open one in view, nothing wider than the screen
+  // a phone: the list wraps, every output in sight, nothing wider than the screen
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const pp = await phone.newPage();
   pp.on('pageerror', e => errs.push(String(e)));
@@ -210,7 +210,8 @@ try {
   await open(pp, 'vfd1');
   const nav = await pp.locator('.outputs-nav').boundingBox();
   const act = await pp.locator('.outputs-nav-item.active').boundingBox();
-  check('on a phone the list is one row', nav && nav.height < 140, nav);
+  const cut = await pp.locator('.outputs-nav').evaluate(n => [...n.children].filter(e => { const r = e.getBoundingClientRect(); return r.left < 0 || r.right > innerWidth + 1; }).length);
+  check('on a phone no output of the list is cut off', nav && !cut && nav.height < 320, { ...nav, cut });
   check('…with the open output in view', act && act.x >= 0 && act.x + act.width <= 390 + 1, act);
   check('…and no sideways page scroll', await pp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
   await phone.close();

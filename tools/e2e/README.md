@@ -13,12 +13,13 @@ before running.** The `*_model_test.mjs` files are logic/DOM-model checks (no br
 - **Throwaway gateway:** `tools/e2e/fixture_up.sh VARIANT PORT [--writes] [--login PWD]` starts
   `mbg-fx-<VARIANT>` on `127.0.0.1:PORT` running this checkout's `ui/`+`multibus/`, reaching only
   its own loopback. Stop it: `docker rm -f mbg-fx-<VARIANT>`.
+- **Run all, several at a time:** `tools/e2e/run_par.sh` (`E2E_JOBS` lanes, 4; the same scripts, fixtures and verdicts).
 - **Run all (one at a time, each on a fresh gateway):** `tools/e2e/run_all.sh` → `results.tsv`
   + per-script logs; subset with `RUN_ONLY=rules_e2e,dialogs_e2e` (`ONLY=` still works; it is
   kept away from the scripts, a few of which read `ONLY` as their own filter). A script that
   exits 0 without one `PASS`/`✓` line is a FAIL. **Every new script is registered in
   `run_all.sh`** (`R` with its fixture, or `S` with why it is not run): a full run fails an
-  unregistered one, and `tests/meta/test_e2e_registered.py` says it in the normal suite. `cmd_dispatch_live/run.sh` and
+  unregistered one, and `tests/meta/test_e2e_registered.py` says it in the normal suite. `cmd_dispatch_live/run.sh` (development tree only) and
   `can_vcan/run.sh` run through their **own** `run.sh` and hold `/tmp/mbg-pytest.lock` — don't
   wrap those in `flock`.
 
@@ -29,7 +30,7 @@ before running.** The `*_model_test.mjs` files are logic/DOM-model checks (no br
 | `safety` | 18087 | general devices / UI (the default) |
 | `plant` | 18085 | installations & plant groups |
 | `drive` | 18090 | rules / VFD / power control |
-| `cmdui` | — | named commands + bindings |
+| `cmdui` | — | named commands + bindings; with `--writes --login`: `quick_actions_e2e` |
 | `types` | — | device types & identity |
 | `qa` | — | 3.97 design-conformance sweep |
 | `endpoint` / `fronius` | — | endpoint page / Fronius (`fronius` adds a fake Solar API container) |
@@ -43,8 +44,8 @@ before running.** The `*_model_test.mjs` files are logic/DOM-model checks (no br
 | Devices (add/edit/view/CRUD) | `add_device_new`, `device_page`, `device_edit_modal`, `connform` | `safety` / `types` | `#/devices` |
 | Installations & plants | `installations_step3`, `plant_wizard`, `plant_groups`, `linked_meter` | `plant` | `#/installations` |
 | **Virtual BMS** | `vbms_create`, `vbms_crud`, `vbms_arm` | `vbmsdev` + `MBG_FX_VCAN=1` | `#/vbms` |
-| Rules & control | `rules_e2e`, `rules_layers`, `rules_schedule`, `rules_trim`, `ov_tuning`, `rules_tuning` (safety), `sequences` | `drive` | Configuration → Rules |
-| Named commands | `commands_e2e`, `command_binding`, `command_ownership_lead`, `mqtt_commands` | `cmdui` | see script header |
+| Rules & control | `rules_e2e`, `rules_layers`, `rules_schedule`, `rules_trim`, `ov_tuning`, `rules_tuning` (safety), `sequences` | `drive` | Automations: `#/rules`, `#/rules/<id>`, `#/sequences` |
+| Named commands | `commands_e2e`, `command_binding`, `command_ownership_lead`, `mqtt_commands`, `quick_actions` | `cmdui` | see script header |
 | **Status / health / alerts** | `status_page`, `ui_truth` (pauses its container), `lease_refused`, `status_issues_expand`, `alertd_settings`, `influx_heartbeat` | `safety` | Status subtabs `#stTab-outputs` (alerts/outputs), `#stTab-gateway`, `#stTab-automation` |
 | Fleet | `fleet_attention_strip`, `fleet_stable_dom`, `fleet_stale_values` | `safety` | fleet view |
 | Bridges & serial | `bridges_e2e`, `bridges_p3`, `bridge_ports`, `serial_ports`, `rtu_tap_device` | `safety` | `#/devices` (bridge flows) |
@@ -378,12 +379,16 @@ Open pages and menus the way a user does, so the next reorganisation of the
 UI changes one helper and not forty scripts:
 
 - `openPage(page, 'rules')` — a top-level link, or its submenu first
-  (Configuration ▾ → Rules); on a phone, the Navigation disclosure first.
+  (Assets ▾ → Templates); on a phone, the Navigation disclosure first.
 - `freshPage(page, 'devices')` — the same, and the page's data drawn again:
   clicking the link of the page already shown does nothing, so a script that
   waits for a value to change there reloads it first.
-- `ruleOverride(page, ruleId, 'clamp' | 'pause' | 'force')` — a rule card's
-  Overrides ▾ menu, then the item.
+- `openRulesList(page)` — the list of rules, every group unfolded;
+  `openRule(page, ruleId, tab)` — a rule's own page (`now`, `history`,
+  `logic`, `versions`); `ruleText(page, ruleId, ...tabs)` — what they say.
+- `ruleAction(page, ruleId, 'deleteRule')` — a button of the rule's page, or an
+  item of its ⋯ menu; `ruleOverride(page, ruleId, 'clamp' | 'pause' | 'force')`
+  the same, for its overrides.
 
 ## Dialogs in a test (`lib/dialogs.mjs`)
 
@@ -428,7 +433,7 @@ Extra setup some scripts need on `mbg-fx-safety`:
       curl -XPUT -H 'Content-Type: application/json' localhost:18087/api/attributes/site/location \
         -d '{"latitude_deg":48.86,"longitude_deg":2.35}'
       curl -XPUT -H 'Content-Type: application/json' localhost:18087/api/attributes/devices/umg512/grid_connection \
-        -d '{"role":"connection_point","max_export_kw":45,"max_import_kw":60}'
+        -d '{"role":"connection_point","max_export_kw":100,"max_import_kw":80}'
 
 - `endpoint_outputs_e2e` — the fake pack bus:
   `docker cp tools/e2e/tap_feeder.py mbg-fx-safety:/tmp/ && docker exec -d -u 10001 -e TAP_UNITS=2,3 mbg-fx-safety python /tmp/tap_feeder.py`
@@ -532,7 +537,7 @@ what the History chart draws at desktop and phone sizes (G3), and the
 Monitor's group headings (G4).
 
 `ui_g_findings_e2e.mjs` checks the same in a browser on the demo gateway
-(`tools/demo/demo_up.sh`), read-only: the UPS's row against `/api/fleet`,
+(a script of the development tree, not in the public one), read-only: the UPS's row against `/api/fleet`,
 its page's `/api/values` and its input meter; every connection kind in en and
 ro; History at 1440 and 390 px; the Monitor's headings and their keyboard
 use. Screenshots go to `SHOTS_DIR`.

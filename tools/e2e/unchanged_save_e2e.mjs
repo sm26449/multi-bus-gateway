@@ -207,13 +207,13 @@ try {
   // a real change to an armed rule asks first, and a "no" sends nothing
   dlg.answer = false;
   dlg.seen.length = 0;
-  await page.evaluate(() => window.app.openRuleModal('ov-u1'));
+  await page.evaluate(() => window.app.openRuleModal('ov-inv1'));
   await page.waitForSelector('#rlLabel');
   await page.fill('#rlLabel', 'Over-voltage · changed');
   await page.click('#ruleModal [data-rule-save]');
   await page.waitForTimeout(400);
   check('rule: changing an armed rule asks first, "no" keeps it',
-        said().some(m => /armed/i.test(m)) && (await rules())['ov-u1'].raw.label === before['ov-u1'].raw.label, said().join(' | '));
+        said().some(m => /armed/i.test(m)) && (await rules())['ov-inv1'].raw.label === before['ov-inv1'].raw.label, said().join(' | '));
   dlg.answer = true;
   await page.evaluate(() => window.app.closeModal('ruleModal'));
   // clearing a field clears it
@@ -231,22 +231,22 @@ try {
   const oy = (await rules())['ov-yield'].raw;
   check('rule: clearing the priority clears it, "no opinion" stays', !('priority' in oy) && oy.normal === null, JSON.stringify(oy));
   // an emptied value is an error, never a silent "no opinion"
-  await page.evaluate(() => window.app.openRuleModal('ov-u1'));
+  await page.evaluate(() => window.app.openRuleModal('ov-inv1'));
   await page.waitForSelector('#rlNormal');
   await page.fill('#rlNormal', '');
   dlg.seen.length = 0;
   await page.click('#ruleModal [data-rule-save]');
   await page.waitForTimeout(400);
   check('rule: an emptied Normal is refused in the form',
-        /No opinion|Fără opinie/.test(await page.locator('#ruleFeedback').innerText()) && (await rules())['ov-u1'].raw.normal?.value === 100);
+        /No opinion|Fără opinie/.test(await page.locator('#ruleFeedback').innerText()) && (await rules())['ov-inv1'].raw.normal?.value === 100);
   await page.evaluate(() => window.app.closeModal('ruleModal'));
   // leaving armed asks, names the safe values, and a "no" sends nothing
   dlg.answer = false;
   dlg.seen.length = 0;
-  await page.evaluate(() => window.app.setRuleMode('ov-u1', 'shadow'));
+  await page.evaluate(() => window.app.setRuleMode('ov-inv1', 'shadow'));
   await page.waitForTimeout(400);
   check('rule: leaving armed asks first and names the safe values', said().some(m => /value=100/.test(m)), said().join(' | '));
-  check('rule: a "no" keeps it armed', (await rules())['ov-u1'].mode === 'armed');
+  check('rule: a "no" keeps it armed', (await rules())['ov-inv1'].mode === 'armed');
   dlg.answer = true;
 
   // ── templates ──

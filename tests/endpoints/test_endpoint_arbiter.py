@@ -4,7 +4,7 @@
 
 A cheap gateway — a Fronius DataManager, an RS-485-over-TCP bridge —
 serializes Modbus internally and serves a handful of clients. Measured on a
-production DataManager with five units behind it: a 50-register read costs
+DataManager with five units behind it: a 50-register read costs
 ~0.4 s when the gateway is the only caller and ~3 s when five of its own
 pollers race, with the aggregate rate falling below one read per second and
 fresh connections starting to time out. Concurrency there buys nothing and

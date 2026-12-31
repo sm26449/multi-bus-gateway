@@ -2,7 +2,7 @@
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """HA-DISC-1: the virtual meters' Home Assistant discovery configs are retained,
 so they are announced on (re)connect and on a config change — never on a timer
-(prod republished 18 configs every 5 minutes, 259 times in 21 h)."""
+(it once republished them all every 5 minutes)."""
 from types import SimpleNamespace
 
 import yaml

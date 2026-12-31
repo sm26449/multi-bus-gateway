@@ -1,9 +1,9 @@
 // Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 // Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
-/* Nav IA (Assets regroup): the navigation stays on ONE row. Dashboard and Status
- * are one click away; the rest group into THREE task submenus — Assets
- * (Devices/Virtual Meters/Virtual BMS), Configuration (Rules/Templates) and System
- * (Diagnostics/Settings) — built with the shared menu component, each link with
+/* Nav IA (Assets regroup): the navigation stays on ONE row. Dashboard, Actions,
+ * Automations (the rules and the sequences, ADR-0088) and Status are one click away; the
+ * rest group into THREE task submenus — Analysis (Energy/History/Alarms), Assets
+ * (Devices/Virtual Meters/Virtual BMS/DRM/Point list/Installation check/Templates) and System (Diagnostics/Settings) — built with the shared menu component, each link with
  * aria-current and the group trigger lit when a child is current. Fits RO/EN from
  * 1280 px. Under that (a tablet, a phone) everything opens flattened behind a "Navigation" disclosure
  * (Escape closes). Virtual BMS opens its own page.
@@ -34,17 +34,15 @@ try {
 
   check('one row inside the titlebar (no second bar)', await page.evaluate(() =>
     !!document.querySelector('.titlebar .nav-group #mainNav') && !document.querySelector('.nav-bar')));
-  check('top-level = Dashboard + Status + four group triggers', await page.evaluate(() => {
+  check('top-level = Dashboard + Actions + Automations + Status + Help + three group triggers', await page.evaluate(() => {
     const direct = [...document.querySelectorAll('#mainNav > .nav-tab[data-page]')].map(a => a.dataset.page).join(',');
-    return direct === 'dashboard,status'
-      && !!document.getElementById('navData') && !!document.getElementById('navAssets') && !!document.getElementById('navCfg') && !!document.getElementById('navSys');
+    return direct === 'dashboard,actions,rules,status,help'
+      && !!document.getElementById('navData') && !!document.getElementById('navAssets') && !document.getElementById('navCfg') && !!document.getElementById('navSys');
   }));
   check('Analysis = Energy/History/Alarms', await page.evaluate(() =>
     [...document.querySelectorAll('#navDataMenu .nav-tab[data-page]')].map(a => a.dataset.page).join(',') === 'energy,history,alarms'));
-  check('Assets = Devices/Virtual Meters/Virtual BMS', await page.evaluate(() =>
-    [...document.querySelectorAll('#navAssetsMenu .nav-tab[data-page]')].map(a => a.dataset.page).join(',') === 'devices,vmeters,vbms,points'));
-  check('Configuration = Rules/Templates', await page.evaluate(() =>
-    [...document.querySelectorAll('#navCfgMenu .nav-tab[data-page]')].map(a => a.dataset.page).join(',') === 'rules,templates'));
+  check('Assets = Devices/Virtual Meters/Virtual BMS/DRM/Point list/Installation check/Templates', await page.evaluate(() =>
+    [...document.querySelectorAll('#navAssetsMenu .nav-tab[data-page]')].map(a => a.dataset.page).join(',') === 'devices,vmeters,vbms,drm,points,check,templates'));
   check('System = Diagnostics/Settings', await page.evaluate(() =>
     [...document.querySelectorAll('#navSysMenu .nav-tab[data-page]')].map(a => a.dataset.page).join(',') === 'diagnostics,config'));
 
@@ -59,7 +57,7 @@ try {
     /#\/devices/.test(location.hash)
     && document.querySelector('#navAssetsMenu .nav-tab[data-page="devices"]').getAttribute('aria-current') === 'page'
     && document.getElementById('navAssets').classList.contains('active')
-    && !document.getElementById('navCfg').classList.contains('active')
+    && !document.getElementById('navData').classList.contains('active')
     && !document.getElementById('navSys').classList.contains('active')));
 
   // the Virtual BMS page is reachable from Assets (a real page since ADR-0037, no placeholder)
@@ -71,15 +69,28 @@ try {
     && !!document.getElementById('vbmsContent')
     && !document.querySelector('#vbmsPage .route-missing')));
 
-  // one-menu-at-a-time: opening Configuration closes Assets
-  await page.click('#navCfg'); await page.waitForTimeout(250);
-  check('opening Configuration closes any other open submenu', await page.evaluate(() =>
-    !document.getElementById('navCfgMenu').hidden
-    && document.getElementById('navAssetsMenu').hidden && document.getElementById('navSysMenu').hidden));
-  await page.click('#navCfgMenu .nav-tab[data-page="templates"]'); await page.waitForTimeout(400);
-  check('a Configuration item navigates + lights Configuration only', await page.evaluate(() =>
-    /#\/templates/.test(location.hash) && document.getElementById('navCfg').classList.contains('active')
-    && !document.getElementById('navAssets').classList.contains('active')));
+  // one-menu-at-a-time: opening Assets closes System
+  await page.click('#navSys'); await page.waitForTimeout(250);
+  const sysOpen = await page.locator('#navSysMenu').evaluate(el => !el.hidden);
+  await page.click('#navAssets'); await page.waitForTimeout(250);
+  check('opening Assets closes any other open submenu', sysOpen && await page.evaluate(() =>
+    !document.getElementById('navAssetsMenu').hidden
+    && document.getElementById('navSysMenu').hidden && document.getElementById('navDataMenu').hidden));
+  await page.click('#navAssetsMenu .nav-tab[data-page="templates"]'); await page.waitForTimeout(400);
+  check('Templates navigates from Assets + lights Assets only', await page.evaluate(() =>
+    /#\/templates/.test(location.hash) && document.getElementById('navAssets').classList.contains('active')
+    && !document.getElementById('navSys').classList.contains('active')));
+
+  // Automations is a top-level link: the rules, and the sequences beside them
+  const lit = () => page.evaluate(() => document.querySelector('#mainNav > .nav-tab[data-page="rules"]').getAttribute('aria-current') === 'page'
+    && !['navData', 'navAssets', 'navSys'].some(id => document.getElementById(id).classList.contains('active')));
+  await page.click('#mainNav > .nav-tab[data-page="rules"]'); await page.waitForTimeout(400);
+  check('Automations is top-level, opens the rules and clears all group triggers', await lit() && await page.evaluate(() => /#\/rules$/.test(location.hash)));
+  await page.click('#autoTab-sequences'); await page.waitForTimeout(300);
+  check('its Sequences tab has an address and keeps the entry lit', await lit() && await page.evaluate(() => /#\/sequences$/.test(location.hash)));
+  await page.goBack(); await page.waitForTimeout(400);
+  // a tab of the page on screen is not a new page (as on Settings and Status)
+  check('Back leaves the page, not its tab', await page.evaluate(() => /#\/templates/.test(location.hash)));
 
   // Status is a top-level link now; clicking it clears every group trigger
   await page.click('#mainNav > .nav-tab[data-page="status"]'); await page.waitForTimeout(400);
@@ -87,7 +98,7 @@ try {
     /#\/status/.test(location.hash)
     && document.querySelector('#mainNav > .nav-tab[data-page="status"]').getAttribute('aria-current') === 'page'
     && !document.getElementById('navAssets').classList.contains('active')
-    && !document.getElementById('navCfg').classList.contains('active')
+    && !document.getElementById('navData').classList.contains('active')
     && !document.getElementById('navSys').classList.contains('active')));
 
   // RO 1440 + EN 1300 still fit; at 1100 the tabs would lie over the pills
@@ -109,10 +120,10 @@ try {
   check('phone: Navigation disclosure shown, collapsed', await disc.isVisible() && await disc.getAttribute('aria-expanded') === 'false');
   await disc.click(); await page.waitForTimeout(200);
   check('phone: every destination (all submenus flattened) is reachable', await page.evaluate(() =>
-    ['dashboard', 'energy', 'history', 'alarms', 'devices', 'vmeters', 'vbms', 'points', 'rules', 'templates', 'diagnostics', 'config', 'status']
+    ['dashboard', 'actions', 'energy', 'history', 'alarms', 'devices', 'vmeters', 'vbms', 'drm', 'points', 'check', 'rules', 'templates', 'diagnostics', 'config', 'status', 'help']
       .every(p => { const a = document.querySelector(`#mainNav .nav-tab[data-page="${p}"] span`); return a && a.offsetParent; })));
   check('phone: the group triggers are hidden (flattened)', await page.evaluate(() =>
-    !document.getElementById('navAssets').offsetParent && !document.getElementById('navCfg').offsetParent && !document.getElementById('navSys').offsetParent));
+    !document.getElementById('navAssets').offsetParent && !document.getElementById('navData').offsetParent && !document.getElementById('navSys').offsetParent));
   await page.keyboard.press('Escape'); await page.waitForTimeout(200);
   check('phone: Escape closes and returns focus to the disclosure', await disc.getAttribute('aria-expanded') === 'false'
         && await page.evaluate(() => document.activeElement === document.getElementById('navDisclosure')));

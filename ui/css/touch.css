@@ -1,0 +1,36 @@
+/* Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+   Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later */
+/* What a finger aims at: 44 px at least, on a phone and on any touch screen.
+   A new control is added here, never sized for touch in its own sheet. #tap is no
+   element: an id in the list lets these two rules win over every part's own size. */
+@media (max-width: 768px), (pointer: coarse) {
+    :is(#tap, .btn, .btn-sm, .btn-action, .modal-close, .toast-close, .input, .form-input, .form-select, .find-search input, .st-search,
+        .config-main-tab, .st-tab, .seg-btn, .st-seg button, .tpl-adv-tab, .find-chip, .find-on-chip, .nav-disclosure,
+        .lang-select, .theme-toggle, .logout-btn, .status-sign, .device-switcher-btn, .monitor-item, .monitor-category-header,
+        .hint-banner-dismiss, .fleet-pin, .site-card-edit, .widget-edit-btn, .fleet-attn-item, .disclose-btn, .cbx-btn, .cbx-opt,
+        .dev-shell-tab, .dev-shell-stepbtn, .outputs-nav-item, .mbg-menu [role=menuitem], .reg-tick label, .attr-add > *, .help-row, .help-near a, .help-toc-fold a,
+        summary, label:has(> :is(input[type="checkbox"], input[type="radio"])):not(.toggle-switch, [class*="qe-"])) { min-height: var(--tap); align-content: center; }
+    :is(#tap, .btn, .btn-action, .modal-close, .toast-close, .st-seg button, .lang-select, .theme-toggle, .logout-btn, .hint-banner-dismiss,
+        .fleet-pin, .site-card-edit, .widget-edit-btn, .disclose-btn, .reg-tick label, .help-q) { min-width: var(--tap); justify-content: center; }
+    .monitor-item { display: flex; align-items: center; }
+    input:is([type="checkbox"], [type="radio"]):not(.seg-btn input) { width: 22px; height: 22px; }
+    .help-q { min-height: var(--tap); }
+    .section-header h2 .help-q { margin: -8px 0; }
+    /* a small link or a switch keeps its look; the place that takes the tap is taller */
+    :is(.toggle-switch, .ddv-verdict-link, .ub-inline) { position: relative; }
+    :is(.toggle-switch, .ddv-verdict-link, .ub-inline)::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: var(--tap); transform: translateY(-50%); }
+    /* links that follow each other in a line of text: rows further apart, not places that cover each other */
+    .tm-used { line-height: 32px; }
+    .tm-used .ub-inline::after { content: none; }
+    /* over a card's corner: the bigger button takes no more room */
+    .site-card-edit { top: 0; right: 0; }
+    .widget-edit-btn { margin: -10px -12px -10px 0; }
+}
+/* under 16 px, Safari on a phone zooms the page into the field that is tapped, and leaves it there */
+@media (pointer: coarse) {
+    :is(#tap #tap, input, select, textarea):not([type="checkbox"], [type="radio"], [type="color"], [type="range"]) { font-size: 16px; }
+}
+/* a tablet: the pin stays centred in its row */
+@media (min-width: 769px) and (pointer: coarse) {
+    .fleet-pin { top: calc(50% - 22px); right: 29px; }
+}

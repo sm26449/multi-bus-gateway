@@ -33,7 +33,6 @@ Object.assign(JanitzaMonitor.prototype, {
         d.starting = res && res.uptime_s < this.ALARM_START_S;
         d.fleet = fleet;
         this._alarms = d;
-        this._paintAlarmPill(d.counts);
         this._paintAlarms(el, d);
     },
 
@@ -166,12 +165,12 @@ Object.assign(JanitzaMonitor.prototype, {
     openAlarmTarget(type, id) {
         const seek = (sel, page) => {
             this._pendingFocus = { sel, until: Date.now() + 60000, done: false };
-            this.navigateTo(page);
+            if (page === 'sequences') this.showAutomations(page); else this.navigateTo(page);
             this._applyPendingFocus();
         };
         if (type === 'rule') this.openRule(id);
         else if (type === 'bridge') this.openBridge(id);
-        else if (type === 'sequence') seek(`[data-sequence="${CSS.escape(id)}"]`, 'rules');
+        else if (type === 'sequence') seek(`[data-sequence="${CSS.escape(id)}"]`, 'sequences');
         else if (type === 'virtual_meter') this.usedByOpen(type, id);
         else if (type === 'settings') this.openSettingsTab(id);
         else if (type === 'status') { this.navigateTo('status'); this.statusTab(id); }
@@ -245,35 +244,5 @@ Object.assign(JanitzaMonitor.prototype, {
             this.showToast('error', this.t('alarms.ackFailed', 'Not acknowledged'), e.message);
         }
         await this._loadAlarms();
-    },
-
-    // the phone's one status sign (M11): the worst of what the pills say; it
-    // opens the Status page
-    _paintStatusAll() {
-        const b = document.getElementById('statusAll');
-        if (!b) return;
-        const on = ['statusDevices', 'statusMqtt', 'statusInflux', 'statusVmeter'].map(id => document.getElementById(id))
-            .filter(p => p && !p.hidden && !p.classList.contains('disabled'));
-        const bad = on.filter(p => p.classList.contains('disconnected')), some = on.filter(p => p.classList.contains('partial'));
-        b.classList.toggle('disconnected', !!bad.length);
-        b.classList.toggle('partial', !bad.length && !!some.length);
-        b.classList.toggle('connected', !bad.length && !some.length);
-        const list = [...bad, ...some].map(p => p.getAttribute('aria-label'));
-        const say = list.length ? this.t('status.allBad', 'Status: {list}', { list: list.join('; ') }) : this.t('status.allFine', 'Status: everything works');
-        b.setAttribute('aria-label', say);
-        b.title = say;
-    },
-
-    _paintAlarmPill(c) {
-        const pill = document.getElementById('statusAlarms');
-        if (!pill || !c) return;
-        const n = c.unacknowledged || 0;
-        pill.hidden = !n && !c.active;
-        pill.classList.toggle('disconnected', c.worst === 'error');
-        pill.classList.toggle('partial', c.worst === 'warn');
-        pill.querySelector('#alarmsCount').textContent = String(n || c.active);
-        const say = this.t('alarms.pill', 'Alarms: {n} not acknowledged, {m} active', { n, m: c.active || 0 });
-        pill.title = say;
-        pill.setAttribute('aria-label', say);
     },
 });

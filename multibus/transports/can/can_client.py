@@ -40,6 +40,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from .can_link import link_state, listen_only, parse_listen_only  # noqa: F401 — the driver reports both
 from multibus.codec.can_signal import decode_signal, frame_key, signal_bits
 from multibus.codec.value_decode import apply_corrections
+from multibus.transports.driver import prepared
 from multibus.core import why as _why
 from multibus.transports.health import age_s, health
 
@@ -304,6 +305,7 @@ class CanClient:
 
     # ── the map ──────────────────────────────────────────────────────────────
     def update_registers(self, registers: list, poll_groups: dict = None) -> None:
+        registers = prepared(self, registers)
         by_frame: Dict[Tuple[int, bool], List[Any]] = {}
         for r in registers or []:
             k = frame_key(r)
@@ -455,8 +457,10 @@ class CanClient:
                 from multibus.codec.counter_filter import MonotonicFilter
                 cf = self._counter_filters.setdefault(key, MonotonicFilter())
             if getattr(r, 'daily', False):
-                from multibus.codec.counter_filter import DailyCounterFilter
-                df = self._daily_filters.setdefault(key, DailyCounterFilter())
+                from multibus.codec.counter_filter import DailyCounterFilter, known_of
+                df = self._daily_filters.get(key)
+                if df is None:
+                    df = self._daily_filters[key] = DailyCounterFilter(known=known_of(self, r))
             val = apply_corrections(raw, r, counter_filter=cf, daily_filter=df)
             if val is None:
                 continue

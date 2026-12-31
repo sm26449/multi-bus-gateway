@@ -76,6 +76,9 @@ class ApiCtx:
                          the `device` query parameter (the PQ recorder)
       device_runtime     decorator: one that acts but stores nothing (the
                          ETag said, never 412)
+      status_feeds       {name: view} — the Status page's feeds, each named by the
+                         route module that serves it (``_shared.feeds_status``);
+                         ``/api/attention`` asks them all
       write_primary_modbus callable(conn dict) — Settings → Modbus: the
                          primary's connection judged and written as its
                          PUT / PATCH do (422 HTTPException when refused)

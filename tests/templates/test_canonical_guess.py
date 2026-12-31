@@ -109,7 +109,7 @@ ADVERSARIAL = [
     # a 'model'/'serial' reference in an electrical register's label must not
     # short-circuit to a diagnostic
     ("V_L1", "Voltage L1 (model SDM630)", "V", "voltage_l1_n"),
-    ("I_L2", "Current L2 (serial 224026)", "A", "current_l2"),
+    ("I_L2", "Current L2 (serial 123456)", "A", "current_l2"),
 ]
 
 

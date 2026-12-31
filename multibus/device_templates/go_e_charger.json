@@ -7,6 +7,7 @@
   "vendor": "go-e",
   "model": "go-e Charger Gemini / HOMEfix / HOME+ (Modbus TCP API v2)",
   "version": "0.1.0",
+  "maturity": "preview",
   "author": "",
   "description": "go-e wallbox on its own Modbus TCP: car state, error, voltages, currents, power, session and total energy; charge at a current or pause in one command (charge_at, the one for rules). Switch Modbus on in the app first (Internet, Advanced settings). No command is enabled until you enable it on the device.",
   "source_document": "go-eCharger-API-v2, its Modbus document (goecharger on GitHub, read 2026-12-25). Not checked on a charger.",

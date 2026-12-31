@@ -69,7 +69,8 @@ def test_a_backup_is_announced_only_when_it_was_made():
 # ── a refresh keeps the menu, the focus and the selection ───────────────────
 
 def test_pages_that_refresh_change_only_what_changed():
-    assert "this._morph(el, rules.map(" in _js("app-rules.js")
+    assert "this._morph(el, this._rulesListHtml(rules))" in _js("app-rules.js")
+    assert "innerHTML" not in _method(_js("app-rule-page.js"), "_drawRulePage")
     assert "this._morph(el, items.map(" in _js("app-sequences.js")
     load = _method(_js("app-vbms.js"), "_loadVbms")
     assert "_morph(" in load and "innerHTML" not in load

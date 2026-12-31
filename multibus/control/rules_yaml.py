@@ -24,7 +24,7 @@ import yaml
 MAX_RULE_YAML = 100_000          # one rule in the editor
 MAX_IMPORT_YAML = 1_000_000      # a whole file in Import
 
-# the keys an editor never carries (arming is said on the rule card, ADR-0051)
+# the keys an editor never carries (arming is said on the rule's page, ADR-0051)
 EDITOR_HIDDEN = ('mode', 'enabled')
 
 

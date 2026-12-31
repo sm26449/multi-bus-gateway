@@ -3,7 +3,7 @@
 """The config.yaml section parsers — one method per top-level section, called in order by
 _load_yaml_config (io.py). Split out of that method (ADR-0047 P1); a mixin on Config, so `self.*`
 resolves across the other config mixins. Order matters and is the loader's: modbus, mqtt, influxdb,
-ui, security, removed-3.97, opcua, polling, output sinks, then the raw entities (device_types
+ui, security, removed-3.97, opcua, ntp, updates, polling, output sinks, then the raw entities (device_types
 BEFORE devices; bridges BEFORE the build)."""
 import logging
 
@@ -12,7 +12,7 @@ from multibus.core.config.connection import (
 )
 from multibus.core.config.models import (
     MQTTConfig, INFLUX_HEARTBEAT_START_S, _heartbeat_setting, INFLUX_RAW_DAYS, _raw_days_setting, InfluxDBConfig, SecurityConfig,
-    OPCUA_ENCRYPTION, _REMOVED_397, OpcUaConfig, UIConfig, PollGroup, parse_address_list,
+    OPCUA_ENCRYPTION, _REMOVED_397, OpcUaConfig, NtpConfig, UpdatesConfig, UIConfig, PollGroup, parse_address_list,
 )
 
 logger = logging.getLogger("multibus.core.config")
@@ -165,6 +165,12 @@ class ConfigSectionsMixin:
                 update_s=max(0.2, float(o.get('update_s', 1.0) or 1.0)),
                 public_url=str(o.get('public_url', '') or ''),
             )
+
+    def _parse_ntp(self, data):
+        self.ntp = NtpConfig(server=str((data.get('ntp') or {}).get('server') or '').strip())
+
+    def _parse_updates(self, data):
+        self.updates = UpdatesConfig(check=(data.get('updates') or {}).get('check') is True)
 
     def _parse_polling(self, data):
         if 'polling' in data and 'groups' in data['polling']:

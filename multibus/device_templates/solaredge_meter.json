@@ -1,0 +1,808 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "solaredge_meter",
+    "name": "SolarEdge meter 1 (via the inverter)",
+    "vendor": "SolarEdge",
+    "model": "First Modbus meter behind a SolarEdge inverter",
+    "kind": "meter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "The first energy meter connected to a SolarEdge inverter, served by the INVERTER in its SunSpec map (common block at 40121, meter model 201-204 at 40188), read-only: currents, L-N voltages, frequency, active, apparent and reactive power, imported and exported energy. Add it as a further device on the same connection and unit ID as solaredge_sunspec, only where the site has a meter. Addresses are SolarEdge's count from 0. Sign: SolarEdge counts + for export; active power is inverted here to + import, - export. Only for inverters that are not Synergy (multi-unit) models: there the meter block moves by 50 registers (two units) or 70 (three units) and this template reads the wrong registers. Connection: Modbus TCP is off by default; turn it on with SetApp: Site Communication, Modbus TCP, Enable. Port 1502 (inverters with a display: 502), unit ID 1. The inverter accepts ONE Modbus TCP client. RS485: 115200 8N1, protocol 'SunSpec (Non-SE Logger)'.",
+    "source_document": "SolarEdge 'SunSpec Logging in SolarEdge Inverters' technical note, version 3.2, June 2025 (https://knowledge-center.solaredge.com/sites/kc/files/sunspec-implementation-technical-note.pdf; read from the copy in https://github.com/WillCodeForCats/solaredge-modbus-multi/tree/main/doc); cross-read against WillCodeForCats/solaredge-modbus-multi (https://github.com/WillCodeForCats/solaredge-modbus-multi) and evcc template solaredge-hybrid for the power sign (https://github.com/evcc-io/evcc). Not yet tried on a device.",
+    "protocol": {
+      "line": {
+        "baudrate": 115200,
+        "parity": "N",
+        "bytesize": 8,
+        "stopbits": 1
+      },
+      "transports": [
+        "tcp",
+        "rtu"
+      ],
+      "sunspec": true,
+      "byte_order": "big",
+      "default_unit_id": 1,
+      "max_registers_per_read": 64
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 10,
+        "description": "currents, voltages, powers"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy counters"
+      },
+      "static": {
+        "interval": 3600,
+        "description": "identity strings"
+      }
+    },
+    "categories": {
+      "ac": {
+        "label": "AC measurements",
+        "order": 1
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 2
+      },
+      "identity": {
+        "label": "Device identity",
+        "order": 3
+      },
+      "sf": {
+        "label": "SunSpec scale factors",
+        "order": 4
+      }
+    },
+    "canonical": false,
+    "identify": {
+      "registers": [
+        {
+          "address": 40188,
+          "register_type": "holding",
+          "data_type": "uint16",
+          "in": [
+            201,
+            202,
+            203,
+            204
+          ]
+        }
+      ]
+    },
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the meter's or the inverter's own display before you rely on them."
+      },
+      {
+        "level": "warning",
+        "text": "The inverter serves one Modbus TCP client. A second client (another gateway, Home Assistant, evcc) makes both drop out."
+      },
+      {
+        "level": "warning",
+        "text": "Not for Synergy (multi-unit) inverters: their meter registers sit 50 or 70 higher. SunSpec model ID must read 201-204; anything else means the block is not here or no meter is connected.",
+        "fields": [
+          "model_id"
+        ]
+      },
+      {
+        "level": "info",
+        "text": "Read 'Meter function' first: 'Export+Import' is a meter at the grid connection; a production or consumption meter measures something else, so do not use it as the grid meter.",
+        "fields": [
+          "meter_function"
+        ]
+      },
+      {
+        "level": "info",
+        "text": "Setup: SetApp, Site Communication, Modbus TCP, Enable. Port 1502, or 502 on inverters with a display. Unit ID 1."
+      }
+    ],
+    "registers": [
+      {
+        "address": 40123,
+        "name": "manufacturer",
+        "label": "Manufacturer",
+        "unit": "",
+        "data_type": "string:16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "40123. Meter 1 common block, C_Manufacturer. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 40139,
+        "name": "model",
+        "label": "Model",
+        "unit": "",
+        "data_type": "string:16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "40139. C_Model. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 40155,
+        "name": "meter_function",
+        "label": "Meter function",
+        "unit": "",
+        "data_type": "string:8",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "40155. C_Option: what the meter measures, for example Export+Import or Production. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 40163,
+        "name": "firmware_rev",
+        "label": "Firmware version",
+        "unit": "",
+        "data_type": "string:8",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "40163. C_Version. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 40171,
+        "name": "serial",
+        "label": "Serial number",
+        "unit": "",
+        "data_type": "string:16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "40171. C_SerialNumber. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 40188,
+        "name": "model_id",
+        "label": "SunSpec model ID",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "40188. C_SunSpec_DID of the meter block. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "enum": {
+          "201": "Single phase",
+          "202": "Split phase",
+          "203": "Three phase, wye",
+          "204": "Three phase, delta"
+        },
+        "entity_category": "diagnostic",
+        "nan": true
+      },
+      {
+        "address": 40190,
+        "name": "current_total",
+        "label": "Total current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40190. M_AC_Current. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "a_sf",
+        "nan": true
+      },
+      {
+        "address": 40191,
+        "name": "current_l1",
+        "label": "L1 current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40191. M_AC_Current_A. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "a_sf",
+        "nan": true
+      },
+      {
+        "address": 40192,
+        "name": "current_l2",
+        "label": "L2 current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40192. M_AC_Current_B. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "a_sf",
+        "nan": true
+      },
+      {
+        "address": 40193,
+        "name": "current_l3",
+        "label": "L3 current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40193. M_AC_Current_C. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "a_sf",
+        "nan": true
+      },
+      {
+        "address": 40194,
+        "name": "a_sf",
+        "label": "Current scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40194. Scale factor (power of ten). Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40195,
+        "name": "voltage_ln_avg",
+        "label": "Average L-N voltage",
+        "unit": "V",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40195. M_AC_Voltage_LN. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "v_sf",
+        "nan": true
+      },
+      {
+        "address": 40196,
+        "name": "voltage_l1_n",
+        "label": "L1-N voltage",
+        "unit": "V",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40196. M_AC_Voltage_AN. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "v_sf",
+        "nan": true
+      },
+      {
+        "address": 40197,
+        "name": "voltage_l2_n",
+        "label": "L2-N voltage",
+        "unit": "V",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40197. M_AC_Voltage_BN. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "v_sf",
+        "nan": true
+      },
+      {
+        "address": 40198,
+        "name": "voltage_l3_n",
+        "label": "L3-N voltage",
+        "unit": "V",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40198. M_AC_Voltage_CN. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "v_sf",
+        "nan": true
+      },
+      {
+        "address": 40203,
+        "name": "v_sf",
+        "label": "Voltage scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40203. Scale factor (power of ten). Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40204,
+        "name": "frequency",
+        "label": "Frequency",
+        "unit": "Hz",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40204. M_AC_Freq. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "hz_sf",
+        "nan": true
+      },
+      {
+        "address": 40205,
+        "name": "hz_sf",
+        "label": "Frequency scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40205. Scale factor (power of ten). Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40206,
+        "name": "power_active_total",
+        "label": "Active power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": -1,
+        "description": "40206. M_AC_Power. The meter counts + for export; inverted here: + import, - export. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "w_sf",
+        "nan": true
+      },
+      {
+        "address": 40207,
+        "name": "power_active_l1",
+        "label": "L1 active power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": -1,
+        "description": "40207. M_AC_Power_A. The meter counts + for export; inverted here: + import, - export. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "w_sf",
+        "nan": true
+      },
+      {
+        "address": 40208,
+        "name": "power_active_l2",
+        "label": "L2 active power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": -1,
+        "description": "40208. M_AC_Power_B. The meter counts + for export; inverted here: + import, - export. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "w_sf",
+        "nan": true
+      },
+      {
+        "address": 40209,
+        "name": "power_active_l3",
+        "label": "L3 active power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": -1,
+        "description": "40209. M_AC_Power_C. The meter counts + for export; inverted here: + import, - export. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "w_sf",
+        "nan": true
+      },
+      {
+        "address": 40210,
+        "name": "w_sf",
+        "label": "Active power scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40210. Scale factor (power of ten). Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40211,
+        "name": "power_apparent_total",
+        "label": "Apparent power",
+        "unit": "VA",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40211. M_AC_VA. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "va_sf",
+        "nan": true
+      },
+      {
+        "address": 40212,
+        "name": "power_apparent_l1",
+        "label": "L1 apparent power",
+        "unit": "VA",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40212. M_AC_VA_A. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "va_sf",
+        "nan": true
+      },
+      {
+        "address": 40213,
+        "name": "power_apparent_l2",
+        "label": "L2 apparent power",
+        "unit": "VA",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40213. M_AC_VA_B. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "va_sf",
+        "nan": true
+      },
+      {
+        "address": 40214,
+        "name": "power_apparent_l3",
+        "label": "L3 apparent power",
+        "unit": "VA",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40214. M_AC_VA_C. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "va_sf",
+        "nan": true
+      },
+      {
+        "address": 40215,
+        "name": "va_sf",
+        "label": "Apparent power scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40215. Scale factor (power of ten). Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40216,
+        "name": "power_reactive_total",
+        "label": "Reactive power",
+        "unit": "var",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40216. M_AC_VAR, the meter's own sign. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "var_sf",
+        "nan": true
+      },
+      {
+        "address": 40217,
+        "name": "power_reactive_l1",
+        "label": "L1 reactive power",
+        "unit": "var",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40217. M_AC_VAR_A, the meter's own sign. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "var_sf",
+        "nan": true
+      },
+      {
+        "address": 40218,
+        "name": "power_reactive_l2",
+        "label": "L2 reactive power",
+        "unit": "var",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40218. M_AC_VAR_B, the meter's own sign. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "var_sf",
+        "nan": true
+      },
+      {
+        "address": 40219,
+        "name": "power_reactive_l3",
+        "label": "L3 reactive power",
+        "unit": "var",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40219. M_AC_VAR_C, the meter's own sign. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "var_sf",
+        "nan": true
+      },
+      {
+        "address": 40220,
+        "name": "var_sf",
+        "label": "Reactive power scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40220. Scale factor (power of ten). Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40226,
+        "name": "energy_active_export",
+        "label": "Exported energy",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "40226. M_Exported; 0 = not supported by this meter, left empty. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "wh_sf",
+        "nan": 0,
+        "monotonic": true
+      },
+      {
+        "address": 40228,
+        "name": "energy_active_export_l1",
+        "label": "L1 exported energy",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "40228. M_Exported_A; 0 = not supported by this meter, left empty. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "wh_sf",
+        "nan": 0,
+        "monotonic": true
+      },
+      {
+        "address": 40230,
+        "name": "energy_active_export_l2",
+        "label": "L2 exported energy",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "40230. M_Exported_B; 0 = not supported by this meter, left empty. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "wh_sf",
+        "nan": 0,
+        "monotonic": true
+      },
+      {
+        "address": 40232,
+        "name": "energy_active_export_l3",
+        "label": "L3 exported energy",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "40232. M_Exported_C; 0 = not supported by this meter, left empty. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "wh_sf",
+        "nan": 0,
+        "monotonic": true
+      },
+      {
+        "address": 40234,
+        "name": "energy_active_import",
+        "label": "Imported energy",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "40234. M_Imported; 0 = not supported by this meter, left empty. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "wh_sf",
+        "nan": 0,
+        "monotonic": true
+      },
+      {
+        "address": 40236,
+        "name": "energy_active_import_l1",
+        "label": "L1 imported energy",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "40236. M_Imported_A; 0 = not supported by this meter, left empty. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "wh_sf",
+        "nan": 0,
+        "monotonic": true
+      },
+      {
+        "address": 40238,
+        "name": "energy_active_import_l2",
+        "label": "L2 imported energy",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "40238. M_Imported_B; 0 = not supported by this meter, left empty. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "wh_sf",
+        "nan": 0,
+        "monotonic": true
+      },
+      {
+        "address": 40240,
+        "name": "energy_active_import_l3",
+        "label": "L3 imported energy",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "40240. M_Imported_C; 0 = not supported by this meter, left empty. Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "scale_from": "wh_sf",
+        "nan": 0,
+        "monotonic": true
+      },
+      {
+        "address": 40242,
+        "name": "wh_sf",
+        "label": "Energy scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "energy",
+        "description": "40242. Scale factor (power of ten). Source: SolarEdge SunSpec note v3.2, cross-read against solaredge-modbus-multi.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      }
+    ]
+  }
+}

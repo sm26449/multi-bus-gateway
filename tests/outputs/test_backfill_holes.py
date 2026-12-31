@@ -1,8 +1,8 @@
 # Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """A2-38 (ADR-0060): the backfill tried the EARLIEST interior hole on every run.
-When the meter had no recording for it (2026-11-28 13:19–13:30) it wrote only the
-pad points, the hole stayed, and the next run picked it again — 263 times, never
+When the meter had no recording for it, it wrote only the
+pad points, the hole stayed, and the next run picked it again, every time, never
 reaching a later hole, seven requests to the meter each time. Now every hole is
 seen, a hole tried is remembered, and a run heals a bounded number."""
 import json

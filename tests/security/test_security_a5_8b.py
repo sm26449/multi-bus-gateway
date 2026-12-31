@@ -35,6 +35,7 @@ def _writers(d):
     from multibus.catalog.device_template import TemplateRegistry
     from multibus.commissioning.mqtt_discovery import MqttDiscovery
     from multibus.control.rules_runtime import RuleStore
+    from multibus.control.quick_actions import QuickActionStore
     from multibus.control.sequences import SequenceStore
     from multibus.core.config_store import FileStore
     from multibus.outputs.virtual_meter_manager import VirtualMeterManager
@@ -48,6 +49,7 @@ def _writers(d):
     return {
         "rules": (d / "rules.yaml", lambda: RuleStore(d / "rules.yaml").save([])),
         "sequences": (d / "sequences.yaml", lambda: SequenceStore(d / "sequences.yaml").save([])),
+        "quick actions": (d / "quick_actions.yaml", lambda: QuickActionStore(d / "quick_actions.yaml").save([])),
         "virtual meters": (d / "virtual_meters.yaml", lambda: vm._save_cfg({"instances": []})),
         "vm template": (d / "templates" / "m1.yaml", lambda: vm.save_template("m1", vm_tpl)),
         "device template": (d / "device_templates", lambda: reg.save_user(_template())),
@@ -65,7 +67,7 @@ def _snapshot(p):
     return p.read_bytes() if p.exists() else None
 
 
-@pytest.mark.parametrize("name", ["rules", "sequences", "virtual meters", "vm template",
+@pytest.mark.parametrize("name", ["rules", "sequences", "quick actions", "virtual meters", "vm template",
                                   "device template", "passkeys", "discovery", "attributes"])
 def test_a_side_store_is_refused_during_an_apply_and_writes_nothing(tmp_path, name):
     cfg = _cfg(tmp_path)

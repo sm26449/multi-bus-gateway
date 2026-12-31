@@ -256,5 +256,5 @@ scripts assume a bench FUXA with its login off.
 | Date | Against | Result |
 |---|---|---|
 | 2026-10-19 | a test copy of the gateway (encryption required, viewer token) | provision → 4 tags; compare 4/4; UI check 4/4; rerun keeps ids; `--remove` clean |
-| 2026-10-19 | production, 18 devices (viewer token `fuxa`) | provision → 1199 tags; compare **1199/1199**; screen 44 values; UI check 5/5 |
-| 2026-10-19 | production, gateway restart with FUXA connected | before the fix: 52 tags frozen (nodes made at the first value; late-found devices remade). After (address space built from the configuration): deploy restart and `restart_check.sh` both **1199/1199**, FUXA untouched |
+| 2026-10-19 | a gateway with 18 devices (viewer token `fuxa`) | provision → 1199 tags; compare **1199/1199**; screen 44 values; UI check 5/5 |
+| 2026-10-19 | the same, gateway restart with FUXA connected | before the fix: 52 tags frozen (nodes made at the first value; late-found devices remade). After (address space built from the configuration): deploy restart and `restart_check.sh` both **1199/1199**, FUXA untouched |

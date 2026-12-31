@@ -1,5 +1,73 @@
 # Changelog
 
+## 3.120.0
+
+The grid operator's orders for the whole plant, the manual inside the gateway, an installation check, and 49 more device
+templates. It gathers 3.106.0 to 3.120.0.
+
+**Upgrade notes:**
+- **Before you update:** copy the whole `config` directory and keep the image you run now. **Going back to 3.105.1 with rules made in
+  3.120.0 is not safe:** the older version does not know *Do not stop while…* and runs the rule without it. Put the old directory
+  back first. The steps are in the upgrade guide, *From 3.105.1 to 3.120.0*.
+- **MQTT commands:** an empty message starts nothing any more. A sequence starts only on a JSON object: `{}`, or `{"params": {…}}`; a word
+  such as `START` is ignored. A command takes `{}`, its value (`70`) or its parameters (`{"value": 70}`), as before.
+- **A device with several sources:** its first enabled Modbus source is the one that writes, with its own map (without one, the first
+  enabled MQTT source). A command known only from a switched-off source is gone, and when the writing source does not run the write is
+  refused (409).
+- **Backup:** the file has two more parts, `quick_actions.yaml` and `drm.yaml`. An older gateway restores such a backup without them.
+- **Templates:** some bundled templates are newer. Your devices keep the measurements they have until you press *Review and apply* on them. The
+  commands of a template, their limits and the way its protocol is spoken are those of the new version at once, and so is one repair: the energy of one string of a Fronius inverter is checked against the total.
+- **Virtual BMS** (experimental): it starts disarmed, as before. Look at its preview before you arm it: a pack without a current is left
+  out when the protocol sends one, and the state of charge is a plain average when a pack does not say its capacity.
+- **Time of day:** after *Review and apply*, the slot times of a Deye inverter are `05:55` and no longer 555, in MQTT and Home Assistant
+  too; the API has the number beside it (`num`).
+- **Home Assistant:** discovery switched off while the gateway runs now takes its entities away.
+- **Menus:** *Templates* is under *Assets*; rules and sequences are under *Automations*.
+- **Scripts:** `GET /api/contract` says which part of the API is promised, and a program can pin its number with the header `MBG-API`. For a rule
+  whose command writes a coded value, `actual` is now the value of the command and not the raw register, and it can be a text. A
+  rule armed, enabled or forced with an old `If-Match` answers 412.
+
+**New**
+- **feat(drm):** *Assets → DRM*: what each contact of the grid operator's equipment means for the whole plant: reduce the export by a
+  percentage, export at most a percentage, stop, or leave the grid. Any number of inputs on any number of boards; one rule keeps
+  the limit, with or without a battery; a stop stays until a person ends it. **Tested on a simulated plant, not yet with an
+  operator's receiver. It is not an emergency stop and not a certified plant controller.**
+- **feat(ui):** the whole manual is inside the gateway, in English and Romanian, without the internet: search, step-by-step guides,
+  80 known problems, and a *?* beside each page's title that opens the chapter about it.
+- **feat(ui):** *Installation check*: clamps turned round or on the wrong phase, wrong scales and signs, counters that do not
+  follow the power, and a solar, grid and battery that do not add up.
+- **feat(ui):** every rule has a page: what it asks for and why now, its history, its logic in words, its earlier versions and the
+  way back. The list is short, grouped by what the rules drive.
+- **feat(ui):** *Actions*: large buttons and on / off switches for commands and sequences, for a time or until stopped, also over
+  MQTT and in Home Assistant.
+- **feat(templates):** 49 templates from published register maps: Sungrow, Solis, Growatt, GoodWe, FoxESS, Kostal, SMA, SolarEdge,
+  Eastron, Chint, Siemens, Socomec, KEBA, Alfen, NIBE, Daikin and others. Read only and marked **preview, untested**. The search finds
+  what is inside a template: a measurement, a command, an address.
+- **feat(templates):** `protocol.fc16_only` for a device that hangs on FC6, and `format: hhmm` for a time of day; both on the Deye map.
+- **feat(templates):** *Generator transfer (ESP32)*. Preview: compiled and simulated, not run on a panel; the interlock must be
+  mechanical and electrical.
+- **feat(history):** History and Energy as CSV, from the page and from the API.
+- **feat(rules):** *Do not stop while…*: a stop waits while a condition holds, so a heat pump finishes its defrost.
+- **feat(status):** one status sign with the number of problems; new versions are said if you ask for it (off by default); how far the
+  gateway's clock is from an NTP server.
+- **feat(ui):** a new palette in both themes, larger targets on phones, forms that fit a phone.
+
+**Fixed**
+- **fix(counters):** the energy of one string of a Fronius inverter no longer jumps to the inverter's total at dawn and dusk,
+  when all the strings are read.
+- **fix(energy):** a restart in the evening no longer lowers a day's total when
+  the history in InfluxDB can be read; an inverter that sleeps keeps the energy of its day.
+- **fix(night):** an inverter in standby is asleep, not a fault.
+- **fix(commands):** the return to the safe value of a command with a lease survives a crash, also when the
+  command has no safe value any more. Do not delete the command's register while one is held.
+- **fix(rules):** a command that takes only listed values is never asked for another.
+- **fix(mqtt):** a device, rule or action removed while the broker is connected leaves no state or entity behind on
+  it.
+- **fix(vbms):** a Virtual BMS (experimental) reads Seplos V2 and V3 packs by their own names and says why a pack is left out.
+- **fix(ui):** the menus open with the system's animations switched off, on a double click, and while the gateway is slow.
+
+**Pro** is high availability (in testing), an MCP server (coming), support and installation. Everything else is here, free.
+
 ## 3.105.1
 
 History that lasts, an alarm list, and a full audit of the gateway with its findings fixed. It gathers 3.103.0 to
@@ -2224,8 +2292,8 @@ combination since 3.80.0; this closes the default that produced it).
 
 - `daily: true` on a register: a day counter the source recomputes from
   whatever is awake (Solar API `Site.E_Day` is the sum over the inverters
-  still answering — it fell 272.8 → 199 → 137 → 125 kWh at sunset on
-  2026-09-14, and Home Assistant's `total_increasing` statistics read every
+  still answering — it falls step by step at
+  sunset, and Home Assistant's `total_increasing` statistics read every
   drop as a meter reset). `DailyCounterFilter` serves the day's maximum
   through such dips and adopts only the midnight reset (below 10 % of the
   held maximum). Wired on both pollers behind `apply_corrections`; the
@@ -2288,7 +2356,7 @@ combination since 3.80.0; this closes the default that produced it).
   currents, poll group `realtime` at 5 s. Its registers carry the SunSpec
   addresses of the same points, so the HA unique_ids and the Influx `address`
   tag do not change with the source that owns the field.
-- Why: the over-voltage protection (Node-RED OV, the `ov-u*` rules, alertd's
+- Why: the over-voltage protection (Node-RED OV, the over-voltage rules, alertd's
   ANRE rules) keys on max(L1, L2, L3). Four inverters on one datalogger could
   not sweep the SunSpec `normal` block under ~25 s (21–33 s at a 20 s
   interval; sources ok↔degraded ~50 times per unit per 3 h; read latency

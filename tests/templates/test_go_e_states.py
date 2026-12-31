@@ -2,6 +2,7 @@
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """The go-e map says whether a car is there (AUD-ACQ-6)."""
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -30,11 +31,17 @@ def test_each_state_gives_a_label_and_a_car(code, label, car):
 
 
 def test_no_formula_of_a_bundled_map_does_sums_with_a_label():
-    """A row with an enum is stored as its text: arithmetic or a comparison with a number on it never has a value."""
+    """A row with an enum is stored as its text: arithmetic or a comparison with a number on it never has a value.
+    ``state_is(row, "a state")`` is how a formula asks, and the states it names are the row's own."""
     from multibus.core.expressions import validate_expression
     bad = []
     for p in sorted(TPL.parent.glob('*.json')):
         t = parse_template(json.loads(p.read_text()))
-        texts = {r.name for r in t.registers if getattr(r, 'enum', None)}
-        bad += [f'{p.stem}: {c.name}' for c in t.calculated if texts & set(validate_expression(c.expr)[2] or [])]
+        texts = {r.name: set(r.enum.values()) for r in t.registers if getattr(r, 'enum', None)}
+        for c in t.calculated:
+            sums = re.sub(r'state_is\([^)]*\)', '1', c.expr)
+            wrong = [w for row, said in re.findall(r'state_is\(\s*([\w.]+)\s*,([^)]*)\)', c.expr)
+                     for w in re.findall(r'["\']([^"\']+)["\']', said) if w not in texts.get(row, ())]
+            if set(texts) & set(validate_expression(sums)[2] or []) or wrong:
+                bad.append(f'{p.stem}: {c.name} {wrong}')
     assert bad == []

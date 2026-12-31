@@ -108,9 +108,9 @@ def test_a_channel_says_who_holds_it_and_for_how_long_a_pause_runs(tmp_path):
     cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)})
     ch = client.get("/api/channels/pv-u1").json()["channels"][0]
     assert ch["owner"] is None and ch["paused_until_s"] is None and ch["max_override_s"] == 24 * 3600
-    assert client.post("/api/rules/ov-u1/mode", json={"mode": "armed"}).status_code == 200
+    assert client.post("/api/rules/ov-inv1/mode", json={"mode": "armed"}).status_code == 200
     ch = client.get("/api/channels/pv-u1").json()["channels"][0]
-    assert ch["owner"] == "ov-u1"
-    assert client.post("/api/rules/ov-u1/override", json={"seconds": 600}).status_code == 200
+    assert ch["owner"] == "ov-inv1"
+    assert client.post("/api/rules/ov-inv1/override", json={"seconds": 600}).status_code == 200
     ch = client.get("/api/channels/pv-u1").json()["channels"][0]
     assert ch["owner"] is None and 590 <= ch["paused_until_s"] <= 600

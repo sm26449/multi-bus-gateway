@@ -54,7 +54,7 @@ from multibus.core.config.models import (  # noqa: F401
     MQTTConfig, INFLUX_HEARTBEAT_START_S, HEARTBEAT_MAX_S, PREVIEW_BUDGET, preview_budget_error,
     heartbeat_seconds, _device_heartbeat, _heartbeat_setting, INFLUX_RAW_DAYS, raw_days_ok, InfluxDBConfig, SecurityConfig,
     OPCUA_ENCRYPTION, _on_off, _DATA_SECTIONS, _ACCESS_SECTIONS, _MAPPING_SECTIONS, _shape_sections,
-    ConfigSaveBlocked, _REMOVED_397, _REMOVED_397_ENV, OpcUaConfig, UIConfig, PollGroup,
+    ConfigSaveBlocked, _REMOVED_397, _REMOVED_397_ENV, OpcUaConfig, NtpConfig, UpdatesConfig, UIConfig, PollGroup,
     parse_address_list, SelectedRegister,
 )
 
@@ -173,6 +173,8 @@ class Config(BuildMixin, ComponentsMixin, EndpointsMixin, RawDevicesMixin,
         self.ui = UIConfig()
         self.security = SecurityConfig()
         self.opcua = OpcUaConfig()
+        self.ntp = NtpConfig()
+        self.updates = UpdatesConfig()
         self.poll_groups: Dict[str, PollGroup] = {
             "realtime": PollGroup(interval=1, description="Real-time values"),
             "normal": PollGroup(interval=5, description="Standard measurements"),

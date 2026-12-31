@@ -111,6 +111,7 @@ def build(ctx) -> APIRouter:
         return {'t': time.time(), 'role': _role().status(),
                 'values': export_values(ctx.config, ctx.registry, since),
                 'rules': rules.export_mirror() if rules is not None else {},
+                'drm': app.state.drm.export_mirror(),
                 'leases': leases.export_mirror() if leases is not None else [],
                 'sequences': [seqs._public(run) for run in list((seqs.running or {}).values())]
                 if seqs is not None else []}
@@ -129,6 +130,11 @@ def build(ctx) -> APIRouter:
         rules = getattr(app.state, 'rules_runtime', None)
         if rules is not None and payload.get('rules'):
             got.update(rules.import_mirror(payload['rules']))
+        if isinstance(payload.get('drm'), dict):
+            try:
+                app.state.drm.import_mirror(payload['drm'])
+            except (KeyError, TypeError, ValueError, AttributeError) as e:
+                raise HTTPException(status_code=422, detail={"errors": [f"drm: {e!r}"]})
         # what the partner held, for the moment this one takes over
         app.state.peer_mirror = {'at': time.time(), 'from_t': payload.get('t'),
                                  'leases': list(payload.get('leases') or []),

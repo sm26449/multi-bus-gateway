@@ -10,6 +10,7 @@
 import { chromium } from 'playwright';
 import { openAdd, pickModel, fill, next } from './lib/add-device.mjs';
 import { watchDialogs } from './lib/dialogs.mjs';
+import { openRule, openRulesList, ruleAction } from './lib/rules.mjs';
 
 const BASE = process.env.MBG_URL || 'http://127.0.0.1:8097';
 const OUT = process.env.OUT || '';
@@ -71,29 +72,29 @@ try {
         `${await page.getAttribute('#adOutPrefix', 'placeholder')} vs ${expect}`);
   await page.evaluate(() => { window.app._ad.done = true; window.app.closeModal('addDeviceModal'); });
 
-  // ── Disable / Enable a rule from its card ──
+  // ── Disable / Enable a rule from its page ──
   await page.evaluate(() => window.app.navigateTo('rules'));
-  await page.waitForSelector('[data-rule="ov-u1"]');
-  const btn = '[data-rule="ov-u1"] [data-action="setRuleEnabled"]';
-  check('rule card: a Disable button', (await page.locator(btn).count()) === 1);
+  await openRule(page, 'ov-inv1');
+  const btn = page.locator('#rulePage [data-rule="ov-inv1"] [data-action="setRuleEnabled"]');
+  check('rule page: a Disable item', (await btn.count()) === 1 && /Disable/.test(await btn.textContent()));
   page.dlg.answer = false;
   page.dlg.seen.length = 0;
-  await page.click(btn);
+  await ruleAction(page, 'ov-inv1', 'setRuleEnabled');
   await page.waitForTimeout(500);
-  check('rule card: disabling an armed rule asks, names the safe values; "no" keeps it',
-        page.said().some(m => /value=100/.test(m)) && (await rule('ov-u1')).enabled === true, page.said().join(' | '));
+  check('rule page: disabling an armed rule asks, names the safe values; "no" keeps it',
+        page.said().some(m => /value=100/.test(m)) && (await rule('ov-inv1')).enabled === true, page.said().join(' | '));
   page.dlg.answer = true;
-  await page.click(btn);
+  await ruleAction(page, 'ov-inv1', 'setRuleEnabled');
   await page.waitForTimeout(800);
-  check('rule card: "yes" disables it', (await rule('ov-u1')).enabled === false);
+  check('rule page: "yes" disables it', (await rule('ov-inv1')).enabled === false);
   page.dlg.seen.length = 0;
-  await page.click(btn);
+  await ruleAction(page, 'ov-inv1', 'setRuleEnabled');
   await page.waitForTimeout(800);
   // enabling an armed rule is arming it again: a gateway without login
   // refuses it (as it refuses Arm) — the refusal must be said, not swallowed
   const toast = await page.locator('.toast').allInnerTexts().then(x => x.join(' | ')).catch(() => '');
-  const enabled = (await rule('ov-u1')).enabled === true;
-  check('rule card: enabling an armed rule asks, then enables it or says why not',
+  const enabled = (await rule('ov-inv1')).enabled === true;
+  check('rule page: enabling an armed rule asks, then enables it or says why not',
         page.said().some(m => /write/i.test(m)) && (enabled || /authentication|API_KEY/i.test(toast)),
         `${page.said().join(' | ')} · ${toast}`);
 
@@ -141,6 +142,12 @@ try {
       const live = await vis('[data-live]');
       if (role === 'viewer') check(`viewer: ${page} — no live action shown`, live.shown === 0, `${live.shown}/${live.total}`);
     }
+    // the page of a rule: its buttons and its menu
+    await openRulesList(p);
+    await openRule(p, 'ov-inv1');
+    await p.locator('#rulePage [aria-controls="rpMenu"]').click();
+    const own = await vis('#rulePage [data-admin]');
+    check(`${role}: a rule's page, its menu open — no configuration control shown`, own.total > 5 && own.shown === 0, `${own.shown}/${own.total}`);
     await p.evaluate(() => window.app.navigateTo('diagnostics'));
     await p.waitForTimeout(500);
     const probe = await p.locator('#probeBtn').isVisible().catch(() => false);

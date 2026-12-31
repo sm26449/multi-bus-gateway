@@ -23,6 +23,7 @@ from datetime import datetime
 from typing import Dict, List, Set
 
 from multibus.catalog.device_types import role_is
+from multibus.codec.value_decode import num_field
 from multibus.devices.endpoint_aggregator import inverters_lifetime
 
 
@@ -148,6 +149,8 @@ class DataCallbackFactory:
                         # row must not be judged by a 15s instance bound). None for
                         # push sources → the instance bound applies.
                         'interval': item.get('interval'),
+                        # which of the unit's sources read it (SKIP-SRC-1)
+                        **({'source': item['source']} if item.get('source') else {}),
                         # endpoint fan-out rules the template declared for this
                         # field — the aggregator reads them straight off the store
                         'aggregates': getattr(item.get('register'), 'aggregates', None),
@@ -199,6 +202,7 @@ class DataCallbackFactory:
                     ws_values = {
                         str(addr): {
                             'value': item.get('value'),
+                            **num_field(item.get('value')),
                             'name': item.get('register').name if item.get('register') else '',
                             'ts': item.get('ts'),          # when it was read, not when this is sent
                             **({'address': item['register'].address, 'register_type': item['register'].register_type}

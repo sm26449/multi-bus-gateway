@@ -10,7 +10,7 @@
   rate limit a step down opened (B1);
 * release under release_below and the dead band are unchanged.
 
-Prod 2026-11-11: u3/u4 changed step 30/28 times in ~1 h (80 <-> 70 %)."""
+Without it a unit changed step 30 times in an hour (80 <-> 70 %)."""
 import math
 
 import pytest
@@ -38,7 +38,7 @@ def _changes(ds):
 
 
 def _flap(n=1800, period=40, seed_v=251.0, amp=0.3):
-    """The 11-11 shape: an hour of max-phase voltage oscillating around
+    """The shape of it: an hour of max-phase voltage oscillating around
     the Moderate threshold, ±amp, with a 2 s poll."""
     return [round(seed_v + amp * math.sin(2 * math.pi * i * 2.0 / period), 3) for i in range(n)]
 

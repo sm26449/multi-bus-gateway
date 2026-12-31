@@ -1,6 +1,6 @@
 // Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 // Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
-/* Sequences on the Rules page: written as YAML (a missing device refused in
+/* Sequences, the second tab of Automations: written as YAML (a missing device refused in
  * words), the card with its steps in words, a dry run that writes nothing, a
  * run whose command fails (the drive's host refuses) and is undone, a run
  * cancelled in its wait, and the Romanian page.
@@ -49,7 +49,10 @@ try {
   await page.goto(BASE + '/'); await page.waitForLoadState('networkidle');
   const later = page.locator('button:has-text("Later")'); if (await later.count()) await later.first().click().catch(() => {});
   await openPage(page, 'rules'); await page.waitForTimeout(1000);
-  check('the Rules page has a Sequences section that says what one is', /undone in reverse/i.test(await page.locator('#rulesPage').innerText())
+  await page.click('#autoTab-sequences'); await page.waitForTimeout(300);
+  check('the Sequences tab has an address', (await page.evaluate(() => location.hash)) === '#/sequences'
+        && await page.locator('#autoTab-sequences').getAttribute('aria-selected') === 'true' && !(await page.locator('#rulesContent').isVisible()));
+  check('Automations has a Sequences tab that says what one is', /undone in reverse/i.test(await page.locator('#rulesPage').innerText())
         && /No sequences yet/i.test(await page.locator('#sequencesContent').innerText()));
   // write one: the example refers to a valve this installation does not have
   await page.click('#seqAddBtn'); await page.waitForTimeout(600);
@@ -80,7 +83,7 @@ try {
   check('the undo was tried after the failure', (v.last[0].steps || []).some(s => s.what === 'on_abort'), JSON.stringify(v.last[0].steps).slice(0, 300));
   // a run cancelled while it waits
   check('a waiting sequence is saved', (await api('/api/sequences', { id: 'soak', label: 'Soak', steps: [{ wait_s: 60 }, { command: { device: 'vfd1', name: 'run_at', params: { value: 15 } } }] })).ok());
-  await page.click('#rulesRefreshBtn'); await page.waitForTimeout(1200);
+  await page.evaluate(() => app._loadSequences()); await page.waitForTimeout(600);
   answers.push(true);
   await card('soak').locator('button[data-action="runSequence"]').click();
   check('while it runs, the card offers Cancel', await until(async () => await card('soak').locator('button[data-action="cancelSequence"]').count() === 1, 10000));
@@ -89,9 +92,9 @@ try {
   // Romanian
   await page.evaluate(() => { try { localStorage.setItem('mbg-lang', 'ro'); } catch (e) {} });
   await page.reload(); await page.waitForLoadState('networkidle');
-  await openPage(page, 'rules'); await page.waitForTimeout(1500);
+  await page.waitForTimeout(1500);                // the address keeps the tab
   const ro = await page.locator('#rulesPage').innerText();
-  check('in Romanian', /Secvențe/.test(ro) && /Rulează…/.test(ro) && /Simulare/.test(ro) && /abandonată|oprită/i.test(ro) && !/seq\./.test(ro), ro.slice(-600));
+  check('in Romanian', /Secvențe/.test(ro) && /Rulează…/.test(ro) && /Simulare/.test(ro) && /abandonată|oprită/i.test(ro) && !/(seq|nav)\./.test(ro), ro.slice(-600));
   await page.evaluate(() => { try { localStorage.setItem('mbg-lang', 'en'); } catch (e) {} });
   for (const id of ['kick', 'soak']) await api(`/api/sequences/${id}`, null, 'DELETE');
   check('no page errors', errs.length === 0, errs.slice(0, 2).join(' | '));

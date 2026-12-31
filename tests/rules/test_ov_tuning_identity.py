@@ -96,7 +96,7 @@ def _signal(rnd, raw):
     return round(v, 2)
 
 
-def _drive(seed, raw_a, raw_b, mod_a, mod_b, ticks=240, fail=True):
+def _drive(seed, raw_a, raw_b, mod_a, mod_b, ticks=240, fail=True, clamps=True):
     """Run two engines on the same random script, each against its own
     device; yield each tick's pair. The script never depends on what either
     engine decided, so both see exactly the same inputs."""
@@ -116,10 +116,9 @@ def _drive(seed, raw_a, raw_b, mod_a, mod_b, ticks=240, fail=True):
         y = rnd.random()                              # how a send this tick ends
         cmax, cfor, fval = rnd.choice([60, 70, 90]), rnd.choice([10, 100]), rnd.choice([0, 1, 50, 80])
         for st in (a, b):                              # the same knobs on both
-            if x < 0.02:
-                st.set_clamp(cmax, WALL0 + t + cfor)
-            elif x < 0.03:
-                st.clear_clamp()
+            if x < 0.03:
+                if clamps:
+                    st.set_clamp(cmax, WALL0 + t + cfor) if x < 0.02 else st.clear_clamp()
             elif x < 0.035:
                 st.force({'value': fval}, WALL0 + t + 20)
             elif x < 0.04:
@@ -160,10 +159,15 @@ def test_without_the_keys_the_engine_is_the_baseline(shape, keys):
     raw = SHAPES[shape]
     raw_b = raw if keys == 'absent' else _with(raw, OFF_KEYS)
     for seed in range(40):
-        for a, b, da, db, t in _drive(seed, raw, raw_b, base, new):
+        # without ceilings: since CLAMP-1 (3.120.0) one cuts at the next evaluation, the baseline
+        # waited for the rule's own next decision — with them, the two sides are today's engine
+        for a, b, da, db, t in _drive(seed, raw, raw_b, base, new, clamps=False):
             _same(a, b, da, db, t)
             if isinstance(b, new.RuleState):
                 assert b.rearm_urgent() is False       # off: never re-arms
+        if keys == 'present-off':
+            for a, b, da, db, t in _drive(seed, raw, raw_b, new, new):
+                _same(a, b, da, db, t)
 
 
 def _mutate(rnd, raw):

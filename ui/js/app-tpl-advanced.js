@@ -46,7 +46,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // a row that carries something set in its details dialog
     _advRowHasExtras(r) {
-        return ['scale_from', 'nan', 'monotonic', 'daily', 'aggregates', 'device_class', 'state_class',
+        return ['scale_from', 'nan', 'format', 'monotonic', 'daily', 'aggregates', 'device_class', 'state_class',
                 'entity_category', 'icon', 'suggested_display_precision', 'write_allowed', 'write_payload']
             .some(k => r[k] != null && r[k] !== '' && r[k] !== false) || r.enabled_by_default != null;
     },
@@ -860,15 +860,17 @@ info      "Values 4-22 appear after the first connect (setup step)."</pre>`,
         const used = {};
         (d.registers || []).concat(d.calculated || []).forEach(r => { if (r.category) used[r.category] = (used[r.category] || 0) + 1; });
         const cats = Object.entries(d.categories || {}).sort((a, b) => ((a[1] || {}).order ?? 99) - ((b[1] || {}).order ?? 99));
-        return `${this._advIntro(t('adv.det.lead', 'Who made this map, from what, and how its measurements are grouped. Categories decide the sections of a device page and their order.'), '', 'details-and-categories')}
+        return `${this._advIntro(t('adv.det.lead', 'Who made this template, from what, and how its measurements are grouped. Categories decide the sections of a device page and their order.'), '', 'details-and-categories')}
             <div class="form-row">
-                ${this._advField(t('adv.det.version', 'Version'), this._advIn(['version'], 'str', d.version, { ph: '1.0.0', label: 'version', style: 'max-width:110px' }), t('adv.det.versionHint', 'Raise it when you change the map: devices made from it are offered the update.'))}
+                ${this._advField(t('adv.det.version', 'Version'), this._advIn(['version'], 'str', d.version, { ph: '1.0.0', label: 'version', style: 'max-width:110px' }), t('adv.det.versionHint', 'Raise it when you change the template: devices made from it are offered the update.'))}
                 ${this._advField(t('adv.det.author', 'Author'), this._advIn(['author'], 'str', d.author, { label: 'author' }))}
                 ${this._advField(t('adv.det.source', 'Source document'), this._advIn(['source_document'], 'str', d.source_document, { ph: 'EM3 Modbus manual v2.1, p. 14', label: 'source document' }))}
+                ${this._advField(t('find.facet.maturity', 'Tried on a device'), this._advSel(['maturity'], 'str', d.maturity || '',
+                    [['', t('adv.det.tried', 'Yes')], ['preview', t('templates.preview', 'preview, untested')]], { label: 'maturity' }))}
             </div>
             ${this._advField(t('adv.det.description', 'Description'), `<textarea class="input" rows="2" aria-label="${this._esc(this.t('adv.aria.description', 'Description'))}" ${this._act('_advSet', [['description'], 'text'], { el: true, on: 'change' })}>${this._esc(d.description || '')}</textarea>`)}
             <div class="form-group"><label class="form-label">${t('adv.det.cats', 'Categories')}</label>
-                <div class="field-hint">${t('adv.det.catsHint', 'Each row of the map names one. Renaming one renames it on its rows; one still used cannot be deleted.')}</div>
+                <div class="field-hint">${t('adv.det.catsHint', 'Each row of the template names one. Renaming one renames it on its rows; one still used cannot be deleted.')}</div>
                 ${cats.map(([id, c]) => `<div class="form-row tpl-adv-line">
                     <input class="input" value="${this._esc(id)}" aria-label="${this._esc(this.t('adv.aria.categoryId', 'Category ID'))}" style="max-width:140px" ${this._act('_advRenameCat', [id], { el: true, on: 'change' })}>
                     ${this._advIn(['categories', id, 'label'], 'str', (c || {}).label, { ph: t('calc.label', 'Label'), label: 'category label' })}
@@ -960,6 +962,8 @@ info      "Values 4-22 appear after the first connect (setup step)."</pre>`,
     },
 
     tplRowDone() {
+        const row = document.getElementById('tplRowModal'), tpl = document.getElementById('devTplModal');
+        if (row._userEdited) tpl._staged = true;             // kept in the template, which is not saved yet
         this.closeModal('tplRowModal');
         this._tplEditorRender();
         this._advChanged();
@@ -984,6 +988,8 @@ info      "Values 4-22 appear after the first connect (setup step)."</pre>`,
                     t('adv.row.scaleFromHint', 'SunSpec style: another register holds the power of ten (value × 10^SF). The fixed scale then divides after it.'))}
                 ${this._advField(t('adv.row.nan', 'Means “not available”'), this._advIn(P('nan'), 'nan', nanVal, { ph: 'true · 65535 · 32768, 65535', label: 'nan' }),
                     t('adv.row.nanHint', '“true”: the type’s standard marker (0x8000, 0xFFFF…); or the raw value(s). Such a reading is missing, not data.'))}
+                ${this._advField(t('adv.row.format', 'Shown as'), this._advSel(P('format'), 'str', r.format || '', [['', t('adv.row.formatNone', 'the number')], ['hhmm', t('adv.row.formatHhmm', 'a time of day: 555 → 05:55')]], { label: 'format' }),
+                    t('adv.row.formatHint', 'For a register that holds hour × 100 + minute. Formulas, rules and InfluxDB keep the number.'))}
             </div>
             <div class="form-row">
                 ${this._advChk(P('monotonic'), r.monotonic, t('adv.row.monotonic', 'Counter that only grows (energy)'), 'flag')}

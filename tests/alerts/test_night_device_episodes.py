@@ -53,7 +53,7 @@ def test_a_sleeper_going_quiet_after_sunset_fires_nothing():
 
 
 def test_night_wakes_of_a_sleeper_say_nothing():
-    """The evidence of 2026-11-17: back for ~90 s every ~30 min, all night."""
+    """A sleeping inverter: back for ~90 s every ~30 min, all night."""
     elev = [-20.0]
     t, fired, clock, _log = _tracker(elev)
     _see(t, clock, True)

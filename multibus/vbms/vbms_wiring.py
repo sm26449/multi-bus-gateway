@@ -53,6 +53,23 @@ def make_read_value(registry: Any, *, default_stale_s: float = _DEFAULT_STALE_S,
     return read_value
 
 
+def make_selected(registry: Any) -> Callable[[str], Optional[List[str]]]:
+    """``selected(device_id)`` → the names of the fields the RUNNING driver reads, [] when
+    none runs (no such device, switched off: what is left in its store is not read), None when the
+    driver does not say. From memory, on every tick: during a reload the names
+    stay those of the driver whose values are in the store, whatever the files say by then."""
+    def selected(device_id: str) -> Optional[List[str]]:
+        client = registry.find(device_id)[2]
+        if client is None:
+            return []
+        drivers = [drv for _src, drv in getattr(client, "parts", None) or []] or [client]
+        lists = [getattr(drv, "registers", None) for drv in drivers]
+        if all(x is None for x in lists):
+            return None
+        return [str(getattr(r, "name", "") or "") for regs in lists for r in list(regs or ())]
+    return selected
+
+
 def make_load_profile(template_registry: Any) -> Callable[[str], List[Any]]:
     """``load_profile(template_id)`` → the profile's CAN rows (``DeviceTemplate.registers``)."""
     def load_profile(name: str) -> List[Any]:
@@ -70,6 +87,7 @@ def build_vbms_manager(config: Any, registry: Any, template_registry: Any,
     cfg_path = getattr(config, "config_path", None)
     if cfg_path is not None and "state_path" not in kw:
         kw["state_path"] = Path(cfg_path).parent / "vbms_admission.json"
+    kw.setdefault("selected", make_selected(registry))
     return VbmsManager(config, make_read_value(registry), make_load_profile(template_registry), **kw)
 
 
@@ -343,6 +361,7 @@ class VbmsStatePublisher:
                 "transmitting": st["transmitting"], "last_error": st["last_error"],
                 "limits_missing": st["limits_missing"],
                 "temps_missing": st["temps_missing"],
+                "left_out": st["left_out"],
             }, retain=True, heartbeat=self._heartbeat)
         return sent
 

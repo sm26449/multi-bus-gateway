@@ -812,7 +812,7 @@ class RuleState:
             # nothing decided yet (a gateway restart) — what we "have" is what
             # the device holds: a limit that matches a step is that step,
             # resumed until the signal falls under release_below. Starting
-            # from normal dropped a curtailment at 249.6 V (2026-10-20). No
+            # from normal dropped a curtailment in the dead band. No
             # read-back yet: wait for a threshold rather than guess.
             held = _num(actual)
             if held is None:
@@ -883,7 +883,7 @@ class RuleState:
                  wall: Optional[float] = None) -> Decision:
         """``now`` is the INTERVAL clock (the runtime passes monotonic, so an
         NTP/chrony step can neither freeze the rate-limit and reassert windows
-        nor prematurely expire them — the 2026-07-28 +138 s jump class);
+        nor prematurely expire them — a jump of minutes, say);
         ``wall`` is the display/absolute clock for Decision timestamps and the
         wall-persisted paused_until / clamp expiry. Omitted (unit tests), wall
         follows now — one abstract clock, as before."""
@@ -962,7 +962,7 @@ class RuleState:
         # 1b. plausibility: a reading that jumps more than signal_valid.max_step
         # from the last accepted one is held until the NEXT sample confirms it
         # (a one-sample artefact never reaches a step — not even a fast one;
-        # a real jump costs one poll interval of delay). Seen live 2026-09-18:
+        # a real jump costs one poll interval of delay). For example:
         # a single Solar API reading of 273/270/270 V on all three phases with
         # the grid meter at 241 V put the Emergency step on, in shadow.
         if r.kind in ('steps', 'trim'):
@@ -1122,7 +1122,7 @@ class RuleState:
         if r.mode != 'armed' and held is not None:
             # in shadow nothing moves the device: each would-be step starts
             # from what it holds, not from the last would-be step — else the
-            # trim runs down to min unseen and arming sends that (2026-10-20)
+            # trim runs down to min unseen and arming sends that
             self._trim = self._trim_seed(held)
         cur = self._trim
         new = self._trim_next(cur, v, direction)

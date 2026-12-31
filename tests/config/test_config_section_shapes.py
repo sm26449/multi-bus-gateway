@@ -203,3 +203,17 @@ def test_a_save_while_saves_are_blocked_is_refused_in_words_not_500(tmp_path):
     det = r.json()["detail"]
     assert "config.yaml" in " ".join(det["errors"])
     assert det.get("config_blocked") is True
+
+
+@pytest.mark.parametrize("body", ["ntp: router.lan\n", "ntp: [router.lan]\n", "ntp: null\n", "ntp:\n  server:\n"])
+def test_a_clock_check_in_another_shape_is_off_and_never_stops_the_load(tmp_path, body):
+    cfg = _cfg(tmp_path, "mqtt:\n  broker: mosquitto\n" + body)
+    assert not getattr(cfg, '_load_failed', False)
+    assert cfg.ntp.server == "" and "em1" in _ids(cfg)
+
+
+@pytest.mark.parametrize("body", ["updates: true\n", "updates: [check]\n", "updates: null\n", "updates:\n  check: 'yes please'\n", "updates: {check: 1}\n"])
+def test_only_a_plain_true_makes_the_gateway_ask_for_new_versions(tmp_path, body):
+    cfg = _cfg(tmp_path, "mqtt:\n  broker: mosquitto\n" + body)
+    assert not getattr(cfg, '_load_failed', False)
+    assert cfg.updates.check is False and "em1" in _ids(cfg)

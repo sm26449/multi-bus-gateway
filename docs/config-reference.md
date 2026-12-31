@@ -111,6 +111,9 @@ Consumed by `docker-compose.yml` for the bundled services — set them in `.env`
 | `STACK_BIND` | `0.0.0.0` | host interface the bundled broker, InfluxDB and Grafana bind to; `127.0.0.1` keeps them host-local |
 | `MBG_VERSION` | `latest` | image tag for the gateway and the serial bridge: a version, a minor line (`3.102`) or `latest` |
 | `MQTT_BROKER_PORT` / `MQTT_WS_PORT` / `INFLUXDB_HOST_PORT` / `GRAFANA_HOST_PORT` / `MQTT_EXPLORER_PORT` | `1883` / `9001` / `8086` / `3000` / `4000` | host ports of the bundled services (Explorer only with `--profile debug`, on 127.0.0.1) |
+| `NTP_SERVERS` | `0.pool.ntp.org` … `3.pool.ntp.org` | where the optional NTP server takes the time from, comma-separated (`ntp` profile, off by default) |
+| `NTP_ALLOW` | `10.0.0.0/8,172.16.0.0/12,192.168.0.0/16` | who may ask it, comma-separated; `172.16.0.0/12` holds Docker's own networks, the gateway's among them |
+| `NTP_BIND` | `0.0.0.0` | host address it answers on (UDP 123) |
 | `PV_STACK_NETWORK` | `pv-stack-network` | name of the docker network (created by the base file; joined as external by the overlay) |
 | `BRIDGE_EXCLUDE` | *(empty)* | serial adapters the bridge must never expose (`rtu-bridge` profile) |
 | `SERIAL_BRIDGE_URL` | `http://mbg-serial-bridge:7000` | where the gateway reaches the bridge's control API |
@@ -160,7 +163,7 @@ section. (Serial/RTU and other transports are available on additional
 | `illegal_registers` | `[]` | addresses this slave answers with ILLEGAL DATA ADDRESS; a merged read is never bridged across one, and a selected register sitting on one is skipped. Decimal or `0x` hex; bad entries are dropped, not fatal. |
 | `drop_all_zero` | `false` (opt-in) | data-readiness gate for sleepy devices: a poll group whose numeric values are ALL exactly zero (≥2 of them) is dropped and the cache keeps last-good values |
 | `serialize_endpoint` | `true` | queue this device's Modbus transactions behind every other device that shares the same `host:port`. Cheap gateways (a Fronius DataManager, most RS-485-over-TCP bridges) serialize internally and serve a handful of clients: several devices polling one of them at once go **slower**, not faster. Costs nothing when a device has the endpoint to itself; set `false` to restore free-for-all access |
-| `endpoint_min_gap_s` | `0.0` | breathing room between consecutive transactions on this access point. A master device is a small computer with its own job — a Fronius DataManager has to poll its RS-485 side while it answers us — and hit back-to-back it starves that side. The symptom is not a polite slowdown but collapse: measured on a production one, demanding 32 transactions a minute returned 21.6 with 6.5 % errors, while demanding 26 returned 26. Our own long-lived Fronius collector never had that problem because it waits a full second after every device and 200 ms between register blocks, leaving the datalogger idle about a fifth of the time **on purpose**. The gap belongs to the access point, so when several endpoints share one the most cautious declaration wins. Costs exactly `gap × transactions` of wire time, so budget it: 0.3 s at 26 tx/min is 7.8 s a minute. `0` keeps the old back-to-back behaviour |
+| `endpoint_min_gap_s` | `0.0` | breathing room between consecutive transactions on this access point. A master device is a small computer with its own job — a Fronius DataManager has to poll its RS-485 side while it answers us — and hit back-to-back it starves that side. The symptom is not a polite slowdown but collapse: measured on one, demanding 32 transactions a minute returned 21.6 with 6.5 % errors, while demanding 26 returned 26. A collector that waits a full second after every device and 200 ms between register blocks does not have that problem: it leaves the datalogger idle about a fifth of the time **on purpose**. The gap belongs to the access point, so when several endpoints share one the most cautious declaration wins. Costs exactly `gap × transactions` of wire time, so budget it: 0.3 s at 26 tx/min is 7.8 s a minute. `0` keeps the old back-to-back behaviour |
 | `connect_settle_s` | unset (the template's `protocol.connect_settle_s`, else `0`) | a pause after every successful connect, before the first request. Some gateways ignore or refuse what arrives in the first seconds after a TCP connect (a Huawei SDongle, its WLAN on port 6607, some serial bridges), and the first batch after every reconnect then burns its whole retry budget. Runs once per (re)connect, in `connect()` and in the reconnect inside a read, never per read. It is held under the transport lock, so a unit sharing the socket waits too, and it belongs to the access point: when several units share one, the largest value wins, as with `endpoint_min_gap_s`. A template can carry a default in its `protocol` block; the connection's own value overrides it, and an explicit `0` turns it off. Clamped to 0..30 s. Keep it below `endpoint_wait_s`, or a sibling waiting for its turn during the pause skips that cycle (`bus_busy`). `0` keeps the old behaviour |
 | `endpoint_wait_s` | `10.0` | how long a read may wait for its turn on a shared endpoint before skipping the cycle. A missed turn is **not** a device failure: nothing is counted against the link, and a single `bus_busy` event per episode says the gateway is the bottleneck |
 | `share_transport` | `true` | use ONE socket for every device behind the same access point, the way a master device is meant to be talked to. A socket per unit never made units independent — they still queue inside the master — and a master that serves a handful of clients simply runs out of them. Per-unit counters, latency, error taxonomy, reachability and health are unaffected: units share a wire, never an identity. A directly-attached serial line (`protocol: rtu`) never shares. Set `false` for a socket per unit |
@@ -232,7 +235,7 @@ its interval — the two numbers an interval is chosen from.
 | `auth.lockout_threshold` | `5` | failed logins per client IP before lockout |
 | `auth.lockout_minutes` | `5` | lockout duration |
 | `canonical_url` | `""` (off) | when set, browsers are steered to this canonical HTTPS URL (client-side; the local IP stays reachable via `?local`) |
-| `nodes_url` | `""` (no link) | address of the ESP nodes service (available in MBG Pro), a path such as `/nodes/` or an `http(s)://` URL; when set, Devices shows an **ESP nodes** link to it (signed-in users only). Settings → Security |
+| `nodes_url` | `""` (no link) | address of the ESP nodes service (the separate project [multi-bus-gateway-esphome](https://github.com/sm26449/multi-bus-gateway-esphome)), a path such as `/nodes/` or an `http(s)://` URL; when set, Devices shows an **ESP nodes** link to it (signed-in users only). Settings → Security |
 | `tls.enabled` | `false` (opt-in) | HTTPS for the UI (uvicorn TLS) |
 | `tls.cert` / `tls.key` | `""` | container-local paths |
 | `trusted_proxies` | `[]` (trust nobody) | reverse-proxy IPs whose `X-Forwarded-*` headers are trusted. Required when TLS terminates in a proxy in front — otherwise lockouts, the IP allowlist and the audit trail see the proxy's IP |
@@ -249,6 +252,24 @@ its interval — the two numbers an interval is chosen from.
 | `allow_writes` | `false` (opt-in) | master **arming** switch for Modbus writes (FC5/6/15/16). When armed, any device that is not `write_locked` can be written — declared registers with their template encoding + whatever guards were declared; undeclared registers via the raw path (`unguarded: true` in the payload). Every write is authenticated, rate-limited and audited. |
 | `primary_write_locked` | `true` | per-device write LOCK for the primary. Read-only used to be hardcoded; it is now this flag, defaulting to locked so the historical behavior survives upgrades. Unlock deliberately. Non-primary devices carry `write_locked` in their `devices[]`/`endpoints:` entry. A device, installation or adopted device made from the UI or the API is stored locked (`write_locked: true`), and a restored one comes back locked with its command bindings off; an entry written by hand without the key stays unlocked, as before. Switch it from the device's ⋯ menu: **Unlock writes…** (it asks first) / **Lock writes**. |
 | `write_rate_limit_per_s` | `10.0` | per-client-IP write rate limit on the write API; excess gets 429; `0` disables |
+
+### `ntp:` — the clock check
+
+How far the gateway's clock is from a time server's, asked every 15 minutes (UDP 123). The gateway never sets a clock.
+Status → Gateway → Clock shows it. Set in Settings → General. See [install.md](install.md#i-the-same-clock-on-every-device-ntp).
+
+| Key | Default | Notes |
+|-----|---------|-------|
+| `server` | `""` (off) | host name or IP address, without a port. Written into the file only when set |
+
+### `updates:` — new versions
+
+Whether the gateway asks once a day, at `api.github.com` (HTTPS), for the latest release of Multi-Bus Gateway, and of the ESP nodes service where it
+is used. Nothing about the installation is sent and nothing is installed by itself. Status says what is new. Set in Settings → General.
+
+| Key | Default | Notes |
+|-----|---------|-------|
+| `check` | `false` | only a plain `true` switches it on. What was found is kept in `updates.json` beside the configuration |
 
 ### `preview:` — the read preview's budget
 
@@ -478,7 +499,7 @@ More keys tie a device into an installation, give it named actions and parts
 |-----|---------|---------|
 | `group_id` | `""` | which group of its endpoint the unit belongs to (`inverters`, `meters`…); the aggregator sums powers per group, never across groups |
 | `role` | `""` | what the unit is inside the installation (`inverter`, `meter`, `site`…) — a label the plant page and the aggregator read, not a permission |
-| `commands` | `[]` | command bindings: `[{name, from_template, enabled, faces, confirm, lease_s, safe}]` enables a preset the template ships (or carries a full inline recipe); see [commands-design.md](commands-design.md). Edited per command with `PUT /api/devices/{id}/commands/{name}` |
+| `commands` | `[]` | command bindings: `[{name, from_template, enabled, faces, confirm, lease_s, safe}]` enables a preset the template ships (or carries a full inline recipe); see [MANUAL §14b](MANUAL.md#14b-commands--named-writes-from-the-template). Edited per command with `PUT /api/devices/{id}/commands/{name}` |
 | `channels` | `{}` | this device's pace for a template channel, over the template's: `{<channel or command name>: {min_interval_s, min_on_s, min_off_s, max_starts_per_h, max_age_s}}`, each 0..86400 (`max_age_s` at least 1, `max_starts_per_h` whole). Absent = the template's (`max_age_s` 30 s). An installation group carries the same under `groups[].channels`. Edited from the device's **Commands & bindings…** or `PUT /api/devices/{id}/channels/{key}` |
 | `components` | `[]` | parts a device holds that are devices of their own (a GX's batteries and sensors): `[{type, instance, name?, enabled?}]`; each becomes a device `<parent>-<type>-<instance>` read through its parent's connection. A malformed or repeated entry is skipped with a warning |
 
@@ -658,7 +679,7 @@ vanished endpoint; a freshness verdict does not.
 | `encryption` | `required` | `required` (Basic256Sha256 sign & encrypt only), `optional` (also none — passwords in clear), `off` |
 | `allow_anonymous` | `false` | otherwise the gateway's accounts; 5 wrong passwords lock a name for 5 min |
 | `update_s` | `1.0` | how often values are pushed into the address space (0.2..60) |
-| `public_url` | `""` | behind a load balancer (a high-availability pair, available in MBG Pro): `opc.tcp://<balancer>:<port>/<path>` — the path served and the host the certificate names; the server still listens on `host`/`port`. A standby takes its partner's certificate with the configuration copy |
+| `public_url` | `""` | behind a load balancer (a high-availability pair, a separate service, not published yet): `opc.tcp://<balancer>:<port>/<path>` — the path served and the host the certificate names; the server still listens on `host`/`port`. A standby takes its partner's certificate with the configuration copy |
 
 The self-signed server certificate and key live in `config/opcua/`. See
 [opcua.md](opcua.md).
@@ -670,7 +691,7 @@ The kill switches `rules.recheck` (added in 3.94) and `commands.raw_lanes`
 `MBG_RAW_LANES`, were removed in 3.97; their `on` behaviour is the only one:
 
 - a rule's write is asked again under the bus lock, just before it goes out:
-  paused, yielded to another rule, or held by the channel since the rule
+  paused, over a ceiling set meanwhile, yielded to another rule, or held by the channel since the rule
   decided → `cancelled`, sent again when it may
   ([rules.md §3.9](rules.md#39-several-rules-on-one-target-layers)); a rule's
   correction (`reassert_s`) waits for the channel's pace, emergency wants
@@ -814,7 +835,7 @@ value out of range is refused. Flap drops and held packs are kept in
 ### `esphome:` (removed)
 
 The Device Builder moved out of the gateway (ESP flashing from the browser,
-the node list are available in **MBG Pro**). An `esphome:` block
+the node list are the separate project [multi-bus-gateway-esphome](https://github.com/sm26449/multi-bus-gateway-esphome)). An `esphome:` block
 left in `config.yaml` by an older version is ignored (one log line) and
 dropped by the next save; the `ESPHOME_*` variables are no longer read. Link
 to the service with `ui.nodes_url` (listed in Settings → Modules) or a
@@ -826,11 +847,11 @@ Rules live in `config/rules.yaml` next to `config.yaml` (edited from the Rules
 page or by hand; the file is part of every snapshot). One list under `rules:`;
 the full semantics — steps, debounce by sample, stale handling, clamp,
 shadow vs armed — are in [MANUAL.md §14c](MANUAL.md) and
-[rules-design.md](rules-design.md).
+[rules.md](rules.md).
 
 ```yaml
 rules:
-  - id: ov-u1                          # [a-z][a-z0-9_-]{0,47}
+  - id: ov-inv1                          # [a-z][a-z0-9_-]{0,47}
     label: "Over-voltage · inverter 1"
     enabled: true
     mode: shadow                       # shadow (decide, never write) | armed
@@ -850,6 +871,7 @@ rules:
     # optional timers: for_s (a change wanted this long), off_for_s (the same towards off), min_on_s, min_off_s,
     # max_on_s (then a rest of min_off_s), max_starts_per_h — on/off against off_value
     # (or a condition's else, a steps rule's normal); see rules.md §1
+    # keep_on_while: <expression>      # optional: a stop waits while it holds, timing.keep_on_max_s at most (1200)
     on_stale: hold                     # hold | safe | <number> (fail closed to a value)
     on_disable: safe                   # safe | hold
 ```
@@ -865,6 +887,58 @@ Next to `rules.yaml`; edited from the Rules page (Sequences) or by hand; part
 of every snapshot directory. One list under `sequences:` — each
 `{id, label, params, max_duration_s, steps, on_abort}`; see
 [rules.md §3.10](rules.md#310-sequences-commands-in-order).
+
+### `drm.yaml` — the grid operator's order
+
+Edited from **Assets → DRM** or the API ([manual §5.8](MANUAL.md#58-the-grid-operators-order--drm)):
+
+```yaml
+drm:
+  meter: ''                       # only when several meters are marked as the grid connection
+  inputs:
+    - { device: io, field: input_1, label: Contact 1, active: 1, mode: reduce, percent: 25 }
+    - { device: io, field: input_2, active: 1, mode: maximum, percent: 25 }   # % of the connection limit
+    - { device: io, field: input_3, active: 0, mode: stop }                   # or disconnect; no percent
+```
+
+`active` is the level at which it asks. The last levels, a stop that was not ended and the log are in `drm_state.json`, outside every backup.
+A file that cannot be read lifts no order: the last one that could be read stays, and the page says so.
+
+### `quick_actions.yaml` — the actions of the Actions page
+
+Edited from the Actions page (Manage) or the API. One list under
+`quick_actions:`, in the order they are shown:
+
+```yaml
+quick_actions:
+  - id: no-export
+    label: No export
+    icon: slash-circle            # a Bootstrap icon
+    color: amber                  # teal green blue violet amber orange red slate
+    group: Solar                  # a heading on the page; optional
+    dashboard: false              # true: its button on the dashboard too
+    confirm: true                 # ask before sending
+    duration_s: 1800              # 10..86400; 0 or absent: no end
+    pause_rules: false            # pause the rules on the same channel for that time
+    target: { endpoint: sunfield, group: inverters, command: power_limit, params: { value: 0 } }
+```
+
+An on / off switch, with an address on the broker:
+
+```yaml
+  - id: pump
+    label: Pump
+    type: switch                  # button (default) or switch
+    target: { device: vfd1, command: run, params: { value: 1 } }     # what turns it on
+    off: { params: { value: 0 } }                                    # what turns it off; `command:` when it is another one
+    state: { field: command_word, on: 6, off: 1 }                    # optional; absent: what the command verifies after writing
+    pause_s: 3600                 # after each press the rules on the same setting wait this long: 60..86400; 0 or absent: a rule in control refuses the press
+    mqtt: true                    # mbg/actions/pump/set · /state · /result; default false
+```
+
+A switch takes no `duration_s` and no `pause_rules`.
+
+See [rules.md §6](rules.md#6-actions-one-press).
 
 ### `attributes.yaml` — facts about the equipment
 
@@ -912,14 +986,16 @@ text decode) or (`scale` + `offset`) → `monotonic` filter → outputs.**
 | `register_type` | `holding` | `holding` (FC3), `input` (FC4), `coil` (FC1/FC5), `discrete` (FC2); aliases accepted (`fc4`, `ir`, `di`, …) |
 | `poll_group` | `normal` | which poll group reads it |
 | `scale` | `1.0` | **engineering = raw ÷ scale + offset** (SunSpec int+SF, transformer ratios) |
-| `scale_from` | `""` | **dynamic scale factor** (SunSpec `*_SF`): name of a sibling register whose raw value is a signed base-10 exponent — **engineering = raw × 10^SF**. A fixed `scale` MAY accompany it and divides AFTER the exponent, as the unit conversion the exponent cannot express — SunSpec reports power factor as a PERCENTAGE, so the Fronius maps carry `scale: 100` to publish the ±1 fraction every other device does. No valid SF (missing, non-numeric, \|SF\| > 10) reads as *missing* rather than wrongly scaled; the poller prescans SF registers per batch and bridges gaps with the last good exponent |
+| `scale_from` | `""` | **dynamic scale factor** (SunSpec `*_SF`): name of a sibling register whose raw value is a signed base-10 exponent — **engineering = raw × 10^SF**. A fixed `scale` MAY accompany it and divides AFTER the exponent, as the unit conversion the exponent cannot express — SunSpec reports power factor as a PERCENTAGE, so the Fronius maps carry `scale: 100` to publish the ±1 fraction every other device does. No valid SF (missing, not a whole number, \|SF\| > 10, or refused by its own row's `nan` / `valid_min` / `valid_max`) reads as *missing* rather than wrongly scaled, and a command that needs it is refused; 0 is valid unless the row's `nan` names it. The poller prescans SF registers per batch; the last good exponent stands in only while the factor's own read fails |
 | `offset` | `0.0` | zero-point / unit shift, applied after scale |
 | `nan` | *(unset)* | not-available sentinel: `true` = the type's standard value (`0x8000`/`0xFFFF`/…), or a raw value, or a list; a match reads as *missing*, not data |
 | `monotonic` | `false` | cumulative counter (energy): a downward glitch is rejected so it never looks like a counter reset to consumers |
+| `part_of` | *(unset)* | `{total: <counter>, others: [<the other parts>]}`, for a `monotonic` counter polled over Modbus: a read that equals the total while the other parts are not zero is not believed, and the last good value stays (a Fronius inverter answers its total for its first string while it wakes up) |
 | `daily` | `false` | day counter recomputed from whatever is awake (Fronius `Site.E_Day`): the day's maximum is held, only a drop below 2 % of it (midnight) is adopted; held samples are not published or written |
 | `enum` | *(unset)* | `{code: label}` — raw int → status text; unmapped codes render as `unknown (n)` |
 | `bits` | *(unset)* | `{bit: name}` — status word → joined names of the set bits |
 | `mask` / `shift` | *(unset)* | extract a sub-field before `enum` decode: `(raw & mask) >> shift` |
+| `format` | *(unset)* | `hhmm` — hour × 100 + minute shown as a time of day (`555` → `05:55`); the number stays for formulas, rules, thresholds and InfluxDB |
 | `json_path` | `""` | HTTP/JSON + MQTT input: dot/bracket path into the payload |
 | `topic` | `""` | MQTT input: per-register source topic (else the device's base topic). A `~/leaf` form is RELATIVE to the device's base topic (`seplos/battery_3/#` + `~/soc` → `seplos/battery_3/soc`) — what lets one template serve many units (3.84.2) |
 | `thresholds` | *(unset)* | color-coding thresholds (dashboard; also feeds value alerts when enabled): `{enabled, dangerLow, warningLow, warningHigh, dangerHigh}`, compared with the RAW value in the register's unit. Optional `onlyWhen: {field, above}` judges them only while another field of the same device is above a value — a current's THD means nothing at near-zero load (`{field: current_l1, above: 2}`); the field missing → not judged; an alarm it was in clears with an event. Same rule on the dashboard, the fleet's alarm count and value alerts |

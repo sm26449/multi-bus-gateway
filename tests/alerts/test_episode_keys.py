@@ -54,7 +54,7 @@ def test_family_of(episode, family):
 
 # ── the bodies ───────────────────────────────────────────────────────────────
 ALERT = {"ts": 1.0, "severity": "error", "source": "Fronius", "message": "down — not responding",
-         "key": "dev:fronius:down", "host": "df4b4b28f5ec", "device_id": "fronius"}
+         "key": "dev:fronius:down", "host": "0123456789ab", "device_id": "fronius"}
 
 
 def test_an_unkeyed_body_is_exactly_todays():
@@ -82,7 +82,7 @@ def test_a_recovery_is_resolved_with_the_failure_type_and_an_info_context():
 
 
 def test_the_hostname_is_never_part_of_the_key():
-    assert "df4b4b28f5ec" not in episode_key("i-0123abcd", "dev:fronius")
+    assert "0123456789ab" not in episode_key("i-0123abcd", "dev:fronius")
 
 
 # ── the catalog ──────────────────────────────────────────────────────────────

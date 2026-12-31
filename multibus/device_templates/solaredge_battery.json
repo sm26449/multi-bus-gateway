@@ -1,0 +1,373 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "solaredge_battery",
+    "name": "SolarEdge battery 1 (via the inverter)",
+    "vendor": "SolarEdge",
+    "model": "First DC-coupled battery behind a SolarEdge StorEdge / Home Hub inverter",
+    "kind": "battery",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "The first battery a SolarEdge inverter manages, served by the INVERTER in a block of its own at 57600 (0xE100), read-only: identity, rated capacity, state of charge and health, power, voltage, current, temperature, available energy, charged and discharged energy, status. IMPORTANT: SolarEdge's public technical notes do not describe these monitoring registers; the map comes from three independent open integrations that agree. Add it as a further device on the same connection and unit ID as solaredge_sunspec, only where the site has a battery. Addresses are protocol addresses. Word order differs from the SunSpec part: low word first (CDAB) for 32 and 64 bit values, which is why the battery has its own template. Sign: + charging, - discharging, already the gateway's convention. Connection: Modbus TCP is off by default; turn it on with SetApp: Site Communication, Modbus TCP, Enable. Port 1502 (inverters with a display: 502), unit ID 1. The inverter accepts ONE Modbus TCP client. RS485: 115200 8N1, protocol 'SunSpec (Non-SE Logger)'.",
+    "source_document": "No maker document for these registers. WillCodeForCats/solaredge-modbus-multi (https://github.com/WillCodeForCats/solaredge-modbus-multi); cross-read against nmakel/solaredge_modbus (https://github.com/nmakel/solaredge_modbus) and evcc template solaredge-hybrid (https://github.com/evcc-io/evcc). Connection data: SolarEdge SunSpec technical note v3.2. Not yet tried on a device.",
+    "protocol": {
+      "line": {
+        "baudrate": 115200,
+        "parity": "N",
+        "bytesize": 8,
+        "stopbits": 1
+      },
+      "transports": [
+        "tcp",
+        "rtu"
+      ],
+      "byte_order": "little",
+      "default_unit_id": 1,
+      "max_registers_per_read": 64
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 10,
+        "description": "state of charge, power, voltage, current"
+      },
+      "normal": {
+        "interval": 30,
+        "description": "status, temperature, capacity, health"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy counters"
+      },
+      "static": {
+        "interval": 3600,
+        "description": "identity, rated values"
+      }
+    },
+    "categories": {
+      "battery": {
+        "label": "Battery",
+        "order": 1
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 2
+      },
+      "limits": {
+        "label": "Limits",
+        "order": 3
+      },
+      "status": {
+        "label": "Status",
+        "order": 4
+      },
+      "identity": {
+        "label": "Device identity",
+        "order": 5
+      }
+    },
+    "canonical": false,
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: the maker does not publish these battery registers; the map is what three open integrations agree on, not yet tried on a device here. Compare the first values with the SolarEdge app before you rely on them. battery_power must be positive while the battery charges.",
+        "fields": [
+          "battery_power",
+          "battery_current",
+          "soc"
+        ]
+      },
+      {
+        "level": "warning",
+        "text": "The inverter serves one Modbus TCP client. A second client (another gateway, Home Assistant, evcc) makes both drop out."
+      },
+      {
+        "level": "info",
+        "text": "Setup: SetApp, Site Communication, Modbus TCP, Enable. Port 1502, or 502 on inverters with a display. Unit ID 1."
+      },
+      {
+        "level": "info",
+        "text": "Only for sites with a battery: without one these registers hold nothing useful."
+      }
+    ],
+    "registers": [
+      {
+        "address": 57600,
+        "name": "manufacturer",
+        "label": "Manufacturer",
+        "unit": "",
+        "data_type": "string:16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "57600. Battery 1 manufacturer. Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 57616,
+        "name": "model",
+        "label": "Model",
+        "unit": "",
+        "data_type": "string:16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "57616. Battery 1 model. Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 57632,
+        "name": "firmware_rev",
+        "label": "Firmware version",
+        "unit": "",
+        "data_type": "string:16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "57632. Battery 1 firmware version. Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 57648,
+        "name": "serial",
+        "label": "Serial number",
+        "unit": "",
+        "data_type": "string:16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "57648. Battery 1 serial number. Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 57666,
+        "name": "rated_capacity",
+        "label": "Rated capacity",
+        "unit": "Wh",
+        "data_type": "float",
+        "nan": [
+          -3.4028234663852886e+38,
+          3.4028234663852886e+38
+        ],
+        "register_type": "holding",
+        "access": "RD",
+        "category": "limits",
+        "poll_group": "static",
+        "description": "57666. Rated energy. Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 57668,
+        "name": "max_charge_power",
+        "label": "Maximum charge power",
+        "unit": "W",
+        "data_type": "float",
+        "nan": [
+          -3.4028234663852886e+38,
+          3.4028234663852886e+38
+        ],
+        "register_type": "holding",
+        "access": "RD",
+        "category": "limits",
+        "poll_group": "static",
+        "description": "57668. Maximum continuous charge power. Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 57670,
+        "name": "max_discharge_power",
+        "label": "Maximum discharge power",
+        "unit": "W",
+        "data_type": "float",
+        "nan": [
+          -3.4028234663852886e+38,
+          3.4028234663852886e+38
+        ],
+        "register_type": "holding",
+        "access": "RD",
+        "category": "limits",
+        "poll_group": "static",
+        "description": "57670. Maximum continuous discharge power. Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 57708,
+        "name": "battery_temperature",
+        "label": "Battery temperature",
+        "unit": "°C",
+        "data_type": "float",
+        "valid_min": -30,
+        "valid_max": 100,
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "normal",
+        "description": "57708. Average temperature. Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus."
+      },
+      {
+        "address": 57712,
+        "name": "pack_voltage",
+        "label": "Battery voltage",
+        "unit": "V",
+        "data_type": "float",
+        "valid_min": 0,
+        "valid_max": 1000,
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "description": "57712. Instantaneous voltage. Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus."
+      },
+      {
+        "address": 57714,
+        "name": "battery_current",
+        "label": "Battery current",
+        "unit": "A",
+        "data_type": "float",
+        "valid_min": -200,
+        "valid_max": 200,
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "description": "57714. Instantaneous current. No source states its sign; taken to follow the power, + charging. Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus."
+      },
+      {
+        "address": 57716,
+        "name": "battery_power",
+        "label": "Battery power",
+        "unit": "W",
+        "data_type": "float",
+        "valid_min": -1000000,
+        "valid_max": 1000000,
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "description": "57716. Instantaneous power, + charging, - discharging as served (evcc agrees): no inversion. Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus."
+      },
+      {
+        "address": 57718,
+        "name": "battery_energy_discharged_total",
+        "label": "Discharged (total)",
+        "unit": "Wh",
+        "data_type": "uint64",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "57718. Lifetime export energy counter = discharged (evcc agrees). Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus.",
+        "monotonic": true,
+        "nan": [
+          0,
+          18446744073709551615
+        ]
+      },
+      {
+        "address": 57722,
+        "name": "battery_energy_charged_total",
+        "label": "Charged (total)",
+        "unit": "Wh",
+        "data_type": "uint64",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "57722. Lifetime import energy counter = charged (evcc agrees). Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus.",
+        "monotonic": true,
+        "nan": [
+          0,
+          18446744073709551615
+        ]
+      },
+      {
+        "address": 57726,
+        "name": "max_energy",
+        "label": "Usable capacity now",
+        "unit": "Wh",
+        "data_type": "float",
+        "nan": [
+          -3.4028234663852886e+38,
+          3.4028234663852886e+38
+        ],
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "normal",
+        "description": "57726. Maximum energy. Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus."
+      },
+      {
+        "address": 57728,
+        "name": "energy_remaining",
+        "label": "Available energy",
+        "unit": "Wh",
+        "data_type": "float",
+        "nan": [
+          -3.4028234663852886e+38,
+          3.4028234663852886e+38
+        ],
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "normal",
+        "description": "57728. Available energy. Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus."
+      },
+      {
+        "address": 57730,
+        "name": "soh",
+        "label": "State of health",
+        "unit": "%",
+        "data_type": "float",
+        "valid_min": 0,
+        "valid_max": 100,
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "normal",
+        "description": "57730. State of health. Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus."
+      },
+      {
+        "address": 57732,
+        "name": "soc",
+        "label": "State of charge",
+        "unit": "%",
+        "data_type": "float",
+        "valid_min": 0,
+        "valid_max": 100,
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "description": "57732. State of energy, SOE (evcc agrees). Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus."
+      },
+      {
+        "address": 57734,
+        "name": "battery_status",
+        "label": "Battery status",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "normal",
+        "description": "57734. Status code. The sources agree on 0-5; 6, 7 and 10 as solaredge-modbus-multi names them. Source: solaredge-modbus-multi, cross-read against nmakel/solaredge_modbus.",
+        "enum": {
+          "0": "Off",
+          "1": "Standby",
+          "2": "Initializing",
+          "3": "Charging",
+          "4": "Discharging",
+          "5": "Fault",
+          "6": "Preserving charge",
+          "7": "Idle",
+          "10": "Power saving"
+        },
+        "nan": true
+      }
+    ]
+  }
+}

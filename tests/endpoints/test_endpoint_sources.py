@@ -7,7 +7,7 @@ DataManager speaks Modbus TCP (complete, measured 1945-2376 ms a read) and a
 Solar API over HTTP (partial, 54 ms, and it does not disturb the Modbus side).
 Declaring that as two endpoints gave two device identities, two topic trees and
 two sets of aggregates for ONE physical inverter — duplicated data dressed up as
-a feature, and it was removed from production the evening it was built.
+a feature, and it was removed the evening it was built.
 
 A source is only HOW a value arrived. These tests keep that line from blurring:
 one unit, one topic, one bucket, one history, fed by an ordered list of sources
@@ -169,7 +169,7 @@ def test_the_primary_device_has_a_source(tmp_path):
     """It is synthesized from the flat sections rather than built from a raw
     dict, so it must be handed its source explicitly. Without one it has no way
     to be reached at all — every device is started from its sources — and the
-    Janitza went dark in production for exactly this reason."""
+    meter went dark for exactly this reason."""
     from tests.devices.test_devices import write_config
     cfg = write_config(tmp_path)
     d = cfg.primary_device

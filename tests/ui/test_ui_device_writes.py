@@ -95,7 +95,7 @@ def test_no_raw_write_to_a_device_url():
 # sites), and every /api/ string found there must match the pattern — and
 # none may name a device. A new one is added here, or goes through devWrite.
 _NOT_A_DEVICE = {
-    ('app-rules.js', '_ruleOp'): r'/api/(rules|sequences)',
+    ('app-rules.js', '_ruleOp'): r'/api/(rules|sequences|quick-actions|drm)',
     ('app-rules.js', '_ruleYamlCall'): r'/api/rules/yaml/(load|dump)$',   # state-free helpers (ADR-0051)
     ('app-endpoints.js', '_saveEndpointNow'): r'/api/endpoints',
     ('app-bridges.js', '_saveBridgeNow'): r'/api/bridges',

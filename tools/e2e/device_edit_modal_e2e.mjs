@@ -151,6 +151,7 @@ try {
     const want = item === 'type' ? 'devEditType' : `devEditH-${sec}`;
     check(`A …the focus on ${want}`, (await active(page)) === want, await active(page));
     await cancel(page);
+    await page.waitForFunction(() => document.activeElement?.id === 'ddvActions', null, { timeout: 3000 }).catch(() => {});   // given back a moment after
     check(`A …Cancel (nothing changed) closes, the focus back on ⋯`, !(await modalOpen(page)) && (await active(page)) === 'ddvActions', await active(page));
   }
   // E on the Overview: the connection; on Setup › Identity: Identity

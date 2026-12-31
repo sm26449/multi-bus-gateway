@@ -37,6 +37,12 @@ def build(ctx) -> APIRouter:
         word, cause, _hv = client_verdict(client)
         return cause or word
 
+    def _sleeps(dev) -> bool:
+        _i, _d, client = registry.find(dev.id)
+        if not dev.enabled or client is None:
+            return False
+        return bool(device_asleep(dev, client, ctx.template_registry.get) or client_verdict(client)[2].get('sources_asleep'))
+
     def _points(device: str):
         devs = [d for d in config.devices if not device or d.id == device]
         if device and not devs:
@@ -64,9 +70,10 @@ def build(ctx) -> APIRouter:
     def get_points(device: str = Query(default="")):
         """Every point of the installation (or of one device): source, names on every output, value,
         quality (``good`` / ``verify`` / ``held`` / ``old`` / ``missing`` / ``off``) and when it was read. ``failed``: devices
-        whose list could not be made."""
+        whose list could not be made. ``asleep``: devices quiet with the sun, whole or by one of their sources."""
         pts, failed = _points(device)
-        return {"ts": round(time.time(), 1), "version": __version__, "points": pts, "counts": point_list.counts(pts), "failed": failed}
+        asleep = [d.id for d in config.devices if (not device or d.id == device) and _sleeps(d)]
+        return {"ts": round(time.time(), 1), "version": __version__, "points": pts, "counts": point_list.counts(pts), "failed": failed, "asleep": asleep}
 
     @r.get("/api/points.csv")
     def get_points_csv(device: str = Query(default="")):

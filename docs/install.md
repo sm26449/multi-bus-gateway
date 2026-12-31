@@ -62,7 +62,7 @@ can also write your own with `nano .env` (the broker refuses the placeholder). T
 `GF_SECURITY_ADMIN_PASSWORD`, the broker's `MQTT_PASSWORD`, both readable in `.env`.
 
 This is the newest release. To stay on one, put `MBG_VERSION=<version>` in `.env` — a version
-(`3.102.1`) or a minor line (`3.102`); this page describes the newest, an older one may start
+(`3.120.0`) or a minor line (`3.120`); this page describes the newest, an older one may start
 differently.
 
 The banner in the log reads `FIRST RUN — generated admin credentials (shown
@@ -120,8 +120,8 @@ services:
 They then start only with `docker compose --profile extras up -d`. Deleting
 the service blocks from your copy of `docker-compose.yml` works too.
 
-**ESP boards** (flashing from the browser, the node list) are available in
-**MBG Pro**, which brings its own ESPHome build engine. Run it behind the same host name (e.g. under `/nodes`, with the
+**ESP boards** (flashing from the browser, the node list) are the separate project
+[multi-bus-gateway-esphome](https://github.com/sm26449/multi-bus-gateway-esphome), which brings its own ESPHome build engine. Run it behind the same host name (e.g. under `/nodes`, with the
 proxy asking `/api/auth/forward` so the gateway's login covers it) and set
 `ui.nodes_url` (or a `modules:` entry) to list it in Settings → Modules.
 
@@ -442,6 +442,65 @@ alias, so `up -d` without a service name would also start the bundled extras
 on that network — name the services you want. The gateway then reaches the
 other containers by name (**System → Settings → MQTT**, broker `mosquitto` or whatever
 yours is called).
+
+---
+
+## I. The same clock on every device (NTP)
+
+A meter, an inverter and a battery whose clocks differ write the same event at
+different times. Point them all at one time server on your network. The gateway
+is not one and never sets a clock; it can tell you how far its own clock is
+from a server's (below).
+
+**First see whether port 123 is taken.** Only one program per machine can
+answer NTP:
+
+```bash
+sudo ss -lunp 'sport = :123'
+```
+
+A line with `chronyd` or `ntpd` means the host can answer by itself: use the
+first way. No line means the port is free.
+
+**A host that runs chrony** (most servers; `systemctl status chrony`, or
+`chronyd` on Fedora and RHEL): let it answer your network. It keeps setting the
+host's clock as before.
+
+```bash
+echo 'allow 192.0.2.0/24' | sudo tee /etc/chrony/conf.d/lan.conf   # put your own network here
+sudo systemctl restart chrony
+sudo ss -lunp 'sport = :123'                                         # now chronyd is there
+```
+
+Fedora and RHEL have no `conf.d`: add the `allow` line to `/etc/chrony.conf` and
+restart `chronyd`. A firewall on the host must let UDP 123 in from the network.
+For the gateway's own check to reach the host from its container, add
+`allow 172.16.0.0/12` (Docker's networks) as well.
+
+**A host without one** (Debian, Ubuntu and Raspberry Pi OS with
+`systemd-timesyncd`, which only asks and never answers): start the optional
+service. It is off unless you name it:
+
+```bash
+docker compose --profile ntp up -d ntp
+docker compose --profile ntp exec ntp chronyc -n tracking            # "Leap status : Normal" after about 10 s
+```
+
+It asks `NTP_SERVERS` (the public pool) and answers the addresses in
+`NTP_ALLOW` (the private networks); set both in `.env`. It cannot touch the
+host's clock: that stays the job of the host. `address already in use` means
+something on the host holds port 123: use the first way.
+
+**Point the devices at it.** In each device's time settings (*NTP*, *SNTP*,
+*time server*) enter this machine's address and the right time zone. If your
+router's DHCP server can send option 42 (NTP server), devices that take it need
+no setting. A router often is a time server itself; then you need none of the above.
+
+**Let the gateway check.** *System → Settings → General → NTP server for the
+clock check*: the same address, or `ntp` for the service above. The gateway asks
+it every 15 minutes; *Status → Gateway → Clock* shows the difference, and Status
+warns when it is over 2 seconds or when nobody has answered for an hour. Empty
+turns it off.
 
 ---
 

@@ -37,7 +37,8 @@ from collections import deque
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from multibus.codec.register_parser import RegisterParser
-from multibus.codec.value_decode import apply_corrections
+from multibus.codec.value_decode import apply_corrections, scale_exponent
+from multibus.transports.driver import prepared
 from multibus.core import why as _why
 from multibus.transports.health import age_s, health
 
@@ -429,7 +430,7 @@ class TapReader:
         same shape and stored the window at the wrong address.
 
         Junk bytes in the request→response gap (line-turnaround glitches)
-        do not break the pair — at ~7 junk bytes per frame on prod, refusing
+        do not break the pair — with a few junk bytes in every frame, refusing
         them would leave the packs dark. They are counted
         (``paired_across_junk``); a CRC-valid response that does not pair is
         counted as ``unpaired_responses``."""
@@ -798,6 +799,7 @@ class RtuTapClient:
     stop = disconnect
 
     def update_registers(self, registers: list, poll_groups: dict = None) -> None:
+        registers = prepared(self, registers)
         with self._lock:
             self.registers = registers or []
             if poll_groups is not None:
@@ -821,6 +823,7 @@ class RtuTapClient:
         # raw sibling values first, so a scale factor read in the SAME window
         # resolves for the registers that reference it
         in_window, raw_now = [], {}
+        factors = {getattr(r, 'scale_from', '') for r in regs} - {'', None}
         for r in regs:
             n = self.parser.get_register_count(getattr(r, 'data_type', 'uint16') or 'uint16')
             if r.address >= addr and r.address + n <= end:
@@ -830,7 +833,9 @@ class RtuTapClient:
                     # as its row reads it: a scale factor of -1 is 65535 unsigned (AUD-ACQ-5)
                     v = self.parser.parse_value(raw_words, getattr(r, 'data_type', 'uint16') or 'uint16',
                                                 nan=getattr(r, 'nan', None))
-                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    if r.name in factors:
+                        raw_now[r.name] = scale_exponent(v, r)       # None: not available (SF-NAN-1)
+                    elif isinstance(v, (int, float)) and not isinstance(v, bool):
                         raw_now[r.name] = v
         siblings = {**self._sibling_raw, **raw_now}
         parsed = []

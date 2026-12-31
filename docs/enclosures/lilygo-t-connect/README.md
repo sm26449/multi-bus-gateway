@@ -90,7 +90,7 @@ Printed in Creality CR-PETG, powered at 5 V over USB-C: the lid from inside, and
 
 ## Using it with Multi-Bus Gateway
 
-ESPHome, or any other firmware that publishes the bus values over MQTT, is read through the gateway's MQTT input ([device templates](../../device-templates.md)). Generating and flashing the node firmware for this board from the gateway is part of the ESP nodes service, available in MBG Pro.
+ESPHome, or any other firmware that publishes the bus values over MQTT, is read through the gateway's MQTT input ([device templates](../../device-templates.md)). Generating and flashing the node firmware for this board from the gateway is part of the separate project [multi-bus-gateway-esphome](https://github.com/sm26449/multi-bus-gateway-esphome).
 
 ## License
 

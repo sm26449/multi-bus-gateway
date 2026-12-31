@@ -167,6 +167,13 @@ def _app(tmp_path, inverters, mqtt=None):
     return cfg, app, client
 
 
+def _select(cfg, reg):
+    """The unit reads this register through the source that writes."""
+    cfg.save_device_registers('pv-u1', [{'address': reg.address, 'name': reg.name, 'label': reg.label, 'unit': reg.unit,
+                                         'data_type': reg.data_type, 'register_type': 'holding',
+                                         'poll_group': reg.poll_group}], source_id='sunspec')
+
+
 @needs_tc
 def test_a_device_lists_what_it_can_be_told(tmp_path):
     """A controller discovers the command's parameters and bounds instead of
@@ -360,6 +367,7 @@ def test_the_ha_slider_and_the_mqtt_topic_go_through_the_same_command(tmp_path):
     # the HA number entity for power_limit_pct is the command, not a bare write
     from multibus.device_template import TemplateRegistry
     reg = next(r for r in TemplateRegistry().get('fronius_sunspec_inverter').registers if r.name == 'power_limit_pct')
+    _select(cfg, reg)
     app.state.mqtt_write_command('pv-u1', reg, '80'); app.state.command_dispatch.drain()
     assert inv.writes[-1][1] == [8000, 0, 600, 0, 1]
     # audited with the face
@@ -383,6 +391,7 @@ def test_a_non_numeric_ha_command_publishes_a_rejection(tmp_path):
     from multibus.device_template import TemplateRegistry
     reg = next(r for r in TemplateRegistry().get('fronius_sunspec_inverter').registers
                if r.name == 'power_limit_pct')
+    _select(cfg, reg)
     before = len(inv.writes)
     app.state.mqtt_write_command('pv-u1', reg, 'abc'); app.state.command_dispatch.drain()
     results = [json.loads(p) for t, p, _ in mq.sent if t.endswith('/cmd/result')]
@@ -490,7 +499,7 @@ def test_f20_default_lock_refuses_the_write_before_the_retarget_guard(tmp_path):
 def test_a_revert_timer_arms_a_read_back_after_it_fires(tmp_path, monkeypatch):
     """The inverter reverts on its own when revert_s elapses — no write from the
     gateway, so nothing would re-read the hourly controls block; the retained
-    limit said 95 for up to an hour (seen live 2026-09-14). A timer sweeps the
+    limit said 95 for up to an hour (seen live). A timer sweeps the
     read-back group just after the device-side timer, through the unit's
     Modbus part."""
     import multibus.api as apimod
@@ -532,7 +541,7 @@ def test_a_revert_timer_arms_a_read_back_after_it_fires(tmp_path, monkeypatch):
 def test_a_new_command_replaces_the_pending_read_back_series(tmp_path, monkeypatch):
     """Node-RED's OV re-sends the limit every 30–60 s while a step holds; each
     command used to arm its own four-sweep series on top of the previous ones
-    (1681 sweeps for 514 commands on 2026-09-15). A new command restarts the
+    (three sweeps and more for each command). A new command restarts the
     inverter's revert timer, so only the latest series is worth running: the
     pending one is cancelled and a callback of a superseded series is a no-op."""
     import multibus.api as apimod
@@ -634,6 +643,7 @@ def test_the_ha_register_write_honours_the_device_write_lock(tmp_path, caplog):
     dev = app.state.registry.find('pv-u1')[1]
     reg = next(r for r in app.state.template_registry.get('fronius_sunspec_inverter').registers
                if r.name == 'power_limit_pct')
+    _select(cfg, reg)
     dev.write_locked = True
     with caplog.at_level(logging.WARNING):
         app.state.mqtt_write_command('pv-u1', reg, '60'); app.state.command_dispatch.drain()

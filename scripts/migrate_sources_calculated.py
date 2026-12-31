@@ -19,7 +19,7 @@ by name are left alone; a hand-written formula is never touched.
 
 Dry run by default; ``--apply`` writes, backing an existing file up first.
 
-  docker run --rm --entrypoint python -v /docker-storage/pv-stack/multi-bus-gateway/config:/app/config \\
+  docker run --rm --entrypoint python -v "$PWD/config:/app/config" \\
       multi-bus-gateway:latest scripts/migrate_sources_calculated.py --apply
 """
 from __future__ import annotations

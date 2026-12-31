@@ -1,0 +1,51 @@
+name: Device template report
+description: A template marked "preview, untested" gives right or wrong values on your device
+labels: ["device-template"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you: a template stops being a preview when somebody with the device confirms it.
+        **Leave out** serial numbers, IP and MAC addresses, passwords and where the installation is.
+  - type: input
+    id: template
+    attributes:
+      label: Template
+      description: Its id, as on the Templates page.
+      placeholder: "sungrow_sh_hybrid"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device model and firmware
+      placeholder: "SH10RT, firmware …"
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Compared with the device's own display or app
+      options:
+        - All the values I checked are right
+        - Some are wrong or missing
+        - It does not read at all
+    validations:
+      required: true
+  - type: textarea
+    id: values
+    attributes:
+      label: What you compared
+      description: One line each - name, what the gateway says, what the device says. The sign of power (import or export, charge or discharge) matters most.
+      placeholder: |
+        power_active_total: -2310 W, display 2.31 kW export - right
+        battery_soc: 87 %, app 87 % - right
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Multi-Bus Gateway version
+      placeholder: "3.x.y"
+    validations:
+      required: true

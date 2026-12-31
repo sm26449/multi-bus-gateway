@@ -6,6 +6,7 @@
   "discovery": "api",
   "serial_config": "api",
   "health": "api",
+  "current_since": "3.98.0",
   "control_port": 7000,
   "default_port": 7001,
   "max_connections": 1,

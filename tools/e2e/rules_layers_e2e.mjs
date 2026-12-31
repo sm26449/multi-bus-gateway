@@ -1,7 +1,7 @@
 // Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 // Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 /* Several rules on one target (rules phase 3), in the browser: the Layer
- * field, the layer on the card, a lower rule that says it yields to the
+ * field, the layer on the rule's page, a lower rule that says it yields to the
  * higher one, the device's channels over the API, and the Romanian page.
  *
  *   docker run -d --rm --name mbg-trim-test -p 127.0.0.1:18090:8080 -e UI_HOST=0.0.0.0 \
@@ -15,6 +15,7 @@
 import { chromium } from 'playwright';
 import { watchDialogs } from './lib/dialogs.mjs';
 import { openPage } from './lib/nav.mjs';
+import { openRulesList, ruleAction, ruleText } from './lib/rules.mjs';
 const BASE = process.env.MBG_URL || 'http://127.0.0.1:18090';
 const results = [];
 const check = (name, cond, extra = '') => { results.push({ name, ok: !!cond }); console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${extra ? ' — ' + JSON.stringify(extra) : ''}`); };
@@ -47,8 +48,8 @@ try {
   await m.locator('#rlWhen').fill('between("00:00", "24:00")'); await m.locator('#rlThen').fill('value=0'); await m.locator('#rlElse').fill('');
   await m.locator('#rlDebounce').fill('1'); await m.locator('#rlMinInt').fill('0');
   await m.locator('[data-rule-save]').click(); await page.waitForTimeout(1500);
-  const hot = content.locator('[data-rule="hot-stop"]');
-  check('the card names the layer', /safety/i.test(await hot.innerText()), (await hot.innerText()).slice(0, 200));
+  const hot = await ruleText(page, 'hot-stop', 'logic');
+  check('its page names the layer', /Priority\s+safety/.test(hot), hot.slice(0, 600));
   const saved = (await (await api('/api/rules/hot-stop', null, 'GET')).json());
   check('the API keeps the layer', (saved.rule || saved).layer === 'safety');
   // a second rule, lower, on the same channel; both armed
@@ -59,25 +60,27 @@ try {
   // the safety rule's write fails on the refusing host (retries), so the
   // ticks are slow here: wait for the lower rule's first decision
   let day = '';
-  for (let i = 0; i < 15 && !/yields to/i.test(day); i++) {
+  for (let i = 0; i < 15 && !/decides here now/i.test(day); i++) {
     await page.waitForTimeout(2000);
-    await page.click('#rulesRefreshBtn'); await page.waitForTimeout(800);
-    day = await content.locator('[data-rule="day-run"]').innerText();
+    day = await ruleText(page, 'day-run', 'now');
   }
-  check('the lower rule says it yields to the higher one', /yields to hot-stop/i.test(day), day.slice(0, 500));
+  check('the lower rule says it yields to the higher one', /the rule Stop when hot decides here now/i.test(day), day.slice(0, 500));
+  check('its page names who else commands this, with the priority', /Stop when hot\s+priority 90/.test(day), day.slice(0, 900));
+  await openRulesList(page);
+  check('the list says it too', /the rule Stop when hot decides here now/i.test(await content.locator('[data-rule="day-run"]').innerText()));
   const ch = await (await api('/api/channels/vfd1', null, 'GET')).json();
   const motor = (ch.channels || []).find(c => c.channel === 'motor');
   check('the channel view names the winner and the stack', motor && motor.winner === 'hot-stop'
         && motor.rules.map(r => r.rule).join(',') === 'hot-stop,day-run' && motor.settings.min_off_s === 5, JSON.stringify(motor || ch).slice(0, 300));
-  await content.locator('[data-rule="hot-stop"] button[data-action="openRuleModal"]').click(); await page.waitForTimeout(800);
+  await ruleAction(page, 'hot-stop', 'openRuleModal'); await page.waitForTimeout(800);
   check('editing brings the layer back', await m.locator('#rlLayer').inputValue() === 'safety');
   await m.locator('.modal-close').click(); await page.waitForTimeout(300);
   // the Romanian page
   await page.evaluate(() => { try { localStorage.setItem('mbg-lang', 'ro'); } catch (e) {} });
   await page.reload(); await page.waitForLoadState('networkidle');
   await openPage(page, 'rules'); await page.waitForTimeout(1500);
-  const ro = (await content.locator('[data-rule="hot-stop"]').innerText()) + (await content.locator('[data-rule="day-run"]').innerText());
-  check('in Romanian: the layer and "yields to"', /siguranță/i.test(ro) && /cedează lui hot-stop/i.test(ro) && !/rules\.(layer|yields)/.test(ro), ro.slice(0, 400));
+  const ro = (await ruleText(page, 'hot-stop', 'logic')) + (await ruleText(page, 'day-run', 'now'));
+  check('in Romanian: the layer and "yields to"', /siguranță/i.test(ro) && /aici decide acum regula Stop when hot/i.test(ro) && !/rules\.(layer|yields|now|p)/.test(ro), ro.slice(0, 400));
   await page.evaluate(() => { try { localStorage.setItem('mbg-lang', 'en'); } catch (e) {} });
   for (const id of ['day-run', 'hot-stop']) await api(`/api/rules/${id}`, null, 'DELETE');
   check('no page errors', errs.length === 0, errs.slice(0, 2).join(' | '));

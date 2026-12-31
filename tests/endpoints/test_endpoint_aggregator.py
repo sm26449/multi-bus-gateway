@@ -162,10 +162,10 @@ def test_counters_use_last_known_values_and_survive_the_night():
 
 
 def test_counter_never_jumps_backwards_as_units_go_dark():
-    """The 2026-09-11 regression: four fresh inverters summed ~178 MWh; three
-    went dark and the endpoint counter dropped to the one that was left."""
+    """Four fresh inverters sum to ~159 MWh; three
+    go dark and the endpoint counter must not drop to the one that was left."""
     now = time.time()
-    vals = [22_925_800, 22_096_800, 20_059_310, 112_903_704]
+    vals = [20_500_000, 19_700_000, 18_000_000, 101_000_000]
     cfg = _Cfg([f"u{i}" for i in range(1, 5)])
     reg = _Reg({f"u{i + 1}": {1: _entry("energy_active_generated", v, ts=now)}
                 for i, v in enumerate(vals)})
@@ -500,7 +500,7 @@ def test_an_explicit_pattern_is_never_rewritten_for_the_first_group():
 
 def test_what_an_inverter_is_told_is_never_summed():
     """A power limit is a setting per unit, not a quantity: two inverters at
-    100 % are not at 200 %. Seen live the day model 123 was read back."""
+    100 % are not at 200 %."""
     from multibus.endpoint_aggregator import aggregation_rule
     assert aggregation_rule("power_limit_pct") is None
     assert aggregation_rule("power_limit_enabled") is None
@@ -847,11 +847,10 @@ def test_an_output_is_rewritten_after_the_heartbeat_too():
 # ── AGG-AVG-1: a 0 V / 0 Hz unit (asleep, starting) is not averaged in ───────
 
 def test_voltage_and_frequency_average_skip_zero_units():
-    """Prod: 1,096 L1-N samples between 1 and 180 V in 7 days — one awake
-    inverter at 234 V averaged with three reporting 0 V read 58.6 V."""
+    """One awake inverter at 236 V averaged with three reporting 0 V read 59 V."""
     cfg = _Cfg(["u1", "u2", "u3", "u4"])
     reg = _Reg({
-        "u1": {1: _entry("voltage_l1_n", 234.4), 2: _entry("frequency", 50.01),
+        "u1": {1: _entry("voltage_l1_n", 236.0), 2: _entry("frequency", 50.01),
                3: _entry("power_active_total", 300)},
         "u2": {1: _entry("voltage_l1_n", 0), 2: _entry("frequency", 0),
                3: _entry("power_active_total", 0)},
@@ -859,7 +858,7 @@ def test_voltage_and_frequency_average_skip_zero_units():
         "u4": {1: _entry("voltage_l1_n", 0), 3: _entry("power_active_total", 0)},
     })
     agg = compute_endpoint_aggregates(cfg, reg, "p")
-    assert agg["voltage_l1_n"] == 234.4
+    assert agg["voltage_l1_n"] == 236.0
     assert agg["frequency"] == 50.01
     assert agg["power_active_total"] == 300           # sums unchanged
 

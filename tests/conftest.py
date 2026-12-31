@@ -28,6 +28,14 @@ def _isolate_shared_endpoints():
 
 
 @pytest.fixture(autouse=True)
+def _no_day_total_of_another_test():
+    from multibus.devices import day_memory
+    day_memory._known.clear()
+    yield
+    day_memory._known.clear()
+
+
+@pytest.fixture(autouse=True)
 def _stop_leaked_rules_runtimes():
     """Stop every rules thread the test started (or leaked).
 
@@ -68,6 +76,7 @@ def _stop_leaked_leases_and_lanes():
                 lm.stop(revert_now=False)
                 with lm._lock:
                     lm._leases.clear()
+                    lm._ahead.clear()
             except Exception:  # noqa: BLE001 — teardown must never fail a test
                 pass
         for cd in list(CommandDispatcher._instances):

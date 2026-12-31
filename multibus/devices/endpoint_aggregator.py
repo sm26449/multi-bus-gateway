@@ -28,7 +28,7 @@ Three rules, because three kinds of quantity behave differently:
   when EVERY expected unit has one. A sleeping inverter still holds its lifetime
   energy: dropping it from the sum makes the endpoint counter jump BACKWARDS, which
   poisons every ``increase()`` / derivative downstream (an evening of 4 units
-  reporting 178 MWh became 113 MWh the moment three of them went dark). An
+  reporting 159 MWh became 101 MWh the moment three of them went dark). An
   incomplete sum is a lie, so a missing unit withholds the leaf entirely and the
   retained topic keeps the last COMPLETE total.
 
@@ -96,11 +96,20 @@ _counter_parts: Dict[Tuple[str, Optional[str]], Dict[str, Dict[str, set]]] = {}
 # each installation's last totals (its first group), for formulas and rules
 # that read `battery-bank.pack_average_soc`: (totals, wall, monotonic, interval)
 _latest_totals: Dict[str, Tuple[Dict[str, Any], float, float, float]] = {}
+# …and what the gateway itself knows under a name of its own (`drm`, ADR-0099), in the same form
+_own_totals: Dict[str, Any] = {}
+
+
+def provide_totals(name: str, fn) -> None:
+    _own_totals[name] = fn
 
 
 def latest_totals(endpoint_id: str):
     """An installation's totals as the aggregator last computed them, or None."""
-    return _latest_totals.get(endpoint_id)
+    got = _latest_totals.get(endpoint_id)
+    if got is None and endpoint_id in _own_totals:
+        return _own_totals[endpoint_id]()
+    return got
 
 
 def asleep_units(endpoint_id: str, group_id: Optional[str] = None) -> frozenset:
@@ -151,7 +160,7 @@ _AVG_PREFIXES = ("voltage_", "frequency", "temperature_",
                  "autonomy", "self_consumption")
 # AGG-AVG-1: grid quantities a unit reports as 0 when it is asleep, starting
 # or disconnected — 0 V / 0 Hz is "not measuring", never a value to average
-# (one inverter at 234 V with three at 0 V read 58.6 V at dawn). Such members
+# (one inverter at 236 V with three at 0 V read 59 V at dawn). Such members
 # are left out of the average; all of them out → no value at all, not 0.
 # (0 °C, 0 % autonomy are real values, so the rule is for these two only.)
 _AVG_SKIP_ZERO_PREFIXES = ("voltage_", "frequency")

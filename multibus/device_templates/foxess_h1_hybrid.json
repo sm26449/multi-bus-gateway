@@ -1,0 +1,404 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "foxess_h1_hybrid",
+    "name": "FoxESS H1 hybrid inverter (first generation, LAN port)",
+    "vendor": "FoxESS",
+    "model": "H1-x.0-E, AC1 (first generation, read through the LAN port)",
+    "kind": "inverter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "FoxESS single phase hybrid inverters H1 and AC1 of the first generation, read through the inverter's LAN port (31000 register block, holding registers), read-only: two PV inputs, AC voltage, current, power, frequency, grid and load power, backup output, battery, temperatures and state. IMPORTANT: FoxESS's current Modbus document does not cover this generation; the map is what independent open integrations use and agree on. Over RS485 the same inverter serves these values at other addresses (input registers from 11000), so this template is for the LAN port only. The LAN port does not serve the energy counters, so there are none here. The H1-G2, the KH and the US version have differences and are not covered. Addresses are protocol addresses; function code 3. Connection: Modbus TCP on port 502; unit ID 247 (factory setting). Signs: Fox counts + for battery discharge and for feed-in; both are inverted here to + charging and + import, and the load to - consuming.",
+    "source_document": "No maker document for this generation. nathanmarlor/foxess_modbus (https://github.com/nathanmarlor/foxess_modbus); cross-read against joverell/foxess-modbus (https://github.com/joverell/foxess-modbus), the register list of StealthChesnut/HA-FoxESS-Modbus (https://github.com/StealthChesnut/HA-FoxESS-Modbus/wiki) and evcc template fox-ess-h1 (https://github.com/evcc-io/evcc). Not yet tried on a device.",
+    "protocol": {
+      "transports": [
+        "tcp"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 247,
+      "max_registers_per_read": 64
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 10,
+        "description": "PV, AC, battery, load, grid, state"
+      }
+    },
+    "categories": {
+      "ac": {
+        "label": "AC measurements",
+        "order": 1
+      },
+      "grid": {
+        "label": "Grid connection",
+        "order": 2
+      },
+      "battery": {
+        "label": "Battery",
+        "order": 3
+      },
+      "pv": {
+        "label": "PV strings",
+        "order": 4
+      },
+      "load": {
+        "label": "House load",
+        "order": 5
+      },
+      "backup": {
+        "label": "Backup output",
+        "order": 6
+      },
+      "temperature": {
+        "label": "Temperatures",
+        "order": 7
+      },
+      "status": {
+        "label": "Status",
+        "order": 8
+      }
+    },
+    "canonical": false,
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: the maker publishes no register map for this generation; the map is what open integrations agree on, not yet tried on a device here. Compare the first values with the inverter's own display before you rely on them."
+      },
+      {
+        "level": "warning",
+        "text": "For the LAN port only. An adapter on the RS485 terminals reaches the same values at other addresses, which this template does not read."
+      },
+      {
+        "level": "info",
+        "text": "battery_power must be positive while the battery charges, power_grid positive while the site draws from the grid.",
+        "fields": [
+          "battery_power",
+          "power_grid"
+        ]
+      },
+      {
+        "level": "info",
+        "text": "If a read answers 'illegal data address' (a register this model or firmware does not have), set the device's max gap to 0 or list the address in its illegal registers: the other values keep reading."
+      }
+    ],
+    "registers": [
+      {
+        "address": 31000,
+        "name": "voltage_dc_mppt1",
+        "label": "PV1 voltage",
+        "unit": "V",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31000. PV1 voltage, 0.1 V (the HA-FoxESS-Modbus register wiki agrees). Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31001,
+        "name": "current_dc_mppt1",
+        "label": "PV1 current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31001. PV1 current, 0.1 A (the register wiki agrees). Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31002,
+        "name": "power_dc_mppt1",
+        "label": "PV1 power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "description": "31002. PV1 power (evcc agrees). Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31003,
+        "name": "voltage_dc_mppt2",
+        "label": "PV2 voltage",
+        "unit": "V",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31003. PV2 voltage, 0.1 V (the HA-FoxESS-Modbus register wiki agrees). Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31004,
+        "name": "current_dc_mppt2",
+        "label": "PV2 current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31004. PV2 current, 0.1 A (the register wiki agrees). Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31005,
+        "name": "power_dc_mppt2",
+        "label": "PV2 power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "description": "31005. PV2 power (evcc agrees). Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31006,
+        "name": "voltage_l1_n",
+        "label": "Grid voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31006. Grid voltage, 0.1 V (the register wiki agrees). Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31007,
+        "name": "current_l1",
+        "label": "Inverter current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31007. Inverter current, 0.1 A. Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31008,
+        "name": "power_active_total",
+        "label": "Inverter power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "31008. Inverter output power. Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31009,
+        "name": "frequency",
+        "label": "Grid frequency",
+        "unit": "Hz",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "31009. Grid frequency, 0.01 Hz (the register wiki agrees). Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31010,
+        "name": "backup_voltage",
+        "label": "Backup voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "backup",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31010. EPS (backup) voltage, 0.1 V. Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31012,
+        "name": "backup_power",
+        "label": "Backup power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "backup",
+        "poll_group": "fast",
+        "description": "31012. EPS (backup) power. Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31013,
+        "name": "backup_frequency",
+        "label": "Backup frequency",
+        "unit": "Hz",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "backup",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "31013. EPS (backup) frequency, 0.01 Hz. Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31014,
+        "name": "power_grid",
+        "label": "Grid power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "scale": -1,
+        "description": "31014. Grid CT power. Fox: + feed-in; inverted here: + import, - export. Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31016,
+        "name": "power_load",
+        "label": "House load",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "load",
+        "poll_group": "fast",
+        "scale": -1,
+        "description": "31016. Load power. Fox serves + for consumption; inverted here to the gateway convention: - = consuming. Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31018,
+        "name": "temperature",
+        "label": "Inverter temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "temperature",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31018. Inverter temperature, 0.1 C. Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31019,
+        "name": "temperature_cabinet",
+        "label": "Ambient temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "temperature",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31019. Ambient temperature in the inverter, 0.1 C. Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31020,
+        "name": "pack_voltage",
+        "label": "Battery voltage",
+        "unit": "V",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31020. Battery voltage at the inverter, 0.1 V (the register wiki agrees). Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31022,
+        "name": "battery_power",
+        "label": "Battery power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "scale": -1,
+        "description": "31022. Battery power. Fox: + discharge; inverted here: + charging (evcc agrees). Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31023,
+        "name": "battery_temperature",
+        "label": "Battery temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31023. Battery temperature, 0.1 C. Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31024,
+        "name": "soc",
+        "label": "State of charge",
+        "unit": "%",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "description": "31024. State of charge (evcc and the register wiki agree). Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      },
+      {
+        "address": 31027,
+        "name": "vendor_state",
+        "label": "Inverter state",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "fast",
+        "description": "31027. Inverter state code (text in status_text). Source: nathanmarlor/foxess_modbus, cross-read against joverell/foxess-modbus."
+      }
+    ],
+    "calculated": [
+      {
+        "name": "power_pv",
+        "label": "PV power",
+        "unit": "W",
+        "expr": "power_dc_mppt1 + power_dc_mppt2",
+        "poll_group": "fast",
+        "category": "pv"
+      },
+      {
+        "name": "status_text",
+        "label": "Status",
+        "expr": "vendor_state",
+        "poll_group": "fast",
+        "topic": "status/text",
+        "influxdb": false,
+        "category": "status",
+        "enum": {
+          "0": "Waiting",
+          "1": "Checking",
+          "2": "On grid",
+          "3": "Off grid / backup",
+          "4": "Recoverable fault",
+          "5": "Unrecoverable fault"
+        }
+      },
+      {
+        "name": "status_alarm",
+        "label": "Alarm",
+        "expr": "1 if (vendor_state == 4 or vendor_state == 5) else 0",
+        "poll_group": "fast",
+        "topic": "status/alarm",
+        "measurement": "status",
+        "category": "status"
+      }
+    ]
+  }
+}

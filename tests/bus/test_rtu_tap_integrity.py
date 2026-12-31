@@ -1,10 +1,10 @@
 # Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""rtu_tap data integrity — the 7-day prod analysis (2026-11, ADR-0048).
+"""rtu_tap data integrity — what a week on a real bus showed (ADR-0048).
 
-Five times in a week a whole Seplos 0x1000 window was stored for the wrong
-pack/offset (SOC 4098.9, pack 10.32 V, max cell 0.012 V) and reached the bank
+A few times a week a whole Seplos 0x1000 window was stored for the wrong
+pack/offset (SOC 2560.3, pack 10.32 V, max cell 0.012 V) and reached the bank
 aggregation. These tests hold the four fixes:
 
   TAP-PAIR-1   a response pairs only with the request that is the frame right
@@ -63,8 +63,8 @@ def test_a_lost_request_does_not_pair_the_response_with_an_older_one():
 
 
 def test_junk_in_the_gap_does_not_break_a_valid_pair():
-    """line-turnaround junk between a request and its response (~7 B per
-    frame on prod): still paired — the request is the last complete frame —
+    """line-turnaround junk between a request and its response (a few bytes
+    per frame): still paired — the request is the last complete frame —
     and counted, so the rate can be watched."""
     r, c = make_pair('/pair-j', unit=7, registers=[reg(0x1000, 'v', register_type='input')])
     got = _collect(c)
@@ -197,8 +197,8 @@ def test_one_implausible_row_is_dropped_and_counted():
     assert c.windows == 1
 
 
-def test_the_prod_mis_paired_window_is_discarded_whole():
-    """battery_7, prod: SOC 2560.3, pack 10.32 V, max cell 0.012 V — a window
+def test_a_mis_paired_window_is_discarded_whole():
+    """SOC 2560.3, pack 10.32 V, max cell 0.012 V — a window
     of somebody else's bytes. Nothing of it is published, it is counted once,
     and its raw values do not leak into the scale-factor siblings."""
     r, c = make_pair('/plaus-b', unit=7, registers=_template_regs())
@@ -266,9 +266,9 @@ def test_metrics_export_bus_counters_once_not_per_device(tmp_path, monkeypatch):
     from multibus.api import create_api
     from multibus.transports.modbus import rtu_tap
     from tests.devices.test_devices import write_config
-    reader, tapc = make_pair('/dev/ttySEPLOS-test', unit=1)
-    reader._framer.dropped_bytes = 19770000
-    reader.frames = 2680000
+    reader, tapc = make_pair('/dev/ttyBANK-test', unit=1)
+    reader._framer.dropped_bytes = 19000000
+    reader.frames = 2500000
     tapc.implausible, tapc.implausible_windows = 2, 1
 
     class _Tap(SimpleNamespace):
@@ -278,15 +278,15 @@ def test_metrics_export_bus_counters_once_not_per_device(tmp_path, monkeypatch):
         def data_health(self, *a):
             return {"status": "ok"}
 
-    monkeypatch.setattr(rtu_tap, '_READERS', {'/dev/ttySEPLOS-test': reader})
+    monkeypatch.setattr(rtu_tap, '_READERS', {'/dev/ttyBANK-test': reader})
     cfg = write_config(tmp_path)
     fake = _Tap(publish_callback=None)
     app, _ = create_api(cfg, fake, None, None, devices=[(d, fake) for d in cfg.devices])
     body = TestClient(app, client=("127.0.0.1", 50000)).get("/metrics").text
-    assert body.count('gateway_bus_resync_dropped_bytes_total{bus="/dev/ttySEPLOS-test"} 19770000') == 1
-    assert 'gateway_bus_frames_total{bus="/dev/ttySEPLOS-test"} 2680000' in body
-    assert 'gateway_bus_paired_across_junk_total{bus="/dev/ttySEPLOS-test"} 0' in body
-    assert 'gateway_bus_unpaired_responses_total{bus="/dev/ttySEPLOS-test"} 0' in body
+    assert body.count('gateway_bus_resync_dropped_bytes_total{bus="/dev/ttyBANK-test"} 19000000') == 1
+    assert 'gateway_bus_frames_total{bus="/dev/ttyBANK-test"} 2500000' in body
+    assert 'gateway_bus_paired_across_junk_total{bus="/dev/ttyBANK-test"} 0' in body
+    assert 'gateway_bus_unpaired_responses_total{bus="/dev/ttyBANK-test"} 0' in body
     assert 'kind="resync_dropped_bytes"' not in body
     assert 'kind="orphan_frames"' not in body
     # per-device facts stay per device

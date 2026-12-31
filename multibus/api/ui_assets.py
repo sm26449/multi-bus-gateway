@@ -17,6 +17,9 @@ from multibus import __version__
 _STATIC_ASSET_RE = re.compile(r'(/static/([^"\'?\s]+))\?v=[^"\'\s]*')
 
 
+# an asset asked for under its stamp never changes under it: the browser keeps it and does not ask
+KEEP = "public, max-age=31536000, immutable"
+
 _INDEX_CACHE = {"key": None, "html": None}
 
 
@@ -47,7 +50,7 @@ def _render_index_html(path: str = "ui/templates/index.html",
         mt = os.path.getmtime(path)
     except OSError:
         mt = None
-    key = (mt, canonical_url, path)
+    key = (mt, canonical_url, path, _assets_changed())
     if mt is not None and _INDEX_CACHE["key"] == key and _INDEX_CACHE["html"] is not None:
         return _INDEX_CACHE["html"]
     with open(path, encoding="utf-8") as _f:
@@ -62,7 +65,7 @@ def _render_index_html(path: str = "ui/templates/index.html",
         return f"{m.group(1)}?v={ver}"
 
     rendered = _STATIC_ASSET_RE.sub(_stamp, html)
-    build = _build_of(rendered)
+    build = _build_of(rendered + _lang_stamps())
     # inject the canonical redirect as the FIRST thing in <head> so it runs
     # before the heavy JS loads (no flash of the app on the wrong host)
     head = (_STATIC_ASSET_RE.sub(_stamp, _canonical_redirect_script(canonical_url))
@@ -70,6 +73,26 @@ def _render_index_html(path: str = "ui/templates/index.html",
     rendered = rendered.replace("<head>", "<head>" + head, 1)
     _INDEX_CACHE.update(key=key, html=rendered, build=build)
     return rendered
+
+
+def _assets_changed() -> int:
+    """When a script, a sheet or the words last changed: what is kept by the browser under a stamp
+    needs the stamp of the file as it is now."""
+    last = 0
+    for folder in ("js", "css", "languages"):
+        try:
+            with os.scandir(os.path.join("ui", folder)) as files:
+                last = max([last, *(f.stat().st_mtime_ns for f in files if f.is_file())])
+        except OSError:
+            continue
+    return last
+
+
+def _lang_stamps(folder: str = os.path.join("ui", "languages")) -> str:
+    try:
+        return " ".join(f"{f}:{int(os.path.getmtime(os.path.join(folder, f)))}" for f in sorted(os.listdir(folder)))
+    except OSError:
+        return ""
 
 
 def _build_of(stamped_html: str) -> str:
@@ -81,7 +104,8 @@ def ui_build(path: str = "ui/templates/index.html") -> str:
     """The build a page loaded now would carry ('' when the shell is unreadable)."""
     try:
         k = _INDEX_CACHE["key"]
-        if _INDEX_CACHE.get("build") is None or k[0] != os.path.getmtime(path) or k[2] != path:
+        if _INDEX_CACHE.get("build") is None or k[0] != os.path.getmtime(path) or k[2] != path \
+                or k[3] != _assets_changed():
             _render_index_html(path, k[1] if k else "")
         return _INDEX_CACHE.get("build") or ""
     except (OSError, TypeError):

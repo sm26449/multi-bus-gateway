@@ -8,7 +8,7 @@ from typing import Dict
 
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 from ..payload import flag
-from ._shared import saved_or_undone
+from ._shared import feeds_status, saved_or_undone
 
 PUBLIC_URL = re.compile(r'^opc\.tcp://[A-Za-z0-9.\-]+(:\d{1,5})?(/[^\s]*)?$')
 
@@ -27,6 +27,7 @@ def build(ctx) -> APIRouter:
         """Whether it runs, its endpoint, how many devices and values it
         serves, and its settings."""
         return _ctl().status()
+    feeds_status(ctx, "opcua", opcua_status)
 
     @r.put("/api/opcua")
     def opcua_settings(request: Request, payload: Dict = Body(...)):

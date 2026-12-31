@@ -11,6 +11,14 @@
   "digest": "01048b9b81491e98",
   "version": "0.1.0"
  },
+ "alfen_eve": {
+  "digest": "ea8937f128a646e7",
+  "version": "0.1.0"
+ },
+ "alfen_eve_station": {
+  "digest": "b5a6a07f607b87e2",
+  "version": "0.1.0"
+ },
  "ble_theengs_sensor": {
   "digest": "d5e04444cd8f5f6b",
   "version": "1.0.0"
@@ -19,21 +27,65 @@
   "digest": "1fbb7875a5f9cf7a",
   "version": "1.0.0"
  },
+ "carlo_gavazzi_em340": {
+  "digest": "069c5f84fbe25292",
+  "version": "0.1.0"
+ },
+ "carlo_gavazzi_em540": {
+  "digest": "069c5f84fbe25292",
+  "version": "0.1.0"
+ },
+ "carlo_gavazzi_et112": {
+  "digest": "95e3931d5bfdad08",
+  "version": "0.1.0"
+ },
+ "chint_ddsu666": {
+  "digest": "bfd067f0585d6216",
+  "version": "0.1.0"
+ },
+ "chint_dtsu666": {
+  "digest": "f6ce0f768baaadfc",
+  "version": "0.1.0"
+ },
+ "daikin_homehub": {
+  "digest": "999bdd783058a31c",
+  "version": "0.1.0"
+ },
  "delta_vfd_el": {
   "digest": "cee72bef2ce947ed",
   "version": "0.4.0"
  },
  "deye_hybrid_1p": {
-  "digest": "13970d8f9e911280",
-  "version": "0.11.1"
+  "digest": "1931d366acac4ca1",
+  "version": "0.12.0"
  },
  "eastron_sdm120": {
   "digest": "9476e5062f06630f",
   "version": "0.10.0"
  },
+ "eastron_sdm230": {
+  "digest": "c4b99db415323ace",
+  "version": "0.1.0"
+ },
  "eastron_sdm630": {
   "digest": "f9ad72e917e7cc83",
   "version": "0.9.0"
+ },
+ "eastron_sdm72": {
+  "digest": "7a4b214aad5f2d76",
+  "version": "0.1.0"
+ },
+ "foxess_h1_hybrid": {
+  "digest": "22589041dd279126",
+  "version": "0.1.0"
+ },
+ "foxess_h3_hybrid": {
+  "digest": "6331e3f65472b56c",
+  "version": "0.1.0"
+ },
+ "foxess_h3_smart_pro": {
+  "digest": "882f14405acc0cea",
+  "version": "0.1.0"
  },
  "fronius_smart_meter_65a": {
   "digest": "55bd7c40728ad7c3",
@@ -56,15 +108,43 @@
   "version": "None"
  },
  "fronius_sunspec_inverter": {
-  "digest": "7639e71526109e17",
-  "version": "2.3.1"
+  "digest": "7e3aa8941489b714",
+  "version": "2.3.2"
  },
  "fronius_sunspec_meter": {
   "digest": "a33e16c19fd8e612",
   "version": "2.1.0"
  },
+ "generator_transfer_esp": {
+  "digest": "ed56119e660f6a1f",
+  "version": "0.2.0"
+ },
  "go_e_charger": {
   "digest": "4abf6c17fea98de5",
+  "version": "0.1.0"
+ },
+ "goodwe_et_hybrid": {
+  "digest": "956c97ef53b3ad98",
+  "version": "0.1.0"
+ },
+ "growatt_spa": {
+  "digest": "a2cd0c8090444e21",
+  "version": "0.1.0"
+ },
+ "growatt_sph": {
+  "digest": "495c35e22ea70bad",
+  "version": "0.1.0"
+ },
+ "growatt_sph_tl3": {
+  "digest": "40d1a8e4f5d9c63d",
+  "version": "0.1.0"
+ },
+ "growatt_tl3x": {
+  "digest": "4b70eae06f62f84c",
+  "version": "0.1.0"
+ },
+ "growatt_tlx": {
+  "digest": "a760126c085e4cca",
   "version": "0.1.0"
  },
  "huawei_dtsu666_via_sun2000": {
@@ -83,9 +163,41 @@
   "digest": "f34db80956edb80c",
   "version": "1.1.0"
  },
+ "keba_p30": {
+  "digest": "9df0288c409cc113",
+  "version": "0.1.0"
+ },
+ "keba_p40": {
+  "digest": "9df0288c409cc113",
+  "version": "0.1.0"
+ },
+ "kostal_plenticore": {
+  "digest": "45743e5dc7770f8c",
+  "version": "0.1.0"
+ },
  "mqtt_json_generic": {
   "digest": "a169c65131715aaa",
   "version": "1.0.0"
+ },
+ "nibe_s_series": {
+  "digest": "e629bb4c13a70b90",
+  "version": "0.1.0"
+ },
+ "nibe_s_series_air": {
+  "digest": "89219dd556b20468",
+  "version": "0.1.0"
+ },
+ "orno_we516": {
+  "digest": "7dedbb05ac4fedad",
+  "version": "0.1.0"
+ },
+ "panasonic_heishamon": {
+  "digest": "913d199c38e344b0",
+  "version": "0.1.0"
+ },
+ "phoenix_eem_ma370": {
+  "digest": "967670425b194ce0",
+  "version": "0.1.0"
  },
  "pylontech_can_inverter": {
   "digest": "a4d80588af40dd75",
@@ -98,6 +210,10 @@
  "schneider_iem3000": {
   "digest": "88c4f882a9a71c82",
   "version": "1.1.1"
+ },
+ "schneider_pm5000": {
+  "digest": "6df93c29dd606190",
+  "version": "0.1.0"
  },
  "seplos_bms_bank_mqtt": {
   "digest": "93ad0768710041c6",
@@ -119,9 +235,93 @@
   "digest": "28ab68e85b26d0cc",
   "version": "1.10.0"
  },
+ "shelly_em1": {
+  "digest": "c265b783949f65f4",
+  "version": "0.1.0"
+ },
+ "shelly_gen2_pm1": {
+  "digest": "274b0b76a20eb5cb",
+  "version": "0.1.0"
+ },
+ "shelly_gen2_switch": {
+  "digest": "6b9de2b5b5d93987",
+  "version": "0.1.0"
+ },
+ "shelly_pro_3em": {
+  "digest": "0223bee1d54c661a",
+  "version": "0.1.0"
+ },
+ "siemens_pac": {
+  "digest": "b82ae35a58c0bbcb",
+  "version": "0.1.0"
+ },
+ "sma_hybrid": {
+  "digest": "64eab0ac1e5725e1",
+  "version": "0.1.0"
+ },
+ "sma_modbus_inverter": {
+  "digest": "fb19a0d76dbbd5d8",
+  "version": "0.1.0"
+ },
+ "sma_sunny_boy_storage": {
+  "digest": "cfab3bd3ac9b5644",
+  "version": "0.1.0"
+ },
+ "socomec_countis_e": {
+  "digest": "4838736834b8fbc4",
+  "version": "0.1.0"
+ },
+ "socomec_diris_a10": {
+  "digest": "2f972781e646dc83",
+  "version": "0.1.0"
+ },
+ "solaredge_battery": {
+  "digest": "0d6b543257cbed79",
+  "version": "0.1.0"
+ },
+ "solaredge_meter": {
+  "digest": "f505c7c55d25401a",
+  "version": "0.1.0"
+ },
+ "solaredge_sunspec": {
+  "digest": "d26165f28e7ebe34",
+  "version": "0.1.0"
+ },
+ "solis_hybrid": {
+  "digest": "71f5c48e4ad40ac9",
+  "version": "0.1.0"
+ },
+ "solis_string": {
+  "digest": "1f8596decc6d8f6f",
+  "version": "0.1.0"
+ },
+ "stiebel_isg": {
+  "digest": "b72c4e9eafd15053",
+  "version": "0.1.0"
+ },
+ "stiebel_isg_lwz": {
+  "digest": "e5a62b486f4a1e02",
+  "version": "0.1.0"
+ },
+ "sungrow_sg_string": {
+  "digest": "f431e6198ad99caf",
+  "version": "0.1.0"
+ },
+ "sungrow_sh_hybrid": {
+  "digest": "06c4d3c2df19cccb",
+  "version": "0.1.0"
+ },
+ "sunspec_inverter_generic": {
+  "digest": "0dfdff68cf5f2363",
+  "version": "0.1.0"
+ },
  "tasmota_generic": {
   "digest": "1ab9311cf3a7bba7",
   "version": "1.0.0"
+ },
+ "victron_evcs": {
+  "digest": "e69268688e3c7aa0",
+  "version": "0.1.0"
  },
  "victron_gx_mqtt": {
   "digest": "f6f50c83d682d263",

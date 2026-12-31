@@ -44,7 +44,7 @@ const openInst = async (p) => { await toList(p); await p.locator('.endpoint-row 
 
 let p = await fresh();
 // ── top-level pages ──
-for (const pg of ['dashboard', 'devices', 'templates', 'status', 'config', 'vmeters', 'diagnostics']) {
+for (const pg of ['dashboard', 'devices', 'rules', 'templates', 'status', 'config', 'vmeters', 'diagnostics']) {
   try { await go(p, pg); await snap(p, `10-page-${pg}`, { full: true }); } catch (e) { console.log('skip', pg, e.message.slice(0, 60)); }
 }
 // ── devices: installation + unit tabs ──

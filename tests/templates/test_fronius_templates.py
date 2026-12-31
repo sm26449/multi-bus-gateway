@@ -8,7 +8,7 @@ Two invariants are pinned:
    (fronius-modbus-mqtt/fronius/register_parser.py — model 103 block read at
    documented 40072, model 203 at 40072, model 160 at 40254): PDU =
    documented − 1 + offset. The same map passed live raw-frame decode parity
-   against all 4 site units on 2026-09-11.
+   against real units.
 2. NAMING: every routed register carries a CANONICAL name (same topics/
    fields/measurements as the Janitza reference), and the legacy collector
    leaf for each one lives in scripts/fronius_legacy_leaves.json — the map
@@ -343,7 +343,7 @@ def test_alarm_and_active_cover_the_vendor_code_sets():
 
 # ── the map is what the hardware actually answers ───────────────────────────
 
-# Verified against a production Symo Advanced 20.0-3-M on 2026-09-12: every one
+# Verified against a Symo Advanced 20.0-3-M: every one
 # of these answers with the SunSpec not-implemented sentinel, always.
 UNIMPLEMENTED = {
     "current_dc", "dca_sf", "voltage_dc", "dcv_sf",

@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 from typing import Dict, List
 
+from multibus.codec.counter_filter import part_rule
 from multibus.codec.value_decode import valid_bound
 from multibus.core.protocols import _can_kwargs, normalize_register_type
 from multibus.core.config.models import PollGroup, SelectedRegister
@@ -75,11 +76,13 @@ class RegisterIoMixin:
                 valid_min=valid_bound(reg.get('valid_min')),
                 valid_max=valid_bound(reg.get('valid_max')),
                 monotonic=bool(reg.get('monotonic', False)),
+                part_of=part_rule(reg.get('part_of')),
                 daily=bool(reg.get('daily', False)),
                 enum=reg.get('enum'),
                 bits=reg.get('bits'),
                 mask=reg.get('mask'),
                 shift=reg.get('shift'),
+                format=reg.get('format') or None,
                 device_class=str(reg.get('device_class', '') or ''),
                 state_class=str(reg.get('state_class', '') or ''),
                 entity_category=str(reg.get('entity_category', '') or ''),

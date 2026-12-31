@@ -74,7 +74,7 @@ Object.assign(JanitzaMonitor.prototype, {
             </div>` : '';
         return `
         <div class="settings-card attr-card">
-            <div class="settings-card-header"><h3><i aria-hidden="true" class="bi bi-tags"></i> ${t('attr.title', 'Attributes')}</h3></div>
+            <div class="settings-card-header"><h3><i aria-hidden="true" class="bi bi-tags"></i> ${t('attr.title', 'Attributes')}${data.level === 'site' ? this._helpBtn('config/plant') : ''}</h3></div>
             <div class="settings-card-body">
                 <p class="field-hint" style="margin:0 0 10px;">${t('attr.intro', 'What this equipment is, where, and how it is built: facts other systems (an EMS, an HMI, a SCADA) read from here. Nothing is required.')}</p>
                 ${data.orphan ? `<div class="field-error" style="margin-bottom:8px;">${t('attr.orphanHere', 'Kept for an id that no longer exists (a deleted device can be restored).')}</div>` : ''}
@@ -373,7 +373,7 @@ Object.assign(JanitzaMonitor.prototype, {
                         <option value="off" ${mode === 'off' ? 'selected' : ''}>${t('attr.publishOff', 'Not at all')}</option></select>
                     <div class="field-hint" id="attrPublishHint">${t('attr.publishHint', 'Coordinates locate a home, and so does where a device is mounted (its Identity): “Not at all” keeps both off MQTT and OPC UA. An admin always sees them exactly; logs and the backup diff show coordinates coarse; a sanitised backup leaves them out.')}</div></div>
                 <div class="form-group">
-                    <label class="switch-label"><input type="checkbox" id="attrPublishSerials" data-admin aria-describedby="attrPublishSerialsHint" ${all.settings?.publish_serials === true ? 'checked' : ''}
+                    <label class="checkbox-label"><input type="checkbox" id="attrPublishSerials" data-admin aria-describedby="attrPublishSerialsHint" ${all.settings?.publish_serials === true ? 'checked' : ''}
                         ${this._act('attrSerialsSet', [], { el: true, on: 'change' })}><span>${t('attr.publishSerials', 'Publish serial numbers')}</span></label>
                     <div class="field-hint" id="attrPublishSerialsHint">${t('attr.publishSerialsHint', 'Off: a device’s serial number (its Identity) is shown to signed-in users only, never sent to MQTT or OPC UA. On: it goes out in the device’s meta with the rest of its nameplate.')}</div></div>
                 ${(all.warnings || []).map(w => `<div class="field-error">${this._esc(w)}</div>`).join('')}

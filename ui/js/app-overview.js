@@ -28,6 +28,13 @@ Object.assign(JanitzaMonitor.prototype, {
         this._ovTimer = setInterval(() => { if (document.visibilityState === 'visible') this.refreshOverview(); }, 5000);
     },
 
+    // the dashboard is opened again: what was read a moment ago stands there at once, and is asked anew
+    // (it waited for the next 5 s step, and the page jumped when it came: UI-OV-1)
+    enterOverview() {
+        if (Date.now() - (this._ovAt || 0) < 30000) this.renderOverview();
+        this.refreshOverview();
+    },
+
     // the overview's face: the list of devices, or the only device there is
     _ovVisible() {
         return this.currentPage === 'dashboard' && ((this._dashMode || 'fleet') === 'fleet' || !this._fleetCapable());

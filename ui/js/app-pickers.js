@@ -466,6 +466,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const lab = sel.id && document.querySelector(`label[for="${CSS.escape(sel.id)}"]`);
         if (lab) { lab.htmlFor = input.id; lab.dataset.forSelect = sel.id; }
         else if (sel.getAttribute('aria-label')) input.setAttribute('aria-label', sel.getAttribute('aria-label'));
+        if (sel.getAttribute('aria-required')) input.setAttribute('aria-required', 'true');
         const ico = document.createElement('span');
         ico.className = 'cbx-ico';
         ico.setAttribute('aria-hidden', 'true');

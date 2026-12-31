@@ -72,7 +72,8 @@ Object.assign(JanitzaMonitor.prototype, {
     async _routeSettled(maxMs = 1500) {
         await new Promise(r => setTimeout(r, 0));
         const until = Date.now() + maxMs;
-        while (this._routeApplying && Date.now() < until) await new Promise(r => setTimeout(r, 30));
+        // (the entry of the question that was answered is walked back before the address changes)
+        while ((this._routeApplying || this._routeSoonT || this._dlgT || this._dlgGoing) && Date.now() < until) await new Promise(r => setTimeout(r, 30));
         await new Promise(r => setTimeout(r, 0));
     },
 
@@ -239,7 +240,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (menu && menu.id) opener = document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`) || opener;
         const list = document.getElementById('restoreList');
         list.innerHTML = `<p class="field-hint" role="status"><span class="btn-spinner" aria-hidden="true"></span> ${this._esc(this.t('restore.loading', 'Asking the gateway what can come back…'))}</p>`;
-        this.openModal('restoreModal', { focus: modal.querySelector('.modal-close') });
+        this.openModal('restoreModal');
         // a restore draws the list again: the ⋯ it was opened from is then a
         // new element, found again by what it is
         const sel = opener && opener.dataset && opener.dataset.devMenu

@@ -322,8 +322,8 @@ def test_settings_refuse_nan_and_a_fraction(tmp_path):
 
 
 def test_an_enum_field_keeps_its_string_series_and_adds_a_numeric_code():
-    """INFLUX-ENUM-2 (prod regression 2026-11-08): every enum/bits field has been a
-    STRING in InfluxDB for months, so build_point must keep writing the human text
+    """INFLUX-ENUM-2: every enum/bits field is a STRING in existing InfluxDB
+    databases, so build_point must keep writing the human text
     under the historical field name — a numeric write there is dropped on a float-vs-
     string conflict — and expose the raw code under a distinct <field>_code companion."""
     from multibus.outputs.influxdb_publisher import build_point

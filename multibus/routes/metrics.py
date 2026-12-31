@@ -197,6 +197,15 @@ def build(ctx) -> APIRouter:
             f.add("gateway_alarms_active", "Alarms still true", "gauge", n["active"])
             f.add("gateway_alarms_unacknowledged", "Alarms nobody has acknowledged", "gauge", n["unacknowledged"])
 
+        # ── the clock (ADR-0080): no series without a server; the difference only
+        # while it is known — a server silent for an hour leaves its age alone
+        clock_watch = getattr(ctx.app.state, "clock_watch", None)
+        if clock_watch is not None:
+            n = clock_watch.status()
+            f.add("gateway_clock_offset_seconds", "The NTP server's time minus this machine's", "gauge",
+                  n.get("offset_s") if n["state"] in ("ok", "wrong") else None)
+            f.add("gateway_clock_answer_age_seconds", "Age of the NTP server's last answer", "gauge", n.get("age_s"))
+
         # ── sinks (read at scrape time — /api/config/apply may rebind them) ──
         mqtt = ctx.mqtt_publisher
         if mqtt is not None:

@@ -175,7 +175,7 @@ try {
       const badge1 = await text(page, '#staleBadge');
       await page.waitForTimeout(16000);
       check('…"values as of" keeps the time of the last data', /\d:\d\d/.test(badge1) && await text(page, '#staleBadge') === badge1, { badge1, now: await text(page, '#staleBadge') });
-      check('…the titlebar marks its counts as last known', await page.evaluate(() => /not updated/i.test(document.getElementById('statusDevices').getAttribute('aria-label') || '')));
+      check('…the menu\'s sign says the gateway does not answer', await page.evaluate(() => { const e = document.querySelector('#mainNav [data-status-sign]'); return e.dataset.statusSign === 'lost' && /does not answer/i.test(e.getAttribute('aria-label')); }));
       await shot(page, 'frozen-dashboard');
       await page.evaluate(() => app.navigateTo('devices'));
       await page.waitForTimeout(16500);
@@ -194,7 +194,7 @@ try {
     await page.waitForTimeout(7000);
     const ts = await page.evaluate(() => __t);
     check('one outage: one loss and one recovery announced', ts.filter(k => k === 'error').length === 1 && ts.filter(k => k === 'success').length === 1, ts);
-    check('…and the titlebar is live again', await page.evaluate(() => !/not updated/i.test(document.getElementById('statusDevices').getAttribute('aria-label') || '')));
+    check('…and the menu\'s sign is live again', await page.evaluate(() => { const e = document.querySelector('#mainNav [data-status-sign]'); return e.dataset.statusSign !== 'lost' && !/does not answer/i.test(e.getAttribute('aria-label')); }));
     await page.context().close();
   }
   check('no page error', errors.length === 0, errors);

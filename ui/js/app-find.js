@@ -110,7 +110,19 @@ Object.assign(JanitzaMonitor.prototype, {
             const s = st.sel[f];
             if (s.size && !(it.f[f] || []).some(v => s.has(v))) return false;
         }
-        return words.every(w => this._findWordHit(it.text, w));
+        return this._findTextHit(it, words);
+    },
+
+    // by its own words; a template also by what is in it (`deep`): the words its
+    // name does not have must all be in one measurement
+    _findTextHit(it, words) {
+        const rest = words.filter(w => !this._findWordHit(it.text, w));
+        return !rest.length || !!this._findInside(it, rest).length;
+    },
+
+    _findInside(it, words) {
+        if (!it.deep || !words.length || words.join('').length < 3) return [];
+        return it.deep.filter(d => words.every(w => this._findWordHit(d.text, w)));
     },
 
     _findFiltering(st) {
@@ -155,7 +167,7 @@ Object.assign(JanitzaMonitor.prototype, {
         st.q = params.get('q') || '';
         const alias = { system: 'site', gx: 'site', heatpump: 'heat_pump', vfd: 'drive' };
         // the values a filter can take; anything else in a link is dropped and said
-        const known = { kind: this._KIND_ORDER, state: this._DEV_STATES, origin: ['builtin', 'custom'] };
+        const known = { kind: this._KIND_ORDER, state: this._DEV_STATES, origin: ['builtin', 'custom'], maturity: ['tried', 'preview'] };
         st.ignored = [];
         for (const f of Object.keys(st.sel)) {
             // repeated (kind=a&kind=b); a closed list also takes a comma list
@@ -173,7 +185,7 @@ Object.assign(JanitzaMonitor.prototype, {
     _findState(page) {
         this._find = this._find || {};
         if (!this._find[page]) {
-            const facets = page === 'devices' ? ['kind', 'label', 'state', 'proto'] : ['kind', 'vendor', 'proto', 'origin'];
+            const facets = page === 'devices' ? ['kind', 'label', 'state', 'proto'] : ['kind', 'vendor', 'proto', 'origin', 'maturity'];
             const views = page === 'devices' ? ['tree', 'list'] : ['cards', 'list'];
             this._find[page] = {
                 q: '', sel: Object.fromEntries(facets.map(f => [f, new Set()])),
@@ -193,7 +205,7 @@ Object.assign(JanitzaMonitor.prototype, {
             : { cards: [t('find.view.cards', 'Cards'), 'bi-grid'], list: [t('find.view.list', 'List'), 'bi-list-ul'] };
         const place = page === 'devices'
             ? t('find.devPlaceholder', 'Search name, id, template, address…')
-            : t('find.tplPlaceholder', 'Search name, id, vendor, model…');
+            : t('find.tplPlaceholder', 'Search name, vendor, measurement, address…');
         return `
         <div class="find-bar" data-lang="${this._esc(this._lang || 'en')}" role="search" aria-label="${this._esc(page === 'devices' ? t('find.devLabel', 'Find devices') : t('find.tplLabel', 'Find templates'))}" data-find="${page}">
             <div class="find-row">
@@ -225,6 +237,7 @@ Object.assign(JanitzaMonitor.prototype, {
         return ({
             kind: t('find.facet.kind', 'Type'), state: t('find.facet.state', 'State'),
             proto: t('find.facet.proto', 'Protocol'), vendor: t('find.facet.vendor', 'Vendor'),
+            maturity: t('find.facet.maturity', 'Tried on a device'),
             origin: t('find.facet.origin', 'Origin'), label: t('find.facet.label', 'Label'),
         })[f] || f;
     },
@@ -237,6 +250,7 @@ Object.assign(JanitzaMonitor.prototype, {
                                      disabled: t('find.state.disabled', 'Disabled') })[v] || v;
         if (f === 'proto') return (v === 'none' && this._protoLabel) ? this._protoLabel(v) : (this._PROTO_LABEL && this._PROTO_LABEL[v]) || ({ modbus: 'Modbus', http: 'HTTP', mqtt: 'MQTT' })[v] || v;
         if (f === 'origin') return v === 'builtin' ? t('find.origin.builtin', 'Built-in') : t('find.origin.custom', 'Mine');
+        if (f === 'maturity') return v === 'preview' ? t('templates.preview', 'preview, untested') : t('find.maturity.tried', 'Tried');
         return v;
     },
 
@@ -256,7 +270,8 @@ Object.assign(JanitzaMonitor.prototype, {
             vals.sort((a, b) => ord ? ord.indexOf(a) - ord.indexOf(b)
                 : (counts.get(b) || 0) - (counts.get(a) || 0) || String(a).localeCompare(String(b)));
             const shown = vals.filter(v => counts.get(v) || st.sel[f].has(v));
-            if (!shown.length) return '';
+            // one value for everything narrows nothing
+            if (!shown.length || ((f === 'origin' || f === 'maturity') && !st.sel[f].size && new Set(st.items.flatMap(it => it.f[f] || [])).size < 2)) return '';
             const open = st.moreOpen && st.moreOpen[f];
             const chip = v => {
                 const n = counts.get(v) || 0;
@@ -747,11 +762,52 @@ Object.assign(JanitzaMonitor.prototype, {
                 vendor: x.vendor ? [String(x.vendor)] : [],
                 proto: x.transport ? [String(x.transport).toLowerCase()] : [],
                 origin: [x.builtin ? 'builtin' : 'custom'],
+                maturity: [x.maturity === 'preview' ? 'preview' : 'tried'],
             },
             text: this._fold([x.id, x.name, x.vendor, x.model, x.device_kind, this._kindLabel(x.device_kind),
                               this._KIND_WORDS[x.device_kind || 'other'], x.transport].filter(Boolean).join(' ')),
         }));
         st.byId = Object.fromEntries((tpls || []).map(x => [x.id, x]));
+        this._tplDeepIndex(st);
+    },
+
+    // what is inside each template, read once per drawing of the page and after it:
+    // until then, and if it fails, the search goes by name
+    async _tplFindDeep() {
+        const st = this._findState('templates'), seq = (st.deepSeq = (st.deepSeq || 0) + 1);
+        try {
+            const c = (await this._getJson('/api/device-templates-contents')).contents || {};
+            if (seq !== st.deepSeq) return;
+            st.contents = c;
+        } catch (e) { return; }
+        this._tplDeepIndex(st);
+        if (this._findWords(st.q).length) this._tplFindApply();
+    },
+
+    _tplDeepIndex(st) {
+        for (const it of st.items) {
+            it.deep = ((st.contents || {})[it.id] || []).map(([name, label, where]) => {
+                const word = this._labelWord(label, name), at = typeof where === 'number' ? this._tplHex(where) : where || '';
+                return { name, label: word || name, at,
+                         text: this._fold([name, label, word, where, at].filter(x => x != null && x !== '').join(' ')) };
+            });
+        }
+    },
+
+    _tplHex(a) { return `0x${a.toString(16).toUpperCase().padStart(4, '0')}`; },
+
+    // the words of the search that a template's own name does not have
+    _tplInsideWords(id) {
+        const st = this._findState('templates'), it = st.items.find(x => x.id === id);
+        return it ? this._findWords(st.q).filter(w => !this._findWordHit(it.text, w)) : [];
+    },
+
+    // why a template is in the results, when its name does not say it
+    _tplFoundHtml(it) {
+        const hits = this._findInside(it, this._tplInsideWords(it.id));
+        if (!hits.length) return '';
+        const more = hits.length - 2;
+        return `<i aria-hidden="true" class="bi bi-search"></i> ${hits.slice(0, 2).map(h => `${this._esc(h.label)}${h.at ? ` <code>${this._esc(h.at)}</code>` : ''}`).join(' · ')}${more > 0 ? ` · ${this._esc(this.tn('find.more', more, '{n} more'))}` : ''}`;
     },
 
     _tplFindApply(viewChanged = false) {
@@ -777,6 +833,10 @@ Object.assign(JanitzaMonitor.prototype, {
                 cards.querySelectorAll('[data-f]').forEach(c => { c.hidden = filtering && !matched.has(c.dataset.f); });
             }
         }
+        for (const it of st.items) {
+            const said = filtering && matched.has(it.id) ? this._tplFoundHtml(it) : '';
+            panel.querySelectorAll(`[data-f="${CSS.escape(it.id)}"] [data-found]`).forEach(x => { x.hidden = !said; if (x._said !== said) x.innerHTML = x._said = said; });
+        }
         if (empty) empty.hidden = !(filtering && !matched.size);
         this._findPaintFacets('templates');
         this._findSayCount('templates', matched.size, st.items.length);
@@ -791,12 +851,12 @@ Object.assign(JanitzaMonitor.prototype, {
         const cols = [['name', t('find.col.name', 'Name')], ['kind', t('find.facet.kind', 'Type')],
             ['vendor', t('find.facet.vendor', 'Vendor')], ['proto', t('find.facet.proto', 'Protocol')],
             ['origin', t('find.facet.origin', 'Origin')], ['used', t('find.col.usedBy', 'Used by')],
-            ['regs', t('templates.regs', 'registers')]];
+            ['regs', t('templates.regs', 'measurements')], ['version', t('templates.version', 'Version')]];
         const rows = (st.items || []).map(it => st.byId[it.id]).filter(Boolean);
         const val = (x, k) => ({
             name: String(x.name || x.id).toLowerCase(), kind: this._KIND_ORDER.indexOf(x.device_kind || 'other'),
             vendor: String(x.vendor || '').toLowerCase(), proto: String(x.transport || ''),
-            origin: x.builtin ? 0 : 1, used: x.used_by_count ?? (x.used_by || []).length, regs: x.registers || 0,
+            origin: x.builtin ? 0 : 1, used: x.used_by_count ?? (x.used_by || []).length, regs: x.registers || 0, version: String(x.version || ''),
         })[k];
         rows.sort((a, b) => {
             const x = val(a, key), y = val(b, key);
@@ -811,13 +871,15 @@ Object.assign(JanitzaMonitor.prototype, {
             <thead><tr>${cols.map(([k, label]) => `<th scope="col" aria-sort="${ariaSort(k)}"><button type="button" class="find-sort" data-sort="${k}">${this._esc(label)}<i aria-hidden="true" class="bi ${k === key ? (desc ? 'bi-caret-down-fill' : 'bi-caret-up-fill') : 'bi-chevron-expand'}"></i></button></th>`).join('')}<th scope="col"><span class="sr-only">${this._esc(t('ddv.actionsShort', 'Actions'))}</span></th></tr></thead>
             <tbody>${rows.map(x => `
                 <tr data-f="${this._esc(x.id)}">
-                    <td><button type="button" class="find-open link-btn" data-tm-view="${this._esc(x.id)}">${this._esc(x.name || x.id)}</button> <span class="dev-chip">${this._esc(x.id)}</span></td>
+                    <td><button type="button" class="find-open link-btn" data-tm-view="${this._esc(x.id)}">${this._esc(x.name || x.id)}</button> <span class="dev-chip">${this._esc(x.id)}</span>${this._tplPreviewHtml(x)}
+                        ${(x.pending_updates || []).length ? `<div class="tm-found"><i aria-hidden="true" class="bi bi-stars"></i> ${t('templates.pending', 'Update waiting in')}: ${this._esc(x.pending_updates.map(p => p.name).join(', '))}</div>` : ''}<div class="tm-found" data-found hidden></div></td>
                     <td>${this._kindCellHtml(x.device_kind)}</td>
                     <td>${this._esc(x.vendor || '—')}</td>
                     <td>${this._esc(this._findValueLabel('proto', String(x.transport || '').toLowerCase()) || '—')}</td>
                     <td>${this._esc(this._findValueLabel('origin', x.builtin ? 'builtin' : 'custom'))}</td>
                     <td class="num">${x.used_by_count ?? (x.used_by || []).length}</td>
                     <td class="num">${x.registers ?? '—'}</td>
+                    <td>${this._esc(x.version || '—')}</td>
                 </tr>`).join('')}</tbody>
         </table></div>`;
         box.querySelectorAll('[data-sort]').forEach(b => b.addEventListener('click', () => {

@@ -1,0 +1,433 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "generator_transfer_esp",
+    "kind": "other",
+    "name": "Generator transfer (ESP32)",
+    "vendor": "multibus.dev",
+    "model": "KC868-A6",
+    "version": "0.2.0",
+    "author": "built-in",
+    "maturity": "preview",
+    "description": "Reads the board that moves the load from the grid to a generator and back (ESPHome, KinCony KC868-A6, an example of the ESP nodes project). Preview: compiled and simulated, never run on a panel; the two contactors must be interlocked mechanically and electrically. The board decides on its own and goes on without this gateway; from here it is watched, and a test run or a block can be asked for. Subscribe topic: the board's topic with /# (generator/transfer/#).",
+    "source_document": "https://github.com/sm26449/multi-bus-gateway-esphome",
+    "protocol": {
+      "transports": [
+        "mqtt"
+      ],
+      "availability": {
+        "topic": "~/status",
+        "online": "online",
+        "offline": "offline"
+      }
+    },
+    "poll_groups": {
+      "push": {
+        "interval": 30,
+        "description": "the board publishes on every change, and every 30 s"
+      }
+    },
+    "categories": {
+      "state": {
+        "label": "State",
+        "order": 1
+      },
+      "inputs": {
+        "label": "Inputs",
+        "order": 2
+      },
+      "outputs": {
+        "label": "Outputs",
+        "order": 3
+      },
+      "commands": {
+        "label": "Asked for",
+        "order": 4
+      }
+    },
+    "display": {
+      "icon": "lightning-charge",
+      "glance": [
+        "transfer_state",
+        "fault",
+        "grid_ok",
+        "gen_ok"
+      ],
+      "alarms": [
+        {
+          "field": "fault",
+          "severity": "danger"
+        },
+        {
+          "field": "warning",
+          "severity": "warning"
+        },
+        {
+          "field": "blocked",
+          "severity": "warning"
+        }
+      ]
+    },
+    "registers": [
+      {
+        "address": 1,
+        "name": "transfer_state",
+        "label": "State",
+        "data_type": "uint16",
+        "topic": "~/state",
+        "json_path": "state",
+        "poll_group": "push",
+        "category": "state",
+        "enum": {
+          "0": "starting up",
+          "1": "off",
+          "2": "on grid",
+          "3": "grid lost",
+          "4": "starting generator",
+          "5": "waiting to start again",
+          "6": "warming up",
+          "7": "opening grid side",
+          "8": "closing generator side",
+          "9": "on generator",
+          "10": "opening generator side",
+          "11": "cooling down",
+          "12": "test run",
+          "13": "fault"
+        }
+      },
+      {
+        "address": 2,
+        "name": "fault",
+        "label": "Fault",
+        "data_type": "uint16",
+        "topic": "~/state",
+        "json_path": "fault",
+        "poll_group": "push",
+        "category": "state",
+        "enum": {
+          "0": "none",
+          "1": "generator did not start",
+          "2": "generator reports a fault",
+          "3": "generator stopped under load",
+          "4": "grid contactor did not open",
+          "5": "generator contactor did not close",
+          "6": "generator contactor did not open",
+          "7": "both contactors read closed",
+          "8": "generator contactor not proven open",
+          "9": "inputs not readable",
+          "10": "grid contactor did not close",
+          "11": "relays not reachable"
+        },
+        "write_topic": "~/cmd",
+        "write_payload": "reset"
+      },
+      {
+        "address": 4,
+        "name": "warning",
+        "label": "Warning",
+        "data_type": "uint16",
+        "topic": "~/state",
+        "json_path": "warning",
+        "poll_group": "push",
+        "category": "state",
+        "enum": {
+          "0": "none",
+          "1": "the last test run failed",
+          "2": "the generator gives voltage, not asked for",
+          "3": "off, and the grid contactor is open though the grid is good",
+          "4": "grid lost, and the automatic start is blocked"
+        }
+      },
+      {
+        "address": 3,
+        "name": "starts",
+        "label": "Generator start attempts since the board started",
+        "data_type": "uint32",
+        "topic": "~/state",
+        "json_path": "starts",
+        "poll_group": "push",
+        "category": "state"
+      },
+      {
+        "address": 10,
+        "name": "grid_ok",
+        "label": "Grid",
+        "data_type": "uint16",
+        "topic": "~/state",
+        "json_path": "grid_ok",
+        "poll_group": "push",
+        "category": "inputs",
+        "enum": {
+          "0": "lost",
+          "1": "good"
+        }
+      },
+      {
+        "address": 11,
+        "name": "grid_side",
+        "label": "Grid contactor",
+        "data_type": "uint16",
+        "topic": "~/state",
+        "json_path": "grid_side",
+        "poll_group": "push",
+        "category": "inputs",
+        "enum": {
+          "0": "open",
+          "1": "closed or not proven open"
+        }
+      },
+      {
+        "address": 12,
+        "name": "gen_side",
+        "label": "Generator contactor",
+        "data_type": "uint16",
+        "topic": "~/state",
+        "json_path": "gen_side",
+        "poll_group": "push",
+        "category": "inputs",
+        "enum": {
+          "0": "open",
+          "1": "closed or not proven open"
+        }
+      },
+      {
+        "address": 13,
+        "name": "gen_ok",
+        "label": "Generator voltage",
+        "data_type": "uint16",
+        "topic": "~/state",
+        "json_path": "gen_ok",
+        "poll_group": "push",
+        "category": "inputs",
+        "enum": {
+          "0": "none",
+          "1": "good"
+        }
+      },
+      {
+        "address": 14,
+        "name": "gen_alarm",
+        "label": "Generator alarm contact",
+        "data_type": "uint16",
+        "topic": "~/state",
+        "json_path": "gen_alarm",
+        "poll_group": "push",
+        "category": "inputs",
+        "enum": {
+          "0": "quiet",
+          "1": "alarm"
+        }
+      },
+      {
+        "address": 15,
+        "name": "automatic",
+        "label": "Selector",
+        "data_type": "uint16",
+        "topic": "~/state",
+        "json_path": "auto",
+        "poll_group": "push",
+        "category": "inputs",
+        "enum": {
+          "0": "off",
+          "1": "automatic"
+        }
+      },
+      {
+        "address": 16,
+        "name": "inputs_ok",
+        "label": "Inputs of the board",
+        "data_type": "uint16",
+        "topic": "~/state",
+        "json_path": "inputs",
+        "poll_group": "push",
+        "category": "inputs",
+        "enum": {
+          "0": "not readable",
+          "1": "read"
+        }
+      },
+      {
+        "address": 20,
+        "name": "run",
+        "label": "Generator asked to run",
+        "data_type": "uint16",
+        "topic": "~/state",
+        "json_path": "run",
+        "poll_group": "push",
+        "category": "outputs",
+        "enum": {
+          "0": "no",
+          "1": "yes"
+        }
+      },
+      {
+        "address": 21,
+        "name": "horn",
+        "label": "Horn",
+        "data_type": "uint16",
+        "topic": "~/state",
+        "json_path": "horn",
+        "poll_group": "push",
+        "category": "outputs",
+        "enum": {
+          "0": "quiet",
+          "1": "sounding"
+        },
+        "write_topic": "~/cmd",
+        "write_payload": "silence"
+      },
+      {
+        "address": 30,
+        "name": "blocked",
+        "label": "Automatic start blocked",
+        "data_type": "uint16",
+        "topic": "~/state",
+        "json_path": "blocked",
+        "poll_group": "push",
+        "category": "commands",
+        "enum": {
+          "0": "no",
+          "1": "yes"
+        },
+        "write_topic": "~/cmd",
+        "write_payload": "block ${value}"
+      },
+      {
+        "address": 31,
+        "name": "test",
+        "label": "Test run",
+        "data_type": "uint16",
+        "topic": "~/state",
+        "json_path": "test",
+        "poll_group": "push",
+        "category": "commands",
+        "enum": {
+          "0": "no",
+          "1": "yes"
+        },
+        "write_topic": "~/cmd",
+        "write_payload": "test ${value}"
+      }
+    ],
+    "commands": {
+      "test": {
+        "label": "Test run of the generator, without load",
+        "description": "Starts the generator while the load stays on the grid, and stops it after the time set on the board. An outage during the test uses it. The board ignores it while the automatic start is blocked or the generator's alarm is on, and in the first 10 seconds after it connected. A test that fails is a warning, not a fault. Nobody may be working on the generator.",
+        "params": {
+          "value": {
+            "label": "0 stop, 1 start",
+            "allowed": [
+              0,
+              1
+            ],
+            "required": true
+          }
+        },
+        "guard": [
+          {
+            "read": "fault",
+            "expect": 0
+          },
+          {
+            "read": "transfer_state",
+            "in": [
+              2,
+              12
+            ]
+          }
+        ],
+        "writes": [
+          {
+            "register": "test",
+            "value": "${value}"
+          }
+        ],
+        "settle_s": 5,
+        "verify": [
+          {
+            "read": "test",
+            "expect": "${value}"
+          }
+        ],
+        "confirm": true
+      },
+      "block": {
+        "label": "Block the automatic start",
+        "description": "No start while blocked, not even one more attempt after a failed one; a generator already running goes on. Kept over a restart of the board. It does not make the generator safe to work on: for that, lock it out at the generator.",
+        "params": {
+          "value": {
+            "label": "0 let it start, 1 block",
+            "allowed": [
+              0,
+              1
+            ],
+            "required": true
+          }
+        },
+        "writes": [
+          {
+            "register": "blocked",
+            "value": "${value}"
+          }
+        ],
+        "settle_s": 5,
+        "verify": [
+          {
+            "read": "blocked",
+            "expect": "${value}"
+          }
+        ],
+        "confirm": true
+      },
+      "reset": {
+        "label": "Clear the fault",
+        "description": "After the cause was found and removed. The board refuses while the generator contactor is not proven open, the generator's alarm is on, or its inputs or relays do not answer. It then starts watching again, and may start the generator within seconds if the grid is still away.",
+        "writes": [
+          {
+            "register": "fault",
+            "value": 0
+          }
+        ],
+        "settle_s": 5,
+        "verify": [
+          {
+            "read": "fault",
+            "expect": 0
+          }
+        ],
+        "confirm": true
+      },
+      "silence": {
+        "label": "Silence the horn",
+        "description": "The fault stays.",
+        "writes": [
+          {
+            "register": "horn",
+            "value": 0
+          }
+        ],
+        "settle_s": 5,
+        "verify": [
+          {
+            "read": "horn",
+            "expect": 0
+          }
+        ]
+      }
+    },
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: the board and this template were tried together on a computer, not yet in a real panel. Go through the checks in the example's guide with the load off before you rely on it."
+      },
+      {
+        "level": "warning",
+        "text": "A test run starts the generator from here. Nobody may be working on it, and its exhaust must go outside. To work on the generator, lock it out at the generator: the block from here is not a safety lock."
+      },
+      {
+        "level": "info",
+        "text": "Subscribe topic: generator/transfer/# (the board's topic with /#). Whoever can write to its cmd topic can start the generator: give the board its own account on the broker, and let only the gateway write there."
+      }
+    ]
+  }
+}

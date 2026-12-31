@@ -1,8 +1,8 @@
 # Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """Virtual BMS V0 (ADR-0037): the CAN frame builder is the exact inverse of the
-decoder, proven against REAL Seplos→Deye frames captured on the Pi5 bench
-(mbg-bench/captures/can0-deye-seplos-20261026.log), and it can never transmit."""
+decoder, proven against REAL Seplos→Deye frames captured listen-only
+(tests/fixtures/can/deye_seplos_v2_20261026.candump), and it can never transmit."""
 import json
 import pathlib
 

@@ -39,6 +39,14 @@ behaviour.
 from typing import Any, Callable, Dict, Optional, Protocol, runtime_checkable
 
 
+def prepared(driver: Any, registers: Any) -> Any:
+    """A selection as the driver must get it: with what its template adds (counter guards, plausibility
+    ranges), which the stored rows do not say. ``prepare_registers`` is given by devices/device_runtime.py;
+    every client calls this first in ``update_registers``, whoever replaces the selection (HYG-RELOAD-1)."""
+    prepare = getattr(driver, 'prepare_registers', None)
+    return prepare(registers) if callable(prepare) and registers else registers
+
+
 @runtime_checkable
 class DeviceDriver(Protocol):
     """The contract every device client satisfies (ADR-0033 §1).

@@ -211,6 +211,63 @@ def test_a_sequence_pauses_a_lower_rule_and_a_safety_rule_stops_it(tmp_path):
     assert last['status'] == 'aborted' and "safety rule 'hot'" in last['reason']
 
 
+@needs_tc
+def test_a_state_that_its_field_never_says_is_refused_at_save(tmp_path):
+    """KEEP-8: it was saved, and the step waited for it until its timeout."""
+    from tests.rules.test_rules_arbiter import _drive_app
+    app, client, rt, drive, ck = _drive_app(tmp_path)
+
+    def save(step, how=client.post, url="/api/sequences"):
+        return how(url, json={'id': 'boost', 'label': 'Boost', 'steps': [step]})
+    from types import SimpleNamespace
+    reg, word = SimpleNamespace(name='status', enum={'0': 'Stopped', '1': 'Running'}, bits=None, data_type='uint16', register_type='holding'), 'Running'
+    app.state.ctx.config.unit_registers = lambda _d, shared=False: [reg]
+    r = save({'wait_until': f'state_is(vfd1.{reg.name}, "{word}x")', 'timeout_s': 5})
+    assert r.status_code == 422 and r.json()['detail']['errors'][0].startswith("steps[0].wait_until: state_is(): 'vfd1.")
+    assert save({'check': f'vfd1.{reg.name} > 1'}).status_code == 422
+    assert save({'check': f'state_is(vfd1.{reg.name}, "{word}")'}).status_code == 200
+    # one stored before the check existed can still be edited
+    store = app.state.sequence_store
+    old = {'check': f'state_is(vfd1.{reg.name}, "{word}x")'}
+    store.save([{'id': 'boost', 'label': 'Boost', 'steps': [old]}])
+    r = client.put("/api/sequences/boost", json={'id': 'boost', 'label': 'New name', 'steps': [old]})
+    assert r.status_code == 200, r.text
+
+
+@needs_tc
+def test_only_a_json_object_starts_a_sequence_over_mqtt(tmp_path):
+    """MQTT-EMPTY-1: an empty or unreadable payload was taken for "start, with the defaults"."""
+    from tests.commands.test_commands_api import _Mqtt
+    from tests.rules.test_rules_arbiter import _drive_app
+    app, client, rt, drive, ck = _drive_app(tmp_path)
+    seq = {'id': 'boost', 'label': 'Boost', 'steps': [{'check': 'hour() >= 0'}]}
+    assert client.post("/api/sequences", json=seq).status_code == 200
+    mq = app.state.ctx.mqtt_publisher = _Mqtt()
+    app.state.mqtt_writes_refused = lambda: None
+    app.state.sequences_sync_mqtt()
+    started = []
+    app.state.sequences.start = lambda s, params, **kw: started.append((s['id'] if isinstance(s, dict) else s.id, params)) or (200, {})
+    hear = mq.topics['mbg/sequences/boost/run']
+    for payload in ('', 'start', '[]', '1', 'null', '{"params"'):
+        hear(payload)
+    assert not started
+    hear('{}')
+    hear('{"params": {"speed": 20}}')
+    assert started == [('boost', {}), ('boost', {'speed': 20})]
+    # MQTT-LEFT-1: its last state goes with it
+    cleared = []
+    mq.clear_topics = cleared.extend
+    path = app.state.sequence_store.path
+    good = path.read_text()
+    path.write_text('sequences: [{{')
+    app.state.sequences_sync_mqtt()
+    assert not cleared                                   # a file that cannot be read deletes nothing
+    path.write_text(good)
+    app.state.sequences_sync_mqtt()
+    assert client.delete("/api/sequences/boost").status_code == 200
+    assert cleared == ['mbg/sequences/boost/state'] and not mq.topics
+
+
 def test_while_it_undoes_it_says_so_and_ends_with_the_reason():
     plant = _Plant(current=0.1)
     seen = []

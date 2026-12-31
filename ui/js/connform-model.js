@@ -24,7 +24,7 @@
     'use strict';
 
     // a serial device path is never a network host (the server refuses it
-    // too — FINDINGS BANK-1020: an editor once wrote /dev/ttySEPLOS as a host)
+    // too — FINDINGS BANK-1020: an editor once wrote /dev/ttyBANK as a host)
     const SERIAL_PATH = /^(?:\/|\\\\\.\\|COM\d+$|tty[A-Za-z]*\d+$)/i;
     const MODES = ['tcp', 'rtu', 'rtu-tcp', 'rtu_tap', 'seplos_v2', 'http', 'mqtt', 'can', 'none'];
     // a mode's class: Modbus variants share a register map; HTTP and MQTT read

@@ -29,7 +29,10 @@ changelog section as **breaking** and documented in `docs/upgrade-guide.md`.
    every push; the coverage gate is in `.github/workflows/ci.yml`).
 2. Bump `__version__` in `multibus/__init__.py`.
 3. Write the `CHANGELOG.md` section. Say what changed for a user of the
-   previous version, what they must do (if anything), and why.
+   previous version, what they must do (if anything), and why. A release that
+   closes a security problem has a line that starts with `Security:` (it may be
+   bold or a list item). Gateways that look for new versions turn that line, in
+   the notes of the GitHub Release, into a warning.
 4. Commit: `chore(release): X.Y.Z` (or the feature commit itself when it is
    the only change).
 5. Tag and push:
@@ -52,7 +55,7 @@ changelog section as **breaking** and documented in `docs/upgrade-guide.md`.
    ```
 
 8. Create the GitHub Release for the tag (Releases → Draft a new release →
-   pick `vX.Y.Z`, paste the changelog section).
+   pick `vX.Y.Z`, paste the changelog section, the `Security:` line included).
 
 ## After the release
 

@@ -1,6 +1,6 @@
 // Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 // Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
-/* The Alarms page (ADR-0073): a device that does not answer raises one; the header counts it; it is
+/* The Alarms page (ADR-0073): a device that does not answer raises one; the menu's sign says it; it is
  * acknowledged and stays while true; the page keeps its list when a refresh fails.
  *   tools/e2e/fixture_up.sh plant 18095 --writes
  *   MBG_URL=http://127.0.0.1:18095 node tools/e2e/alarms_e2e.mjs
@@ -24,10 +24,10 @@ page.on('pageerror', e => errors.push(e.message));
 page.setDefaultTimeout(20000);
 try {
   await page.goto(BASE + '/');
-  await page.waitForSelector('#statusAlarms:not([hidden])');
-  const said = await page.getAttribute('#statusAlarms', 'aria-label');
-  check('the header counts what waits', (await page.textContent('#alarmsCount')) === String(before.counts.unacknowledged || before.counts.active), said);
-  await page.click('#statusAlarms');
+  await page.waitForSelector('#mainNav [data-status-sign] .sign-badge:not([hidden])');
+  const said = await page.getAttribute('#mainNav [data-status-sign]', 'aria-label');
+  check('the menu says how many wait to be acknowledged', !before.counts.unacknowledged || new RegExp(`\\b${before.counts.unacknowledged} alarms? to acknowledge`).test(said), said);
+  await page.evaluate(() => app.navigateTo('alarms'));
   await page.waitForSelector('#alarmsPage.active [data-alarm]');
   check('the address is the page', await page.evaluate(() => location.hash) === '#/alarms');
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-1.png' });

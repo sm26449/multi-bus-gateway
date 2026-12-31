@@ -23,8 +23,9 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from multibus import auth as _auth
 from multibus.api.ui_assets import _render_index_html
-from multibus.core import storage, why
+from multibus.core import api_contract as contract, storage, why
 from multibus.core.config import ConfigSaveBlocked
+from multibus.core.cut_short import CutShortMiddleware
 from multibus.core.ip_allow import metrics_peer_allowed, parse_networks, peer_in_networks
 from multibus.service_tokens import bearer as _bearer
 
@@ -50,6 +51,7 @@ _OPERATOR_WRITE_PREFIXES = ("/api/bus-trace", "/api/diagnostics",
                             "/api/previews",          # the read preview (ADR-0031 §5)
                             "/api/bus-scan",          # the bus scan / Listen for addresses (L3.7)
                             "/api/auth/logout", "/api/alerts/test", "/api/alarms/ack",
+                            "/api/drm/reset",         # ending a stop is a live action (ADR-0099)
                             "/api/config/reload-registers",
                             # self-service passkey enrollment/removal
                             "/api/auth/passkey", "/api/auth/passkeys")
@@ -89,7 +91,7 @@ ACTION_ROUTES = frozenset({
     "POST /api/bridges/{bridge_id}/ports/{port}/scan", "POST /api/canonical-fields/guess",
     "POST /api/devices/components/discover", "POST /api/devices/{device_id}/components/discover",
     "POST /api/device-templates/check", "POST /api/device-templates/check-expression",
-    "POST /api/device-templates/identify-test", "POST /api/rules/validate",
+    "POST /api/device-templates/identify-test", "POST /api/rules/validate", "POST /api/quick-actions/check",
     "POST /api/rules/yaml/dump", "POST /api/rules/yaml/load",
     "POST /api/devices/test", "POST /api/devices/{device_id}/test", "POST /api/endpoints/{endpoint_id}/test",
     "POST /api/devices/{device_id}/rest-push/test", "POST /api/devices/{device_id}/calculated/test",
@@ -105,6 +107,8 @@ ACTION_ROUTES = frozenset({
     "POST /api/rules/{rule_id}/override",
     "POST /api/rules/{rule_id}/clamp", "DELETE /api/rules/{rule_id}/clamp",
     "POST /api/sequences/{sid}/run", "POST /api/sequences/{sid}/cancel",
+    "POST /api/quick-actions/{aid}/run", "POST /api/quick-actions/{aid}/stop", "POST /api/quick-actions/{aid}/dry-run",
+    "POST /api/drm/reset",
     "POST /api/vbms/{instance_id}/arm", "POST /api/vbms/{instance_id}/disarm",
     "POST /api/vbms/{instance_id}/packs/{pack}/clear", "POST /api/can-interfaces/{name}",
     "POST /api/bridges/{bridge_id}/ports/{key}/serial", "POST /api/bridges/{bridge_id}/ports/{key}/enable",
@@ -116,6 +120,8 @@ ACTION_ROUTES = frozenset({
     "PUT /api/role", "POST /api/state/config", "POST /api/state/mirror",
     # a retention in InfluxDB, not in config.yaml
     "POST /api/history/storage/{bucket}/keep",
+    # which new version is not to be said again: kept outside the bundle
+    "POST /api/updates/hide",
     # the bundle operations (each takes its own pre-op snapshot, or is one)
     "POST /api/config/import", "POST /api/config/snapshots", "POST /api/config/snapshots/{sid}/restore",
     "DELETE /api/config/snapshots/{sid}", "POST /api/config/reload-registers", "POST /api/config/apply",
@@ -128,6 +134,7 @@ AUDIT_SKIP_ROUTES = frozenset({
     "POST /api/discover/esphome", "POST /api/discover/modbus/scan", "POST /api/discover/modbus/units",
     "POST /api/discover/mqtt/browse", "POST /api/discover/sunspec",
     "POST /api/device-templates/check", "POST /api/device-templates/check-expression",
+    "POST /api/quick-actions/check",             # asked at every change of the window
     "POST /api/device-templates/identify-test", "POST /api/alerts/test", "POST /api/bus-trace/config",
     "POST /api/devices/test", "POST /api/devices/{device_id}/test", "POST /api/endpoints/{endpoint_id}/test",
     "POST /api/devices/{device_id}/rest-push/test", "POST /api/devices/{device_id}/calculated/test",
@@ -222,6 +229,17 @@ class Middleware:
             return resp
 
         @app.middleware("http")
+        async def _api_number(request, call_next):
+            # innermost: a request that pins a number not kept here is refused before its handler does
+            # anything, and still passes every guard and the audit (ADR-0096)
+            if not request.scope["path"].startswith("/api/"):
+                return await call_next(request)
+            no = contract.refuse(request.headers.get(contract.HEADER))
+            resp = JSONResponse(no[1], status_code=no[0]) if no else await call_next(request)
+            resp.headers[contract.HEADER] = str(contract.API)
+            return resp
+
+        @app.middleware("http")
         async def _allowlist_guard(request, call_next):
             nets = _allow_networks()
             if nets:
@@ -289,6 +307,11 @@ class Middleware:
             # its commands meets every gate); defining one is configuration
             if (len(parts) == 5 and parts[1] == "api" and parts[2] == "sequences"
                     and parts[3] and parts[4] in ("run", "cancel")):
+                return True
+            # pressing or stopping a quick action an administrator defined (ADR-0080): its values are
+            # fixed there, so one on a group is as bounded as the group the administrator chose
+            if (len(parts) == 5 and parts[1] == "api" and parts[2] == "quick-actions" and method == "POST"
+                    and parts[3] and parts[4] in ("run", "stop", "dry-run")):
                 return True
             return False
 
@@ -464,6 +487,8 @@ class Middleware:
 
         # register the security-headers wrapper LAST (outermost), as create_api did
         app.middleware("http")(_security_headers)
+        # outside them all: a stream that breaks off must not end as a whole one
+        app.add_middleware(CutShortMiddleware)
         # --- public surface (ApiCtx + the websocket) ------------------------
         self.req_user = _req_user
         self.req_ip = _req_ip

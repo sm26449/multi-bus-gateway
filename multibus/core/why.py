@@ -15,6 +15,7 @@ import errno
 import json
 import re
 import socket
+import ssl
 import urllib.error
 from typing import Any, Dict, Optional
 
@@ -35,6 +36,8 @@ TEXTS = {
                  "the line settings",
     'exception': "unit {unit} on {where} answers, but refuses the read (Modbus exception {exc})",
     'short_answer': "unit {unit} on {where} answers with less data than was asked",
+    'tls': "the certificate of {where} is not trusted here: check the clock of this machine, and whether a proxy or an "
+           "antivirus answers in its place",
     'not_json': "{where} answers, but not with JSON",
     'http_status': "{where} answers with HTTP error {status}",
     'no_values': "{where} answers, but with none of the values read here",
@@ -47,6 +50,9 @@ TEXTS = {
     'disk_full': "the disk is full, nothing can be saved in {where}: make room, then save again",
     'disk_readonly': "{where} cannot be written, so nothing can be saved: check the owner of the directory and that "
                      "it is mounted for writing",
+    'ntp_bad': "what answers at {where} is not an NTP server",
+    'ntp_refuses': "the NTP server {where} refuses to answer this gateway: check which addresses it allows",
+    'ntp_unset': "the NTP server {where} answers, but its own clock is not set yet",
     'disk_low': "the disk is almost full: {mb} MB left for {where}",
 }
 
@@ -94,6 +100,8 @@ def said(e: Any, where: str = '', missing: str = 'port_missing') -> Reason:
             return reason('http_status', where=where, status=x.code)
         if isinstance(x, json.JSONDecodeError):
             return reason('not_json', where=where)
+        if isinstance(x, ssl.SSLCertVerificationError):          # its errno is 1, the number of "no permission"
+            return reason('tls', where=where)
         if isinstance(x, socket.gaierror):
             return reason('unknown_name', where=where)
         no = getattr(x, 'errno', None)

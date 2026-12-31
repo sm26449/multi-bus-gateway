@@ -273,7 +273,7 @@ Object.assign(JanitzaMonitor.prototype, {
                            this.t('energy.fieldsSaved', 'Energy fields saved'));
             this.loadEnergy();
         } catch (e) {
-            if (fb) { fb.textContent = e.message; fb.className = 'save-feedback err'; }
+            if (fb) { fb.textContent = this._loadWhy(e); fb.className = 'save-feedback err'; }
         }
     },
 
@@ -707,7 +707,7 @@ Object.assign(JanitzaMonitor.prototype, {
             if (bp) {
                 ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(bp.x, bp.y, 3.2, 0, 2 * Math.PI); ctx.fill();
                 ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.4; ctx.stroke();
-                rows.push(`<div style="display:flex;align-items:center;gap:6px;white-space:nowrap;"><span style="width:9px;height:9px;border-radius:2px;background:${s.color};display:inline-block;"></span><b>${bp.v.toFixed(2)}</b>${s.unit ? ' ' + this._esc(s.unit) : ''} <span style="opacity:.6;">${this._esc(s.label)}</span></div>`);
+                rows.push(`<div style="display:flex;align-items:center;gap:6px;white-space:nowrap;"><span style="width:9px;height:9px;border-radius:2px;background:${s.color};display:inline-block;"></span><b>${bp.v.toFixed(2)}</b>${s.unit ? ' ' + this._esc(s.unit) : ''} <span style="color:rgba(255,255,255,.7);">${this._esc(s.label)}</span></div>`);
             }
         });
         const canvas = hoverCanvas || document.getElementById('historyCanvas');
@@ -720,7 +720,7 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         const tip = this._histTip;
         tip.style.display = 'block';
-        tip.innerHTML = `<div style="opacity:.7;margin-bottom:3px;">${new Date(anchor.t).toLocaleString(this._loc())}</div>${rows.join('')}`;
+        tip.innerHTML = `<div style="color:rgba(255,255,255,.7);margin-bottom:3px;">${new Date(anchor.t).toLocaleString(this._loc())}</div>${rows.join('')}`;
         const cw = canvas.parentElement.clientWidth;
         const tw = tip.offsetWidth || 170;
         let left = x + 14; if (left + tw > cw) left = x - 14 - tw;

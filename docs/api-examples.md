@@ -112,7 +112,7 @@ it decides and logs, and writes nothing until it is armed.
 get /api/rules | jq '.rules[] | {id, mode, state: .live.state, error: .live.error}'
 
 # why it decided what it decided (newest first)
-get "/api/rules/hp-floor-pv-on/decisions?limit=20" | jq '.decisions[] | {ts, action, reason}'
+get "/api/rules/floor-on-surplus/decisions?limit=20" | jq '.decisions[] | {ts, action, reason}'
 
 # what a rule WOULD do now, before saving it
 post /api/rules/validate '{

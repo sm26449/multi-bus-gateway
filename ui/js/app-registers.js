@@ -119,16 +119,31 @@ Object.assign(JanitzaMonitor.prototype, {
         return this.t(`cat.${c}`, this._catName(c, fromCatalog));
     },
 
+    // What is done to the raw value, in order: "× 10^sf ÷ 10 − 273.15"; empty when it is taken
+    // as read. The stored scale DIVIDES, so a scale of 0.1 is said as × 10. A value decoded to
+    // words (enum, bits), or shown as a time (format), is not calculated at all.
+    _conversion(reg) {
+        if (reg.enum || reg.bits || reg.format || reg.type === 'text') return '';
+        const num = n => Number(n).toLocaleString(this._loc(), { maximumSignificantDigits: 9, useGrouping: false }).replace('-', '−'), out = [];
+        if (reg.scale_from) out.push(`× 10^${reg.scale_from}`);
+        const s = Number(reg.scale ?? 1) || 1, times = Math.round(1 / s);
+        if (s === -1) out.push('× −1');
+        else if (s !== 1) out.push(Math.abs(s) < 1 && Math.abs(1 / s - times) < 1e-6 ? `× ${num(times)}` : `÷ ${num(s)}`);
+        const o = Number(reg.offset) || 0;
+        if (o) out.push(`${o < 0 ? '−' : '+'} ${num(Math.abs(o))}`);
+        return out.join(' ');
+    },
+
     // Where a value is read from, as an operator reads it: a JSON path, a topic,
     // or a Modbus address with its shape.
     _regWhere(reg) {
-        if (reg.json_path && !reg.topic) return `<span class="address" title="JSON">${this._esc(reg.json_path)}</span>`;
-        if (reg.topic) return `<span class="address">${this._esc(reg.topic)}</span>${reg.json_path ? ` <span class="reg-name-mono">${this._esc(reg.json_path)}</span>` : ''}`;
+        const conv = this._conversion(reg), done = conv ? ` <span class="reg-name-mono">${this._esc(conv)}</span>` : '';
+        if (reg.json_path && !reg.topic) return `<span class="address" title="JSON">${this._esc(reg.json_path)}</span>${done}`;
+        if (reg.topic) return `<span class="address">${this._esc(reg.topic)}</span>${reg.json_path ? ` <span class="reg-name-mono">${this._esc(reg.json_path)}</span>` : ''}${done}`;
         const bits = [String(reg.address)];
         if (reg.register_type && reg.register_type !== 'holding') bits.push(this._esc(reg.register_type));
         if (reg.data_type) bits.push(this._esc(reg.data_type));
-        if (reg.scale && reg.scale !== 1) bits.push(`×${reg.scale}`);
-        if (reg.scale_from) bits.push(`SF ${this._esc(reg.scale_from)}`);
+        if (conv) bits.push(this._esc(conv));
         return `<span class="address">${bits[0]}</span> <span class="reg-name-mono">${bits.slice(1).join(' · ')}</span>`;
     },
 
@@ -870,9 +885,8 @@ Object.assign(JanitzaMonitor.prototype, {
         document.getElementById('addInfluxMeasurement').value = '';
         document.getElementById('addInfluxTags').value = '{}';
         document.getElementById('addThresholdEnabled').checked = false;
-        this.openModal('addRegisterModal');
-        setTimeout(() => document.getElementById(
-            mqtt ? 'addTopicInput' : http ? 'addJsonPathInput' : 'addAddressInput').focus(), 100);
+        this.openModal('addRegisterModal', { focus: document.getElementById(
+            mqtt ? 'addTopicInput' : http ? 'addJsonPathInput' : 'addAddressInput') });
     },
 
     // a bit has no data type, scale or offset
@@ -968,9 +982,7 @@ Object.assign(JanitzaMonitor.prototype, {
         document.getElementById('queryRegType').value = '';
         document.getElementById('queryResultContainer').style.display = 'none';
         document.getElementById('queryResult').innerHTML = '';
-        this.openModal('queryModal');
-        // Focus on address input
-        setTimeout(() => document.getElementById('queryAddress').focus(), 100);
+        this.openModal('queryModal', { focus: document.getElementById('queryAddress') });
     },
 
     closeQueryModal() {
@@ -1119,6 +1131,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
         const resultContainer = document.getElementById('queryResultContainer');
         const resultDiv = document.getElementById('queryResult');
+        const mine = this._turn('queryModal');
 
         // Show the result container
         resultContainer.style.display = 'block';
@@ -1142,6 +1155,7 @@ Object.assign(JanitzaMonitor.prototype, {
             });
 
             const data = await response.json().catch(() => ({}));
+            if (!mine()) return;
             if (!response.ok) throw new Error(this._respError(response, data));
 
             const displayValue = typeof data.value === 'number' ?
@@ -1233,6 +1247,7 @@ Object.assign(JanitzaMonitor.prototype, {
             }
 
         } catch (error) {
+            if (!mine()) return;
             resultDiv.innerHTML = `<div class="result-error"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(this.t('common.error', 'Error'))}: ${this._esc(this._errMsg(error))}</div>`;
         }
     },
@@ -1533,7 +1548,7 @@ Object.assign(JanitzaMonitor.prototype, {
               ${srcs.map(x => `
                 <button class="btn btn-sm ${x.id === this._regSource ? 'btn-primary' : 'btn-ghost'}" aria-pressed="${x.id === this._regSource}"
                         ${this._act('setRegSource', [x.id])}>
-                  ${this._esc(x.id)} <span style="opacity:.75;">· ${PROTO[x.protocol] || this._esc(x.protocol)}${x.interval_s != null ? ` · ${t('registers.every', 'every')} ${x.interval_s} s` : ''}${x.selected != null ? ` · ${x.selected}${x.catalog != null ? '/' + x.catalog : ''} ${t('registers.ticked', 'ticked')}` : ''}</span>
+                  ${this._esc(x.id)} <span>· ${PROTO[x.protocol] || this._esc(x.protocol)}${x.interval_s != null ? ` · ${t('registers.every', 'every')} ${x.interval_s} s` : ''}${x.selected != null ? ` · ${x.selected}${x.catalog != null ? '/' + x.catalog : ''} ${t('registers.ticked', 'ticked')}` : ''}</span>
                 </button>`).join('')}
               <span class="field-hint" style="margin:0;">${t('registers.sourceHint',
                 'Each source has its own map and its own intervals. Ticking a field here changes only what THIS source reads.')}</span>
@@ -1729,6 +1744,8 @@ Object.assign(JanitzaMonitor.prototype, {
         // submitWrite surfaces the lock with a clear message).
         const id = deviceId || this._regDevice || this._defaultDeviceId();
         this._writeDeviceId = id;
+        this._turn('writeModal');
+        this._writing = false;                      // a write still on its way is the other dialog's
         // the dialog writes to hardware: it says which device, from the start
         const dev = (this._devices || []).find(d => d.id === id) || {};
         const named = document.getElementById('writeModalDevice');
@@ -1738,6 +1755,15 @@ Object.assign(JanitzaMonitor.prototype, {
         document.getElementById('writeResult').innerHTML = '';
         document.getElementById('writeRegType').value = 'holding';
         this._syncWriteForm();
+        this._pendingWrite = null;
+        // what was reviewed is what is written: a change in the form takes the review away
+        const form = document.getElementById('writeModal');
+        if (!form._reviewWired) {
+            form._reviewWired = true;
+            const stale = e => { if (!e.target.closest('#writeResult')) this._writeForm = (this._writeForm || 0) + 1; if (this._pendingWrite && !this._writing && !e.target.closest('#writeResult')) this._cancelWrite(); };
+            form.addEventListener('input', stale);
+            form.addEventListener('change', stale);
+        }
         this.openModal('writeModal');
     },
 
@@ -1779,13 +1805,23 @@ Object.assign(JanitzaMonitor.prototype, {
         // server owns the encoding; undeclared → raw path with an explicit
         // unguarded acknowledgement in the confirm card.
         let info = null;
+        const form = this._writeForm = (this._writeForm || 0) + 1, mine = this._here('writeModal');
         try {
-            info = await (await fetch(`/api/devices/${encodeURIComponent(id)}/write-info/${rtype}/${address}`)).json();
-        } catch (e) { /* offline lookup → treat as undeclared */ }
+            const r = await fetch(`/api/devices/${encodeURIComponent(id)}/write-info/${rtype}/${address}`);
+            if (r.ok) info = await r.json();
+        } catch (e) { /* said below */ }
+        if (form !== this._writeForm || !mine()) return;       // changed, or opened for another device, while its limits were read: nothing to confirm yet
         const box = document.getElementById('writeResult');
+        if (typeof info?.declared !== 'boolean') {
+            // not knowing is not "not declared": nothing to confirm on a guess
+            this._pendingWrite = null;
+            box.innerHTML = `<div class="settings-card" style="padding:8px 12px;color:var(--danger-text,#c0392b);">
+                ${this.t('write.noInfo', 'The limits of this register could not be read from the gateway, so there is nothing to confirm. Try again.')}</div>`;
+            return;
+        }
         if (info?.write_locked) {
             box.innerHTML = `<div class="settings-card" style="padding:8px 12px;color:var(--danger-text,#c0392b);">
-                <i aria-hidden="true" class="bi bi-lock"></i> ${this._roleHint('write.locked', 'This device is write-locked. Unlock it first from its ⋯ → Unlock writes….', 'write.lockedOther', 'This device is write-locked. An admin unlocks it.')}</div>`;
+                <i aria-hidden="true" class="bi bi-lock"></i> ${this._roleHint('write.locked', 'This device is write-locked. Unlock it first from its ⋯ → Unlock writes.', 'write.lockedOther', 'This device is write-locked. An admin unlocks it.')}</div>`;
             return;
         }
         let guardTxt = '';
@@ -1795,7 +1831,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 g.push(`${info.write_min ?? '−∞'} … ${info.write_max ?? '+∞'}`);
             if (info.write_allowed) g.push(`${this.t('write.allowed', 'allowed')}: ${info.write_allowed.join(', ')}`);
             // client-side pre-check so the user gets the verdict before confirming
-            const v = Number(body.value);
+            const v = this._liveNum(body.value) ?? Number(body.value);       // '05:55' is judged as 555
             if (info.write_min != null && v < info.write_min || info.write_max != null && v > info.write_max
                 || (info.write_allowed && !info.write_allowed.includes(v))) {
                 box.innerHTML = `<div class="settings-card" style="padding:8px 12px;color:var(--danger-text,#c0392b);">
@@ -1853,23 +1889,28 @@ Object.assign(JanitzaMonitor.prototype, {
         const box = document.getElementById('writeResult');
         const orig = btn ? btn.innerHTML : '';
         if (btn) { btn.disabled = true; btn.innerHTML = '<span class="btn-spinner"></span>'; }
+        this._writing = true;
+        const mine = this._here('writeModal');      // the result of this write is not said in the dialog of another
+        const failed = text => this.showToast('error', this.t('write.failed', 'The write was not confirmed'), `${id} @ ${address}: ${text}`);
         try {
             const r = await window.DeviceStore.devWrite(id, 'POST', `/api/devices/${encodeURIComponent(id)}/write`, body);
             const res = await r.json();
             if (!r.ok) {
                 const errs = res.detail?.errors || [res.detail || 'write failed'];
+                if (!mine()) { failed(errs.join(' · ')); return; }
                 box.innerHTML = `<div class="settings-card" style="padding:8px 12px;color:var(--danger-text,#c0392b);">${errs.map(e => this._esc(String(e))).join('<br>')}</div>`;
                 return;
             }
             const vflag = res.verified === true ? ' ✓' : (res.verified === false ? ` ⚠ ${this.t('write.mismatch', 'mismatch')}` : '');
             const lease = res.lease_ms ? ` · <i aria-hidden="true" class="bi bi-hourglass-split"></i> ${this.t('write.leases', 'auto-revert')} ${res.lease_ms / 1000}s → ${this._esc(String(res.reverts_to))}` : '';
-            box.innerHTML = `<div class="settings-card" style="padding:8px 12px;color:var(--success-text,#1a8f4c);">
+            if (mine()) box.innerHTML = `<div class="settings-card" style="padding:8px 12px;color:var(--success-text,#1a8f4c);">
                 <i aria-hidden="true" class="bi bi-check-circle"></i> ${this.t('write.done', 'Written')} · ${this.t('write.readBack', 'read-back')}: <b>${this._esc(String(res.read_back))}</b>${vflag}${lease}</div>`;
             this.showToast('success', this.t('write.done', 'Written'), `${id} @ ${address} = ${String(res.written)}`);
-            this._pendingWrite = null;
+            if (mine()) this._pendingWrite = null;
         } catch (e) {
+            if (!mine()) { failed(e.message); return; }
             box.innerHTML = `<div class="settings-card" style="padding:8px 12px;color:var(--danger-text,#c0392b);">${this._esc(e.message)}</div>`;
-        } finally { if (btn) { btn.disabled = false; btn.innerHTML = orig; } }
+        } finally { if (mine()) this._writing = false; if (btn) { btn.disabled = false; btn.innerHTML = orig; } }
     }
 });
 
@@ -1949,7 +1990,7 @@ Object.assign(JanitzaMonitor.prototype, {
             return `<div class="mqtt-browse-row" role="option" tabindex="0"
                  ${this._act('_pickJsonPathLeaf', [l.path])} data-key-enter>
                 <span class="mqtt-browse-topic">${this._esc(l.path)}</span>
-                <span class="mqtt-browse-payload" style="${numeric ? '' : 'opacity:.55;'}">${this._esc(String(val).slice(0, 60))}</span>
+                <span class="mqtt-browse-payload" style="${numeric ? 'color:var(--text-primary);' : ''}">${this._esc(String(val).slice(0, 60))}</span>
             </div>`;
         }).join('');
     },

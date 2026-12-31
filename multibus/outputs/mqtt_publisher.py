@@ -17,6 +17,7 @@
 """MQTT Publisher for Janitza UMG 512-PRO with change detection and custom topics."""
 
 import copy
+import functools
 import os
 import weakref
 import math
@@ -30,6 +31,7 @@ import paho.mqtt.client as mqtt
 
 from multibus import __version__
 from multibus.catalog.canonical_fields import is_cumulative_field
+from multibus.codec.value_decode import format_of, is_textual
 from multibus.core import role as gateway_role
 from multibus.core.config import LEGACY_HA_DEVICE_NAME, MQTTConfig, SelectedRegister, store_key
 
@@ -88,7 +90,6 @@ def apply_ha_typing(config: Dict, register) -> None:
     # an enum/bitfield register decodes to TEXT — a unit, device_class or
     # state_class on it is invalid (HA rejects a measurement without a number),
     # so the numeric inference is suppressed unless the template is explicit.
-    from multibus.codec.value_decode import is_textual
     textual = is_textual(register)
 
     if register.unit and not textual:
@@ -137,6 +138,15 @@ VMETER_ENTITIES = (("serving", "binary_sensor"), *((k, "sensor") for k in (
 OWED_CLEARS_FILE = "mqtt_clears_owed.json"      # beside config.yaml; per broker
 
 
+def _one_discovery(fn):
+    """Discovery is announced by the connect hooks, the routes and the state loop, and taken back by a settings change."""
+    @functools.wraps(fn)
+    def held(self, *args, **kw):
+        with self._disc_lock:
+            return fn(self, *args, **kw)
+    return held
+
+
 class MQTTPublisher:
     """
     MQTT Publisher for Janitza data.
@@ -181,6 +191,7 @@ class MQTTPublisher:
         # non-primary = per-device sets.
         self._ha_discovery_topics: set = set()
         self._device_discovery_topics: Dict[str, set] = {}
+        self._vmeter_discovery_topics: set = set()
         # devices whose discovery was taken back this run (MQTT or discovery
         # off): cleared once, not at every rebuild of the hooks
         self._device_discovery_cleared: set = set()
@@ -245,6 +256,7 @@ class MQTTPublisher:
         self._owed_dirty = False
         self._owed_tried = self._owed_saved = 0.0
         self._wire_lock = threading.RLock()        # one publish and its bookkeeping at a time
+        self._disc_lock = threading.RLock()        # announcing and taking back never cross
         self._owed_path: Optional[str] = None
         self._status_topic = ""                    # the armed client's own
         self._client_broker = ""
@@ -529,7 +541,8 @@ class MQTTPublisher:
         for topic in sorted(topics or ()):
             with self.lock:
                 self._forget_topic_locked(topic)
-            if self.connected and self._publish(topic, "", retain=True):
+            # a standby takes nothing back: its partner may publish there. It stays owed, for when this one is active
+            if gateway_role.is_active() and self.connected and self._publish(topic, "", retain=True):
                 n += 1
             else:
                 unsent.add(topic)
@@ -770,6 +783,8 @@ class MQTTPublisher:
                             # successes, making alias loss invisible)
                             if info.rc == mqtt.MQTT_ERR_SUCCESS:
                                 self.messages_aliased += 1
+                                if self._owed and retain:
+                                    self._paid(alias_topic)
                             else:
                                 self.aliases_failed += 1
                         except Exception:  # noqa: BLE001
@@ -967,6 +982,7 @@ class MQTTPublisher:
                                                   name="mqtt-throttle-flush")
         self._throttle_flusher.start()
 
+    @_one_discovery
     def publish_ha_discovery(self) -> int:
         """Publish Home Assistant MQTT autodiscovery configs."""
         if not gateway_role.is_active():          # the active gateway announces, not a standby
@@ -1020,6 +1036,7 @@ class MQTTPublisher:
                 failed.add(topic)
         return n, failed
 
+    @_one_discovery
     def publish_device_discovery(self, device_id: str, device_name: str,
                                  topic_prefix: str, registers: List[SelectedRegister],
                                  model: str = "", write_rules: Dict = None, ha_node: str = "") -> int:
@@ -1074,7 +1091,7 @@ class MQTTPublisher:
             component = "sensor"
             rule = write_rules.get(store_key(register.address,
                                              getattr(register, 'register_type', 'holding') or 'holding'))
-            if rule is not None:
+            if rule is not None and getattr(rule, 'name', register.name) == register.name:
                 component = self._write_entity_config(config, register, rule,
                                                       f"{topic}/set", device_id)
             else:
@@ -1088,6 +1105,9 @@ class MQTTPublisher:
             _dk = getattr(register, 'discovery_key', '') or f"{register.address}_{safe_name}"
             disc = f"{self.config.ha_discovery_prefix}/{component}/{node}/{_dk}/config"
             published.add(disc)
+            if component == "text":
+                # before its map had a format it was a number entity, perhaps of a previous run
+                self._clear_stale_discovery({disc.replace("/text/", "/number/", 1)})
             if self._publish(disc, json.dumps(config), retain=True):
                 count += 1
         # per-device connectivity binary_sensor (online/offline), fed by
@@ -1119,6 +1139,7 @@ class MQTTPublisher:
         from multibus.core.identity import legacy_node
         return stored or legacy_node(device_id)
 
+    @_one_discovery
     def clear_device_discovery(self, device_id: str, registers: List[SelectedRegister] = (),
                                write_keys=(), ha_node: str = "", every_kind: bool = False) -> bool:
         """Take a non-primary device's HA entities back (its MQTT output or
@@ -1150,8 +1171,8 @@ class MQTTPublisher:
             safe_name = r.name.lower().replace('[', '_').replace(']', '').replace('_g_', '')
             dk = getattr(r, 'discovery_key', '') or f"{r.address}_{safe_name}"
             key = store_key(r.address, getattr(r, 'register_type', 'holding') or 'holding')
-            kinds = (('sensor', 'number', 'select') if every_kind
-                     else ('number', 'select') if key in writable else ('sensor',))
+            kinds = (('sensor', 'number', 'select', 'text') if every_kind
+                     else ('number', 'select', 'text') if key in writable else ('sensor',))
             for component in kinds:
                 topics.add(f"{pref}/{component}/{node}/{dk}/config")
         topics.add(f"{pref}/binary_sensor/{node}/connectivity/config")
@@ -1171,9 +1192,9 @@ class MQTTPublisher:
 
     def _write_entity_config(self, config: Dict, register, rule,
                              command_topic: str, device_id: str) -> str:
-        """Turn a sensor config into a controllable number/select, register its
+        """Turn a sensor config into a controllable number/select/text, register its
         command topic, and subscribe. Returns the HA component name. A register
-        with an enum map → select (options = its labels); else → number (bounds
+        with an enum map → select (options = its labels), with a format → text; else → number (bounds
         from the write envelope). Enum/select carry no numeric typing."""
         config["command_topic"] = command_topic
         if getattr(register, "enum", None):
@@ -1181,6 +1202,10 @@ class MQTTPublisher:
             # options are the decoded labels — the state topic already carries
             # the decoded text, so HA's current option matches a label
             config["options"] = list(dict.fromkeys(str(v) for v in register.enum.values()))
+        elif format_of(register):
+            component = "text"                   # its state is a text ("05:55"), no number entity takes it
+            apply_ha_typing(config, register)
+            config["max"] = 5
         else:
             component = "number"
             apply_ha_typing(config, register)
@@ -1349,6 +1374,11 @@ class MQTTPublisher:
                                    "message (stale write replay)", message.topic)
                 return
             payload = message.payload.decode("utf-8", "replace").strip()
+            # an empty message is how a retained one is cleared, by us on every connect as well, and whoever is
+            # subscribed at that moment gets it live: never a command, not even one without parameters (MQTT-EMPTY-1)
+            if not payload:
+                logger.debug("MQTT command on %s ignored: empty (a retained message was cleared)", message.topic)
+                return
             if fn is not None:
                 self._command_queue.put_nowait((None, fn, payload))
                 return
@@ -1371,6 +1401,7 @@ class MQTTPublisher:
             topics |= {f"{self.config.ha_discovery_prefix}/{c}/{node}/{mid}_{k}/config" for k, c in VMETER_ENTITIES}
         self.clear_topics(topics)
 
+    @_one_discovery
     def publish_vmeter_discovery(self, meters: List[Dict]) -> int:
         """Publish HA autodiscovery for the virtual meters. Each meter becomes an
         HA device (linked to the Janitza via `via_device`) exposing serving
@@ -1430,6 +1461,7 @@ class MQTTPublisher:
                 }
                 config.update(extra)
                 topic = f"{self.config.ha_discovery_prefix}/{component}/{node}/{mid}_{key}/config"
+                self._vmeter_discovery_topics.add(topic)
                 if self._publish(topic, json.dumps(config), retain=True):
                     count += 1
         logger.info(f"Published {count} virtual-meter HA discovery configs ({len(meters)} meters)")
@@ -1484,6 +1516,9 @@ class MQTTPublisher:
             except Exception:  # noqa: BLE001
                 pass
         self.config = copy.copy(new_config)
+        if old.ha_discovery_enabled and (not new_config.ha_discovery_enabled
+                                         or old.ha_discovery_prefix != new_config.ha_discovery_prefix):
+            self._withdraw_discovery()            # after the switch: nothing announces them again
         self.publish_mode = new_config.publish_mode
         self.heartbeat_interval = int(getattr(new_config, 'heartbeat_interval', 0) or 0)
         self._compat_aliases = self._build_compat_aliases(new_config)   # DP-22
@@ -1492,6 +1527,24 @@ class MQTTPublisher:
             logger.info("MQTT connection identity changed — reconnecting to re-arm LWT")
             return self.reconnect()
         return False
+
+    def _withdraw_discovery(self) -> None:
+        """Home Assistant discovery switched off, or moved to another prefix: every entity this gateway
+        announced leaves (MQTT-HA-1). What cannot go out now stays owed. The quick actions take back their own."""
+        with self._disc_lock:
+            topics = self._ha_discovery_topics | self._vmeter_discovery_topics
+            for device_id, some in self._device_discovery_topics.items():
+                topics |= some
+                self._drop_device_commands(device_id)
+            self._ha_discovery_topics, self._vmeter_discovery_topics, self._device_discovery_topics = set(), set(), {}
+            self.clear_topics(topics)
+
+    def switch_discovery(self, on: bool) -> None:
+        """Only Home Assistant discovery, on or off; the rest of what is saved waits for its own Apply."""
+        if bool(on) != self.config.ha_discovery_enabled:
+            self.config.ha_discovery_enabled = bool(on)
+            if not on:
+                self._withdraw_discovery()
 
     def update_registers(self, registers: List[SelectedRegister]):
         """Update register list."""

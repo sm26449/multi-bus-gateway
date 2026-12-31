@@ -136,9 +136,9 @@ def test_the_daily_stage_engages_only_for_a_daily_register_with_a_filter():
     from multibus.value_decode import apply_corrections
     reg = {'name': 'energy_today', 'data_type': 'float', 'daily': True}
     f = DailyCounterFilter()
-    assert apply_corrections(272810.0, reg, daily_filter=f) == 272810.0
+    assert apply_corrections(240000.0, reg, daily_filter=f) == 240000.0
     info = {}
-    assert apply_corrections(199020.0, reg, daily_filter=f, info=info) is None and info['stage'] == 'filter_hold'
-    assert apply_corrections(199020.0, reg) == 199020.0              # a diagnostic read passes no filter
-    assert apply_corrections(199020.0, {'name': 'x', 'data_type': 'float'}, daily_filter=f) == 199020.0   # not declared
+    assert apply_corrections(175080.0, reg, daily_filter=f, info=info) is None and info['stage'] == 'filter_hold'
+    assert apply_corrections(175080.0, reg) == 175080.0              # a diagnostic read passes no filter
+    assert apply_corrections(175080.0, {'name': 'x', 'data_type': 'float'}, daily_filter=f) == 175080.0   # not declared
 

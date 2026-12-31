@@ -18,8 +18,7 @@ replaced / rebooted), not a one-read glitch:
 * value < last by a SMALL step (less than ``small_drop_frac`` of the baseline,
   default 1 %) → **hold**: the last good value is published again and the
   filter keeps waiting. Such a back-step is a meter re-sync / a read after a
-  stall (prod 2026-11-14: 491475.44 → 491473.06 after a 25 s stall), never a
-  reset; adopting it made every downstream consumer — a virtual meter feeding
+  stall (250375.44 → 250373.06, say), never a reset; adopting it made every downstream consumer — a virtual meter feeding
   a Fronius DataManager in whole Wh — see energy run backwards (CNT-1). The
   counter recovers on its own once it grows past the held value. Only if the
   lower value PERSISTS for ``reset_hold_s`` (default 1 h) is it adopted.
@@ -33,8 +32,9 @@ Non-numeric values pass through untouched.
 """
 from __future__ import annotations
 
+import threading
 import time
-from typing import Callable, Optional
+from typing import Any, Callable, Optional, Tuple
 
 
 class MonotonicFilter:
@@ -75,6 +75,14 @@ class MonotonicFilter:
         # transition that left no trace at all)
         self.just_reset = False
         self.reset_reason = ""
+
+    def restore(self, value: Optional[float]) -> None:
+        """Go back to a baseline known to be right (None: none yet, the next read seeds)."""
+        self._last = value
+        self._regressions = 0
+        self._reset_first = None
+        self._hold_since = None
+        self.just_reset = False
 
     def feed(self, value):
         """Return the value to publish, or ``None`` to drop it (hold last).
@@ -175,9 +183,143 @@ class MonotonicFilter:
         return value
 
 
+def part_rule(v: Any) -> Optional[dict]:
+    """A row's ``part_of`` as ``{'total': name, 'others': [names]}``, or None when it is not one."""
+    if not isinstance(v, dict):
+        return None
+    total, others = v.get('total'), v.get('others')
+    if not (isinstance(total, str) and total and isinstance(others, list) and others
+            and all(isinstance(o, str) and o for o in others)):
+        return None
+    return {'total': total, 'others': list(others)}
+
+
+_ENERGY = ('wh', 'varh', 'vah')
+_PREFIX = {'k': 1e3, 'K': 1e3, 'M': 1e6, 'G': 1e9}      # not 'm': mWh is not MWh (ICHECK-1)
+
+
+def energy_unit(unit: Any) -> Tuple[str, float]:
+    """``(kind, factor)`` of a unit: ('wh', 1000.0) for kWh; an unknown one is its own kind."""
+    u = str(unit or '').strip()
+    if u.lower() in _ENERGY and not u.startswith('m'):
+        return u.lower(), 1.0
+    if u[:1] in _PREFIX and u[1:].lower() in _ENERGY:
+        return u[1:].lower(), _PREFIX[u[0]]
+    return u, 1.0
+
+
+class PartGuard:
+    """A counter that is one part of a total (``part_of``, ADR-0098).
+
+    While it wakes up or falls asleep a Fronius inverter answers the energy of its first
+    string with the energy of the whole inverter, for minutes or for an hour and a half. No
+    filter on the counter alone can tell: the step may be small enough to pass, and it lasts.
+    The other counters can: a part equals the total only when the other parts are zero.
+
+    ``known`` is what the device's pollers last read, by name, shared by its poll groups:
+    ``(value in base units, monotonic time, poll interval)``. ``check`` says ``ok``, ``repeat``
+    (it is the total), ``wait`` (what it is held against is missing or old) or ``unproved``
+    (still so after ``WAIT_S`` of reading: a register that never answers must not hide this one
+    for good). ``good`` is the last value that was proved: the one to give meanwhile, and the
+    one to go back to if an unproved value turns out to be the total.
+    """
+
+    __slots__ = ("rule", "good", "_known", "_clock", "_since", "_seen", "_floor", "_factor", "_pause", "unproved")
+
+    SHARE = 0.0001        # the total is read by another poll group, a little earlier or later
+    FLOOR = 1000.0        # 1 kWh
+    WAIT_S = 900.0
+    FRESH_S = 180.0       # how old what it is held against may be: this, or three of its own polls
+
+    def __init__(self, rule: dict, known: dict, unit: str = 'Wh', interval: float = 0.0,
+                 clock: Callable[[], float] = time.monotonic):
+        self.rule = rule
+        self.good: Optional[float] = None
+        self.unproved = False                      # one was let in, and nothing was proved since
+        self._known = known
+        self._clock = clock
+        self._since: Optional[float] = None
+        self._seen: Optional[float] = None
+        kind, self._factor = energy_unit(unit)
+        self._floor = self.FLOOR if kind in _ENERGY else 0.0
+        self._pause = max(self.FRESH_S, 3 * float(interval or 0))      # longer without a read: it slept
+
+    def _fresh(self, k: Optional[tuple], now: float) -> bool:
+        return k is not None and now - k[1] <= max(self.FRESH_S, 3 * k[2])
+
+    def check(self, value: float) -> str:
+        now, value = self._clock(), value * self._factor
+        if self._seen is not None and now - self._seen > self._pause:
+            self._since = None                     # the wait counts reading, not a night of sleep
+        self._seen = now
+        # each once: another poll group may write a newer one meanwhile
+        others = [k[0] for k in map(self._known.get, self.rule['others']) if self._fresh(k, now)]
+        total = self._known.get(self.rule['total'])
+        if len(others) == len(self.rule['others']):
+            if total is not None:
+                # an old total still convicts; only a fresh one acquits
+                near = max(self._floor, self.SHARE * abs(total[0]))
+                # parts smaller than twice this are not judged: they may equal the total by chance
+                if abs(value - total[0]) <= near and sum(others) > 2 * near:
+                    self._since = None
+                    return 'repeat'
+            if self._fresh(total, now):
+                self._since = None
+                return 'ok'
+        if self._since is None:
+            self._since = now
+        return 'wait' if now - self._since < self.WAIT_S else 'unproved'
+
+
 # which day it is where the plant is: core/clock.py puts the installation's own here (ui.timezone);
 # alone, the machine's. A container on UTC changes day at dusk in America, at 02:00 in Bucharest.
 local_day = lambda: time.localtime()[:3]  # noqa: E731
+
+
+class DayKnown:
+    """What is known of one day counter: the highest it reached and on which local day.
+
+    It outlives the filter (an edit or a new register set makes new filters) and can be told
+    what the history says after a restart (devices/day_memory.py). ``pending``: an answer
+    from the history is on its way; a poller's first read waits for it until ``deadline``
+    (monotonic, one for all the counters asked together).
+    """
+
+    __slots__ = ("held", "pending", "deadline", "_lock")
+
+    def __init__(self):
+        self.held: Optional[Tuple[float, Any]] = None      # (value, day)
+        self.pending: Optional[threading.Event] = None
+        self.deadline = 0.0
+        self._lock = threading.Lock()
+
+    def get(self, wait: bool = False) -> Optional[Tuple[float, Any]]:
+        if wait and self.pending is not None and self.held is None:
+            self.pending.wait(max(0.0, self.deadline - time.monotonic()))
+        return self.held
+
+    def note(self, value: float, day: Any, saw: Optional[Tuple[float, Any]] = None) -> None:
+        """What was read. ``saw``: what ``get`` had answered; an answer of the history that came
+        in between stands, the next read takes it."""
+        with self._lock:
+            if self.held is saw or self.held is None or self.held[1] != day or value > self.held[0]:
+                self.held = (value, day)
+
+    def recall(self, value: float, day: Any, reset_below: float = 0.02) -> None:
+        """The history's word: it counts only for the day in course, only when higher than
+        what was read since, and not when the counter has begun again."""
+        with self._lock:
+            now = self.held
+            if day != local_day() or (now is not None and now[1] == day
+                                      and (now[0] >= value or now[0] <= value * reset_below)):
+                return
+            self.held = (value, day)
+
+
+def known_of(driver: Any, reg: Any) -> Optional[DayKnown]:
+    """What ``driver`` was given for this day counter (a preview's or a test's was given nothing)."""
+    of = getattr(driver, "day_known", None)
+    return of(reg) if callable(of) else None
 
 
 class DailyCounterFilter:
@@ -186,27 +328,31 @@ class DailyCounterFilter:
 
     The Fronius Solar API's ``Site.E_Day`` is the SUM of the inverters' own
     day counters, taken over the inverters that still answer: as they fall
-    asleep one by one at sunset the sum drops (272.8 → 199 → 137 → 125 kWh on
-    2026-09-14), and Home Assistant's ``total_increasing`` statistics read
-    every drop as a meter reset. Within a day the true value never decreases,
+    asleep one by one at sunset the sum drops (240 → 175 → 121 → 110 kWh),
+    and Home Assistant's ``total_increasing`` statistics read every drop as a meter reset. Within a day the true value never decreases,
     so a lower read is HELD (the last maximum keeps being served) unless it is
     a real reset — the counter fell to (near) zero at midnight, below
     ``reset_below`` (2 %) of the held maximum — which is adopted at once. A
     plant with one of four inverters still awake reads ~25 % of the day's sum
     at dusk, never 2 %; the midnight value is 0 exactly.
 
-    Non-numeric values pass through untouched. Per register, on the poller,
-    like MonotonicFilter (no persistence: the first read re-seeds).
+    Non-numeric values pass through untouched. Per register, on the poller. With
+    ``known`` (DayKnown) the maximum outlives the filter: a gateway restarted at
+    dusk does not take the partial sum for the day's (EO-NIGHT-3). Without it the
+    first read seeds, as in MonotonicFilter.
     """
 
-    __slots__ = ("reset_below", "_max", "just_reset", "_day", "_low")
+    __slots__ = ("reset_below", "_max", "just_reset", "_day", "_low", "_known", "_wait", "_said")
 
-    def __init__(self, reset_below: float = 0.02):
+    def __init__(self, reset_below: float = 0.02, known: Optional[DayKnown] = None, wait: bool = False):
         self.reset_below = min(max(float(reset_below), 0.0), 1.0)
         self._max: Optional[float] = None
         self.just_reset = False
         self._day = None                       # the local day the held maximum was REACHED on
         self._low: Optional[float] = None      # the last value held back, on a later day
+        self._known = known
+        self._wait = wait                      # a poller's own thread may wait; one that serves others may not
+        self._said = False                     # the present maximum was given to be published
 
     def feed(self, value):
         """Return the value to publish, or ``None`` to hold the day's maximum."""
@@ -214,6 +360,20 @@ class DailyCounterFilter:
         if not isinstance(value, (int, float)) or isinstance(value, bool):
             return value
         today = local_day()
+        held = self._known.get(self._wait) if self._known is not None else None
+        # a day that is over says nothing of this one
+        if held is not None and held[1] == today and (self._max is None or held[0] > self._max):
+            (self._max, self._day), self._low, self._said = held, None, False
+        out = self._judge(value, today)
+        if out is None and not self._said and self._day == today:
+            out = self._max                    # nothing else would say the day's total until it grows
+        if out is not None:
+            self._said = True
+            if self._known is not None and held != (self._max, self._day):
+                self._known.note(self._max, self._day, held)
+        return out
+
+    def _judge(self, value, today):
         if self._max is None or value > self._max:
             self._max, self._day, self._low = value, today, None
             return value

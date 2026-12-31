@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import threading
+from contextlib import contextmanager
 from typing import Dict, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Request, Response
@@ -17,6 +18,7 @@ from multibus.core.config.models import ConfigSaveBlocked
 from multibus import write_guard
 from ..devices import text_inputs
 from ..payload import flag
+from ._shared import feeds_status, influx_failed
 
 
 def payload_mode_armed(_raw: Dict, original) -> bool:
@@ -69,20 +71,25 @@ def build(ctx) -> APIRouter:
         formula never gets a value from one. What the stored rule reads already
         is not judged — an old rule can always be edited, disarmed, retired."""
         from ..core.expressions import value_refs
-        keys = ('signal', 'when', 'release')
+        keys = ('signal', 'when', 'release', 'keep_on_while')
         old = rt.raw.get(rid) if rid else None
         had = {ref for k in keys for ref in value_refs(str((old or {}).get(k) or ''))}
         return [f"{k}: {text_inputs.sentence(ref)}" for k in keys
-                for ref in text_inputs.text_reads(ctx.config, str(raw.get(k) or '')) if ref not in had]
+                for ref in text_inputs.text_reads(ctx.config, str(raw.get(k) or '')) if ref not in had] \
+            + [f"{k}: {p}" for k in keys if str(raw.get(k) or '') != str((old or {}).get(k) or '')
+               for p in text_inputs.state_problems(ctx.config, str(raw.get(k) or ''))]
 
     def _would(rt, raw: Dict, rid: Optional[str]) -> Dict:
         # what a save would do, nothing stored, nothing released (?dry_run=true)
         from multibus.control.rules import same_definition
+        # ... and what it would drive, from the draft: a person confirms what
+        # is sent, never what is stored (ADR-0087)
         if rid is None:
-            return {"status": "valid", "would": "create"}
+            return {"status": "valid", "would": "create", **rt.drives(raw)}
         prev = rt.raw.get(rid)
         same = prev is not None and rid not in rt.errors and same_definition(prev, raw)
-        return {"status": "valid", "would": "unchanged" if same else "update"}
+        return {"status": "valid", "would": "unchanged" if same else "update",
+                "starts_over": not same and rt.starts_over(rid, raw), **rt.drives(raw)}
 
     def _warns(rt, raw: Dict) -> Dict:
         # advisory only, never a refusal (ADR-0059); absent when there is none
@@ -167,12 +174,41 @@ def build(ctx) -> APIRouter:
     _rule_write = write_guard.guarded('own-rev', check=_rule_check, tag=lambda kw: _rule_rev(kw.get("rule_id")),
                                       lock=lambda kw: edit_lock)
 
+    def _force_seen(rule_id: str, payload: Dict) -> None:
+        """`forced_until`: the force a person was shown before arming or enabling
+        (0: none). Another by now would go out at once, unseen: 409."""
+        if 'forced_until' not in payload:
+            return
+        try:
+            seen = float(payload['forced_until'] or 0)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=422, detail={"errors": ["forced_until: a number"]})
+        rt = _rt()
+        now = max([float(st.forced['until']) for (r_, _d), st in list(rt.states.items())
+                   if r_ == rule_id and st.forced and st.forced['until'] > rt._clock()], default=0.0)
+        if now and abs(now - seen) > 1:
+            raise HTTPException(status_code=409, detail={"errors": ["the rule was forced meanwhile — look at it again"]})
+
+    @contextmanager
+    def _as_confirmed(request: Request, rule_id: str, starts: bool):
+        """Arming, enabling and forcing name the version a person was shown
+        (``If-Match``, optional): the rule may drive something else by now.
+        What stops a rule is never checked."""
+        tag = request.headers.get("If-Match") if starts else None
+        if not tag:
+            yield
+            return
+        with edit_lock:
+            _rule_check(tag, {"rule_id": rule_id})
+            yield
+
     @r.get("/api/rules")
     def list_rules():
         """Every rule with its live picture: state in words, signal, per-unit
         want / commanded / clamp, the last decision and its reason; its
         ``etag`` is what ``If-Match`` names on the PUT."""
         return {"rules": [{**d, "etag": write_guard.rev(d.get("raw"))} for d in _rt().list()]}
+    feeds_status(ctx, "rules", list_rules)
 
     # ── the editor's YAML view (ADR-0051): state-free helpers ──────────────
     # Nothing is stored here: the YAML view saves through PUT/POST like the
@@ -187,7 +223,7 @@ def build(ctx) -> APIRouter:
         """``{yaml, id?}`` → ``{rule}``: one rule from what a person typed.
         ``id`` is the rule being edited (absent for a new one). The rule comes
         back without ``mode``/``enabled``: equal to the rule's own they are
-        dropped, different they are refused — arming is said on the rule card."""
+        dropped, different they are refused — arming is said on the rule's page."""
         from multibus.control.rules_yaml import EDITOR_HIDDEN, RuleYamlError, load_text
         try:
             rule = load_text(str(payload.get("yaml") or ""))
@@ -204,7 +240,7 @@ def build(ctx) -> APIRouter:
         for key in EDITOR_HIDDEN:
             if key in rule:
                 if rule[key] != have[key]:
-                    msg = (f"{key} is {have[key]!r} — arm, disarm, enable or disable from the rule card, "
+                    msg = (f"{key} is {have[key]!r} — arm, disarm, enable or disable from the rule's page, "
                            f"not here (remove the `{key}:` line)")
                     raise HTTPException(status_code=422, detail={"errors": [f"{key}: {msg}"], "fields": {key: msg}})
                 rule.pop(key)
@@ -317,7 +353,7 @@ def build(ctx) -> APIRouter:
         return d
 
     @r.post("/api/rules")
-    @write_guard.guarded('own-rev', tag=lambda kw: _rule_rev(str(kw["payload"].get("id", ""))))
+    @write_guard.guarded('own-rev', tag=lambda kw: _rule_rev(str(kw["payload"].get("id", ""))), lock=lambda kw: edit_lock)
     def create_rule(request: Request, payload: Dict = Body(...), dry_run: bool = False):
         who = _gate(request, payload)
         rt = _rt()
@@ -332,7 +368,7 @@ def build(ctx) -> APIRouter:
         _errs(_text_errs(rt, payload))
         errs, d = rt.upsert(dict(payload), who=who, via='api')
         _errs(errs)
-        return {"status": "created", "rule": d, **_warns(rt, dict(payload))}
+        return {"status": "created", "rule": d, "etag": write_guard.rev(d.get("raw")), **_warns(rt, dict(payload))}
 
     @r.put("/api/rules/{rule_id}")
     @_rule_write
@@ -370,7 +406,8 @@ def build(ctx) -> APIRouter:
             raise
         _errs(errs)
         # a save that leaves armed releases what the rule drove
-        return {"status": "updated", "rule": d, "releasing": released.pop(rule_id, []),
+        # `etag`: of what this save stored — the one an open editor names next (RULE-PAGE-25)
+        return {"status": "updated", "rule": d, "etag": write_guard.rev(d.get("raw")), "releasing": released.pop(rule_id, []),
                 **_release_warning(rt, rule_id), **_warns(rt, body)}
 
     @r.delete("/api/rules/{rule_id}")
@@ -400,7 +437,10 @@ def build(ctx) -> APIRouter:
         who = _gate(request, payload)
         rt = _rt()
         released = _fresh(rt, rule_id)
-        _errs(rt.set_mode(rule_id, str(payload.get('mode', '')), who=who, via='api'))
+        with _as_confirmed(request, rule_id, payload.get('mode') == 'armed'):
+            if payload.get('mode') == 'armed':
+                _force_seen(rule_id, payload)
+            _errs(rt.set_mode(rule_id, str(payload.get('mode', '')), who=who, via='api'))
         # the safe writes run in the background: say which units, the event log says how
         return {"status": "ok", "rule": rt.get(rule_id), "releasing": released.pop(rule_id, []),
                 **_release_warning(rt, rule_id)}
@@ -414,7 +454,10 @@ def build(ctx) -> APIRouter:
         on = flag(payload, 'enabled')
         who = _gate(request, {'mode': 'armed'} if (cur is not None and cur.mode == 'armed' and on) else None)
         released = _fresh(rt, rule_id)
-        _errs(rt.set_enabled(rule_id, on, who=who, via='api'))
+        with _as_confirmed(request, rule_id, on):
+            if on:
+                _force_seen(rule_id, payload)
+            _errs(rt.set_enabled(rule_id, on, who=who, via='api'))
         return {"status": "ok", "rule": _rt().get(rule_id), "releasing": released.pop(rule_id, []),
                 **_release_warning(rt, rule_id)}
 
@@ -456,7 +499,8 @@ def build(ctx) -> APIRouter:
         `seconds: 0` ends it. Armed, it writes; in shadow, it says it would."""
         who = _gate(request)
         params = payload.get('params') if isinstance(payload.get('params'), dict) else None
-        _errs(_rt().force(rule_id, params, payload.get('seconds'), value=payload.get('value'), who=who, via='api'))
+        with _as_confirmed(request, rule_id, bool(payload.get('seconds'))):
+            _errs(_rt().force(rule_id, params, payload.get('seconds'), value=payload.get('value'), who=who, via='api'))
         return {"status": "ok", "rule": _rt().get(rule_id)}
 
     @r.delete("/api/rules/{rule_id}/force")
@@ -482,5 +526,67 @@ def build(ctx) -> APIRouter:
         if rule_id not in rt.rules:
             raise HTTPException(status_code=404, detail="rule not found")
         return {"decisions": list(rt.decisions.get(rule_id, []))[:max(1, min(limit, 200))]}
+
+    def _known(rule_id: str):
+        rt = _rt()
+        if rule_id not in rt.rules:
+            raise HTTPException(status_code=404, detail="rule not found")
+        return rt
+
+    def _said_of(ref: str, cache: Dict) -> Dict:
+        """A value's own words: the label and unit its device gives it."""
+        dev_id, _, name = ref.partition('.')
+        if dev_id not in cache:
+            words: Dict = {}
+            try:
+                dev = ctx.config.get_device(dev_id)
+                if dev is not None:
+                    for x in ctx.config.unit_registers(dev, shared=True):
+                        words[x.name] = (getattr(x, 'label', '') or '', getattr(x, 'unit', '') or '')
+                    for c in ctx.config.load_calculated(dev_id):
+                        words[c.get('name')] = (c.get('label') or '', c.get('unit') or '')
+            except Exception:  # noqa: BLE001 — a name is a help, never a failure
+                pass
+            cache[dev_id] = words
+        label, unit = cache[dev_id].get(name, ('', ''))
+        return {**({'label': label} if label else {}), **({'unit': unit} if unit else {})}
+
+    @r.get("/api/rules/{rule_id}/now")
+    def rule_now(rule_id: str):
+        """Its formulas taken apart: which condition holds, and on what values."""
+        rt = _known(rule_id)
+        try:
+            out = rt.explain(rule_id)
+        except KeyError:                      # deleted between the two lines
+            raise HTTPException(status_code=404, detail="rule not found")
+        cache: Dict = {}
+        out['values'] = [{**v, **_said_of(v['ref'], cache)} for v in out['values']]
+        return out
+
+    @r.get("/api/rules/{rule_id}/history")
+    def rule_history(rule_id: str, hours: int = 24, limit: int = 500):
+        """What it decided, read back from InfluxDB (it outlives a restart)."""
+        rt = _known(rule_id)
+        influx = ctx.influxdb_publisher
+        if influx is None or not influx.config.enabled:
+            raise HTTPException(status_code=503, detail="InfluxDB not enabled")
+        try:
+            places = rt.places(rule_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="rule not found")
+        if not places:
+            raise HTTPException(status_code=503, detail="the history of what this rule drives is not kept in InfluxDB")
+        units = []
+        for unit, tag, bucket in places:
+            got = influx.query_rule_events(rule_id, tag, hours, bucket=bucket, limit=limit)
+            if "error" in got:
+                raise influx_failed(got)
+            units.append({"device": unit, **got})
+        return {"hours": max(1, min(hours, 24 * 366)), "units": units}
+
+    @r.get("/api/rules/{rule_id}/versions")
+    def rule_versions(rule_id: str):
+        """What it was before, the newest first; the first one is what it is now."""
+        return {"versions": _known(rule_id).versions.of(rule_id)}
 
     return r

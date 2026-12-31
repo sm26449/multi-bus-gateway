@@ -12,9 +12,9 @@ template: it is a compatibility layer, expressed as `mqtt.compat_aliases`
 built from the LEGACY leaf map this script also emits
 (scripts/fronius_legacy_leaves.json).
 
-The register maps are the ones a dedicated Fronius collector has run in
-production for years, verified live against 4 Symo units + 1 Smart Meter
-behind a DataManager (raw-frame decode parity on every field, 2026-09-11).
+The register maps are the ones a dedicated Fronius collector has run for
+years, verified live against Symo units and a Smart Meter behind a
+DataManager (raw-frame decode parity on every field).
 Regenerate with:  python scripts/gen_fronius_templates.py
 
 Address convention: template addresses are PDU (0-indexed, passed to pymodbus

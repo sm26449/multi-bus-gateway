@@ -52,6 +52,12 @@ def local(epoch: Optional[float] = None) -> datetime:
     return datetime.fromtimestamp(t, _tz) if _tz is not None else datetime.fromtimestamp(t).astimezone()
 
 
+def zone() -> tzinfo:
+    """The installation's timezone; the container's own when none is set."""
+    from datetime import timezone
+    return _tz or datetime.now().astimezone().tzinfo or timezone.utc
+
+
 def day_key(epoch: Optional[float] = None) -> str:
     """The local calendar day, ``2026-10-19`` — what "today" resets on."""
     return local(epoch).date().isoformat()

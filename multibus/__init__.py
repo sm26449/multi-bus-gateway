@@ -16,7 +16,7 @@
 #
 """Multi-Bus Gateway package."""
 
-__version__ = "3.105.1"
+__version__ = "3.120.0"
 __author__ = "sm26449"
 
 # No eager re-exports. Importing ``multibus`` (or any ``multibus.x``) must not
@@ -24,7 +24,7 @@ __author__ = "sm26449"
 # etc. were used nowhere (grep: 0). Removing them breaks the only top-level
 # import cycle.
 # Import from the defining module instead: ``from multibus.core.config import Config``.
-# ``__version__`` stays a plain literal — tools/demo/demo_up.sh seds this line
+# ``__version__`` stays a plain literal — scripts rewrite this line
 # and docs/releasing.md reads it with ``import multibus``.
 
 # Old import paths of moved modules (ADR-0049): one table, no shim files.

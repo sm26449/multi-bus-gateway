@@ -13,7 +13,7 @@
 //   CHROMIUM_PATH=… MBG_URL=http://127.0.0.1:8097 OUT=<dir> node tools/e2e/dialogs_e2e.mjs
 import { chromium } from 'playwright';
 import { watchDialogs, openDialog } from './lib/dialogs.mjs';
-import { ruleOverride } from './lib/rules.mjs';
+import { openRule, ruleAction, ruleOverride } from './lib/rules.mjs';
 
 const BASE = process.env.MBG_URL || 'http://127.0.0.1:8097';
 const OUT = process.env.OUT || '';
@@ -97,19 +97,21 @@ try {
 
   // ── a red dialog: focus on Cancel, Enter there is Cancel ──
   await page.evaluate(() => window.app.navigateTo('rules'));
-  await page.waitForSelector('[data-rule="ov-u1"]');
-  const ruleDel = page.locator('[data-rule="ov-u1"] [data-action="deleteRule"]');
-  await ruleDel.click();
+  await openRule(page, 'ov-inv1');
+  await ruleAction(page, 'ov-inv1', 'deleteRule');
   await page.waitForSelector('#appDialog.active');
   await page.waitForTimeout(80);
   check('red dialog: focus starts on Cancel', (await active(page)) === 'appDialogCancel', await active(page));
   check('red dialog: an armed rule names what happens to its target', /value=100|keeps the values/.test((await openDialog(page)).message), (await openDialog(page)).message);
   await page.keyboard.press('Enter');
   await page.waitForTimeout(300);
-  check('red dialog: Enter on Cancel cancels', !(await isOpen(page)) && (await api('/api/rules')).rules.some(r => r.id === 'ov-u1'));
+  check('red dialog: Enter on Cancel cancels', !(await isOpen(page)) && (await api('/api/rules')).rules.some(r => r.id === 'ov-inv1'));
+
+  // the item lived in the page's ⋯ menu, now closed: the focus goes back to ⋯
+  check('red dialog: Cancel gives focus back to the menu that opened it', await page.evaluate(() => document.activeElement?.getAttribute('aria-controls')) === 'rpMenu', await active(page));
 
   // ── a number that is not one, a decimal comma, a refusal ──
-  await ruleOverride(page, 'ov-u1', 'clamp');
+  await ruleOverride(page, 'ov-inv1', 'clamp');
   await page.waitForSelector('#appDialog.active');
   await page.fill('#appDialogF0', 'abc');
   await page.keyboard.press('Enter');
@@ -130,7 +132,7 @@ try {
   sent.length = 0;
 
   // ── the API key, asked from inside a dialog's request ──
-  await ruleOverride(page, 'ov-u1', 'pause');
+  await ruleOverride(page, 'ov-inv1', 'pause');
   await page.waitForSelector('#appDialog.active');
   await page.fill('#appDialogF0', '30');
   await page.click('#appDialogOk');
@@ -208,7 +210,7 @@ try {
   const bg = await dark.evaluate(() => getComputedStyle(document.getElementById('probeUnit')).backgroundColor);
   check('dark: Diagnostics inputs are not white', bg !== 'rgb(255, 255, 255)', bg);
   if (OUT) await dark.screenshot({ path: `${OUT}/dark-diagnostics.png` });
-  await dark.evaluate(() => { window.app.askValues({ title: 'Clamp ov-u1', message: 'A ceiling on what the rule may ask for',
+  await dark.evaluate(() => { window.app.askValues({ title: 'Clamp ov-inv1', message: 'A ceiling on what the rule may ask for',
     fields: [{ name: 'max', label: 'Ceiling', initial: 'abc' }, { name: 'hours', label: 'For how many hours', unit: 'h', min: 0, initial: 2 }] }); });
   await dark.waitForSelector('#appDialog.active');
   await dark.click('#appDialogOk');

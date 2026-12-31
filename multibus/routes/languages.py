@@ -24,11 +24,22 @@ import json
 import logging
 import os
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 
 logger = logging.getLogger(__name__)
 
 _LANG_DIR = os.path.join("ui", "languages")
+
+
+# the page compares these with their English text (app-core.js, _termWord)
+_TERMS = ("mw.", "vw.")
+
+
+def _over_english(words: dict) -> dict:
+    """``words`` with English where they say nothing; ``_en``: the English of the terms."""
+    with open(os.path.join(_LANG_DIR, "en.json"), encoding="utf-8") as f:
+        en = json.load(f)
+    return {**en, **words, "_en": {k: v for k, v in en.items() if k.startswith(_TERMS)}}
 
 
 def build(ctx) -> APIRouter:
@@ -57,8 +68,10 @@ def build(ctx) -> APIRouter:
         return {"languages": out, "default": "en"}
 
     @r.get("/api/languages/{code}")
-    async def get_language(code: str):
-        """Return one language file's translation map."""
+    async def get_language(code: str, response: Response, v: str = "", whole: bool = False):
+        """Return one language file's translation map. Asked for with the page's build (``v``) it is
+        kept by the browser: the next build asks under another address. ``whole``: over the English
+        words, so the page needs one answer and not two (MF-7)."""
         if not (code.isalpha() and code.islower() and 2 <= len(code) <= 8):
             raise HTTPException(status_code=400, detail="bad language code")
         path = os.path.join(_LANG_DIR, f"{code}.json")
@@ -66,7 +79,13 @@ def build(ctx) -> APIRouter:
             raise HTTPException(status_code=404, detail="unknown language")
         try:
             with open(path, encoding="utf-8") as f:
-                return json.load(f)
+                words = json.load(f)
+            if whole and code != "en":
+                words = _over_english(words)
+            keep = getattr(ctx.app.state, "kept_words", None)          # the page's build is the api layer's to know
+            if keep and (header := keep(v)):
+                response.headers["Cache-Control"] = header
+            return words
         except Exception as e:  # noqa: BLE001
             logger.exception("language pack %s unreadable", code)
             raise HTTPException(status_code=500, detail=f"internal error ({type(e).__name__}) — see the server log")

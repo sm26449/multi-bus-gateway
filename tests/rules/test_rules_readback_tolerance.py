@@ -3,16 +3,16 @@
 """RULE-TOL-1 (ADR-0055): a rule's read-back tolerance never makes two of its
 own outputs look alike.
 
-Prod 2026-11-26 16:59: the armed rule hp-return-room wanted the heat pump off
+An armed rule, buffer-return, wanted the heat pump off
 (power 0), the unit read back On (1), and the rule said "read-back already
 matches, nothing to send" — the Samsung power command has no verify tolerance,
 so the rule took the default 1.0, and |1 − 0| ≤ 1.0. Every on/off rule was
-mute the same way (hp-floor-pv-on's "matches" for want 0 on 2026-11-16)."""
+mute the same way ("matches" for a want of 0)."""
 from multibus.rules import RuleState, parse_rule_def, validate_rule_def
 from tests.rules.test_rules import _rule as _ov_rule
 
 POWER = {
-    'id': 'hp-return-room', 'mode': 'armed',
+    'id': 'buffer-return', 'mode': 'armed',
     'target': {'device': 'samsung-dvm', 'command': 'power'},
     'kind': 'condition', 'when': 'hydro.t_return < 27', 'release': 'hydro.t_buffer_bottom > 32',
     'then': {'params': {'value': 1}}, 'else': {'params': {'value': 0}},
@@ -21,7 +21,7 @@ POWER = {
 }
 
 SURPLUS = {
-    'id': 'hp-pv-surplus', 'mode': 'armed',
+    'id': 'heat-on-surplus', 'mode': 'armed',
     'target': {'device': 'samsung-dvm', 'command': 'water_out_set'},
     'kind': 'steps', 'signal': 'site.export_w', 'normal': {'value': 35},
     'steps': [{'at': 5000, 'value': 36}, {'at': 15000, 'value': 38}, {'at': 25000, 'value': 42}],

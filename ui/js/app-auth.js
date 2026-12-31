@@ -15,7 +15,9 @@ Object.assign(JanitzaMonitor.prototype, {
         window.fetch = (input, opts = {}) => {
             const method = ((opts && opts.method) || (input && input.method) || 'GET').toUpperCase();
             const writing = method !== 'GET' && method !== 'HEAD';
-            if (writing) this._writeGen = (this._writeGen || 0) + 1;
+            if (writing) { this._writeGen = (this._writeGen || 0) + 1; this._ahead = null; }
+            const ahead = !writing && this._ahead?.get(input);
+            if (ahead) { this._ahead.delete(input); return ahead; }        // asked for at the start (_askAhead)
             // the key belongs to THIS gateway: never attach it to another origin
             const url = typeof input === 'string' ? input : (input && input.url) || '';
             const sameOrigin = url.startsWith('/') || url.startsWith(location.origin + '/') || url === location.origin;
@@ -33,7 +35,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 const h = new Headers((opts && opts.headers) || {});
                 if (key) h.set('X-API-Key', key);
                 // the time spent typing the key is not the gateway's
-                const signal = again && opts && opts.limitMs ? AbortSignal.timeout(opts.limitMs) : opts && opts.signal;
+                const signal = again && opts && opts.limitMs ? this._timeoutSignal(opts.limitMs) : opts && opts.signal;
                 return orig(input, { ...opts, headers: h, signal });
             };
             return send(this._stLoad(KEY, '') || this._apiKeyHeld).then(async (res) => {
@@ -129,7 +131,9 @@ Object.assign(JanitzaMonitor.prototype, {
     async _checkAuth() {
         // returns true if we may proceed (auth off, or authenticated)
         try {
-            const s = await (await fetch('/api/auth/status')).json();
+            const ahead = window.mbgAhead?.auth;
+            if (ahead) window.mbgAhead.auth = null;            // asked for with the page, once (boot-guard.js)
+            const s = await ahead || await (await this._fetchT('/api/auth/status', {}, 8000)).json();
             this._authEnabled = !!s.enabled;
             this._role = s.role;
             // a read-only session sees no control it could not use: every
@@ -167,7 +171,12 @@ Object.assign(JanitzaMonitor.prototype, {
         ok.filter(m => m.health).forEach(async m => {
             const pill = host.querySelector(`.module-row[data-module="${m.id}"] .module-health`);
             let up = false;
-            try { up = (await fetch(m.health, { cache: 'no-store' })).ok; } catch (e) { up = false; }
+            try {
+                const r = await fetch(m.health, { cache: 'no-store' });
+                up = r.ok;
+                // what the ESP nodes service runs: the gateway cannot ask it, the page can (ADR-0081)
+                if (up && m.id === 'nodes') this._nodesRuns = String((await r.json().catch(() => ({}))).service || '');
+            } catch (e) { up = false; }
             if (!pill) return;
             pill.className = `sink-pill ${up ? 'ok' : 'warn'} module-health`;
             pill.textContent = up ? this.t('modules.up', 'answers') : this.t('modules.down', 'does not answer');
@@ -279,7 +288,7 @@ Object.assign(JanitzaMonitor.prototype, {
             document.getElementById('loginOverlay').style.display = 'none';
             (this._loginInert || []).forEach(x => { x.inert = false; });
             if (this._loginFrom && this._loginFrom.isConnected) this._loginFrom.focus();
-            location.reload();
+            this._reload();
         } catch (e) {
             err.textContent = this._errMsg(e);
         } finally {
@@ -303,7 +312,7 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         this._apiKeyHeld = '';
         try { localStorage.removeItem('mbg-api-key'); } catch (e) {}   // the key leaves with the session
-        location.reload();
+        this._reload();
     }
 });
 
@@ -353,7 +362,7 @@ Object.assign(JanitzaMonitor.prototype, {
             });
             if (!r1.ok) throw new Error(r1.status < 500 ? this.t('login.passkeyFailed', 'Passkey sign-in failed')
                 : this.t('login.failed', 'The gateway could not check the sign-in ({why}). Try again.', { why: `HTTP ${r1.status}` }));
-            window.location.reload();
+            this._reload();
         } catch (e) {
             if (err) err.textContent = (e.name === 'NotAllowedError')
                 ? this.t('login.passkeyCancelled', 'Passkey prompt cancelled.')

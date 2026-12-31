@@ -43,7 +43,7 @@ try {
   const go = async (hash, sel) => { await page.evaluate(h => { location.hash = h; }, hash); await page.waitForSelector(sel, { state: 'visible' }); await page.waitForTimeout(600); };
   for (const [what, url, hash, box, none] of [
     ['CX-UI-04: rules', '**/api/rules', '#/rules', '#rulesContent', /No rules yet/],
-    ['CX-UI-04: sequences', '**/api/sequences', '#/rules', '#sequencesContent', /No sequences yet/],
+    ['CX-UI-04: sequences', '**/api/sequences', '#/sequences', '#sequencesContent', /No sequences yet/],
   ]) {
     await go('#/devices', '#devicesListView');
     await page.evaluate(() => { window.app._rules = window.app._sequences = null; });

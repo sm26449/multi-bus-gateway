@@ -40,12 +40,12 @@ from multibus.devices.save_merge import keep_unsaid, merge_endpoint_routes
 from multibus.api.safe_return import ending
 from multibus.api.validation import _DEVICE_ID_RE, validate_commands, validate_channels
 from multibus.devices.device_validation import _is_serial_path, _serial_host_error
-from multibus.core.config import SERIAL_PROTOCOLS, NETWORK_PROTOCOLS
+from multibus.core.config import SERIAL_PROTOCOLS
+from multibus.core.config.models import DeviceConfig, writing_template
 from multibus.core.redact import SECRET_FIELDS as _SECRET_FIELDS, redact_url
 
 # verbatim from create_api (api/__init__.py): stable contract constants the
-# moved validators/CRUD read. _POLLED_MODBUS mirrors control/raw_writes.py.
-_POLLED_MODBUS = NETWORK_PROTOCOLS + SERIAL_PROTOCOLS
+# moved validators/CRUD read.
 GROUP_KEPT_KEYS = ('mqtt', 'influxdb', 'opcua', 'channels')
 
 
@@ -877,10 +877,21 @@ class EndpointService:
                                       f"a number >= 0.05")
 
 
+        def _commands_template(reached_by: Dict, inherit: str):
+            """The template a unit reached so will write through, asked of the unit's own
+            builder: a source that names none has the group's (EP-SAFE-1)."""
+            try:
+                sources = config._sources_from_raw({'template': inherit, 'sources': reached_by.get('sources'),
+                                                    'connection': reached_by.get('connection')})
+            except (ValueError, TypeError, AttributeError):
+                sources = []                      # the rest of the check says what is wrong with it
+            tid = writing_template(DeviceConfig(id='unit', template=inherit, sources=sources), off=True) or inherit
+            return template_registry.get(tid) if tid else None
+
         def _validate_group_connection(conn: Dict, errors: List[str], w: str, stored=None) -> None:
             """A group's own connection, checked like the installation's. A serial
             device path is never a network host: that mistake made a tap open a
-            TCP connection to "/dev/ttySEPLOS:502" and the batteries went dark."""
+            TCP connection to "/dev/ttyBANK:502" and the batteries went dark."""
             protocol = str(conn.get('protocol', 'tcp')).lower()
             allowed = PROTOCOLS_BY_CONTEXT['group']
             if protocol not in allowed:
@@ -914,6 +925,8 @@ class EndpointService:
             if not existing_id and (config.get_raw_endpoint(pid) is not None
                                     or registry.has(pid)):
                 errors.append(f"id: '{pid}' already exists")
+            if pid == 'drm' and not existing_id:
+                errors.append("id: 'drm' is the grid operator's order in formulas (drm.export_limit_w) — choose another")
             prev = config.get_raw_endpoint(existing_id) if existing_id else None
             if prev is not None:
                 # An edit REPLACES the stored entry. A form that does not speak of
@@ -950,7 +963,7 @@ class EndpointService:
             conn = payload.get('connection', {}) or {}
             # A form that does not SPEAK of the connection keeps the stored one —
             # the settings dialog saved with an empty conn and wiped the serial
-            # port out from under 8 running units (seplos cutover, 2026-10-07).
+            # port out from under the running units.
             if prev is not None and not conn and prev.get('connection'):
                 conn = dict(prev['connection'])
             # An endpoint that declares GROUPS carries its address per group — each
@@ -1061,17 +1074,11 @@ class EndpointService:
                                       f"connection or sources, or the installation one")
                     _validate_sources(g.get('sources'), errors, gt, prefix=w + '.',
                                       stored=(sg or {}).get('sources'))
-                    # the commands' template: the one a command writes through —
-                    # a Modbus source's, else an MQTT one's, else the group's (as
-                    # _modbus_template_of); a group read through sources has no
-                    # template of its own and its `safe` went unchecked (CR2-5)
-                    _ctid = next((str(s.get('template')) for proto in (_POLLED_MODBUS, ('mqtt',))
-                                  for s in (g.get('sources') or payload.get('sources') or [])
-                                  if isinstance(s, dict) and s.get('template')
-                                  and str(s.get('protocol') or 'tcp').lower() in proto), '') or gt
-                    _ctpl = template_registry.get(_ctid) if _ctid else None
-                    validate_commands(g.get('commands'), errors, prefix=w + '.', tpl=_ctpl,
-                                      stored=(sg or {}).get('commands'))
+                    # judged against the map its units will write by (EP-SAFE-1)
+                    _ctpl = _commands_template(g if g.get('connection') or g.get('sources') else payload, gt)
+                    # (the installation's bindings are those of a group that names none)
+                    validate_commands(g.get('commands') or payload.get('commands'), errors, prefix=w + '.', tpl=_ctpl,
+                                      stored=(sg or {}).get('commands') or (prev or {}).get('commands'))
                     validate_channels(g.get('channels'), errors, prefix=w + '.', tpl=_ctpl,
                                       stored=(sg or {}).get('channels'),
                                       units=[u['id'] for u in (gunits or []) if isinstance(u, dict) and u.get('id')],
@@ -1079,13 +1086,14 @@ class EndpointService:
             # ── sources: the ordered ways of reaching this endpoint's units ──
             srcs = payload.get('sources')
             _validate_sources(srcs, errors, template_id, stored=(prev or {}).get('sources'))
+            _flat_tpl = _commands_template(payload, template_id)
             validate_commands(payload.get('commands'), errors,
-                              tpl=template_registry.get(template_id) if template_id else None,
+                              tpl=_flat_tpl,
                               stored=(prev or {}).get('commands'))
             # an installation without groups: its units' channel overrides live on
             # it, as their bindings do (CR2-4)
             validate_channels(payload.get('channels'), errors,
-                              tpl=template_registry.get(template_id) if template_id else None,
+                              tpl=_flat_tpl,
                               stored=(prev or {}).get('channels'),
                               units=[u['id'] for u in config._endpoint_units({'id': pid, 'units': payload.get('units')})
                                      if isinstance(u, dict) and u.get('id')],
@@ -1403,6 +1411,8 @@ class EndpointService:
             # only restarted keeps its lease (ADR-0062)
             _ends = ending(config.endpoint_devices(endpoint_id), config.preview_devices(endpoint=raw))
             with _safe.leaving(_ends, f"saving installation '{endpoint_id}'", force) as _left:
+                stay = {d.id for d in config.preview_devices(endpoint=raw)}
+                published = {d.id: _device_value_topics(d) for d in config.endpoint_devices(endpoint_id) if d.id not in stay}
                 for dev in config.endpoint_devices(endpoint_id):
                     if dev.id in restart:
                         _i, _cfg, client = registry.find(dev.id)
@@ -1415,6 +1425,15 @@ class EndpointService:
                     # save stopped, so a failed edit doesn't leave them off
                     _start_endpoint_devices([d for d in config.endpoint_devices(endpoint_id) if d.id in restart])
                     raise HTTPException(status_code=422, detail={"errors": [str(e)]})
+                # a unit that is no longer there takes its values with it, as when it is deleted (MQTT-LEFT-1)
+                if published:
+                    # not what another device publishes now: a renamed unit, or one that shares the prefix
+                    pre = {t.rsplit('/', 1)[0] for ts in published.values() for t in ts}
+                    now = set().union(*(_device_value_topics(d) for d in config.devices
+                                        if d.mqtt_topic_prefix and any(p == d.mqtt_topic_prefix or p.startswith(d.mqtt_topic_prefix + '/') for p in pre)))
+                    for uid, topics in published.items():
+                        _cancel_device_refreshes(uid)
+                        _clear_device_values(topics - now)
                 devices_out = []
                 for dev_cfg in made:
                     if dev_cfg.id in restart:

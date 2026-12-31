@@ -31,7 +31,7 @@ const N = 8;
 const DEVS = Array.from({ length: N }, (_, i) => ({
   id: `seplos-tap-p${i + 1}`, windows: 1000 + i, updates: 40000 + i,
   implausible: i === 2 ? 5 : 0, implausible_windows: i === 2 ? 1 : 0, staleness_age_s: 2, connected: true }));
-const TAP_BUS = { port: '192.0.2.77:7003', open_error: '', frames: 2680000, writes_seen: 0,
+const TAP_BUS = { port: '192.0.2.77:7003', open_error: '', frames: 2500000, writes_seen: 0,
   crc_errors: 3, orphan_frames: 1, exception_responses: 0, resync_dropped_bytes: 1234,
   inferred_windows: 12, paired_across_junk: 2, unpaired_responses: 4,
   junk_samples: [{ ts: now - 120, bytes: 12, hex: '000000000000000000000000' },
@@ -50,7 +50,7 @@ const BRIDGES = { bridges: [{ id: 'e2e-tap', name: 'Pi battery room', type: 'mbg
   has_token: true, type_name: 'Our serial bridge', protocol: 'rtu-tcp', devices: N,
   state: { status: 'online', detail: '', source: 'bridge' },
   ports: [{ port: 7003, adapter: 'B0045K09', guard: null, busy: null, tapped: true, diag: brief(PORT),
-    wire: { frames: 2680000, crc_errors: 3, error: '', orphan_frames: 1, exception_responses: 0,
+    wire: { frames: 2500000, crc_errors: 3, error: '', orphan_frames: 1, exception_responses: 0,
             resync_dropped_bytes: 1234, unpaired_responses: 4, paired_across_junk: 2 },
     devices: DEVS.map((d, i) => ({ id: d.id, name: `Pack ${i + 1}`, unit_id: i + 1, endpoint_id: '',
       health: 'ok', tap: true, bus_share: null })) }] }] };
@@ -92,7 +92,7 @@ try {
   const tap = body.locator('[data-tap-bus]');
   const tapTxt = await tap.innerText();
   check('the tapped bus section names its counters once',
-        /Valid frames\s+2680000/.test(tapTxt) && /CRC errors\s+3\b/.test(tapTxt)
+        /Valid frames\s+2500000/.test(tapTxt) && /CRC errors\s+3\b/.test(tapTxt)
         && /Frames with no partner\s+1\b/.test(tapTxt) && /Bytes skipped to realign\s+1234/.test(tapTxt), tapTxt);
   check('unpaired responses and paired-across-junk are shown',
         /Responses with no matching request\s+4\b/.test(tapTxt) && /Paired across skipped bytes\s+2\b/.test(tapTxt), tapTxt);
@@ -104,7 +104,7 @@ try {
   check('one row per listening pack, with only its own counters', devRows.length === N
         && /seplos-tap-p3\s+1002\s+40002\s+5/.test(devRows[2]) && /1 windows dropped/.test(devRows[2])
         && devRows.filter((r, i) => i !== 2).every(r => /\s0\s/.test(r)), devRows.join(' | '));
-  check('no bus counter in a pack row', !devRows.some(r => /1234|2680000/.test(r)));
+  check('no bus counter in a pack row', !devRows.some(r => /1234|2500000/.test(r)));
   check('no page errors (desktop)', page.errs.length === 0, page.errs.join(' | '));
 
   // ── Romanian ──

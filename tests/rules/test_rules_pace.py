@@ -233,7 +233,7 @@ def _load_ov(rt, **over):
     raw.update(over)
     rt.store.save(list(rt.store.load()) + [raw])
     rt.load()
-    assert 'ov-u1' in rt.rules and 'ov-u1' not in rt.errors
+    assert 'ov-inv1' in rt.rules and 'ov-inv1' not in rt.errors
 
 
 @needs_tc
@@ -271,7 +271,7 @@ def test_an_urgent_job_that_lost_the_referee_yields_at_the_head(tmp_path, monkey
     _decide(app, ck, rt, EMERG)                                # cap wants 40: the lowest wins
     gate.set()
     _drain(rt)
-    assert next(d for d in rt.decisions['ov-u1'] if d['action'] == 'run').get('dropped') == 'yielded'
+    assert next(d for d in rt.decisions['ov-inv1'] if d['action'] == 'run').get('dropped') == 'yielded'
     assert 5000 not in _limits(invs['pv-u1'])
 
 
@@ -284,9 +284,9 @@ def test_a_fast_step_rule_on_a_paced_channel_is_refused(tmp_path, monkeypatch):
     assert r.status_code == 422, r.text
     assert 'fast step' in r.text and 'min_interval_s 30' in r.text
     assert client.post('/api/rules', json=dict(OV, mode='shadow')).status_code == 200
-    r = client.post('/api/rules/ov-u1/mode', json={'mode': 'armed'})
+    r = client.post('/api/rules/ov-inv1/mode', json={'mode': 'armed'})
     assert r.status_code in (409, 422), r.text
-    assert rt.rules['ov-u1'].mode == 'shadow'
+    assert rt.rules['ov-inv1'].mode == 'shadow'
 
 
 @needs_tc
@@ -298,7 +298,7 @@ def test_a_pace_on_a_channel_a_fast_rule_drives_is_refused(tmp_path, monkeypatch
     g['channels'] = {'power': {'min_interval_s': 30}}
     r = client.put('/api/endpoints/pv', json=raw)
     assert r.status_code == 422, r.text
-    assert "rule 'ov-u1'" in r.text and 'fast step' in r.text
+    assert "rule 'ov-inv1'" in r.text and 'fast step' in r.text
 
 
 @needs_tc
@@ -317,7 +317,7 @@ def test_an_installation_save_that_keeps_the_stored_pace_is_not_refused(tmp_path
         assert r.status_code == 200, r.text
         g['channels'] = {'power': {'min_interval_s': 45, 'max_age_s': 20}}
         r = client.put('/api/endpoints/pv', json=raw)
-        assert r.status_code == 422 and "rule 'ov-u1'" in r.text, r.text
+        assert r.status_code == 422 and "rule 'ov-inv1'" in r.text, r.text
     finally:
         # the save restarted the units with real clients: their pollers end here
         for dev in ('pv-u1', 'pv-u2'):
@@ -349,11 +349,11 @@ devices:
     cfg, app, client = _yaml_app(tmp_path, yaml_text, {'pv-u1': _Inverter(sf=-2)})
     rt = _rt(app, _Clock(t=1792465200.0))
     _load_ov(rt)
-    assert rt.fast_rule_on('pv-u1', 'power') == 'ov-u1'
+    assert rt.fast_rule_on('pv-u1', 'power') == 'ov-inv1'
     r = client.put('/api/devices/pv-u1/channels/power', json={'min_interval_s': 30, 'max_age_s': 20})
     assert r.status_code == 200, r.text
     r = client.put('/api/devices/pv-u1/channels/power', json={'min_interval_s': 45})
-    assert r.status_code == 422 and "rule 'ov-u1'" in r.text, r.text
+    assert r.status_code == 422 and "rule 'ov-inv1'" in r.text, r.text
 
 
 @needs_tc
@@ -361,7 +361,7 @@ def test_a_file_that_holds_both_is_loaded_and_said(tmp_path, monkeypatch, caplog
     cfg, app, client, ck, rt, invs = _plant(tmp_path, monkeypatch, interval=30, rule=False)
     with caplog.at_level('WARNING'):
         _load_ov(rt)
-    assert rt.rules['ov-u1'].mode == 'armed'
+    assert rt.rules['ov-inv1'].mode == 'armed'
     assert any('fast step' in m and 'loaded as it is' in m for m in caplog.messages)
 
 

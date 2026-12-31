@@ -174,7 +174,7 @@
   "mqtt_enabled": true,
   "mqtt_in_topic": "N/c0ffee000002/#",
   "mqtt_topic_prefix": "mbg/devices/gx-plain",
-  "name": "GX as prod stores it (no username, no tls)",
+  "name": "GX as it is stored (no username, no tls)",
   "port": 1883,
   "primary": false,
   "protocol": "mqtt",
@@ -496,7 +496,7 @@
    "protocol": "rtu_tap",
    "retry_attempts": 3,
    "retry_delay": 1.0,
-   "serial_port": "/dev/ttySEPLOS",
+   "serial_port": "/dev/ttyBANK",
    "stopbits": 1,
    "timeout": 3,
    "unit_id": 2,
@@ -520,7 +520,7 @@
   "serial": {
    "baudrate": 19200,
    "parity": "N",
-   "serial_port": "/dev/ttySEPLOS"
+   "serial_port": "/dev/ttyBANK"
   },
   "template": "seplos_bms_v3_rtu_tap",
   "unit_id": 2

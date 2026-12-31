@@ -1,7 +1,7 @@
 // Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 // Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
-/* ADR-0054 (DEV-STATE-1…6): one device state on every page. The evidence of
- * 2026-11-24 replayed on a real page: a heat pump not responding for hours, a
+/* ADR-0054 (DEV-STATE-1…6): one device state on every page. An outage
+ * replayed on a real page: a heat pump not responding for hours, a
  * rule that cannot write it, a second device reconnecting. The gateway's own
  * /api/status, /api/fleet and /api/rules answers are taken and that state put
  * into them, so every page paints through its real code path.
@@ -46,7 +46,7 @@ try {
   }));
   await page.route('**/api/rules', route => patch(route, b => {
     if (!ids) return b;
-    b.rules = (b.rules || []).concat([{ id: 'hp-pv-surplus', label: 'HP PV surplus', enabled: true, mode: 'armed',
+    b.rules = (b.rules || []).concat([{ id: 'heat-on-surplus', label: 'Heat on surplus', enabled: true, mode: 'armed',
       target: { device: ids[0], command: 'water_out_set' }, inputs: [], reads: [],
       live: { state: 'normal', error: 'the device did not answer the pre-write read — nothing written' } }]);
     return b;
@@ -62,7 +62,7 @@ try {
     const box = document.getElementById('stAttention');
     const crit = box.querySelector('.st-attn-error');
     const row = box.querySelector(`.st-issue[data-key="dev:${id}"]`);
-    const rule = box.querySelector('.st-issue[data-key="rule:hp-pv-surplus"]');
+    const rule = box.querySelector('.st-issue[data-key="rule:heat-on-surplus"]');
     const next = row && row.nextElementSibling;
     return {
       critHead: crit && crit.querySelector('.st-attn-gh').textContent,
@@ -90,11 +90,11 @@ try {
   const recon = await page.locator(`#stAttention .st-issue[data-key="dev:${ids[1]}"] .state-chip`).getAttribute('data-state').catch(() => null);
   check('a device reconnecting says so (not "degraded")', recon === 'reconnecting', recon);
 
-  // ── titlebar ──
-  const tb = await page.evaluate(() => ({ hidden: document.getElementById('devicesDownCount').hidden,
-    n: document.getElementById('devicesDownCount').textContent.trim(),
-    aria: document.getElementById('statusDevices').getAttribute('aria-label') }));
-  check('the titlebar counts the devices not responding', !tb.hidden && tb.n === '1' && /1 not responding/.test(tb.aria), tb);
+  // ── the menu's one sign: what the page counts, at the worst level ──
+  const tb = await page.evaluate(() => { const e = document.querySelector('#mainNav [data-status-sign]');
+    return { level: e.dataset.statusSign, n: e.querySelector('.sign-badge').textContent.trim(), aria: e.getAttribute('aria-label'),
+      page: document.querySelectorAll('#stAttention .st-issue').length, head: document.querySelector('.st-head-title').textContent.trim() }; });
+  check('the menu counts what the page lists, critical', tb.level === 'error' && tb.n === String(tb.page) && tb.aria.includes(tb.head), tb);
 
   // ── the device table on Status ──
   await page.evaluate(() => app.statusTab && app.statusTab('devices'));

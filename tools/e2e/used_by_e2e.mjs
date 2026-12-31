@@ -179,7 +179,7 @@ try {
   check('Enter opens ub-b on Calculated, at the row double_a', (await activeTab(page)) === 'calculated'
         && await page.locator('.calc-row[data-name="double_a"].st-highlight').count() === 1);
 
-  // ── a rule link opens its editor at the field; Esc returns to its card ──
+  // ── a rule link opens its editor at the field; Esc returns to its page ──
   await page.evaluate(() => window.app.openDeviceDetail('ub-a'));
   await usedBy(page).locator('a.ub-item', { hasText: 'Reads A' }).click();
   await page.waitForSelector('#ruleModal.active', { timeout: 8000 }).catch(() => {});
@@ -188,7 +188,8 @@ try {
         && (await page.evaluate(() => document.activeElement?.id)) === 'rlSignal');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
-  check('Esc from the editor returns to the rule\'s card', await focusIn(page, '[data-rule="ub-rd"]'));
+  check('Esc from the editor returns to the rule\'s page', await focusIn(page, '#rulePage [data-rule="ub-rd"]')
+        && (await page.evaluate(() => location.hash)) === '#/rules/ub-rd', await page.evaluate(() => location.hash));
 
   // ── a held Delete asks again: the page was older than the gateway ──
   await page.evaluate(() => window.app.openDeviceDetail('ub-a'));

@@ -43,15 +43,14 @@ def test_sf_at_higher_address_scales_same_batch_dependents():
     assert out[12]["value"] == -1                    # the SF itself publishes raw
 
 
-def test_sf_last_good_bridges_a_sentinel_cycle():
-    # cycle 1 seeds SF=-1; cycle 2 the SF word reads as int16 sentinel-ish
-    # garbage (|SF|>10) → dependents keep scaling with the last-good exponent
+def test_a_factor_that_is_no_longer_available_drops_its_dependents():
+    # cycle 1 seeds SF=-1; cycle 2 the SF word reads as garbage (|SF|>10): the
+    # old exponent is no longer known to hold, so the value is missing (SF-NAN-1)
     regs = [_reg(address=10, name="w", scale_from="w_sf"),
             _reg(address=11, name="w_sf", data_type="int16")]
     p = _poller(regs, [[1000, 0xFFFF], [1500, 500]])   # 500 → |SF| > 10
     assert p._poll_registers()[10]["value"] == 100.0
-    out2 = p._poll_registers()
-    assert out2[10]["value"] == 150.0                  # bridged by last-good
+    assert 10 not in p._poll_registers()
 
 
 def test_no_sf_ever_means_value_missing_not_unscaled():

@@ -297,8 +297,8 @@ def test_inventory_changes(sv):
 
 _FAKE = [
     {"dev": "/dev/ttyUSB0", "name": "ttyUSB0", "vendor_id": "0403", "product_id": "6001",
-     "serial": "B0045K08", "manufacturer": "FTDI", "model": "FT232R", "port_path": "1-2",
-     "stable_id": "B0045K08", "kind": "usb", "driver": "ftdi_sio", "label": "FT232R (B0045K08)"},
+     "serial": "B0012345", "manufacturer": "FTDI", "model": "FT232R", "port_path": "1-2",
+     "stable_id": "B0012345", "kind": "usb", "driver": "ftdi_sio", "label": "FT232R (B0012345)"},
     {"dev": "/dev/ttyUSB1", "name": "ttyUSB1", "vendor_id": "1a86", "product_id": "7523",
      "serial": "", "manufacturer": "QinHeng", "model": "USB Serial", "port_path": "1-1",
      "stable_id": "1a86:7523@1-1", "kind": "usb", "driver": "ch341-uart", "label": "USB Serial (USB 1-1)"},
@@ -386,7 +386,7 @@ def test_adapters_carry_stats_after_a_sample(bridge):
 def test_stats_and_events_endpoints(bridge):
     m, _inv, base = bridge()
     m.sample_once(now=2000.0, query=lambda: SHOWPORT_CONNECTED)
-    code, d = _get(base + "/adapters/B0045K08/stats")
+    code, d = _get(base + "/adapters/B0012345/stats")
     assert code == 200 and d["tcp_port"] == 7001 and d["stats"]["connects"] == 1
     assert [e["kind"] for e in d["events"]] == ["client_connected"]
     assert _get(base + "/adapters/nope/stats")[0] == 404
@@ -398,7 +398,7 @@ def test_stats_and_events_endpoints(bridge):
 
 def test_new_endpoints_behind_the_token_health_unchanged(bridge):
     _m, _inv, base = bridge(BRIDGE_TOKEN="s3cret")
-    for path in ("/events", "/events?since=0", "/adapters/B0045K08/stats", "/adapters"):
+    for path in ("/events", "/events?since=0", "/adapters/B0012345/stats", "/adapters"):
         assert _get(base + path)[0] == 401
         assert _get(base + path, token="wrong")[0] == 401
         assert _get(base + path, token="s3cret")[0] == 200
@@ -425,7 +425,7 @@ def test_admin_interface_down_keeps_the_last_view(bridge):
     def down():
         raise ConnectionRefusedError(111, "refused")
     m.sample_once(now=2005.0, query=down)
-    st = _get(base + "/adapters/B0045K08/stats")[1]["stats"]
+    st = _get(base + "/adapters/B0012345/stats")[1]["stats"]
     assert st["client"]["address"] == "172.20.0.5:43366"        # not invented as "left"
     assert "admin interface" in st["transport_error"] and st["source"]["transport"] == "unavailable"
 

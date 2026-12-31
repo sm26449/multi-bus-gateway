@@ -3,7 +3,7 @@
 """RULE-RB-1: "the read-back already matches, nothing to send" only for a
 read-back sampled AFTER the rule's last write.
 
-Prod 2026-11-11: 10:53:32 ov-u4 sent 70 %; at 10:54:18 it wanted 80 % again,
+A rule sent 70 %; 46 s later it wanted 80 % again,
 found the read-back still saying 80 % (polled before the 70 % landed, young
 enough to be "fresh"), sent nothing — and the inverter sat at 70 % for 120 s
 until the closed loop's re-check. The mirror case (a step back UP, the old
@@ -14,7 +14,7 @@ import threading
 from multibus.rules import RuleState
 from tests.rules.test_rules import _rule
 
-STALE_S = 3 * 3600.0          # a `controls` read-back is fresh for 3 h on prod
+STALE_S = 3 * 3600.0          # a `controls` read-back can be fresh for 3 h
 
 
 def _tick(st, t, v, rb_value, rb_ts):
@@ -37,7 +37,7 @@ def _sends(ds):
     return [d for d in ds if d.action in ('run', 'reassert')]
 
 
-def test_the_2026_11_11_sequence_sends_80_again():
+def test_that_sequence_sends_80_again():
     st = RuleState(_rule(mode='armed'))
     _settle(st)
     # 40..44 s: the signal climbs to Moderate — 70 % goes out at 44 s; the
@@ -123,7 +123,7 @@ def test_the_runtime_raises_the_floor_while_the_write_flies_and_when_it_answers(
         _feed(app, clock, 'pv-u1', HIGH)
         rt.tick(clock())
         clock.t += 2
-    st = rt.states[('ov-u1', 'pv-u1')]
+    st = rt.states[('ov-inv1', 'pv-u1')]
     sent_at = st.last_cmd_ts
     assert sent_at is not None and st.readback_floor is None
     clock.t += 5

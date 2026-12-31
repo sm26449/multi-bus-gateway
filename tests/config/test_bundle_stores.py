@@ -22,7 +22,7 @@ _FILE = re.compile(r'[A-Za-z0-9_.*-]+\.(json|jsonl|ya?ml|pem|der|key|crt)')
 # where it is when that is not the configuration directory
 INSIDE = {'ui.crt': 'certs/*', 'ui.key': 'certs/*', 'server_cert.der': 'opcua/*', 'server_key.pem': 'opcua/*',
           'index.json': 'snapshots/*', 'lkg.json': 'snapshots/*'}
-ELSEWHERE = {'manifest.json': 'in the backup itself', 'modbus_data.json': 'docs/, shipped with the program'}
+ELSEWHERE = {'en.json': 'ui/languages/, shipped with the program', 'manifest.json': 'in the backup itself', 'modbus_data.json': 'docs/, shipped with the program'}
 
 
 def _names_in_code():
@@ -203,6 +203,41 @@ def test_a_sequence_that_is_here_is_not_replaced(tmp_path):
     (tmp_path / 'sequences.yaml').write_text(_seqs(SEQ))
     p = _plan(tmp_path, _zip(control__sequences_yaml=_seqs({**SEQ, 'steps': [{'wait_s': 99}]})))
     assert (p.sequences['kept'], p.sequences['replaced'], p.files) == (['start'], [], {})
+
+
+QUICK = {'id': 'charge', 'label': 'Charge now', 'order': 0,
+         'target': {'device': 'gx', 'command': 'ess_setpoint', 'params': {'value': 3000}}}
+
+
+@needs_tc
+def test_the_quick_actions_are_in_the_backup_and_an_import_presses_none(tmp_path):
+    a, b = tmp_path / 'a', tmp_path / 'b'
+    a.mkdir(), b.mkdir()
+    src = _app(a)
+    (a / 'quick_actions.yaml').write_text(yaml.safe_dump({'quick_actions': [QUICK]}))
+    data = src.get('/api/config/export').content
+    dst = _app(b)
+    r = dst.post('/api/config/import', content=data)
+    assert r.status_code == 200 and r.json()['quick_actions']['added'] == ['charge'], r.text
+    row = dst.get('/api/quick-actions').json()['quick_actions'][0]
+    # its device is not here: it stays, says why, and nothing was sent
+    assert row['state'] == 'idle' and row['last'] is None and row['problem']['code'] == 'no_device'
+
+
+def test_a_quick_action_that_is_here_is_not_replaced_and_a_broken_one_is_named(tmp_path):
+    (tmp_path / 'quick_actions.yaml').write_text(yaml.safe_dump({'quick_actions': [QUICK]}))
+    other = {**QUICK, 'target': {**QUICK['target'], 'params': {'value': 9}}}
+    p = _plan(tmp_path, _zip(**{'control__quick_actions_yaml': yaml.safe_dump({'quick_actions': [other, {'id': 'x'}]})}))
+    assert (p.quick_actions['kept'], p.files) == (['charge'], {})
+    assert [x['id'] for x in p.quick_actions['refused']] == ['x']
+
+
+def test_a_restore_point_with_a_broken_quick_action_is_refused(tmp_path):
+    good, bad = (_zip(**{'quick_actions_yaml': yaml.safe_dump({'quick_actions': [x]})}) for x in (QUICK, {**QUICK, 'color': '#f00'}))
+    with zipfile.ZipFile(io.BytesIO(good)) as z:
+        assert sn.validate_bundle(z) == []
+    with zipfile.ZipFile(io.BytesIO(bad)) as z:
+        assert any('quick_actions.yaml[0]: color' in e for e in sn.validate_bundle(z))
 
 
 @pytest.mark.parametrize('signal', [5, ['a'], {'a': 1}])

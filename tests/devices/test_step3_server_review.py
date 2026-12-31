@@ -107,14 +107,14 @@ def test_a_rule_in_error_holds_no_pause_on_its_channel(tmp_path):
     from tests.commands.test_commands import _Inverter
     from tests.rules.test_rules_api import _rule_app
     cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)})
-    assert client.post("/api/rules/ov-u1/mode", json={"mode": "armed"}).status_code == 200
-    assert client.post("/api/rules/ov-u1/override", json={"seconds": 600}).status_code == 200
+    assert client.post("/api/rules/ov-inv1/mode", json={"mode": "armed"}).status_code == 200
+    assert client.post("/api/rules/ov-inv1/override", json={"seconds": 600}).status_code == 200
     assert client.get("/api/channels/pv-u1").json()["channels"][0]["paused_until_s"]
-    rt.errors['ov-u1'] = "its formula no longer resolves"
+    rt.errors['ov-inv1'] = "its formula no longer resolves"
     try:
         assert client.get("/api/channels/pv-u1").json()["channels"][0]["paused_until_s"] is None
     finally:
-        rt.errors.pop('ov-u1', None)
+        rt.errors.pop('ov-inv1', None)
 
 
 def test_the_names_a_device_reads_come_from_its_running_drivers():

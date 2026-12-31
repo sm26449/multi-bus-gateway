@@ -57,7 +57,7 @@ check('ascii opens as direct serial, ASCII framing', mode('ascii').mode === 'rtu
 check('ascii-tcp opens as RTU over the network, ASCII', mode('ascii-tcp').mode === 'rtu-tcp' && mode('ascii-tcp').framing === 'ascii');
 check('a gateway bus opens as Modbus TCP on that bus', mode('via-gw').mode === 'tcp' && mode('via-gw').bridge === 'gw');
 check('a bridged device has no address of its own', mode('on-bridge').host === '' && mode('on-bridge').port === null);
-check('the local tap keeps its serial path', mode('tap-local').serial_port === '/dev/ttySEPLOS');
+check('the local tap keeps its serial path', mode('tap-local').serial_port === '/dev/ttyBANK');
 check('seplos_v2-tcp opens as Seplos V2 over the network, polled (no mode stored)',
       mode('seplos-net').mode === 'seplos_v2' && mode('seplos-net').net === true && mode('seplos-net').bus_mode === 'poll');
 check('a listened-to Seplos pack opens on its serial port, listening',
@@ -82,7 +82,7 @@ check('wire: a bridged device names the bus, not an address nor a line',
 check('wire: a tap through a bridge says it is a tap, with no line',
       eq(out.wire['tap-bridge'], { protocol: 'rtu_tap', bridge: 'ws', bridge_port: 4197, unit_id: 9 }), out.wire['tap-bridge']);
 check('wire: a local tap has its serial port and no host',
-      out.wire['tap-local'].serial_port === '/dev/ttySEPLOS' && !('host' in out.wire['tap-local']), out.wire['tap-local']);
+      out.wire['tap-local'].serial_port === '/dev/ttyBANK' && !('host' in out.wire['tap-local']), out.wire['tap-local']);
 check('wire: ASCII over the network is ascii-tcp', out.wire['ascii-tcp'].protocol === 'ascii-tcp');
 check('wire: a Seplos pack on a local port has its line and mode, no host',
       out.wire['seplos-listen'].protocol === 'seplos_v2' && out.wire['seplos-listen'].serial_port === '/dev/ttyBMS0'

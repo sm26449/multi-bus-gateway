@@ -20,6 +20,9 @@ from __future__ import annotations
 
 import contextlib
 import hmac
+from dataclasses import dataclass
+from operator import attrgetter
+from typing import Optional
 
 
 def secrets_visible(request, auth_state, api_key: str) -> bool:
@@ -44,20 +47,31 @@ def may_use_secrets(request, auth_state, api_key: str) -> bool:
     return open_box or secrets_visible(request, auth_state, api_key)
 
 
+def feeds_status(ctx, name: str, view) -> None:
+    """Name a view as one of the Status page's feeds: ``/api/attention`` asks it
+    too, under the name the page keeps its answer by (ADR-0080 A)."""
+    feeds = getattr(ctx, 'status_feeds', None)
+    if feeds is None:
+        feeds = ctx.status_feeds = {}
+    feeds[name] = view
+
+
 @contextlib.contextmanager
 def saved_or_undone(config, obj, *names: str):
     """Settings changed in memory and written in one step: a save that fails puts
     the old values back, so a GET never shows as stored what is not (ADR-0064).
-    Not across a reload — what that loaded is newer (A5-08)."""
+    Not across a reload — what that loaded is newer (A5-08). A dotted name is an
+    attribute of a section (``ui.timezone``): one save for more than one of them."""
     config._guard_apply()                         # before memory changes
-    before, gen = {n: getattr(obj, n) for n in names}, config.generation
+    slots = [(attrgetter(s)(obj) if s else obj, n) for s, _, n in (x.rpartition('.') for x in names)]
+    before, gen = [(o, n, getattr(o, n)) for o, n in slots], config.generation
     try:
         yield
         config.save_yaml_config()
     except Exception:
         if config.generation == gen:
-            for n, v in before.items():
-                setattr(obj, n, v)
+            for o, n, v in before:
+                setattr(o, n, v)
         raise
 
 
@@ -107,6 +121,38 @@ def device_influx(config, device: str):
         from ..devices.endpoint_aggregator import endpoint_bucket
         return endpoint_bucket(endpoint, device), device
     raise ValueError(f"unknown device or endpoint: {device!r}")
+
+
+@dataclass(frozen=True)
+class HistorySource:
+    """Where the history of a device or of an installation's totals is kept, and how it is read."""
+    bucket: Optional[str]
+    device_tag: Optional[str]
+    aggregate: bool               # an installation's totals are fields of their own
+    hold: float                   # how long a value stands with nothing after it (ADR-0078)
+
+
+def history_source(config, device: str) -> HistorySource:
+    """404 for an id that is neither a device nor an installation."""
+    from fastapi import HTTPException
+    from multibus.devices import history_buckets
+    try:
+        bucket, tag = device_influx(config, device)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    dev = config.get_device(device or config.primary_id) if (device or config.primary_id) else None
+    hold = (history_buckets.device_hold(config, dev) if dev is not None
+            else history_buckets.endpoint_hold(config, config.get_raw_endpoint(device) or {}))
+    return HistorySource(bucket, tag, bool(device) and dev is None, hold)
+
+
+def history_db(ctx):
+    """The publisher history is read through; 503 when InfluxDB is off."""
+    from fastapi import HTTPException
+    pub = ctx.influxdb_publisher              # request-time (rebindable)
+    if pub is None or not pub.config.enabled:
+        raise HTTPException(status_code=503, detail="InfluxDB not enabled")
+    return pub
 
 
 def influx_failed(res: dict):

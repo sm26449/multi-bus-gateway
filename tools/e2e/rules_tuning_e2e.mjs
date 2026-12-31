@@ -4,7 +4,7 @@
 // The five opt-in tuning keys (ADR-0012) in the steps-rule editor, against a
 // REAL throwaway gateway (nothing mocked): resume_on_boot, step_down_margin,
 // timing.boot_wait_s, timing.urgent_retries, timing.step_down_hold_s.
-//   - a rule shaped like production ov-u1..u4 (all five keys) opens with the
+//   - a rule with all five keys opens with the
 //     "Advanced / tuning" section open and every box filled; an untouched
 //     Save keeps all five exactly (rules.yaml via GET /api/rules raw)
 //   - edits are saved, a reload shows them; an emptied box removes its key,
@@ -18,6 +18,7 @@
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { watchDialogs } from './lib/dialogs.mjs';
+import { openRulesList, ruleText } from './lib/rules.mjs';
 
 const BASE = process.env.MBG_URL || 'http://127.0.0.1:18087';
 const OUT = process.env.OUT || process.env.SHOTS_DIR || '/tmp/mbg-e2e-rules-tuning';
@@ -64,6 +65,7 @@ async function openRules() {
   const later = page.locator('button:has-text("Later")');
   if (await later.count()) await later.first().click().catch(() => {});
   await page.evaluate(() => window.app.navigateTo('rules'));
+  await openRulesList(page);                      // a shadow rule is folded under its target
   await page.waitForSelector(`[data-rule="${RID}"]`);
 }
 async function openEditor() {
@@ -78,7 +80,7 @@ try {
   await page.goto(BASE + '/');
   await api('DELETE', `/api/rules/${RID}`);
   const made = await api('POST', '/api/rules', RULE);
-  check('setup: the production-shaped rule is created', made.status === 200, JSON.stringify(made.json).slice(0, 300));
+  check('setup: the rule with all five keys is created', made.status === 200, JSON.stringify(made.json).slice(0, 300));
   await openRules();
 
   // ── it opens with what is stored ─────────────────────────────────────
@@ -131,8 +133,8 @@ try {
         && !('urgent_retries' in (after?.timing || {})) && !('resume_on_boot' in (after || {})), JSON.stringify(after));
   await page.reload();
   await openRules();
-  const card = await page.locator(`[data-rule="${RID}"]`).innerText();
-  check('card: the margin and the hold are said', /1\.5/.test(card) && /120 s/.test(card), card.slice(0, 500));
+  const card = await ruleText(page, RID, 'logic');
+  check('its page: the margin and the hold are said', /lets go 1\.5 under its threshold/.test(card) && /a step down waits 2 min/.test(card), card.slice(0, 500));
   await openEditor();
   check('after reload: the editor shows the saved values',
         (await val('rlStepDownMargin')) === '1.5' && (await val('rlStepDownHold')) === '120'

@@ -117,7 +117,7 @@ def pi5(tmp_path):
     _write(root / "sys/devices/virtual/tty/tty1/dev", "4:1\n")
     _link(root / "sys/class/tty/tty1", root / "sys/devices/virtual/tty/tty1")
     _usb(root, "ttyUSB0", "1-1", "1a86", "7523", "", 0)
-    _usb(root, "ttyUSB1", "1-2", "0403", "6001", "B0045K08", 1, driver="ftdi_sio")
+    _usb(root, "ttyUSB1", "1-2", "0403", "6001", "B0012345", 1, driver="ftdi_sio")
     _write(root / "proc/cmdline", "coherent_pool=1M console=ttyAMA10,115200 console=tty1 rootwait\n")
     _write(root / "sys/class/tty/console/active", "tty1 ttyAMA10\n")
     return root
@@ -156,24 +156,24 @@ def test_usb_ids_unchanged(sv):
     usb = [a for a in sv.enumerate_adapters() if a["kind"] == "usb"]
     assert [(a["dev"], a["stable_id"], a["port_path"]) for a in usb] == [
         ("/dev/ttyUSB0", "1a86:7523@1-1", "1-1"),
-        ("/dev/ttyUSB1", "B0045K08", "1-2"),
+        ("/dev/ttyUSB1", "B0012345", "1-2"),
     ]
-    assert usb[0]["vendor_id"] == "1a86" and usb[1]["serial"] == "B0045K08"
+    assert usb[0]["vendor_id"] == "1a86" and usb[1]["serial"] == "B0012345"
     assert usb[0]["driver"] == "ch341-uart" and usb[1]["driver"] == "ftdi_sio"
-    assert usb[0]["dev_num"] == "188:0" and usb[1]["label"] == "USB Serial (B0045K08)"
+    assert usb[0]["dev_num"] == "188:0" and usb[1]["label"] == "USB Serial (B0012345)"
 
 
 def test_usb_ports_kept_from_an_old_portmap(monkeypatch, tmp_path, pi5):
     """A portmap written by an older bridge (USB only) keeps every port; the
     HAT channels take free ports after them (ttyS0, a SoC UART not enabled,
     takes none)."""
-    (tmp_path / "portmap.json").write_text(json.dumps({"B0045K08": 7001, "1a86:7523@1-1": 7002}))
+    (tmp_path / "portmap.json").write_text(json.dumps({"B0012345": 7001, "1a86:7523@1-1": 7002}))
     m = _load(monkeypatch, tmp_path, pi5)
     monkeypatch.setattr(m, "_open", lambda *_a: os.open(os.devnull, os.O_RDONLY))
     monkeypatch.setattr(m, "_reload_ser2net", lambda: None)
     m.reconcile()
     ports = {a["stable_id"]: a.get("tcp_port") for a in m._adapters}
-    assert ports["B0045K08"] == 7001 and ports["1a86:7523@1-1"] == 7002
+    assert ports["B0012345"] == 7001 and ports["1a86:7523@1-1"] == 7002
     assert (ports["spi0.0:0"], ports["spi0.0:1"], ports["00:05"]) == (7003, 7004, None)
 
 

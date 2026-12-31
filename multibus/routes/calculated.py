@@ -120,6 +120,8 @@ def build(ctx) -> APIRouter:
             for ref in text_inputs.text_reads(config, expr, own=device_id, own_calculated=items):
                 (warnings if expr in stored else errors).append(
                     f"#{i+1} ({name or '?'}): {text_inputs.sentence(ref)}")
+            for p in text_inputs.state_problems(config, expr, own=device_id, own_calculated=items):
+                (warnings if expr in stored else errors).append(f"#{i+1} ({name or '?'}): {p}")
             dec = it.get('decimals')
             entry = {
                 'name': name, 'label': str(it.get('label', '') or name),

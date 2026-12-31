@@ -50,9 +50,9 @@ def test_a_rule_that_starts_reading_a_text_field_is_refused_with_the_reason(tmp_
     for q in ('', '?dry_run=true'):
         r = client.post('/api/rules' + q, json=bad)
         assert r.status_code == 422 and 'decoded to text' in r.json()['detail']['fields']['signal'], r.text
-        r = client.put('/api/rules/ov-u1' + q, json=dict(OV, signal='pv-u1.run_state'))
+        r = client.put('/api/rules/ov-inv1' + q, json=dict(OV, signal='pv-u1.run_state'))
         assert r.status_code == 422, r.text
-    assert 'txt' not in rt.rules and rt.rules['ov-u1'].signal == OV['signal']
+    assert 'txt' not in rt.rules and rt.rules['ov-inv1'].signal == OV['signal']
     got = client.post('/api/rules/import', json={'yaml': yaml.safe_dump({'rules': [bad]}), 'apply': True}).json()
     assert got['rules'][0]['status'] == 'invalid' and 'decoded to text' in got['rules'][0]['errors'][0]
     # asking whether it is there is not computing with it

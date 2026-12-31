@@ -1,8 +1,8 @@
 # Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """SNAP-CMD-1: running a command is something a device DOES, not a change to
-what it IS. Each run took a full configuration snapshot (75 KB on production,
-2026-11-24); with 50 kept, fifty runs from the UI or an EMS pushed every real
+what it IS. Each run took a full configuration snapshot (tens of KB);
+with 50 kept, fifty runs from the UI or an EMS pushed every real
 restore point out. A change to a command (its binding, enabled) still is one."""
 import pytest
 

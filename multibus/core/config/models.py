@@ -1,7 +1,7 @@
 # Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """The configuration dataclasses (SourceConfig, DeviceConfig, MQTTConfig,
-InfluxDBConfig, SecurityConfig, OpcUaConfig, UIConfig, PollGroup,
+InfluxDBConfig, SecurityConfig, OpcUaConfig, NtpConfig, UpdatesConfig, UIConfig, PollGroup,
 SelectedRegister), their field parsers, the section shaper, and the primary
 device's legacy identity."""
 import logging
@@ -9,7 +9,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from multibus.core.protocols import store_key
+from multibus.core.protocols import NETWORK_PROTOCOLS, SERIAL_PROTOCOLS, store_key
 from multibus.core.config.connection import ModbusConfig
 
 logger = logging.getLogger("multibus.core.config")
@@ -63,6 +63,35 @@ class SourceConfig:
     stale_after_s: float = 0.0
 
 
+def writing_source(dev_cfg, off: bool = False) -> Optional[SourceConfig]:
+    """The ONE source of a unit that writes: its first enabled Modbus source that
+    polls, else its first enabled MQTT one, else None (WRITE-SRC-1). Its template
+    is the write envelope and the commands' map, its driver is where the frame
+    goes. Everything that asks "who writes" asks here, so a disabled source can
+    never describe a register that another one then writes.
+
+    A unit without ``sources`` is its own single source. ``off`` also takes a
+    disabled source when no enabled one can write: only to say what the unit
+    would write (its commands, its slave), never to write."""
+    srcs = list(getattr(dev_cfg, "sources", None) or [])
+    own = getattr(dev_cfg, "template", "") or ""
+    if not srcs:
+        srcs = [SourceConfig(id="default", template=own, protocol=getattr(dev_cfg, "protocol", "") or "tcp",
+                             connection=getattr(dev_cfg, "connection", None))]
+    for on in ((True, False) if off else (True,)):
+        for protos in (NETWORK_PROTOCOLS + SERIAL_PROTOCOLS, ("mqtt",)):
+            for s in srcs:
+                if bool(getattr(s, "enabled", True)) is on and str(getattr(s, "protocol", "") or "tcp").lower() in protos:
+                    return s
+    return None
+
+
+def writing_template(dev_cfg, off: bool = False) -> str:
+    """The template id of the source that writes; "" when none does or none is named."""
+    s = writing_source(dev_cfg, off)
+    return "" if s is None else (getattr(s, "template", "") or getattr(dev_cfg, "template", "") or "")
+
+
 def device_wire_identity(dev_cfg) -> tuple:
     """The physical target(s) a device's client writes to: an order-independent
     tuple of each source's ``(protocol, host, port, unit_id, serial_port,
@@ -71,20 +100,28 @@ def device_wire_identity(dev_cfg) -> tuple:
     decide WHICH physical device on WHICH wire a write reaches (ADR-0042). A
     change here is a retarget; a kept client would still write the OLD wire until
     it is rebuilt. Non-wire fields (timeout, retries, settle) are excluded so
-    tuning them never blocks writes. Lives in core so the control + api write
+    tuning them never blocks writes. Which of the sources writes is part of it:
+    switching one off or changing their order moves the writes to another wire
+    (WRITE-SRC-1). Lives in core so the control + api write
     heads can read it without importing the devices layer (sibling independence)."""
-    out = []
-    for s in getattr(dev_cfg, "sources", None) or []:
-        c = getattr(s, "connection", None)
-        if c is None:
-            continue
-        out.append((getattr(s, "protocol", "") or "",
-                    getattr(c, "host", ""), getattr(c, "port", 0), getattr(c, "unit_id", 0),
-                    getattr(c, "serial_port", ""), getattr(c, "baudrate", 0),
-                    getattr(c, "parity", ""), getattr(c, "stopbits", 0),
-                    getattr(c, "bytesize", 0), getattr(c, "mode", ""), getattr(c, "adapter", ""))
-                   + _target_of(s))
-    return tuple(sorted(map(str, out)))
+    srcs = getattr(dev_cfg, "sources", None) or []
+    out = sorted(str(w) for w in map(_wire_of, srcs) if w is not None)
+    if srcs:
+        writer = writing_source(dev_cfg)
+        out.append(f"writes: {_wire_of(writer) if writer is not None else None}")
+    return tuple(out)
+
+
+def _wire_of(s) -> Optional[tuple]:
+    c = getattr(s, "connection", None)
+    if c is None:
+        return None
+    return ((getattr(s, "protocol", "") or "",
+             getattr(c, "host", ""), getattr(c, "port", 0), getattr(c, "unit_id", 0),
+             getattr(c, "serial_port", ""), getattr(c, "baudrate", 0),
+             getattr(c, "parity", ""), getattr(c, "stopbits", 0),
+             getattr(c, "bytesize", 0), getattr(c, "mode", ""), getattr(c, "adapter", ""))
+            + _target_of(s))
 
 
 # what aims a non-Modbus source at ITS physical target (R2D-AW-2): the Modbus fields above
@@ -477,7 +514,8 @@ _ACCESS_SECTIONS = (('ui',), ('ui', 'auth'), ('ui', 'tls'), ('security',))
 # - the rest: read as their defaults, said; such a load never refreshes the
 #   last good copy, so the real section survives there
 _MAPPING_SECTIONS = ('opcua', 'polling', 'http_output', 'rest_push', 'preview',
-                     'opcua_output', 'pq_recorder', 'alerts', 'gateway', 'energy_overview')
+                     'opcua_output', 'pq_recorder', 'alerts', 'gateway', 'energy_overview', 'ntp',
+                     'updates')
 
 
 def _shape_sections(data: Dict) -> List[str]:
@@ -578,6 +616,20 @@ class OpcUaConfig:
 
 
 @dataclass
+class NtpConfig:
+    """The NTP server the gateway compares its clock with (ADR-0080 C).
+    Empty = off. The gateway never sets a clock, it says the difference."""
+    server: str = ""
+
+
+@dataclass
+class UpdatesConfig:
+    """Whether the gateway asks once a day for new versions (ADR-0081). Off
+    until somebody switches it on; only a plain ``true`` does."""
+    check: bool = False
+
+
+@dataclass
 class UIConfig:
     # SAFE default: loopback only (external audit B5 — ~120 routes used to be
     # LAN-reachable, unauthenticated, out of the box). The container image
@@ -673,12 +725,14 @@ class SelectedRegister:
     valid_min: Optional[float] = None   # plausibility range of the engineering value:
     valid_max: Optional[float] = None   # outside → missing, never published (TAP-PLAUS-1)
     monotonic: bool = False   # cumulative counter (energy): reject downward glitches → HA/Victron safe
+    part_of: Optional[Dict[str, Any]] = None   # {total, others}: a read equal to the total is not this part (ADR-0098)
     daily: bool = False       # day counter recomputed from whatever is awake: hold the day's max, adopt the midnight reset
     # status-register decode (mutually exclusive): raw int → text
     enum: Optional[Dict[Any, str]] = None   # {code: label}; unmapped → "unknown (n)"
     bits: Optional[Dict[Any, str]] = None   # {bit: name}; joined names of set bits
     mask: Optional[int] = None              # enum sub-field: (raw & mask) >> shift
     shift: Optional[int] = None
+    format: Optional[str] = None            # "hhmm": 555 is shown as "05:55" (value_decode.FORMATS)
     # ── explicit Home Assistant entity typing (each overrides the unit heuristic;
     # unset ("" / None) falls back to inference; "none" suppresses that key) ──
     device_class: str = ""            # HA device_class (e.g. power, energy, voltage)

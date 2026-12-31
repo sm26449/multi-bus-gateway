@@ -6,7 +6,7 @@
 // named; a rule on is_day() and attr() previews; the function palette lists
 // them. Needs umg512 in the sandbox. What else it needs it makes when absent
 // and removes after: a plant location (Paris), umg512's grid connection
-// (45 kW export) and a DISABLED `e2e-gx` (broker on TEST-NET) with
+// (100 kW export) and a DISABLED `e2e-gx` (broker on TEST-NET) with
 // ess_setpoint enabled — never a command on a device that reaches equipment.
 // E2E_TARGET=<device>/<command> names another target instead.
 //
@@ -37,7 +37,7 @@ if (!(await api('/api/attributes')).body?.site?.location) {
   made.push(['/api/attributes/site/location']);
 }
 if (!(await api(`/api/attributes/devices/${DEV}`)).body?.attributes?.grid_connection) {
-  await api(`/api/attributes/devices/${DEV}/grid_connection`, { method: 'PUT', body: JSON.stringify({ role: 'connection_point', max_export_kw: 45 }) });
+  await api(`/api/attributes/devices/${DEV}/grid_connection`, { method: 'PUT', body: JSON.stringify({ role: 'connection_point', max_export_kw: 100 }) });
   made.push([`/api/attributes/devices/${DEV}/grid_connection`]);
 }
 if (!process.env.E2E_TARGET && !(await api('/api/devices')).body.devices.some(d => d.id === 'e2e-gx')) {
@@ -69,8 +69,8 @@ try {
   await page.fill('#calcName', 'export_room_e2e');
   await page.fill('#calcExpr', 'attr("umg512", "grid_connection", "max_export_kw") * 1000');
   await page.locator('#calcExpr').dispatchEvent('input');
-  await page.waitForFunction(() => /45/.test(document.getElementById('calcPreview')?.textContent || ''));
-  check('attr() previews in the calculated editor', (await page.locator('#calcPreview').innerText()).includes('45'));
+  await page.waitForFunction(() => /100/.test(document.getElementById('calcPreview')?.textContent || ''));
+  check('attr() previews in the calculated editor', (await page.locator('#calcPreview').innerText()).includes('100'));
   await page.fill('#calcExpr', 'sun_elevation()');
   await page.locator('#calcExpr').dispatchEvent('input');
   await page.waitForFunction(() => /^= /.test(document.getElementById('calcPreview')?.textContent || ''));

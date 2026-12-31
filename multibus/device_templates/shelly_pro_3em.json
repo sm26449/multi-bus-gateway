@@ -1,0 +1,479 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "shelly_pro_3em",
+    "kind": "meter",
+    "name": "Shelly Pro 3EM three-phase meter (HTTP)",
+    "vendor": "Shelly",
+    "model": "Pro 3EM, Pro 3EM-400, 3EM-63 Gen3 in the triphase profile",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Shelly three-phase energy meters of the second and later generations, read over their local HTTP RPC: one GET of /rpc/Shelly.GetStatus on port 80 gives everything, so every row is in one poll group and the meter costs one request per interval. No cloud account is needed.\n\nFor the triphase profile (the factory setting, components em:0 and emdata:0). In the monophase profile the device has three separate meters (em1:0 to em1:2) instead: use the Shelly single-phase meter template (shelly_em1) for it. The older Shelly 3EM of the first generation has another API and is not covered.\n\nLocal access must be without a password: this source does not do the digest authentication of these devices.\n\nThe addresses are only row numbers; what is read is the JSON path. Power is plus for import and minus for export when the current transformers point the right way; the device has a reverse setting per phase for one that does not.",
+    "source_document": "Shelly Gen2+ device API documentation, version 1.0, read 2026-12-31, EM (https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/EM), EMData (https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/EMData), Shelly Pro 3 EM (https://shelly-api-docs.shelly.cloud/gen2/Devices/Gen2/ShellyPro3EM); cross-read with the Home Assistant shelly integration (https://github.com/home-assistant/core/blob/dev/homeassistant/components/shelly/sensor.py) and evcc (https://github.com/evcc-io/evcc/blob/master/meter/shelly/gen2.go)",
+    "protocol": {
+      "transports": [
+        "http"
+      ],
+      "http": {
+        "path": "/rpc/Shelly.GetStatus"
+      }
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 5,
+        "description": "everything, in one request"
+      }
+    },
+    "categories": {
+      "power_active": {
+        "label": "Active power",
+        "order": 1
+      },
+      "current": {
+        "label": "Current",
+        "order": 2
+      },
+      "voltage": {
+        "label": "Voltage",
+        "order": 3
+      },
+      "energy_active": {
+        "label": "Active energy",
+        "order": 4
+      },
+      "power_factor": {
+        "label": "Power factor",
+        "order": 5
+      },
+      "power_apparent": {
+        "label": "Apparent power",
+        "order": 6
+      },
+      "frequency": {
+        "label": "Frequency",
+        "order": 7
+      },
+      "diagnostic": {
+        "label": "Diagnostics",
+        "order": 8
+      }
+    },
+    "canonical": true,
+    "display": {
+      "glance": [
+        "power_active_total",
+        "energy_active_import",
+        "energy_active_export"
+      ],
+      "hero": [
+        "power_active_total"
+      ]
+    },
+    "registers": [
+      {
+        "address": 1,
+        "name": "power_active_total",
+        "label": "Total active power",
+        "unit": "W",
+        "data_type": "float",
+        "category": "power_active",
+        "poll_group": "fast",
+        "json_path": "em:0.total_act_power",
+        "description": "em:0 total_act_power, the sum of the phases. Plus = import with the current transformers mounted in the direction of the arrow",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 2,
+        "name": "power_active_l1",
+        "label": "L1 active power",
+        "unit": "W",
+        "data_type": "float",
+        "category": "power_active",
+        "poll_group": "fast",
+        "json_path": "em:0.a_act_power",
+        "description": "em:0 a_act_power"
+      },
+      {
+        "address": 3,
+        "name": "power_active_l2",
+        "label": "L2 active power",
+        "unit": "W",
+        "data_type": "float",
+        "category": "power_active",
+        "poll_group": "fast",
+        "json_path": "em:0.b_act_power",
+        "description": "em:0 b_act_power"
+      },
+      {
+        "address": 4,
+        "name": "power_active_l3",
+        "label": "L3 active power",
+        "unit": "W",
+        "data_type": "float",
+        "category": "power_active",
+        "poll_group": "fast",
+        "json_path": "em:0.c_act_power",
+        "description": "em:0 c_act_power"
+      },
+      {
+        "address": 5,
+        "name": "current_total",
+        "label": "Total current",
+        "unit": "A",
+        "data_type": "float",
+        "category": "current",
+        "poll_group": "fast",
+        "json_path": "em:0.total_current",
+        "description": "em:0 total_current, the sum of the three phase currents without the neutral"
+      },
+      {
+        "address": 6,
+        "name": "current_l1",
+        "label": "L1 current",
+        "unit": "A",
+        "data_type": "float",
+        "category": "current",
+        "poll_group": "fast",
+        "json_path": "em:0.a_current",
+        "description": "em:0 a_current",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 7,
+        "name": "current_l2",
+        "label": "L2 current",
+        "unit": "A",
+        "data_type": "float",
+        "category": "current",
+        "poll_group": "fast",
+        "json_path": "em:0.b_current",
+        "description": "em:0 b_current",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 8,
+        "name": "current_l3",
+        "label": "L3 current",
+        "unit": "A",
+        "data_type": "float",
+        "category": "current",
+        "poll_group": "fast",
+        "json_path": "em:0.c_current",
+        "description": "em:0 c_current",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 9,
+        "name": "current_n",
+        "label": "Neutral current",
+        "unit": "A",
+        "data_type": "float",
+        "category": "current",
+        "poll_group": "fast",
+        "json_path": "em:0.n_current",
+        "description": "em:0 n_current; empty (null) when no neutral transformer is connected"
+      },
+      {
+        "address": 10,
+        "name": "voltage_l1_n",
+        "label": "L1-N voltage",
+        "unit": "V",
+        "data_type": "float",
+        "category": "voltage",
+        "poll_group": "fast",
+        "json_path": "em:0.a_voltage",
+        "description": "em:0 a_voltage",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 11,
+        "name": "voltage_l2_n",
+        "label": "L2-N voltage",
+        "unit": "V",
+        "data_type": "float",
+        "category": "voltage",
+        "poll_group": "fast",
+        "json_path": "em:0.b_voltage",
+        "description": "em:0 b_voltage",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 12,
+        "name": "voltage_l3_n",
+        "label": "L3-N voltage",
+        "unit": "V",
+        "data_type": "float",
+        "category": "voltage",
+        "poll_group": "fast",
+        "json_path": "em:0.c_voltage",
+        "description": "em:0 c_voltage",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 13,
+        "name": "power_apparent_total",
+        "label": "Total apparent power",
+        "unit": "VA",
+        "data_type": "float",
+        "category": "power_apparent",
+        "poll_group": "fast",
+        "json_path": "em:0.total_aprt_power",
+        "description": "em:0 total_aprt_power"
+      },
+      {
+        "address": 14,
+        "name": "power_apparent_l1",
+        "label": "L1 apparent power",
+        "unit": "VA",
+        "data_type": "float",
+        "category": "power_apparent",
+        "poll_group": "fast",
+        "json_path": "em:0.a_aprt_power",
+        "description": "em:0 a_aprt_power"
+      },
+      {
+        "address": 15,
+        "name": "power_apparent_l2",
+        "label": "L2 apparent power",
+        "unit": "VA",
+        "data_type": "float",
+        "category": "power_apparent",
+        "poll_group": "fast",
+        "json_path": "em:0.b_aprt_power",
+        "description": "em:0 b_aprt_power"
+      },
+      {
+        "address": 16,
+        "name": "power_apparent_l3",
+        "label": "L3 apparent power",
+        "unit": "VA",
+        "data_type": "float",
+        "category": "power_apparent",
+        "poll_group": "fast",
+        "json_path": "em:0.c_aprt_power",
+        "description": "em:0 c_aprt_power"
+      },
+      {
+        "address": 17,
+        "name": "power_factor_l1",
+        "label": "L1 power factor",
+        "unit": "",
+        "data_type": "float",
+        "category": "power_factor",
+        "poll_group": "fast",
+        "json_path": "em:0.a_pf",
+        "description": "em:0 a_pf"
+      },
+      {
+        "address": 18,
+        "name": "power_factor_l2",
+        "label": "L2 power factor",
+        "unit": "",
+        "data_type": "float",
+        "category": "power_factor",
+        "poll_group": "fast",
+        "json_path": "em:0.b_pf",
+        "description": "em:0 b_pf"
+      },
+      {
+        "address": 19,
+        "name": "power_factor_l3",
+        "label": "L3 power factor",
+        "unit": "",
+        "data_type": "float",
+        "category": "power_factor",
+        "poll_group": "fast",
+        "json_path": "em:0.c_pf",
+        "description": "em:0 c_pf"
+      },
+      {
+        "address": 20,
+        "name": "frequency",
+        "label": "Frequency",
+        "unit": "Hz",
+        "data_type": "float",
+        "category": "frequency",
+        "poll_group": "fast",
+        "json_path": "em:0.a_freq",
+        "description": "em:0 a_freq, measured on phase A"
+      },
+      {
+        "address": 21,
+        "name": "energy_active_import",
+        "label": "Active energy import",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "emdata:0.total_act",
+        "monotonic": true,
+        "description": "emdata:0 total_act, the sum of the phase counters",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 22,
+        "name": "energy_active_export",
+        "label": "Active energy export",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "emdata:0.total_act_ret",
+        "monotonic": true,
+        "description": "emdata:0 total_act_ret, the sum of the phase counters",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 23,
+        "name": "energy_active_import_l1",
+        "label": "L1 active energy import",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "emdata:0.a_total_act_energy",
+        "monotonic": true,
+        "description": "emdata:0 a_total_act_energy"
+      },
+      {
+        "address": 24,
+        "name": "energy_active_export_l1",
+        "label": "L1 active energy export",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "emdata:0.a_total_act_ret_energy",
+        "monotonic": true,
+        "description": "emdata:0 a_total_act_ret_energy"
+      },
+      {
+        "address": 25,
+        "name": "energy_active_import_l2",
+        "label": "L2 active energy import",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "emdata:0.b_total_act_energy",
+        "monotonic": true,
+        "description": "emdata:0 b_total_act_energy"
+      },
+      {
+        "address": 26,
+        "name": "energy_active_export_l2",
+        "label": "L2 active energy export",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "emdata:0.b_total_act_ret_energy",
+        "monotonic": true,
+        "description": "emdata:0 b_total_act_ret_energy"
+      },
+      {
+        "address": 27,
+        "name": "energy_active_import_l3",
+        "label": "L3 active energy import",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "emdata:0.c_total_act_energy",
+        "monotonic": true,
+        "description": "emdata:0 c_total_act_energy"
+      },
+      {
+        "address": 28,
+        "name": "energy_active_export_l3",
+        "label": "L3 active energy export",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "emdata:0.c_total_act_ret_energy",
+        "monotonic": true,
+        "description": "emdata:0 c_total_act_ret_energy"
+      },
+      {
+        "address": 29,
+        "name": "temperature",
+        "label": "Internal temperature",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "diagnostic",
+        "poll_group": "fast",
+        "json_path": "temperature:0.tC",
+        "entity_category": "diagnostic",
+        "description": "temperature:0 tC"
+      },
+      {
+        "address": 30,
+        "name": "uptime",
+        "label": "Uptime",
+        "unit": "s",
+        "data_type": "float",
+        "category": "diagnostic",
+        "poll_group": "fast",
+        "json_path": "sys.uptime",
+        "entity_category": "diagnostic",
+        "description": "sys uptime, seconds since the last restart"
+      }
+    ],
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published API and not yet tried on a device. Compare the first values with the meter's own web page or app before you rely on them."
+      },
+      {
+        "level": "warning",
+        "text": "The device must answer without a password: Gen2 and newer devices use digest authentication, which this HTTP source does not send. With a password set, nothing is read."
+      },
+      {
+        "level": "info",
+        "text": "The meter counts each phase by itself: with solar on one phase and a load on another, import and export both grow at the same time. The totals are then higher than on a utility meter that nets the phases.",
+        "fields": [
+          "energy_active_import",
+          "energy_active_export"
+        ]
+      }
+    ]
+  }
+}

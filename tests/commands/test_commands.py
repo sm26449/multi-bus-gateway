@@ -2,7 +2,7 @@
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """The command engine (docs/commands-design.md): expressions, encoding through
 the template, frames, and the five verdicts — on the Fronius preset, against a
-fake inverter that answers model 123 the way a real one did on 2026-09-13."""
+fake inverter that answers model 123 the way a real one does."""
 import pytest
 
 from multibus.commands import (ExprError, evaluate, normalize_params, parse_command_def,
@@ -222,7 +222,7 @@ def test_commands_respect_the_register_envelope_and_never_clamp(fronius):
 def test_a_state_register_verifies_against_its_code():
     """A register with states reads back as text ("On"); a verify written
     with the code (1) holds — it used to answer 'mismatch' on every success
-    (found on a Samsung heat pump, 2026-10-08)."""
+    (found on a Samsung heat pump)."""
     from types import SimpleNamespace
     from multibus.commands import parse_command_def, run_command
     reg = SimpleNamespace(name='power', address=52, data_type='uint16', register_type='holding', scale=1.0,

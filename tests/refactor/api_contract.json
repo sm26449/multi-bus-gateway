@@ -1,0 +1,164 @@
+{
+ "api": 1,
+ "stable": {
+  "GET /health": {
+   "status": "s",
+   "devices.judged": "n?",
+   "devices.ok": "n?",
+   "devices.degraded": "n?",
+   "devices.down": "n?",
+   "devices.asleep": "n?",
+   "role.role": "s"
+  },
+  "GET /api/contract": {
+   "api": "n",
+   "oldest": "n",
+   "version": "s",
+   "stable": "o"
+  },
+  "GET /api/status": {
+   "version": "s",
+   "devices[].id": "s",
+   "devices[].name": "s",
+   "devices[].enabled": "b",
+   "devices[].connected": "b",
+   "devices[].health": "s"
+  },
+  "GET /api/devices": {
+   "devices[].id": "s",
+   "devices[].name": "s",
+   "devices[].enabled": "b",
+   "devices[].template": "s",
+   "devices[].endpoint_id": "s",
+   "devices[].kind": "s",
+   "devices[].commands": "l",
+   "devices[].mqtt_topic_prefix": "s"
+  },
+  "GET /api/values": {
+   "device": "s",
+   "values{}.name": "s",
+   "values{}.value": "any",
+   "values{}.ts": "n?"
+  },
+  "GET /api/endpoints": {
+   "endpoints[].id": "s",
+   "endpoints[].name": "s",
+   "endpoints[].units[].device_id": "s",
+   "endpoints[].units[].name": "s",
+   "endpoints[].units[].group_id": "s",
+   "endpoints[].units[].role": "s",
+   "endpoints[].units[].connected": "b",
+   "endpoints[].units[].health": "s"
+  },
+  "GET /api/devices/{device_id}/commands": {
+   "device": "s",
+   "commands[].name": "s",
+   "commands[].label": "s",
+   "commands[].params": "o",
+   "commands[].enabled": "b",
+   "commands[].last": "o?"
+  },
+  "POST /api/devices/{device_id}/commands/{name}": {
+   "status": "s",
+   "reason": "s?",
+   "params": "o",
+   "before": "o?",
+   "after": "o?",
+   "device": "s",
+   "command": "s?",
+   "ts": "n?"
+  },
+  "POST /api/devices/{device_id}/commands/{name}/dry-run": {
+   "status": "s",
+   "reason": "s?",
+   "params": "o",
+   "before": "o?",
+   "after": "o?",
+   "device": "s",
+   "command": "s?",
+   "ts": "n?"
+  },
+  "GET /api/commands/history": {
+   "history[].ts": "n",
+   "history[].user": "s",
+   "history[].target": "s",
+   "history[].status": "s",
+   "history[].detail": "any"
+  },
+  "GET /api/history": {
+   "name": "s",
+   "every": "s",
+   "series[].t": "s",
+   "series[].v": "n?"
+  },
+  "GET /api/history.csv": {},
+  "GET /api/energy.csv": {},
+  "GET /api/rules": {
+   "rules[].id": "s",
+   "rules[].label": "s",
+   "rules[].enabled": "b",
+   "rules[].mode": "s",
+   "rules[].kind": "s",
+   "rules[].target": "o",
+   "rules[].live.state": "s?",
+   "rules[].live.error": "s?",
+   "rules[].live.units{}.want": "o?",
+   "rules[].live.units{}.actual": "any",
+   "rules[].live.units{}.paused_until": "n?"
+  },
+  "GET /api/rules/{rule_id}": {
+   "id": "s",
+   "label": "s",
+   "enabled": "b",
+   "mode": "s",
+   "kind": "s",
+   "target": "o",
+   "live.state": "s?",
+   "live.error": "s?",
+   "live.units{}.want": "o?",
+   "live.units{}.actual": "any",
+   "live.units{}.paused_until": "n?"
+  },
+  "GET /api/rules/{rule_id}/decisions": {
+   "decisions[].ts": "n",
+   "decisions[].device": "s",
+   "decisions[].action": "s",
+   "decisions[].reason": "s",
+   "decisions[].state": "s?"
+  },
+  "POST /api/rules/{rule_id}/enable": {
+   "status": "s",
+   "rule.id": "s",
+   "rule.label": "s",
+   "rule.enabled": "b",
+   "rule.mode": "s",
+   "rule.kind": "s",
+   "rule.target": "o",
+   "rule.live.state": "s?",
+   "rule.live.error": "s?",
+   "rule.live.units{}.want": "o?",
+   "rule.live.units{}.actual": "any",
+   "rule.live.units{}.paused_until": "n?"
+  },
+  "POST /api/rules/{rule_id}/mode": {
+   "status": "s",
+   "rule.id": "s",
+   "rule.label": "s",
+   "rule.enabled": "b",
+   "rule.mode": "s",
+   "rule.kind": "s",
+   "rule.target": "o",
+   "rule.live.state": "s?",
+   "rule.live.error": "s?",
+   "rule.live.units{}.want": "o?",
+   "rule.live.units{}.actual": "any",
+   "rule.live.units{}.paused_until": "n?"
+  },
+  "GET /api/alarms": {
+   "alarms": "l",
+   "counts.active": "n",
+   "counts.unacknowledged": "n",
+   "counts.worst": "s?"
+  }
+ }
+}

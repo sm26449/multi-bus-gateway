@@ -27,6 +27,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
+from multibus.codec.value_decode import numeric_value
+
 # bands ordered from the low extreme to the high extreme
 _BAND_SEVERITY = {
     "danger_low": "error",
@@ -41,6 +43,7 @@ def _num(x: Any) -> Optional[float]:
     """Coerce a threshold/value to float, or None if absent/non-numeric."""
     if x is None or isinstance(x, bool):
         return None
+    x = numeric_value(x)
     if isinstance(x, (int, float)):
         return float(x)
     try:

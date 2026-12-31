@@ -283,7 +283,7 @@ def test_a_clear_after_a_restart_touches_only_what_would_have_been_announced(tmp
     pub2.connected = True
     pub2._publish = lambda topic, payload, retain=None: sent.__setitem__(topic, payload) or True
     pub2.clear_device_discovery("em24", [a], write_keys={100})
-    assert {t.split("/")[1] for t in sent} == {"number", "select", "binary_sensor"}   # a write entity, no sensor
+    assert {t.split("/")[1] for t in sent} == {"number", "select", "text", "binary_sensor"}   # a write entity, no sensor
 
 
 @needs_tc
@@ -314,7 +314,7 @@ devices:
 
 @needs_tc
 def test_a_disabled_device_is_not_announced_and_what_it_had_is_taken_back_once(tmp_path):
-    """HA-DISC-2 (prod 2026-11-14): a device switched off still got its 7
+    """HA-DISC-2: a device switched off still got its 7
     discovery configs at boot. Off = nothing announced; its old entities are
     cleared once, and not again at the next start."""
     cfg = write_config(tmp_path, extra_yaml=OFF_YAML)
@@ -352,6 +352,7 @@ def test_a_clear_of_every_kind_takes_number_select_and_connectivity_too(tmp_path
     assert cleared == {"homeassistant/sensor/mbg_dev_em24/100_v1/config",
                        "homeassistant/number/mbg_dev_em24/100_v1/config",
                        "homeassistant/select/mbg_dev_em24/100_v1/config",
+                       "homeassistant/text/mbg_dev_em24/100_v1/config",
                        "homeassistant/binary_sensor/mbg_dev_em24/connectivity/config"}
 
 

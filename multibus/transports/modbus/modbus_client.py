@@ -34,9 +34,10 @@ from multibus.transports.health import age_s, health
 from multibus.core import role as gateway_role, why as _why
 from multibus.core.config import (BUS_OVER_TCP_PROTOCOLS, SERIAL_PROTOCOLS, WIRE_FRAMING, ModbusConfig,
                      PollGroup, SelectedRegister, store_key)
-from multibus.codec.counter_filter import DailyCounterFilter, MonotonicFilter
+from multibus.codec.counter_filter import DailyCounterFilter, MonotonicFilter, PartGuard, energy_unit, known_of, part_rule
 from multibus.codec.register_parser import RegisterParser
-from multibus.codec.value_decode import apply_corrections
+from multibus.codec.value_decode import apply_corrections, scale_exponent
+from multibus.transports.driver import prepared
 
 BUSY_WINDOW_S = 60.0     # occupancy is measured over the last minute
 BUSY_MIN_S = 5.0         # and said only once that much has been seen
@@ -1302,7 +1303,11 @@ class ModbusConnection:
                             result = self.client.write_coil(address=address, value=bool(v), device_id=slave)
                     elif register_type == "holding":
                         vals = list(values or [])
-                        if getattr(self, 'single_writes', False):
+                        if getattr(self, 'fc16_only', False):
+                            # a device that must never see FC6 (its template's
+                            # protocol.fc16_only): whatever the caller asked (DEYE-W1)
+                            result = self.client.write_registers(address=address, values=vals, device_id=slave)
+                        elif getattr(self, 'single_writes', False):
                             # a device that knows no FC16 (its template's
                             # protocol.single_register_writes): one FC6 per word,
                             # in order, stopping at the first refusal
@@ -1374,6 +1379,19 @@ def plan_reads(registers, parser, max_read: int = 0, config=None, provided=()) -
     return groups, skipped
 
 
+def part_rules(registers) -> Dict[Any, dict]:
+    """The ``part_of`` rules that can be judged, by row key: the total and every other part are
+    read too, and all count the same thing (Wh and kWh do, Wh and varh do not)."""
+    kinds = {r.name: energy_unit(getattr(r, 'unit', ''))[0] for r in registers}
+    out: Dict[Any, dict] = {}
+    for r in registers:
+        rule = part_rule(getattr(r, 'part_of', None))
+        if rule and getattr(r, 'monotonic', False) and {
+                kinds.get(n) for n in (r.name, rule['total'], *rule['others'])} == {kinds[r.name]}:
+            out[r.key] = rule
+    return out
+
+
 class RegisterPoller(threading.Thread):
     """
     Polling thread for a specific poll group.
@@ -1387,7 +1405,9 @@ class RegisterPoller(threading.Thread):
                  startup_jitter_s: float = 0.0,
                  sf_refs: Optional[set] = None,
                  sf_last_good: Optional[Dict[str, float]] = None,
-                 setup=None, max_read: int = 0):
+                 setup=None, max_read: int = 0, day_known=None,
+                 rules: Optional[Dict[Any, dict]] = None, part_known: Optional[Dict[str, tuple]] = None):
+        self.day_known = day_known             # its day counters' memory (devices/day_memory.py)
         # what the device must be told before some registers exist (device_setup.py)
         self.setup = setup
         # the template's protocol.max_registers_per_read (0 = the protocol's own)
@@ -1475,6 +1495,16 @@ class RegisterPoller(threading.Thread):
             r.scale_from for r in registers if getattr(r, 'scale_from', '')}
         self._sf_last_good: Dict[str, float] = (
             sf_last_good if sf_last_good is not None else {})
+        self._sf_sweep: Dict[str, Any] = {}       # what the running sweep read, before its frame is accepted
+
+        # counters that are a part of a total (`part_of`, ADR-0098): what the whole DEVICE last
+        # read of the counters they are held against — the total sits in another poll group
+        rules = part_rules(registers) if rules is None else rules
+        self._part_names = {n for rule in rules.values() for n in (rule['total'], *rule['others'])}
+        self._part_known: Dict[str, tuple] = part_known if part_known is not None else {}
+        self._part_guards = {r.key: PartGuard(rules[r.key], self._part_known, getattr(r, 'unit', ''), interval)
+                             for r in registers if r.key in rules}
+        self._part_said: set = set()
 
         # Data-readiness gate: drop an all-zero frame (sleepy device) — opt-in.
         self._drop_all_zero = bool(getattr(
@@ -1528,6 +1558,25 @@ class RegisterPoller(threading.Thread):
                          f'{_fmt_s(self.interval)}s interval '
                          f'({_fmt_s(elapsed)}s)')
 
+    def _note_parts(self, results: Dict[int, Any]) -> None:
+        """Keep, for every poll group of the device, what the parts of a total are held against."""
+        if not self._part_names:
+            return
+        for d in results.values():
+            reg, v = d['register'], d['value']
+            if reg.name in self._part_names and isinstance(v, (int, float)) and not isinstance(v, bool):
+                self._part_known[reg.name] = (v * energy_unit(getattr(reg, 'unit', ''))[1], d['mono'], self.interval)
+
+    def _say_part(self, reg, stage) -> None:
+        """Say once an episode that a part reads the whole total."""
+        if stage == 'part_repeat':
+            if reg.key not in self._part_said:
+                self._part_said.add(reg.key)
+                logger.info(f"{self._tag}{reg.name}@{reg.address}: the device answers its total here "
+                            f"({self._part_guards[reg.key].rule['total']}); it is not used, the last good value stays")
+        elif stage is None:
+            self._part_said.discard(reg.key)
+
     def _record(self, level: str, kind: str, message: str) -> None:
         """Put a poller-level fact into the DEVICE's event ring.
 
@@ -1568,6 +1617,12 @@ class RegisterPoller(threading.Thread):
         Returns dict mapping address -> parsed value.
         """
         results = {}
+        parts: List[tuple] = []
+        scaled_later: List[tuple] = []
+        # this sweep's factors and whether each row had anything but zeros: the whole device shares the
+        # cache, and a sleeping one's zeros must not reach it (SF-SLEEP-1)
+        self._sf_sweep = {}
+        spoke: List[bool] = []
 
         for group in self._read_groups:
             # a stop() must end the cycle HERE, not after n_groups × the retry
@@ -1591,6 +1646,8 @@ class RegisterPoller(threading.Thread):
                 for reg in group['registers']:
                     off = reg.address - group['start']
                     if 0 <= off < len(bits):
+                        # a bit stays a number, also when its map has words for it: rules, virtual meters,
+                        # thresholds and charts count on 1 and 0 (BITS-NUM-1)
                         results[reg.key] = {'value': 1 if bits[off] else 0,
                                                 'register': reg, 'ts': read_ts,
                                                 'mono': read_mono,
@@ -1621,79 +1678,32 @@ class RegisterPoller(threading.Thread):
                     off = reg.address - group['start']
                     cnt = self.parser.get_register_count(reg.data_type)
                     if off + cnt <= len(raw_data):
-                        sf = self.parser.parse_value(
-                            raw_data[off:off + cnt], reg.data_type)
-                        if (isinstance(sf, (int, float))
-                                and not isinstance(sf, bool)
-                                and abs(sf) <= 10):
-                            self._sf_last_good[reg.name] = sf
+                        # one that is not available drops its dependents: the last good
+                        # exponent stands in only for a read that was lost (SF-NAN-1)
+                        self._sf_sweep[reg.name] = scale_exponent(self.parser.parse_value(
+                            raw_data[off:off + cnt], reg.data_type), reg)
 
             # Parse each register in this group
+            here = {r.name for r in group['registers']}
             for reg in group['registers']:
                 offset = reg.address - group['start']
                 reg_count = self.parser.get_register_count(reg.data_type)
-
                 if offset + reg_count <= len(raw_data):
-                    reg_values = raw_data[offset:offset + reg_count]
-                    # sentinel/enum/scale/offset/monotonic all live in the
-                    # SHARED pipeline now (apply_corrections — this exact
-                    # sequence used to exist here inline and in five drifted
-                    # copies elsewhere); the parser only parses.
-                    value = self.parser.parse_value(reg_values, reg.data_type)
-                    if value is not None:
-                        f = None
-                        if getattr(reg, 'monotonic', False):
-                            f = self._counter_filters.get(reg.key)
-                            if f is None:
-                                f = self._counter_filters[reg.key] = MonotonicFilter()
-                        df = None
-                        if getattr(reg, 'daily', False):
-                            df = self._daily_filters.get(reg.key)
-                            if df is None:
-                                df = self._daily_filters[reg.key] = DailyCounterFilter()
-                        _info: Dict[str, str] = {}
-                        value = apply_corrections(value, reg, counter_filter=f,
-                                                  info=_info,
-                                                  siblings=self._sf_last_good,
-                                                  daily_filter=df)
-                        if value is None:
-                            _stage = _info.get('stage')
-                            if _stage == 'decode_failed':
-                                # corrupt enum/bits config (audit DP-6): hold
-                                # last-good and warn once per register
-                                if reg.key not in self._decode_failed:
-                                    self._decode_failed.add(reg.key)
-                                    logger.warning(
-                                        "%s%s@%s: enum/bits decode failed — "
-                                        "holding last-good (check mask/shift)",
-                                        self._tag, reg.name, reg.address)
-                            elif _stage == 'filter_drop':
-                                logger.debug(f"{self._tag}{reg.name}@{reg.address}: "
-                                             f"dropped counter glitch (held)")
-                            elif _stage == 'sf_missing':
-                                logger.debug(f"{self._tag}{reg.name}@{reg.address}: "
-                                             f"no valid scale factor "
-                                             f"('{reg.scale_from}') yet — held")
-                            continue          # sentinel/decode/filter → missing
-                        if getattr(reg, 'enum', None) or getattr(reg, 'bits', None):
-                            self._decode_failed.discard(reg.key)
-                        if f is not None and f.just_reset:
-                            # the one transition that used to leave no trace
-                            # (audit DP-10) — a wrongly-adopted baseline
-                            # poisons every downstream delta
-                            logger.warning(
-                                f"{self._tag}{reg.name}@{reg.address}: "
-                                f"counter RESET adopted (new baseline "
-                                f"{value}) after {f.reset_reason}")
-                        results[reg.key] = {
-                            'value': value,
-                            'register': reg,
-                            'ts': read_ts,
-                            'mono': read_mono,
-                            # the poll cadence travels with the value — the
-                            # vmeter derives a per-row freshness bound from it
-                            'interval': self.interval,
-                        }
+                    row = (reg, raw_data[offset:offset + reg_count], read_ts, read_mono)
+                    spoke.append(any(row[1]))
+                    # a part of a total is judged after the whole sweep: what it is held against
+                    # may sit in a later read
+                    if reg.key in self._part_guards:
+                        parts.append(row)
+                    elif getattr(reg, 'scale_from', '') and reg.scale_from not in here:
+                        # its scale factor comes with another read, maybe a later one of this sweep: decoded
+                        # now, the first value is lost for a whole interval, an hour for a power limit (SF-FIRST-1)
+                        scaled_later.append(row)
+                    else:
+                        self._decode_row(results, *row)
+
+        for row in scaled_later:
+            self._decode_row(results, *row)
 
         # Data-readiness gate: a device that answers a read while asleep (an
         # inverter at night) returns ALL zeros; published that reads as real
@@ -1701,15 +1711,101 @@ class RegisterPoller(threading.Thread):
         # value is exactly zero — requiring >=2 so a lone legitimate 0 isn't
         # withheld (voltage/frequency are never 0 on an awake device, so an
         # all-zero measurement frame is the asleep signature).
-        if self._drop_all_zero and results:
-            nums = [d['value'] for d in results.values()
-                    if isinstance(d['value'], (int, float)) and not isinstance(d['value'], bool)]
-            if len(nums) >= 2 and all(v == 0 for v in nums):
-                logger.debug(f"{self._tag}{self.poll_group_name}: all-zero frame "
-                             f"dropped (device not ready)")
-                return {}
+        if self._asleep_frame(results, parts):
+            logger.debug(f"{self._tag}{self.poll_group_name}: all-zero frame "
+                         f"dropped (device not ready)")
+            return {}
+        if not self._drop_all_zero or len(spoke) < 2 or any(spoke):
+            for name, sf in self._sf_sweep.items():
+                if sf is None:
+                    self._sf_last_good.pop(name, None)
+                else:
+                    self._sf_last_good[name] = sf
 
+        self._note_parts(results)
+        for row in parts:
+            self._decode_row(results, *row)
         return results
+
+    def _factors(self) -> Dict[str, Any]:
+        """The device's last good scale factors, under what this sweep read."""
+        return {n: f for n, f in {**self._sf_last_good, **self._sf_sweep}.items() if f is not None}
+
+    def _asleep_frame(self, results: Dict[int, Any], parts: List[tuple]) -> bool:
+        """Every number of the sweep is zero, on a device that answers so while it sleeps
+        (``parts``: rows not decoded yet; such a frame must teach their guards nothing)."""
+        if not self._drop_all_zero:
+            return False
+        nums = [d['value'] for d in results.values()
+                if isinstance(d['value'], (int, float)) and not isinstance(d['value'], bool)]
+        nums += [any(words) for _reg, words, *_ in parts]
+        return len(nums) >= 2 and all(v == 0 for v in nums)
+
+    def _decode_row(self, results: Dict[int, Any], reg, reg_values, read_ts: float, read_mono: float) -> None:
+        """One register's words → its value in ``results``, or nothing when it is missing."""
+        # sentinel/enum/scale/offset/monotonic all live in the
+        # SHARED pipeline now (apply_corrections — this exact
+        # sequence used to exist here inline and in five drifted
+        # copies elsewhere); the parser only parses.
+        value = self.parser.parse_value(reg_values, reg.data_type)
+        if value is not None:
+            f = None
+            if getattr(reg, 'monotonic', False):
+                f = self._counter_filters.get(reg.key)
+                if f is None:
+                    f = self._counter_filters[reg.key] = MonotonicFilter()
+            df = None
+            if getattr(reg, 'daily', False):
+                df = self._daily_filters.get(reg.key)
+                if df is None:
+                    df = self._daily_filters[reg.key] = DailyCounterFilter(known=known_of(self, reg), wait=True)
+            _info: Dict[str, str] = {}
+            guard = self._part_guards.get(reg.key)
+            value = apply_corrections(value, reg, counter_filter=f,
+                                      info=_info,
+                                      siblings=self._factors() if getattr(reg, 'scale_from', '') else None,
+                                      daily_filter=df,
+                                      part_guard=guard)
+            if guard is not None:
+                self._say_part(reg, _info.get('stage'))
+            if value is None:
+                _stage = _info.get('stage')
+                if _stage == 'decode_failed':
+                    # corrupt enum/bits config (audit DP-6): hold
+                    # last-good and warn once per register
+                    if reg.key not in self._decode_failed:
+                        self._decode_failed.add(reg.key)
+                        logger.warning(
+                            "%s%s@%s: enum/bits decode failed — "
+                            "holding last-good (check mask/shift)",
+                            self._tag, reg.name, reg.address)
+                elif _stage == 'filter_drop':
+                    logger.debug(f"{self._tag}{reg.name}@{reg.address}: "
+                                 f"dropped counter glitch (held)")
+                elif _stage == 'sf_missing':
+                    logger.debug(f"{self._tag}{reg.name}@{reg.address}: "
+                                 f"no valid scale factor "
+                                 f"('{reg.scale_from}') yet — held")
+                return            # sentinel/decode/filter → missing
+            if getattr(reg, 'enum', None) or getattr(reg, 'bits', None):
+                self._decode_failed.discard(reg.key)
+            if f is not None and f.just_reset and not _info.get('stage'):
+                # the one transition that used to leave no trace
+                # (audit DP-10) — a wrongly-adopted baseline
+                # poisons every downstream delta
+                logger.warning(
+                    f"{self._tag}{reg.name}@{reg.address}: "
+                    f"counter RESET adopted (new baseline "
+                    f"{value}) after {f.reset_reason}")
+            results[reg.key] = {
+                'value': value,
+                'register': reg,
+                'ts': read_ts,
+                'mono': read_mono,
+                # the poll cadence travels with the value — the
+                # vmeter derives a per-row freshness bound from it
+                'interval': self.interval,
+            }
 
     def run(self):
         # Create event loop for this thread (required by pymodbus 3.x). A
@@ -1825,7 +1921,8 @@ class ModbusClient:
                  byte_order: str = "big", device_id: str = "",
                  setup_steps: Optional[List[Dict]] = None, setup_gate: Optional[Callable] = None,
                  min_write_gap_s: float = 0.0, max_read: int = 0,
-                 single_writes: bool = False, connect_settle_s: float = 0.0):
+                 single_writes: bool = False, connect_settle_s: float = 0.0,
+                 fc16_only: bool = False):
         """
         Initialize Modbus client.
 
@@ -1853,6 +1950,7 @@ class ModbusClient:
                                            settle_default=self.connect_settle_s)
         self.min_write_gap_s = float(min_write_gap_s or 0)
         self.single_writes = bool(single_writes)
+        self.fc16_only = bool(fc16_only)
         self.max_read = int(max_read or 0)
         # the template's setup writes; written before the first poll and again
         # when the device returns from an outage (it may have rebooted)
@@ -1945,6 +2043,7 @@ class ModbusClient:
         device_sf_refs = {r.scale_from for r in self.registers
                           if getattr(r, 'scale_from', '')}
         device_sf_last_good: Dict[str, float] = {}
+        device_rules, device_part_known = part_rules(self.registers), {}
 
         # Create poller for each group with registers
         for group_name, regs in registers_by_group.items():
@@ -1969,6 +2068,9 @@ class ModbusClient:
                 sf_last_good=device_sf_last_good,
                 setup=self.setup,
                 max_read=self.max_read,
+                day_known=getattr(self, 'day_known', None),
+                rules=device_rules,
+                part_known=device_part_known,
             )
             poller.start()
             self.pollers.append(poller)
@@ -2096,6 +2198,7 @@ class ModbusClient:
                          poll_groups: Optional[Dict[str, PollGroup]] = None):
         """Update register list and poll groups. ``None`` poll groups keeps the
         current ones (ADR-0033 common contract)."""
+        registers = prepared(self, registers)
         self.registers = registers
         if poll_groups is not None:
             self.poll_groups = poll_groups
@@ -2117,11 +2220,12 @@ class ModbusClient:
 
     def _wire_connection(self) -> None:
         """What the template asks of THIS device's connection — the pause
-        between writes, FC6-only writes, the setup and its outage hook. Run again whenever the
+        between writes, FC6-only or FC16-only writes, the setup and its outage hook. Run again whenever the
         connection is replaced (a reconnect), or the setup would keep writing
         through the retired one."""
         self.connection.min_write_gap_s = self.min_write_gap_s
         self.connection.single_writes = self.single_writes
+        self.connection.fc16_only = self.fc16_only
         if self.setup:
             self.setup.connection = self.connection
             self.setup.invalidate("connection replaced", force=True)

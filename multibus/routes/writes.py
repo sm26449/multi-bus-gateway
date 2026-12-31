@@ -33,7 +33,9 @@ from typing import Any, Dict, List, Optional, Set   # noqa: F401 — verbatim ro
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 
+from multibus.codec.value_decode import written_value
 from multibus.control.command_dispatch import DEFAULT_MAX_AGE_S
+from multibus.control.command_transport import modbus_driver_of
 from multibus.core.config import READ_ONLY_PROTOCOLS
 from multibus.payload import flag, number
 
@@ -215,6 +217,7 @@ def build(ctx) -> APIRouter:
             # with its declared type and scale, so a caller can't corrupt it
             # (or an adjacent register) with a mismatched data_type/word-count.
             data_type = (rule.data_type or 'uint16').lower()
+            payload = {**payload, 'value': written_value(payload.get('value'), rule)}      # "05:55" → 555
             scale = float(rule.scale if rule.scale is not None else 1.0)
             _w_offset = float(getattr(rule, 'offset', 0.0) or 0.0)
         elif flag(payload, 'unguarded', False):
@@ -262,6 +265,10 @@ def build(ctx) -> APIRouter:
                 _conflict_text(address, getattr(rule, 'name', '') if rule is not None else '', _k)],
                 "status": "rejected", "through_command": _k['command'], "channel": _k['channel']})
         prefer_fc6 = flag(payload, 'prefer_fc6', False)
+        if prefer_fc6 and rtype == 'holding' and getattr(modbus_driver_of(client) or client, 'fc16_only', False) is True:
+            raise HTTPException(status_code=422, detail={"errors": [
+                f"'{device_id}' takes only FC16 writes (its template says protocol.fc16_only) — "
+                f"leave prefer_fc6 out"]})
         if rtype == 'holding':
             try:
                 _fval = float(payload.get('value'))

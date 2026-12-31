@@ -241,3 +241,55 @@ def test_the_flusher_lives_after_a_reconnect(monkeypatch):
     monkeypatch.setattr(pub, "_try_connect", lambda: True)
     assert pub.reconnect() and not pub._stop_reconnect.is_set()
     pub.config.enabled = False
+
+
+@pytest.mark.parametrize('how', ['off', 'moved', 'away'])
+def test_home_assistant_discovery_switched_off_takes_every_entity_back(how):
+    """MQTT-HA-1: the entities of devices and virtual meters stayed in Home Assistant."""
+    from multibus.config import SelectedRegister
+    pub = _pub()
+    on = MQTTConfig(enabled=False, retain=True, ha_discovery_enabled=True)
+    pub.update_config(on)
+    reg = SelectedRegister(address=1, name='power_active_total', label='Power', unit='W', data_type='float', poll_group='realtime')
+    pub.publish_device_discovery('meter', 'Meter', 'm', [reg])
+    pub.publish_vmeter_discovery([{'id': 'em24', 'name': 'EM24'}])
+    announced = {t for t in pub.client.retained if t.startswith('homeassistant/')}
+    assert len(announced) > 5
+    if how == 'away':
+        _away(pub)
+    pub.update_config(MQTTConfig(enabled=False, retain=True, ha_discovery_enabled=how == 'moved', ha_discovery_prefix='ha' if how == 'moved' else 'homeassistant'))
+    if how == 'away':
+        assert announced <= set(pub.client.retained)
+        _reconnect(pub)
+    assert not announced & set(pub.client.retained)
+
+
+def test_a_standby_takes_nothing_back_until_it_is_the_active_one(monkeypatch):
+    pub = _pub()
+    pub.publish("m/energy", 123)
+    role = [False]
+    monkeypatch.setattr(mp.gateway_role, "is_active", lambda: role[0])
+    assert pub.clear_topics({"m/energy"}) == 0 and "m/energy" in pub.client.retained
+    role[0] = True
+    assert pub.settle_clears() == 1 and "m/energy" not in pub.client.retained
+
+
+def test_only_the_discovery_switch_is_applied_from_the_primarys_page():
+    pub = _pub()
+    pub.switch_discovery(True)
+    pub.publish_vmeter_discovery([{'id': 'em24', 'name': 'EM24'}])
+    assert any(t.startswith('homeassistant/') for t in pub.client.retained)
+    pub.switch_discovery(False)
+    assert not any(t.startswith('homeassistant/') for t in pub.client.retained)
+    assert pub.publish_vmeter_discovery([{'id': 'em24', 'name': 'EM24'}]) == 0
+
+
+def test_a_topic_said_again_through_an_alias_is_not_cleared():
+    pub = _pub(compat_aliases=[{'from': 'new/', 'to': 'old/'}])
+    pub.client.retained['old/energy'] = '1'
+    _away(pub)
+    pub.clear_topics({'old/energy'})
+    pub.client.up = pub.connected = True
+    pub.publish('new/energy', 5)
+    pub.settle_clears()
+    assert pub.client.retained['old/energy'] == '5'

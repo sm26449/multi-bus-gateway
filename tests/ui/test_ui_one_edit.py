@@ -145,7 +145,9 @@ def test_review_m1_one_leave_guard_everywhere_a_page_is_left():
     dv = _js("app-device-view.js")
     guard = _method(dv, "_ddvLeave")
     assert "_deLeave" in guard and "_ddvFullDirty" in guard and "_confirmDiscard" in guard
-    assert "this._ddvLeave()" in _method(_js("app-router.js"), "_routeApply")
+    router = _js("app-router.js")
+    assert "this._ddvLeave()" in _method(router, "_routeLeaves")
+    assert all("this._routeLeaves(" in _method(router, m) for m in ("_routeApply", "_routeFollow"))
     assert "_ddvFullDirty" in _method(_js("app-core.js"), "navigateTo")
     devs = _js("app-devices.js")
     # (R2-1: through _ddvBeforeOpen — the modal's guard, else _ddvLeave)

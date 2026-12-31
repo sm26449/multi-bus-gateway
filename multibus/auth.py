@@ -381,7 +381,7 @@ class AuthState:
         TTL); None when the cookie was refreshed recently or the token is
         unknown. The browser's cookie carries a fixed expiry from login; the
         server slides the session — without a refresh the cookie died at 7
-        days however busy the tab was (2026-09-16)."""
+        days however busy the tab was."""
         if not token:
             return None
         now = time.time()

@@ -1,0 +1,573 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "siemens_pac",
+    "name": "Siemens SENTRON PAC2200 / PAC3200 (3-phase)",
+    "vendor": "Siemens",
+    "model": "SENTRON PAC2200, PAC3200",
+    "kind": "meter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Siemens SENTRON PAC2200 and PAC3200 power meters. HOLDING registers (FC03; FC04 gives the same), 32-bit floats and, for energy, 64-bit floats, high word first. The offsets of the maker are the addresses sent on the bus: nothing is converted (a client that counts from 40001 shows offset 65 as 40066). Only the rows both models have are here; offset 71 is the neutral current on the PAC2200 but the voltage unbalance on the PAC3200, so it is left out, as is the harmonic distortion only the PAC3200 has. Connection: Modbus TCP on port 502 (the PAC2200 with Ethernet; every PAC3200). The PAC3200 leaves the factory set to SEAbus TCP: change Protocol to MODBUS TCP under Settings, Communication and restart it. Modbus RTU on the PAC2200 with RS485 or on the RS485 module of the PAC3200: factory settings address 126, 19200 baud, no parity, 2 stop bits. The current transformer ratio is set in the meter, which then gives primary values. Read-only.",
+    "source_document": "Siemens, PAC2200 Equipment Manual 12/2022, L1V30415167B-06 (https://cache.industry.siemens.com/dl/files/835/109746835/att_1123515/v2/MAN_L1V30415167B-06_en_en-US.pdf) and SENTRON PAC3200 Manual, A5E01168664B-04 (https://cache.industry.siemens.com/dl/files/150/26504150/att_906558/v1/A5E01168664B-04_EN-US_122016_201612221316360495.pdf); cross-read against OpenEMS MeterSiemensPac2200Impl, volkszaehler/mbmd meters/rs485/pac2200.go (https://github.com/volkszaehler/mbmd/blob/master/meters/rs485/pac2200.go), https://episensor.com/devices/siemens-pac3200 and https://episensor.com/devices/siemens-sentron-pac2200. mbmd reads the frequency at 46; both manuals and the other sources give 55, used here.",
+    "protocol": {
+      "line": {
+        "baudrate": 19200,
+        "parity": "N",
+        "bytesize": 8,
+        "stopbits": 2
+      },
+      "transports": [
+        "tcp",
+        "rtu"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 1,
+      "max_registers_per_read": 80,
+      "master_hint": "Often the grid meter of an inverter or a battery system, which then polls it: if one does, add this meter Listen-only."
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 5,
+        "description": "voltage, current, active power, frequency"
+      },
+      "normal": {
+        "interval": 10,
+        "description": "the other measured values"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy counters"
+      }
+    },
+    "categories": {
+      "voltage": {
+        "label": "Voltage",
+        "order": 1
+      },
+      "current": {
+        "label": "Current",
+        "order": 2
+      },
+      "power": {
+        "label": "Power",
+        "order": 3
+      },
+      "power_factor": {
+        "label": "Power factor",
+        "order": 4
+      },
+      "frequency": {
+        "label": "Frequency",
+        "order": 5
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 6
+      }
+    },
+    "canonical": false,
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the meter's own display before you rely on them."
+      },
+      {
+        "level": "warning",
+        "text": "The meter counts two tariffs apart. energy_active_import and energy_active_export are tariff 1, which is everything as long as the tariff is never switched; with two tariffs add the tariff 2 rows.",
+        "fields": [
+          "energy_active_import",
+          "energy_active_export",
+          "energy_active_import_t2",
+          "energy_active_export_t2"
+        ]
+      },
+      {
+        "level": "info",
+        "text": "Over RS485 the factory address is 126, not 1."
+      },
+      {
+        "level": "info",
+        "text": "No answer from a PAC3200 over Ethernet: its protocol is probably still SEAbus TCP. Set MODBUS TCP on the meter and restart it."
+      }
+    ],
+    "registers": [
+      {
+        "address": 1,
+        "name": "voltage_l1_n",
+        "label": "Voltage L1-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Offset 1. Phase to neutral voltage."
+      },
+      {
+        "address": 3,
+        "name": "voltage_l2_n",
+        "label": "Voltage L2-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Offset 3. Phase to neutral voltage."
+      },
+      {
+        "address": 5,
+        "name": "voltage_l3_n",
+        "label": "Voltage L3-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Offset 5. Phase to neutral voltage."
+      },
+      {
+        "address": 7,
+        "name": "voltage_l1_l2",
+        "label": "Voltage L1-L2",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Offset 7. Line voltage."
+      },
+      {
+        "address": 9,
+        "name": "voltage_l2_l3",
+        "label": "Voltage L2-L3",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Offset 9. Line voltage."
+      },
+      {
+        "address": 11,
+        "name": "voltage_l3_l1",
+        "label": "Voltage L3-L1",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Offset 11. Line voltage."
+      },
+      {
+        "address": 13,
+        "name": "current_l1",
+        "label": "Current L1",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Offset 13. Phase current."
+      },
+      {
+        "address": 15,
+        "name": "current_l2",
+        "label": "Current L2",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Offset 15. Phase current."
+      },
+      {
+        "address": 17,
+        "name": "current_l3",
+        "label": "Current L3",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Offset 17. Phase current."
+      },
+      {
+        "address": 19,
+        "name": "power_apparent_l1",
+        "label": "Apparent power L1",
+        "unit": "VA",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Offset 19. Phase apparent power."
+      },
+      {
+        "address": 21,
+        "name": "power_apparent_l2",
+        "label": "Apparent power L2",
+        "unit": "VA",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Offset 21. Phase apparent power."
+      },
+      {
+        "address": 23,
+        "name": "power_apparent_l3",
+        "label": "Apparent power L3",
+        "unit": "VA",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Offset 23. Phase apparent power."
+      },
+      {
+        "address": 25,
+        "name": "power_active_l1",
+        "label": "Active power L1",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Offset 25. Phase active power, + = imported, - = exported."
+      },
+      {
+        "address": 27,
+        "name": "power_active_l2",
+        "label": "Active power L2",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Offset 27. Phase active power, + = imported, - = exported."
+      },
+      {
+        "address": 29,
+        "name": "power_active_l3",
+        "label": "Active power L3",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Offset 29. Phase active power, + = imported, - = exported."
+      },
+      {
+        "address": 31,
+        "name": "power_reactive_l1",
+        "label": "Reactive power L1",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Offset 31. Phase reactive power."
+      },
+      {
+        "address": 33,
+        "name": "power_reactive_l2",
+        "label": "Reactive power L2",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Offset 33. Phase reactive power."
+      },
+      {
+        "address": 35,
+        "name": "power_reactive_l3",
+        "label": "Reactive power L3",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Offset 35. Phase reactive power."
+      },
+      {
+        "address": 37,
+        "name": "power_factor_l1",
+        "label": "Power factor L1",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Offset 37. Phase power factor."
+      },
+      {
+        "address": 39,
+        "name": "power_factor_l2",
+        "label": "Power factor L2",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Offset 39. Phase power factor."
+      },
+      {
+        "address": 41,
+        "name": "power_factor_l3",
+        "label": "Power factor L3",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Offset 41. Phase power factor."
+      },
+      {
+        "address": 55,
+        "name": "frequency",
+        "label": "Frequency",
+        "unit": "Hz",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "frequency",
+        "poll_group": "fast",
+        "description": "Offset 55. Frequency."
+      },
+      {
+        "address": 57,
+        "name": "voltage_ln_avg",
+        "label": "Voltage L-N average",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Offset 57. Average phase to neutral voltage."
+      },
+      {
+        "address": 59,
+        "name": "voltage_ll_avg",
+        "label": "Voltage L-L average",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Offset 59. Average line voltage."
+      },
+      {
+        "address": 61,
+        "name": "current_avg",
+        "label": "Current average",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "current",
+        "poll_group": "normal",
+        "description": "Offset 61. Average current."
+      },
+      {
+        "address": 63,
+        "name": "power_apparent_total",
+        "label": "Apparent power total",
+        "unit": "VA",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Offset 63. Total apparent power."
+      },
+      {
+        "address": 65,
+        "name": "power_active_total",
+        "label": "Active power total",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Offset 65. Total active power, + = imported, - = exported."
+      },
+      {
+        "address": 67,
+        "name": "power_reactive_total",
+        "label": "Reactive power total",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Offset 67. Total reactive power."
+      },
+      {
+        "address": 69,
+        "name": "power_factor_total",
+        "label": "Power factor total",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Offset 69. Total power factor."
+      },
+      {
+        "address": 801,
+        "name": "energy_active_import",
+        "label": "Active energy import",
+        "unit": "Wh",
+        "data_type": "double",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Offset 801. Imported active energy, tariff 1, Wh.",
+        "monotonic": true
+      },
+      {
+        "address": 805,
+        "name": "energy_active_import_t2",
+        "label": "Active energy import, tariff 2",
+        "unit": "Wh",
+        "data_type": "double",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Offset 805. Imported active energy, tariff 2, Wh.",
+        "monotonic": true
+      },
+      {
+        "address": 809,
+        "name": "energy_active_export",
+        "label": "Active energy export",
+        "unit": "Wh",
+        "data_type": "double",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Offset 809. Exported active energy, tariff 1, Wh.",
+        "monotonic": true
+      },
+      {
+        "address": 813,
+        "name": "energy_active_export_t2",
+        "label": "Active energy export, tariff 2",
+        "unit": "Wh",
+        "data_type": "double",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Offset 813. Exported active energy, tariff 2, Wh.",
+        "monotonic": true
+      },
+      {
+        "address": 817,
+        "name": "energy_reactive_import",
+        "label": "Reactive energy import",
+        "unit": "varh",
+        "data_type": "double",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Offset 817. Imported reactive energy, tariff 1, varh.",
+        "monotonic": true
+      },
+      {
+        "address": 825,
+        "name": "energy_reactive_export",
+        "label": "Reactive energy export",
+        "unit": "varh",
+        "data_type": "double",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Offset 825. Exported reactive energy, tariff 1, varh.",
+        "monotonic": true
+      },
+      {
+        "address": 833,
+        "name": "energy_apparent",
+        "label": "Apparent energy",
+        "unit": "VAh",
+        "data_type": "double",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Offset 833. Apparent energy, tariff 1, VAh.",
+        "monotonic": true
+      }
+    ]
+  }
+}

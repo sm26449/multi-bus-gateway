@@ -74,7 +74,7 @@ def test_signs_import_positive_and_the_counters_by_direction(tpl):
     # captured while importing (the datalogger's P_Grid was +, from the grid)
     assert got["power_active_total"] > 0
     # Consumed = from the grid = import; Produced = to the grid = export (a PV site)
-    assert got["energy_active_import"] == 285154 and got["energy_active_export"] == 67796704
+    assert got["energy_active_import"] == 214300 and got["energy_active_export"] == 51200640
     assert got["power_factor_total"] < 0                         # as the meter gives it, while importing
 
 

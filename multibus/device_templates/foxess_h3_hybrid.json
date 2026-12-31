@@ -1,0 +1,766 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "foxess_h3_hybrid",
+    "name": "FoxESS H3 hybrid inverter (first generation)",
+    "vendor": "FoxESS",
+    "model": "H3-x.0-E, AC3, AIO-H3 (and rebadged versions, for example Kuara H3)",
+    "kind": "inverter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "FoxESS three phase hybrid inverters of the first H3 generation (31000 register block), read-only: two PV inputs, AC voltages, currents and power per phase, grid and load power, backup output, battery, temperatures, total and daily energy. IMPORTANT: FoxESS's current Modbus document covers only the newer H3 Smart / H3 Pro map (template foxess_h3_smart_pro); this one is what independent open integrations use and agree on. H3 Smart and H3 Pro do not have these registers. Addresses are protocol addresses; function code 3 (holding), 32 bit values high word first. Connection: RS485 through an adapter (9600 8N1); unit ID 247 (factory setting). Open integrations read this generation over RS485; whether its LAN port serves the same registers is not confirmed. Signs: Fox counts + for battery discharge and for feed-in; both are inverted here to + charging and + import. The three phases are added up in power_active_total, power_grid and power_load. Battery energy of the day is left out: newer manager firmware (1.93 and later) writes other numbers there.",
+    "source_document": "No maker document for this generation. nathanmarlor/foxess_modbus (https://github.com/nathanmarlor/foxess_modbus); cross-read against jrx-code/foxess-modbus (https://github.com/jrx-code/foxess-modbus), joverell/foxess-modbus (https://github.com/joverell/foxess-modbus) and evcc template fox-ess-h3 (https://github.com/evcc-io/evcc). Not yet tried on a device.",
+    "protocol": {
+      "line": {
+        "baudrate": 9600,
+        "parity": "N",
+        "bytesize": 8,
+        "stopbits": 1
+      },
+      "transports": [
+        "tcp",
+        "rtu"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 247,
+      "max_registers_per_read": 64
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 10,
+        "description": "PV, AC, battery, load, grid"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy counters"
+      },
+      "static": {
+        "interval": 3600,
+        "description": "model"
+      }
+    },
+    "categories": {
+      "ac": {
+        "label": "AC measurements",
+        "order": 1
+      },
+      "grid": {
+        "label": "Grid connection",
+        "order": 2
+      },
+      "battery": {
+        "label": "Battery",
+        "order": 3
+      },
+      "pv": {
+        "label": "PV strings",
+        "order": 4
+      },
+      "load": {
+        "label": "House load",
+        "order": 5
+      },
+      "backup": {
+        "label": "Backup output",
+        "order": 6
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 7
+      },
+      "temperature": {
+        "label": "Temperatures",
+        "order": 8
+      },
+      "status": {
+        "label": "Status",
+        "order": 9
+      },
+      "identity": {
+        "label": "Device identity",
+        "order": 10
+      }
+    },
+    "canonical": false,
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: the maker publishes no register map for this generation; the map is what open integrations agree on, not yet tried on a device here. Compare the first values with the inverter's own display before you rely on them."
+      },
+      {
+        "level": "info",
+        "text": "battery_power must be positive while the battery charges, power_grid positive while the site draws from the grid.",
+        "fields": [
+          "battery_power",
+          "power_grid"
+        ]
+      },
+      {
+        "level": "info",
+        "text": "If a read answers 'illegal data address' (a register this model or firmware does not have), set the device's max gap to 0 or list the address in its illegal registers: the other values keep reading."
+      }
+    ],
+    "registers": [
+      {
+        "address": 30000,
+        "name": "model",
+        "label": "Model",
+        "unit": "",
+        "data_type": "string:15",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "30000. Model name, for example H3-10.0-E. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 31000,
+        "name": "voltage_dc_mppt1",
+        "label": "PV1 voltage",
+        "unit": "V",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31000. PV1 voltage, 0.1 V. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31001,
+        "name": "current_dc_mppt1",
+        "label": "PV1 current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31001. PV1 current, 0.1 A. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31002,
+        "name": "power_dc_mppt1",
+        "label": "PV1 power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "description": "31002. PV1 power; can read slightly below zero at night (evcc agrees). Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31003,
+        "name": "voltage_dc_mppt2",
+        "label": "PV2 voltage",
+        "unit": "V",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31003. PV2 voltage, 0.1 V. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31004,
+        "name": "current_dc_mppt2",
+        "label": "PV2 current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31004. PV2 current, 0.1 A. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31005,
+        "name": "power_dc_mppt2",
+        "label": "PV2 power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "description": "31005. PV2 power; can read slightly below zero at night (evcc agrees). Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31006,
+        "name": "voltage_l1_n",
+        "label": "L1-N voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31006. Grid voltage phase R, 0.1 V. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31009,
+        "name": "current_l1",
+        "label": "L1 inverter current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31009. Inverter current phase R, 0.1 A. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31012,
+        "name": "power_active_l1",
+        "label": "L1 inverter power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "31012. Inverter power phase R. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31022,
+        "name": "backup_power_l1",
+        "label": "L1 backup power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "backup",
+        "poll_group": "fast",
+        "description": "31022. EPS (backup) power phase R. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31026,
+        "name": "grid_power_l1",
+        "label": "Grid power L1",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "scale": -1,
+        "description": "31026. Grid CT power phase R. Fox: + feed-in; inverted here: + import (evcc agrees). Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus."
+      },
+      {
+        "address": 31029,
+        "name": "load_power_l1",
+        "label": "L1 load",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "load",
+        "poll_group": "fast",
+        "description": "31029. Load power phase R, + consuming as served. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus."
+      },
+      {
+        "address": 31007,
+        "name": "voltage_l2_n",
+        "label": "L2-N voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31007. Grid voltage phase S, 0.1 V. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31010,
+        "name": "current_l2",
+        "label": "L2 inverter current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31010. Inverter current phase S, 0.1 A. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31013,
+        "name": "power_active_l2",
+        "label": "L2 inverter power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "31013. Inverter power phase S. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31023,
+        "name": "backup_power_l2",
+        "label": "L2 backup power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "backup",
+        "poll_group": "fast",
+        "description": "31023. EPS (backup) power phase S. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31027,
+        "name": "grid_power_l2",
+        "label": "Grid power L2",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "scale": -1,
+        "description": "31027. Grid CT power phase S. Fox: + feed-in; inverted here: + import (evcc agrees). Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus."
+      },
+      {
+        "address": 31030,
+        "name": "load_power_l2",
+        "label": "L2 load",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "load",
+        "poll_group": "fast",
+        "description": "31030. Load power phase S, + consuming as served. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus."
+      },
+      {
+        "address": 31008,
+        "name": "voltage_l3_n",
+        "label": "L3-N voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31008. Grid voltage phase T, 0.1 V. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31011,
+        "name": "current_l3",
+        "label": "L3 inverter current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31011. Inverter current phase T, 0.1 A. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31014,
+        "name": "power_active_l3",
+        "label": "L3 inverter power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "31014. Inverter power phase T. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31024,
+        "name": "backup_power_l3",
+        "label": "L3 backup power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "backup",
+        "poll_group": "fast",
+        "description": "31024. EPS (backup) power phase T. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31028,
+        "name": "grid_power_l3",
+        "label": "Grid power L3",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "scale": -1,
+        "description": "31028. Grid CT power phase T. Fox: + feed-in; inverted here: + import (evcc agrees). Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus."
+      },
+      {
+        "address": 31031,
+        "name": "load_power_l3",
+        "label": "L3 load",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "load",
+        "poll_group": "fast",
+        "description": "31031. Load power phase T, + consuming as served. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus."
+      },
+      {
+        "address": 31015,
+        "name": "frequency",
+        "label": "Grid frequency",
+        "unit": "Hz",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "31015. Grid frequency, 0.01 Hz. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31025,
+        "name": "backup_frequency",
+        "label": "Backup frequency",
+        "unit": "Hz",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "backup",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "31025. EPS (backup) frequency, 0.01 Hz. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31032,
+        "name": "temperature",
+        "label": "Inverter temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "temperature",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31032. Inverter temperature, 0.1 C. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31033,
+        "name": "temperature_cabinet",
+        "label": "Ambient temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "temperature",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31033. Ambient temperature in the inverter, 0.1 C. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31034,
+        "name": "pack_voltage",
+        "label": "Battery voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31034. Battery voltage, 0.1 V. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31036,
+        "name": "battery_power",
+        "label": "Battery power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "scale": -1,
+        "description": "31036. Battery power. Fox: + discharge; inverted here: + charging (evcc agrees). Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31037,
+        "name": "battery_temperature",
+        "label": "Battery temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "31037. Battery temperature, 0.1 C. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31038,
+        "name": "soc",
+        "label": "State of charge",
+        "unit": "%",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "description": "31038. State of charge (evcc agrees). Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 31041,
+        "name": "vendor_state",
+        "label": "State code",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "fast",
+        "description": "31041. Raw run state; FoxESS publishes no list of its values for the H3. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus and joverell/foxess-modbus."
+      },
+      {
+        "address": 32000,
+        "name": "energy_active_generated",
+        "label": "PV energy (total)",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.01,
+        "description": "32000. PV energy, 0.1 kWh, served in Wh. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus.",
+        "monotonic": true
+      },
+      {
+        "address": 32002,
+        "name": "energy_today",
+        "label": "PV energy today",
+        "unit": "Wh",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.01,
+        "description": "32002. PV energy today, 0.1 kWh, served in Wh. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus.",
+        "daily": true
+      },
+      {
+        "address": 32003,
+        "name": "battery_energy_charged_total",
+        "label": "Charged (total)",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.01,
+        "description": "32003. Battery charge energy, 0.1 kWh, served in Wh. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus.",
+        "monotonic": true
+      },
+      {
+        "address": 32006,
+        "name": "battery_energy_discharged_total",
+        "label": "Discharged (total)",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.01,
+        "description": "32006. Battery discharge energy, 0.1 kWh, served in Wh. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus.",
+        "monotonic": true
+      },
+      {
+        "address": 32009,
+        "name": "energy_active_export",
+        "label": "Exported to the grid",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.01,
+        "description": "32009. Feed-in energy, 0.1 kWh, served in Wh. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus.",
+        "monotonic": true
+      },
+      {
+        "address": 32011,
+        "name": "grid_energy_export_today",
+        "label": "Exported today",
+        "unit": "Wh",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.01,
+        "description": "32011. Feed-in energy today, 0.1 kWh, served in Wh. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus.",
+        "daily": true
+      },
+      {
+        "address": 32012,
+        "name": "energy_active_import",
+        "label": "Drawn from the grid",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.01,
+        "description": "32012. Energy taken from the grid, 0.1 kWh, served in Wh. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus.",
+        "monotonic": true
+      },
+      {
+        "address": 32014,
+        "name": "grid_energy_import_today",
+        "label": "Drawn today",
+        "unit": "Wh",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.01,
+        "description": "32014. Energy taken from the grid today, 0.1 kWh, served in Wh. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus.",
+        "daily": true
+      },
+      {
+        "address": 32015,
+        "name": "inverter_output_energy_total",
+        "label": "Inverter output (total)",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.01,
+        "description": "32015. Inverter output energy, 0.1 kWh, served in Wh. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus.",
+        "monotonic": true
+      },
+      {
+        "address": 32017,
+        "name": "inverter_output_energy_today",
+        "label": "Inverter output today",
+        "unit": "Wh",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.01,
+        "description": "32017. Inverter output energy today, 0.1 kWh, served in Wh. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus.",
+        "daily": true
+      },
+      {
+        "address": 32018,
+        "name": "inverter_input_energy_total",
+        "label": "Inverter input (total)",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.01,
+        "description": "32018. Inverter input energy, 0.1 kWh, served in Wh. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus.",
+        "monotonic": true
+      },
+      {
+        "address": 32020,
+        "name": "inverter_input_energy_today",
+        "label": "Inverter input today",
+        "unit": "Wh",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.01,
+        "description": "32020. Inverter input energy today, 0.1 kWh, served in Wh. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus.",
+        "daily": true
+      },
+      {
+        "address": 32021,
+        "name": "load_energy_total",
+        "label": "Load energy (total)",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.01,
+        "description": "32021. Load energy, 0.1 kWh, served in Wh. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus.",
+        "monotonic": true
+      },
+      {
+        "address": 32023,
+        "name": "load_energy_today",
+        "label": "Load energy today",
+        "unit": "Wh",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.01,
+        "description": "32023. Load energy today, 0.1 kWh, served in Wh. Source: nathanmarlor/foxess_modbus, cross-read against jrx-code/foxess-modbus.",
+        "daily": true
+      }
+    ],
+    "calculated": [
+      {
+        "name": "power_active_total",
+        "label": "Inverter power",
+        "unit": "W",
+        "expr": "power_active_l1 + power_active_l2 + power_active_l3",
+        "poll_group": "fast",
+        "category": "ac"
+      },
+      {
+        "name": "power_grid",
+        "label": "Grid power",
+        "unit": "W",
+        "expr": "grid_power_l1 + grid_power_l2 + grid_power_l3",
+        "poll_group": "fast",
+        "category": "grid"
+      },
+      {
+        "name": "power_load",
+        "label": "House load",
+        "unit": "W",
+        "expr": "0 - (load_power_l1 + load_power_l2 + load_power_l3)",
+        "poll_group": "fast",
+        "category": "load"
+      },
+      {
+        "name": "power_pv",
+        "label": "PV power",
+        "unit": "W",
+        "expr": "power_dc_mppt1 + power_dc_mppt2",
+        "poll_group": "fast",
+        "category": "pv"
+      }
+    ]
+  }
+}

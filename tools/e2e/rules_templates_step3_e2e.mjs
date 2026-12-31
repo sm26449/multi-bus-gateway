@@ -3,7 +3,7 @@
 //
 // Rules and templates as a user meets them (UI audit 2026-10-21, step 3 c):
 // a rule that reads what the gateway does not have says so (preview, save,
-// card, import); a rule whose command is no longer offered keeps its target;
+// its row and page, import); a rule whose command is no longer offered keeps its target;
 // Add rule with nothing to command shows what to do; leaving armed says what
 // was not returned to safe; the template View speaks the map's protocol and
 // lists what else it holds; a canonical name fills Unit and Category (and
@@ -14,6 +14,7 @@
 //   CHROMIUM_PATH=… MBG_URL=http://127.0.0.1:8097 node tools/e2e/rules_templates_step3_e2e.mjs
 import { chromium } from 'playwright';
 import { watchDialogs } from './lib/dialogs.mjs';
+import { openRule, openRulesList, ruleAction } from './lib/rules.mjs';
 
 const BASE = process.env.MBG_URL || 'http://127.0.0.1:8097';
 const results = [];
@@ -44,10 +45,10 @@ const toasts = page => page.locator('.toast').allInnerTexts().then(x => x.join('
 try {
   let page = await open();
   await page.evaluate(() => window.app.navigateTo('rules'));
-  await page.waitForSelector('[data-rule="cond"]');
+  await openRule(page, 'cond');
 
   // ── preview and save of a rule that reads a device that is not here ──
-  await page.locator('[data-rule="cond"] [data-action="openRuleModal"]').click();
+  await ruleAction(page, 'cond', 'openRuleModal');
   await page.waitForSelector('#ruleModal.active #rlWhen');
   await page.fill('#rlWhen', 'nosuch.x > 1');
   await page.click('#ruleModal [data-action="previewRule"]');
@@ -63,11 +64,18 @@ try {
   await page.evaluate(() => window.app.closeModal('ruleModal'));
   await page.evaluate(() => window.app._loadRules());
   await page.waitForTimeout(600);
-  const pill = page.locator('[data-rule="cond"] [data-rule-inputs]');
-  check('card: an "inputs unknown" pill, amber in shadow', (await pill.count()) === 1 && /warn/.test(await pill.getAttribute('class')),
+  const pill = page.locator('#rulePage [data-rule="cond"] [data-rule-inputs]');
+  check('its page: an "inputs unknown" pill, amber in shadow', (await pill.count()) === 1 && /warn/.test(await pill.getAttribute('class')),
         String(await pill.count()));
-  check('card: the problem in words under the header',
-        /nosuch/.test(await page.locator('[data-rule="cond"] [data-rule-inputs-list]').innerText().catch(() => '')));
+  check('its page: the problem in words',
+        /nosuch/.test(await page.locator('#rulePage [data-rule="cond"] [data-rule-inputs-list]').innerText().catch(() => '')));
+  await openRulesList(page);
+  const row = page.locator('#rulesContent [data-rule="cond"]');
+  check('its row: the pill and the problem in words', (await row.locator('[data-rule-inputs]').count()) === 1 && /nosuch/.test(await row.locator('.rl-why').innerText()),
+        await row.innerText());
+  await page.click('#rulesFilter button:has-text("To check")');
+  check('it is among "To check"', await row.isVisible());
+  await page.click('#rulesFilter button:has-text("All")');
   // put the rule back as it was
   await fetch(BASE + '/api/rules/cond', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(condBefore) });
 
@@ -88,7 +96,7 @@ try {
   });
   await page.evaluate(() => window.app._loadRules());
   await page.waitForTimeout(500);
-  await page.locator('[data-rule="cond"] [data-action="openRuleModal"]').click();
+  await ruleAction(page, 'cond', 'openRuleModal');
   await page.waitForSelector('#ruleModal.active #rlTarget');
   const sel = await page.evaluate(() => {
     const s = document.getElementById('rlTarget');
@@ -102,7 +110,7 @@ try {
   await page.click('#ruleModal [data-rule-save]');
   await page.waitForTimeout(500);
   check('untouched Save sends nothing', sent === null && !(await page.locator('#ruleModal.active').count()), JSON.stringify(sent));
-  await page.locator('[data-rule="cond"] [data-action="openRuleModal"]').click();
+  await ruleAction(page, 'cond', 'openRuleModal');
   await page.waitForSelector('#ruleModal.active #rlTarget');
   await page.fill('#rlLabel', 'Condition with release · edited');
   await page.click('#ruleModal [data-rule-save]');
@@ -112,6 +120,7 @@ try {
   await page.evaluate(() => window.app.closeModal('ruleModal'));
 
   // ── Add rule with nothing to command: what to do, no empty form ──
+  await openRulesList(page);
   await page.click('#rulesAddBtn');
   await page.waitForSelector('#ruleModal.active');
   await page.waitForTimeout(400);
@@ -151,7 +160,7 @@ try {
   });
   await page.route('**/api/endpoints', r => r.fulfill({ json: { endpoints: [] } }));
   await page.evaluate(() => { window.app._devices = null; });
-  await page.locator('[data-rule="cond"] [data-action="openRuleModal"]').click();
+  await ruleAction(page, 'cond', 'openRuleModal');
   await page.waitForSelector('#ruleModal.active #rlTarget');
   const kept = await page.evaluate(() => ({ t: document.getElementById('rlTarget').value, c: document.getElementById('rlCommand').value,
     marked: !!document.querySelector('#rlCommand option[data-not-offered]') }));
@@ -166,9 +175,9 @@ try {
 
   // ── an armed rule opened and saved untouched: no question, no request ──
   let armedPut = null;
-  await page.route('**/api/rules/ov-u1', r => { if (r.request().method() === 'PUT') { armedPut = r.request().postDataJSON(); return r.fulfill({ json: { status: 'unchanged' } }); } return r.continue(); });
+  await page.route('**/api/rules/ov-inv1', r => { if (r.request().method() === 'PUT') { armedPut = r.request().postDataJSON(); return r.fulfill({ json: { status: 'unchanged' } }); } return r.continue(); });
   const seenBefore = page.dlg.seen.length;
-  await page.locator('[data-rule="ov-u1"] [data-action="openRuleModal"]').click();
+  await ruleAction(page, 'ov-inv1', 'openRuleModal');
   await page.waitForSelector('#ruleModal.active #rlTarget');
   await page.waitForTimeout(300);
   await page.click('#ruleModal [data-rule-save]');
@@ -176,19 +185,19 @@ try {
   check('armed rule saved untouched: no "Save an armed rule", no PUT', armedPut === null && page.dlg.seen.length === seenBefore,
         `${JSON.stringify(armedPut)} ${JSON.stringify(page.dlg.seen.slice(seenBefore))}`);
   await page.evaluate(() => window.app.closeModal('ruleModal'));
-  await page.unroute('**/api/rules/ov-u1');
+  await page.unroute('**/api/rules/ov-inv1');
 
   // ── leaving armed: what was not returned to safe is said ──
-  await page.route('**/api/rules/ov-u1/mode', r => r.fulfill({ json: {
+  await page.route('**/api/rules/ov-inv1/mode', r => r.fulfill({ json: {
     status: 'ok', releasing: [], release_warning: 'its target pv-u1 is not here: nothing was sent back to safe' } }));
   await page.evaluate(() => window.app._loadRules());
   await page.waitForTimeout(500);
   page.dlg.answer = true;
-  await page.locator('[data-rule="ov-u1"] [data-action="setRuleMode"]').click();
+  await ruleAction(page, 'ov-inv1', 'setRuleMode');
   await page.waitForTimeout(900);
   check('leaving armed: the release warning is a toast', /not returned to safe|nu a revenit/i.test(await toasts(page)) && /nothing was sent/.test(await toasts(page)),
         await toasts(page));
-  await page.unroute('**/api/rules/ov-u1/mode');
+  await page.unroute('**/api/rules/ov-inv1/mode');
 
   // ── import: what an imported rule reads that is not here ──
   await page.route('**/api/rules/import', r => r.fulfill({ json: { applied: false, ok: 1, total: 1, rules: [

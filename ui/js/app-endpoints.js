@@ -319,7 +319,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const hasTotal = g.aggregates && Object.keys(g.aggregates).some(k => !['units_online', 'units_total', 'units_asleep', 'status'].includes(k));
             const modbusHere = (g.sources || []).some(sx => sx.protocol !== 'http' && sx.protocol !== 'mqtt');
             return `
-            <div class="settings-card" data-group="${this._esc(g.id)}" ${off ? 'style="opacity:.62;"' : ''}>
+            <div class="settings-card${off ? ' not-live' : ''}" data-group="${this._esc(g.id)}">
               <div class="settings-card-header">
                 <h3><i aria-hidden="true" class="bi ${this._esc(this._groupIcon(g))}"></i> ${this._esc(label)}
                   ${label !== g.id ? `<span class="dev-chip">${this._esc(g.id)}</span>` : ''}
@@ -658,12 +658,15 @@ Object.assign(JanitzaMonitor.prototype, {
         const p = this._endpointDetail;
         if (!p || p.id !== endpointId) return;
         const t = (k, d) => this.t(k, d);
+        const mine = this._turn('endpointModal');
         this._srcGroupId = groupId || ((p.groups || [])[0] || {}).id || '';
         const g = this._group(p, this._srcGroupId);
         const s = (g.sources || []).find(x => x.id === sourceId) || null;
         let templates = [];
         try { templates = (await (await fetch('/api/device-templates')).json()).templates || []; }
         catch (e) { console.error(e); }
+        const allowed = await this._protocolsFor((g.route === 'connection' && (!s || s.id === 'default')) ? 'group' : 'source');
+        if (!mine()) return;
         this._srcEditId = s ? s.id : '';
         const proto = s?.protocol || 'tcp';
         // what is stored, verbatim: the form starts from it and sends back
@@ -680,7 +683,6 @@ Object.assign(JanitzaMonitor.prototype, {
         // it may be a tap or HTTP, which a source may not
         const ctx = (g.route === 'connection' && (!s || s.id === 'default')) ? 'group' : 'source';
         this._srcCtx = ctx;
-        const allowed = await this._protocolsFor(ctx);
         const protoList = allowed.includes(proto) ? allowed : [...allowed, proto];
         const PROTO = { ...this._PROTO_LABEL, rtu_tap: t('devices.wizard.rtuTapLabel', 'Modbus RTU tap (listen-only)'),
                         http: t('endpoints.protoHttp', 'Solar API / HTTP JSON') };
@@ -828,7 +830,8 @@ Object.assign(JanitzaMonitor.prototype, {
         const list = this._srcEditId
             ? cur.map(x => x.id === id ? out : this._rawSource(g, x.id))
             : cur.filter(x => x.id !== id).map(x => this._rawSource(g, x.id)).concat([out]);
-        if (await this._saveGroupSources(endpointId, this._srcGroupId, list)) {
+        const mine = this._here('endpointModal');
+        if (await this._saveGroupSources(endpointId, this._srcGroupId, list) && mine()) {
             this.closeModal('endpointModal');
         }
     },
@@ -1021,8 +1024,9 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!cmds.length) return;
         // the only command, or the one asked for; else none until it is chosen
         const cmd = cmds.find(c => c.name === name) || (cmds.length === 1 ? cmds[0] : null);
+        const mine = this._turn('endpointModal');
         await this._cmdLearn(cmds, units);
-        if (this._endpointDetail?.id !== endpointId) return;
+        if (!mine() || this._endpointDetail?.id !== endpointId) return;
         this._cmdCtx = { endpointId, groupId, cmds };
         document.getElementById('endpointModalTitle').textContent = t('commands.title', 'Command');
         document.getElementById('endpointModalBody').innerHTML = `
@@ -1156,6 +1160,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!dryRun && cmd.confirm !== false
             && !await this._confirmCommand(cmd, said, one || t('commands.everyUnit', 'every unit of the group'))) return;
         fb.textContent = ''; out.innerHTML = t('common.loading', 'Loading…');
+        const mine = this._here('endpointModal');
         const rows = [];
         if (dryRun || one) {
             for (const dev of targets) {
@@ -1167,6 +1172,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const r = await this._postCommand(url, read.params, '');
             rows.push(...(r.units || [r]));
         }
+        if (!mine()) return;
         const gate = rows.find(r => r._gate);
         if (gate) { fb.textContent = gate._gate; out.innerHTML = ''; return; }
         out.innerHTML = rows.map(r => this._cmdResultHtml(r)).join('');
@@ -1205,10 +1211,14 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!p || p.id !== endpointId) return;
         const t = (k, d) => this.t(k, d);
         const g = (p.groups || []).find(x => x.id === groupId) || null;
-        this._grpEditId = g ? g.id : '';
+        const mine = this._turn('endpointModal');
         let templates = [];
         try { templates = (await (await fetch('/api/device-templates')).json()).templates || []; }
         catch (e) { console.error(e); }
+        await this._loadDeviceTypes?.();
+        const groupProtos = await this._protocolsFor('group');
+        if (!mine()) return;
+        this._grpEditId = g ? g.id : '';
         this._srcTemplates = templates;
         const role0 = g?.role || 'inverter';
         const proto0 = ((g?.sources || [])[0] || {}).protocol || (p.connection || {}).protocol || 'tcp';
@@ -1216,7 +1226,6 @@ Object.assign(JanitzaMonitor.prototype, {
         const units = (g?.units || []).map(u => u.unit_id).join(', ');
         // the roles a group may hold: the device-type catalog (ADR-0027), the
         // usual five first; a stored role the catalog does not hold is kept
-        await this._loadDeviceTypes?.();
         const usual = ['inverter', 'site', 'meter', 'battery', 'sensor'];
         const moreRoles = (this._KIND_ORDER || []).filter(k => k !== 'other' && !usual.includes(k));
         const roles = [...usual, ...moreRoles, ...(role0 && ![...usual, ...moreRoles].includes(role0) ? [role0] : [])];
@@ -1225,8 +1234,8 @@ Object.assign(JanitzaMonitor.prototype, {
         // the ways a group may be read, from the API (one list with the
         // validation). A tap or a serial line has no field here: it goes on
         // the installation, or on the group's "default" source afterwards
-        const serial = new Set(((await this._protocolsFor('group')) && (this._protocolLists || {}).serial) || this._SERIAL_PROTOCOLS);
-        const protos = (await this._protocolsFor('group')).filter(x => !serial.has(x));
+        const serial = new Set((this._protocolLists || {}).serial || this._SERIAL_PROTOCOLS);
+        const protos = groupProtos.filter(x => !serial.has(x));
         const PROTO = { ...this._PROTO_LABEL, http: t('endpoints.protoHttp', 'Solar API / HTTP JSON') };
         const host0 = (p.connection || {}).host || '';
         document.getElementById('endpointModalTitle').textContent = g
@@ -1400,8 +1409,9 @@ Object.assign(JanitzaMonitor.prototype, {
             ? (p.groups || []).map(x => x.id === id ? out : this._rawGroup(p, x.id))
             : (p.groups || []).map(x => this._rawGroup(p, x.id)).concat([out]);
         // a refusal about this group is said at its field, the rest in the line
-        const at = list.indexOf(out);
+        const at = list.indexOf(out), mine = this._here('endpointModal');
         const ok = await this._saveGroups(endpointId, list, errs => {
+            if (!mine()) { this.showToast('error', this.t('endpoints.saveFail', 'Save failed'), errs.join(' · ')); return; }
             const fields = {}, rest = [];
             for (const e of errs) {
                 const m = new RegExp(`^groups\\[${at}\\]\\.(\\S+?):\\s*(.*)$`).exec(e);
@@ -1411,7 +1421,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 path => this._cbGroupFieldId(path, out, prev || {}) || this._grpFieldId(path));
             fb.textContent = rest.concat(left).join(' · ');
         });
-        if (ok) this.closeModal('endpointModal');
+        if (ok && mine()) this.closeModal('endpointModal');
     },
 
     // a group's error path → its input in the group modal
@@ -1546,7 +1556,7 @@ Object.assign(JanitzaMonitor.prototype, {
         <div class="section-header">
             <h2><button class="btn btn-ghost btn-sm" data-action="closeEndpointDetail" aria-label="${t('common.back', 'Back')}"><i aria-hidden="true" class="bi bi-arrow-left"></i></button>
                 <i aria-hidden="true" class="bi bi-diagram-3"></i> ${this._esc(p.name || p.id)}
-                <span class="dev-chip">${this._esc(p.id)}</span></h2>
+                <span class="dev-chip">${this._esc(p.id)}</span>${this._helpBtn('installation')}</h2>
             <div class="header-actions">
                 <button data-live class="btn btn-secondary btn-sm" ${this._act('testEndpointUi', [p.id], { el: true })}
                         title="${t('endpoints.testHint', 'Asks every unit over every way it is read — the Solar API by URL, Modbus by one read on its own connection. A Modbus probe opens one more client on the datalogger; they serve only a few at once.')}"><i aria-hidden="true" class="bi bi-activity"></i> ${t('endpoints.test', 'Test units')}</button>
@@ -1747,7 +1757,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async _endpointPutNow(id, extra) {
         const p = this._endpointDetail;
-        const fb = document.getElementById('endpointFeedback');
+        const fb = document.getElementById('endpointFeedback'), mine = this._here('endpointModal');
         const rsp = await this._leaseSend(q => fetch(`/api/endpoints/${encodeURIComponent(id)}` + (q ? '?' + q : ''), {
             method: 'PUT', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(this._endpointPutBody(p, extra)),
@@ -1756,12 +1766,12 @@ Object.assign(JanitzaMonitor.prototype, {
             const d = await rsp.json().catch(() => ({}));
             const errs = d.detail?.errors || [d.detail || rsp.statusText];
             const msg = Array.isArray(errs) ? errs.join(' · ') : String(errs);
-            if (fb && document.getElementById('endpointModal')?.classList.contains('active')) {
+            if (fb && mine() && document.getElementById('endpointModal')?.classList.contains('active')) {
                 fb.textContent = msg; fb.className = 'save-feedback err';
             } else this.showToast('error', this.t('endpoints.saveFail', 'Save failed'), msg);
             return false;
         }
-        this.closeModal('endpointModal');
+        if (mine()) this.closeModal('endpointModal');
         this.showToast('success', this.t('endpoints.saved', 'Installation saved'), '');
         const r = await fetch(`/api/endpoints/${encodeURIComponent(id)}`);
         if (r.ok) {
@@ -2017,9 +2027,12 @@ Object.assign(JanitzaMonitor.prototype, {
     // ── add / edit dialog ───────────────────────────────────────────────────
 
     async openEndpointModal(editId = null) {
+        const mine = this._turn('endpointModal');
         let templates = [];
         try { templates = (await (await fetch('/api/device-templates')).json()).templates || []; }
         catch (e) { console.error(e); }
+        const epProtos = await this._protocolsFor('endpoint');
+        if (!mine()) return;
         const p = editId ? (this._endpointDetail?.id === editId ? this._endpointDetail
             : (this._endpoints || []).find(x => x.id === editId)) : null;
         this._endpointEditId = editId;
@@ -2029,7 +2042,6 @@ Object.assign(JanitzaMonitor.prototype, {
         // every other one an operator put in config.yaml (timeouts, retry
         // budgets, illegal-register lists) on the first unrelated edit.
         this._endpointEditConn = { ...conn };
-        const epProtos = await this._protocolsFor('endpoint');
         // A grouped installation keeps its units, its ways of being read and
         // its topics on the group cards. This dialog then owns the name and the
         // output switches — the flat form, sent as-is, once flattened a plant
@@ -2238,6 +2250,7 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         const url = editing
             ? `/api/endpoints/${encodeURIComponent(this._endpointEditId)}` : '/api/endpoints';
+        const mine = this._here('endpointModal');
         const rsp = await this._leaseSend(q => fetch(url + (q ? '?' + q : ''), {
             method: editing ? 'PUT' : 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -2246,10 +2259,11 @@ Object.assign(JanitzaMonitor.prototype, {
         const d = await rsp.json().catch(() => ({}));
         if (!rsp.ok) {
             const errs = d.detail?.errors || [d.detail || rsp.statusText];
-            fb.textContent = Array.isArray(errs) ? errs.join(' · ') : String(errs);
+            const msg = Array.isArray(errs) ? errs.join(' · ') : String(errs);
+            if (mine()) fb.textContent = msg; else this.showToast('error', this.t('endpoints.saveFail', 'Save failed'), msg);
             return;
         }
-        this.closeModal('endpointModal');
+        if (mine()) this.closeModal('endpointModal');
         this.showToast('success', this.t('endpoints.saved', 'Installation saved'),
             (d.devices || []).map(x => x.id).join(', '));
         if (this._endpointDetail && this._endpointDetail.id === body.id

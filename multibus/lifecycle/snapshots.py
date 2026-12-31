@@ -53,10 +53,10 @@ from multibus.core.redact import SECRET_FIELDS, is_redaction_of as _is_redaction
 logger = logging.getLogger(__name__)
 
 BUNDLE_EXTRAS = ("calculated_templates.json",
-                 "rules.yaml", "sequences.yaml", "passkeys.json",
+                 "rules.yaml", "sequences.yaml", "quick_actions.yaml", "drm.yaml", "passkeys.json",
                  "mqtt_discovery.json", "canonical_fields_user.json",
                  "attributes.yaml")               # beside the classic backup set
-ACTING_FILES = ("rules.yaml", "sequences.yaml", "virtual_meters.yaml")      # they write, or are served
+ACTING_FILES = ("rules.yaml", "sequences.yaml", "quick_actions.yaml", "virtual_meters.yaml", "drm.yaml")      # they write, or are served
 RESTORE_JOURNAL = ".restore-journal"
 _INDEX = "index.json"
 _LKG_ZIP = "lkg.zip"
@@ -68,7 +68,7 @@ _SNAP_ID = re.compile(r"\d{8}-\d{6}-\d{4,}")
 _SOURCE_DIR = "source_registers"
 # raised when a bundle gains files an older reader skips: a standby that took one
 # with an older reader takes it again after its update
-BUNDLE_FORMAT = 2
+BUNDLE_FORMAT = 4
 _SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
@@ -332,6 +332,21 @@ def validate_bundle(zf: zipfile.ZipFile, *, allow_nonlan: bool = False,
                         errors.append(f"sequences.yaml[{i}]: {e}")
         except Exception as e:  # noqa: BLE001
             errors.append(f"sequences.yaml: {e}")
+    if "drm.yaml" in names:
+        try:
+            from multibus.control.drm import validate_drm
+            ddoc = yaml.safe_load(zf.read("drm.yaml")) or {}
+            errors.extend(f"drm.yaml: {e}" for e in validate_drm((ddoc.get("drm") if isinstance(ddoc, dict) else None) or {}))
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"drm.yaml: {e}")
+    if "quick_actions.yaml" in names:
+        try:
+            from multibus.control.quick_actions import validate_quick_action
+            qdoc = yaml.safe_load(zf.read("quick_actions.yaml")) or {}
+            for i, raw in enumerate((qdoc.get("quick_actions") if isinstance(qdoc, dict) else None) or []):
+                errors.extend(f"quick_actions.yaml[{i}]: {e}" for e in validate_quick_action(raw))
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"quick_actions.yaml: {e}")
     return errors
 
 
@@ -1051,6 +1066,16 @@ class SnapshotStore:
             return None
         p = self.dir / f"{sid}.zip"
         return p if p.exists() and any(e["id"] == sid for e in self._read_index()) else None
+
+    def texts_of(self, name: str):
+        """One file as every restore point holds it, the oldest first:
+        ``(ts, user, trigger, text)``. A point without it is passed over."""
+        for e in sorted(self._read_index(), key=lambda e: (e["ts"], e["id"])):
+            try:
+                with zipfile.ZipFile(self.dir / f"{e['id']}.zip") as z:
+                    yield e["ts"], str(e.get("user") or ""), str(e.get("trigger") or ""), z.read(name).decode("utf-8")
+            except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+                continue
 
     # ── create / prune / delete ──────────────────────────────────────────────
 

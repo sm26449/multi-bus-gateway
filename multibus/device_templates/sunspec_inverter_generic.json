@@ -1,0 +1,995 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "sunspec_inverter_generic",
+    "name": "SunSpec inverter (generic, int + scale factor)",
+    "vendor": "SunSpec",
+    "model": "Any inverter with SunSpec model 101, 102 or 103 at 40000",
+    "kind": "inverter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Any PV inverter that serves the SunSpec map with integer values and scale factors: the common model at 40002 and inverter model 101 (single phase), 102 (split phase) or 103 (three phase) at 40069, read-only. Values: identity, AC currents, voltages, active, apparent and reactive power, power factor, frequency, lifetime energy, DC current, voltage and power, temperatures, operating state and events. Addressing: SunSpec offsets are counted from the base 40000 and used as they are as the protocol address; a manual that counts from 1 shows every number one higher (40072 for the total current read here at 40071). Function code 3, big-endian. The template needs the base address 40000 and a common model of length 65: on an inverter whose common model is 66 long (for example Kostal Plenticore) every address after it moves by one and this template does not fit. The float models 111-113 do not fit either: set the inverter to 'int + SF' if it lets you choose. Connection: Modbus TCP, usually port 502, or RTU; the unit ID depends on the maker (often 1; SMA uses 126 for its SunSpec map). Points an inverter does not implement answer the SunSpec 'not implemented' value and stay empty. For Fronius and SolarEdge use their own templates.",
+    "source_document": "SunSpec Alliance information models 1, 101 and 103 (https://github.com/sunspec/models, json/model_1.json, model_101.json, model_103.json); cross-read against the SolarEdge 'SunSpec Logging in SolarEdge Inverters' technical note v3.2, the volkszaehler/mbmd SunSpec reader (https://github.com/volkszaehler/mbmd) and the fronius_sunspec_inverter template of this project. Not yet tried on a device.",
+    "protocol": {
+      "transports": [
+        "tcp",
+        "rtu"
+      ],
+      "sunspec": true,
+      "byte_order": "big",
+      "default_unit_id": 1,
+      "max_registers_per_read": 64
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 10,
+        "description": "AC and DC block, energy, status"
+      },
+      "static": {
+        "interval": 3600,
+        "description": "identity strings"
+      }
+    },
+    "categories": {
+      "ac": {
+        "label": "AC measurements",
+        "order": 1
+      },
+      "dc": {
+        "label": "DC side",
+        "order": 2
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 3
+      },
+      "temperature": {
+        "label": "Temperatures",
+        "order": 4
+      },
+      "status": {
+        "label": "Status",
+        "order": 5
+      },
+      "alarms": {
+        "label": "Alarms",
+        "order": 6
+      },
+      "identity": {
+        "label": "Device identity",
+        "order": 7
+      },
+      "sf": {
+        "label": "SunSpec scale factors",
+        "order": 8
+      }
+    },
+    "canonical": false,
+    "identify": {
+      "registers": [
+        {
+          "address": 40000,
+          "register_type": "holding",
+          "data_type": "uint32",
+          "equals": 1400204883
+        },
+        {
+          "address": 40069,
+          "register_type": "holding",
+          "data_type": "uint16",
+          "in": [
+            101,
+            102,
+            103
+          ]
+        }
+      ]
+    },
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the published SunSpec register map and not yet tried on a device. Compare the first values with the inverter's own display before you rely on them."
+      },
+      {
+        "level": "warning",
+        "text": "Check that this template fits: register 40000 must read 'SunS' (1400204883 as uint32) and SunSpec model ID (40069) must read 101, 102 or 103. If 40070 holds that number instead, the common model is one register longer and all values here would be wrong.",
+        "fields": [
+          "model_id"
+        ]
+      },
+      {
+        "level": "info",
+        "text": "Many inverters switch their Modbus port off at night together with the inverter, so no answer after dusk is normal."
+      },
+      {
+        "level": "info",
+        "text": "If a read answers 'illegal data address' (a register this model or firmware does not have), set the device's max gap to 0 or list the address in its illegal registers: the other values keep reading."
+      }
+    ],
+    "registers": [
+      {
+        "address": 40004,
+        "name": "manufacturer",
+        "label": "Manufacturer",
+        "unit": "",
+        "data_type": "string:16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "40004. Common model, Mn. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 40020,
+        "name": "model",
+        "label": "Model",
+        "unit": "",
+        "data_type": "string:16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "40020. Common model, Md. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 40044,
+        "name": "firmware_rev",
+        "label": "Firmware version",
+        "unit": "",
+        "data_type": "string:8",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "40044. Common model, Vr. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 40052,
+        "name": "serial",
+        "label": "Serial number",
+        "unit": "",
+        "data_type": "string:16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "40052. Common model, SN. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 40069,
+        "name": "model_id",
+        "label": "SunSpec model ID",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "40069. Inverter model block ID: 101 single phase, 102 split phase, 103 three phase. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "enum": {
+          "101": "Single phase",
+          "102": "Split phase",
+          "103": "Three phase"
+        },
+        "entity_category": "diagnostic",
+        "nan": true
+      },
+      {
+        "address": 40071,
+        "name": "current_total",
+        "label": "Total current",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40071. A, AC total current. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "a_sf",
+        "nan": true
+      },
+      {
+        "address": 40072,
+        "name": "current_l1",
+        "label": "L1 current",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40072. AphA. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "a_sf",
+        "nan": true
+      },
+      {
+        "address": 40073,
+        "name": "current_l2",
+        "label": "L2 current",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40073. AphB, not implemented on single phase. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "a_sf",
+        "nan": true
+      },
+      {
+        "address": 40074,
+        "name": "current_l3",
+        "label": "L3 current",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40074. AphC, not implemented on single phase. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "a_sf",
+        "nan": true
+      },
+      {
+        "address": 40075,
+        "name": "a_sf",
+        "label": "AC current scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40075. Scale factor (power of ten) for the values above it. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40076,
+        "name": "voltage_l1_l2",
+        "label": "L1-L2 voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40076. PPVphAB. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "v_sf",
+        "nan": true
+      },
+      {
+        "address": 40077,
+        "name": "voltage_l2_l3",
+        "label": "L2-L3 voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40077. PPVphBC. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "v_sf",
+        "nan": true
+      },
+      {
+        "address": 40078,
+        "name": "voltage_l3_l1",
+        "label": "L3-L1 voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40078. PPVphCA. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "v_sf",
+        "nan": true
+      },
+      {
+        "address": 40079,
+        "name": "voltage_l1_n",
+        "label": "L1-N voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40079. PhVphA. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "v_sf",
+        "nan": true
+      },
+      {
+        "address": 40080,
+        "name": "voltage_l2_n",
+        "label": "L2-N voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40080. PhVphB. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "v_sf",
+        "nan": true
+      },
+      {
+        "address": 40081,
+        "name": "voltage_l3_n",
+        "label": "L3-N voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40081. PhVphC. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "v_sf",
+        "nan": true
+      },
+      {
+        "address": 40082,
+        "name": "v_sf",
+        "label": "AC voltage scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40082. Scale factor (power of ten) for the values above it. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40083,
+        "name": "power_active_total",
+        "label": "Active power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40083. W, AC active power. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "w_sf",
+        "nan": true
+      },
+      {
+        "address": 40084,
+        "name": "w_sf",
+        "label": "Active power scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40084. Scale factor (power of ten) for the values above it. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40085,
+        "name": "frequency",
+        "label": "Grid frequency",
+        "unit": "Hz",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40085. Hz. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "hz_sf",
+        "nan": true
+      },
+      {
+        "address": 40086,
+        "name": "hz_sf",
+        "label": "Frequency scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40086. Scale factor (power of ten) for the values above it. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40087,
+        "name": "power_apparent_total",
+        "label": "Apparent power",
+        "unit": "VA",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40087. VA. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "va_sf",
+        "nan": true
+      },
+      {
+        "address": 40088,
+        "name": "va_sf",
+        "label": "Apparent power scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40088. Scale factor (power of ten) for the values above it. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40089,
+        "name": "power_reactive_total",
+        "label": "Reactive power",
+        "unit": "var",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "40089. VAr. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "var_sf",
+        "nan": true
+      },
+      {
+        "address": 40090,
+        "name": "var_sf",
+        "label": "Reactive power scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40090. Scale factor (power of ten) for the values above it. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40091,
+        "name": "power_factor_total",
+        "label": "Power factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "40091. PF: a percentage in SunSpec, divided by 100 here to give the -1..1 fraction. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "pf_sf",
+        "nan": true
+      },
+      {
+        "address": 40092,
+        "name": "pf_sf",
+        "label": "Power factor scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40092. Scale factor (power of ten) for the values above it. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40093,
+        "name": "energy_active_generated",
+        "label": "Lifetime energy",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "fast",
+        "description": "40093. WH, lifetime AC energy (32 bit accumulator). Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "wh_sf",
+        "monotonic": true,
+        "nan": [
+          0,
+          4294967295
+        ]
+      },
+      {
+        "address": 40095,
+        "name": "wh_sf",
+        "label": "Energy scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40095. Scale factor (power of ten) for the values above it. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40096,
+        "name": "current_dc",
+        "label": "DC current",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "dc",
+        "poll_group": "fast",
+        "description": "40096. DCA. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "dca_sf",
+        "nan": true
+      },
+      {
+        "address": 40097,
+        "name": "dca_sf",
+        "label": "DC current scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40097. Scale factor (power of ten) for the values above it. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40098,
+        "name": "voltage_dc",
+        "label": "DC voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "dc",
+        "poll_group": "fast",
+        "description": "40098. DCV. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "dcv_sf",
+        "nan": true
+      },
+      {
+        "address": 40099,
+        "name": "dcv_sf",
+        "label": "DC voltage scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40099. Scale factor (power of ten) for the values above it. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40100,
+        "name": "power_dc",
+        "label": "DC power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "dc",
+        "poll_group": "fast",
+        "description": "40100. DCW. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "dcw_sf",
+        "nan": true
+      },
+      {
+        "address": 40101,
+        "name": "dcw_sf",
+        "label": "DC power scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40101. Scale factor (power of ten) for the values above it. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40102,
+        "name": "temperature_cabinet",
+        "label": "Cabinet temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "temperature",
+        "poll_group": "fast",
+        "description": "40102. TmpCab. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "tmp_sf",
+        "nan": true
+      },
+      {
+        "address": 40103,
+        "name": "temperature_heatsink",
+        "label": "Heatsink temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "temperature",
+        "poll_group": "fast",
+        "description": "40103. TmpSnk. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "tmp_sf",
+        "nan": true
+      },
+      {
+        "address": 40104,
+        "name": "temperature_transformer",
+        "label": "Transformer temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "temperature",
+        "poll_group": "fast",
+        "description": "40104. TmpTrns. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "tmp_sf",
+        "nan": true
+      },
+      {
+        "address": 40105,
+        "name": "temperature_other",
+        "label": "Other temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "temperature",
+        "poll_group": "fast",
+        "description": "40105. TmpOt. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "scale_from": "tmp_sf",
+        "nan": true
+      },
+      {
+        "address": 40106,
+        "name": "tmp_sf",
+        "label": "Temperature scale factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "sf",
+        "poll_group": "fast",
+        "description": "40106. Scale factor (power of ten) for the values above it. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true,
+        "defaults": {
+          "mqtt": {
+            "enabled": false,
+            "topic": ""
+          },
+          "influxdb": {
+            "enabled": false,
+            "measurement": "",
+            "tags": {}
+          },
+          "ui": {
+            "show_on_dashboard": false,
+            "widget": "value"
+          }
+        }
+      },
+      {
+        "address": 40107,
+        "name": "operating_state",
+        "label": "Operating state",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "fast",
+        "description": "40107. St, operating state (code; the text is in status_text). Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true
+      },
+      {
+        "address": 40108,
+        "name": "vendor_state",
+        "label": "Vendor state",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "fast",
+        "description": "40108. StVnd, vendor specific operating state. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true
+      },
+      {
+        "address": 40109,
+        "name": "event_flags_1",
+        "label": "Events 1",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "alarms",
+        "poll_group": "fast",
+        "description": "40109. Evt1, SunSpec event bits. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "bits": {
+          "0": "Ground fault",
+          "1": "DC over voltage",
+          "2": "AC disconnect open",
+          "3": "DC disconnect open",
+          "4": "Grid disconnect",
+          "5": "Cabinet open",
+          "6": "Manual shutdown",
+          "7": "Over temperature",
+          "8": "Over frequency",
+          "9": "Under frequency",
+          "10": "AC over voltage",
+          "11": "AC under voltage",
+          "12": "Blown string fuse",
+          "13": "Under temperature",
+          "14": "Memory loss",
+          "15": "Hardware test failure"
+        },
+        "nan": true
+      },
+      {
+        "address": 40113,
+        "name": "vendor_event_flags_1",
+        "label": "Vendor events 1",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "alarms",
+        "poll_group": "fast",
+        "description": "40113. EvtVnd1, vendor defined event bits. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true
+      },
+      {
+        "address": 40115,
+        "name": "vendor_event_flags_2",
+        "label": "Vendor events 2",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "alarms",
+        "poll_group": "fast",
+        "description": "40115. EvtVnd2, vendor defined event bits. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true
+      },
+      {
+        "address": 40117,
+        "name": "vendor_event_flags_3",
+        "label": "Vendor events 3",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "alarms",
+        "poll_group": "fast",
+        "description": "40117. EvtVnd3, vendor defined event bits. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true
+      },
+      {
+        "address": 40119,
+        "name": "vendor_event_flags_4",
+        "label": "Vendor events 4",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "alarms",
+        "poll_group": "fast",
+        "description": "40119. EvtVnd4, vendor defined event bits. Source: SunSpec models 1 and 101/103, cross-read against the SolarEdge SunSpec note and mbmd.",
+        "nan": true
+      }
+    ],
+    "calculated": [
+      {
+        "name": "status_text",
+        "label": "Status",
+        "expr": "operating_state",
+        "poll_group": "fast",
+        "topic": "status/text",
+        "influxdb": false,
+        "category": "status",
+        "enum": {
+          "1": "Off",
+          "2": "Sleeping",
+          "3": "Starting",
+          "4": "MPPT",
+          "5": "Throttled",
+          "6": "Shutting down",
+          "7": "Fault",
+          "8": "Standby"
+        }
+      },
+      {
+        "name": "status_alarm",
+        "label": "Alarm",
+        "expr": "1 if operating_state == 7 else 0",
+        "poll_group": "fast",
+        "topic": "status/alarm",
+        "measurement": "status",
+        "category": "status"
+      },
+      {
+        "name": "status_active",
+        "label": "Feeding the grid",
+        "expr": "1 if (operating_state == 4 or operating_state == 5) else 0",
+        "poll_group": "fast",
+        "topic": "status/active",
+        "measurement": "status",
+        "category": "status"
+      }
+    ]
+  }
+}

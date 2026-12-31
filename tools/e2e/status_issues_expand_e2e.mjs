@@ -19,6 +19,7 @@ try {
   const page = await ctx.newPage();
   page.setDefaultTimeout(20000);
   await page.goto(BASE + '/'); await page.waitForLoadState('networkidle');
+  await page.waitForFunction(() => typeof app !== 'undefined' && app.currentPage);       // the page is up, also on a busy host
   const later = page.locator('button:has-text("Later")'); if (await later.count()) await later.first().click().catch(() => {});
 
   const render = expanded => page.evaluate(exp => {

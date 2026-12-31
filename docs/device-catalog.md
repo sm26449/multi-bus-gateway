@@ -4,7 +4,7 @@
 
 Every built-in device map, with its Modbus transport (function code + byte/word order), the exact register table, and the **source it was verified against**. We do not fabricate maps — each entry cites its provenance. **Confidence varies by entry:** some are *vendor-verified* (confirmed against the manufacturer manual or a field-tested driver — e.g. ABB B23 vs the ABB manual, Schneider iEM3000 vs volkszaehler/mbmd, Carlo Gavazzi EM24 vs Victron), while others are *community-sourced* and their description says to verify against your specific unit's manual before billing-grade use (e.g. the Eastron SDM entries). Read each entry's Source line. `scale` is a divisor — engineering value = raw / scale.
 
-**35 device maps.**
+**85 device maps.**
 
 | Map | Vendor | Model | Registers | Transport |
 |---|---|---|---|---|
@@ -12,12 +12,25 @@ Every built-in device map, with its Modbus transport (function code + byte/word 
 | [ABB B21 (single-phase)](#abb-b21-single-phase) | ABB | B21 (System pro M compact) | 10 | FC03 / big |
 | [ABB B23 (3-phase)](#abb-b23-3-phase) | ABB | B23 (System pro M compact) | 32 | FC03 / big |
 | [ABB Terra AC wallbox](#abb-terra-ac-wallbox) | ABB | Terra AC (firmware 1.8 and newer, models with Modbus) | 17 | FC03 / big |
+| [Alfen Eve charging station (one socket)](#alfen-eve-charging-station-one-socket) | Alfen | Eve Single, Eve Double and other NG9xx platform stations | 27 | FC03 / big |
+| [Alfen Eve charging station (station data)](#alfen-eve-charging-station-station-data) | Alfen | Eve Single, Eve Double and other NG9xx platform stations | 8 | FC03 / big |
 | [BLE sensor (Theengs / BTHome → MQTT)](#ble-sensor-theengs--bthome--mqtt) | Theengs | BLE advertisement sensor | 5 | MQTT |
 | [Carlo Gavazzi EM24 (AV5/AV53, 3-phase)](#carlo-gavazzi-em24-av5av53-3-phase) | Carlo Gavazzi | EM24-DIN AV5(3) | 17 | FC03 / little |
+| [Carlo Gavazzi EM340 / EM330 (3-phase)](#carlo-gavazzi-em340--em330-3-phase) | Carlo Gavazzi | EM340, EM330, ET340, ET330 with RS485 (S1) | 35 | FC03 / little |
+| [Carlo Gavazzi EM540 / EM530 (3-phase)](#carlo-gavazzi-em540--em530-3-phase) | Carlo Gavazzi | EM540, EM530 with RS485 (S1) | 35 | FC03 / little |
+| [Carlo Gavazzi ET112 / EM112 / EM111 (1-phase)](#carlo-gavazzi-et112--em112--em111-1-phase) | Carlo Gavazzi | ET112, EM112, EM111, EM110 with RS485 (S1) | 11 | FC03 / little |
+| [Chint DDSU666 (1-phase, stand-alone)](#chint-ddsu666-1-phase-stand-alone) | Chint | DDSU666 with RS485 | 8 | FC03 / big |
+| [Chint DTSU666 (3-phase, stand-alone)](#chint-dtsu666-3-phase-stand-alone) | Chint | DTSU666 with RS485 (also DSSU666, 3-wire) | 30 | FC03 / big |
+| [Daikin Altherma 3 through HomeHub (EKRHH)](#daikin-altherma-3-through-homehub-ekrhh) | Daikin | EKRHH HomeHub with an Altherma 3 air-to-water heat pump | 37 | FC03+FC04 / big |
 | [Delta VFD-EL frequency drive](#delta-vfd-el-frequency-drive) | Delta Electronics | VFD-EL (e.g. VFD022EL43A) | 16 | FC03 / big |
-| [Deye single-phase hybrid inverter (read-only)](#deye-single-phase-hybrid-inverter-read-only) | Deye | SUN-xK-SG0xLP1 (e.g. SUN-8K-SG05LP1-EU) | 128 | FC03 / little |
+| [Deye single-phase hybrid inverter](#deye-single-phase-hybrid-inverter) | Deye | SUN-xK-SG0xLP1 (e.g. SUN-8K-SG05LP1-EU) | 128 | FC03 / little |
 | [Eastron SDM120 (single-phase)](#eastron-sdm120-single-phase) | Eastron | SDM120 Modbus | 35 | FC03+FC04 / big |
+| [Eastron SDM230-Modbus (1-phase)](#eastron-sdm230-modbus-1-phase) | Eastron | SDM230-Modbus / SDM230-Modbus MID | 13 | FC04 / big |
 | [Eastron SDM630 (3-phase)](#eastron-sdm630-3-phase) | Eastron | SDM630 Modbus V2 | 29 | FC04 / big |
+| [Eastron SDM72D-M V2 (3-phase)](#eastron-sdm72d-m-v2-3-phase) | Eastron | SDM72D-M V2 (SDM72D-M-2, SDM72DM-V2) | 32 | FC04 / big |
+| [FoxESS H1 hybrid inverter (first generation, LAN port)](#foxess-h1-hybrid-inverter-first-generation-lan-port) | FoxESS | H1-x.0-E, AC1 (first generation, read through the LAN port) | 22 | FC03 / big |
+| [FoxESS H3 hybrid inverter (first generation)](#foxess-h3-hybrid-inverter-first-generation) | FoxESS | H3-x.0-E, AC3, AIO-H3 (and rebadged versions, for example Kuara H3) | 48 | FC03 / big |
+| [FoxESS H3 Smart / H3 Pro hybrid inverter](#foxess-h3-smart--h3-pro-hybrid-inverter) | FoxESS | H3 Smart, H3 Pro (and rebadged versions, for example A-Tronix AX Plus) | 72 | FC03 / big |
 | [Fronius Smart Meter 65A-3 (RTU)](#fronius-smart-meter-65a-3-rtu) | Fronius | Smart Meter 65A-3 | 30 | FC03 / little |
 | [Fronius inverter (Solar API / HTTP-JSON)](#fronius-inverter-solar-api--http-json) | — | — | 7 | HTTP/JSON |
 | [Fronius inverter, per-phase AC (Solar API / HTTP-JSON)](#fronius-inverter-per-phase-ac-solar-api--http-json) | — | — | 6 | HTTP/JSON |
@@ -25,20 +38,57 @@ Every built-in device map, with its Modbus transport (function code + byte/word 
 | [Fronius installation (Solar API site totals)](#fronius-installation-solar-api-site-totals) | — | — | 9 | HTTP/JSON |
 | [Fronius SunSpec inverter (int+SF, via datalogger)](#fronius-sunspec-inverter-intsf-via-datalogger) | Fronius | Symo / Primo / Eco (SunSpec 103) | 69 | FC03 / big |
 | [Fronius SunSpec meter (int+SF, via datalogger)](#fronius-sunspec-meter-intsf-via-datalogger) | Fronius | Smart Meter 63A/50kA (SunSpec 203) | 48 | FC03 / big |
+| [Generator transfer (ESP32)](#generator-transfer-esp32) | multibus.dev | KC868-A6 | 15 | MQTT |
 | [go-e Charger (Modbus TCP)](#go-e-charger-modbus-tcp) | go-e | go-e Charger Gemini / HOMEfix / HOME+ (Modbus TCP API v2) | 16 | FC03+FC04 / big |
+| [GoodWe ET / EH / BT / BH hybrid inverter](#goodwe-et--eh--bt--bh-hybrid-inverter) | GoodWe | ET, EH, BT, BH series (high voltage battery) | 66 | FC03 / big |
+| [Growatt SPA AC-coupled storage](#growatt-spa-ac-coupled-storage) | Growatt | SPA 3000-6000TL BL (single phase) | 36 | FC03+FC04 / big |
+| [Growatt SPH hybrid inverter](#growatt-sph-hybrid-inverter) | Growatt | SPH 3000-6000TL and SPH 7000-10000TL-HU (single phase) | 57 | FC03+FC04 / big |
+| [Growatt SPH TL3 three-phase hybrid inverter](#growatt-sph-tl3-three-phase-hybrid-inverter) | Growatt | SPH 4000-10000TL3 BH and BH-UP (three phase) | 67 | FC03+FC04 / big |
+| [Growatt TL3-X three-phase string inverter](#growatt-tl3-x-three-phase-string-inverter) | Growatt | MOD TL3-X, MID TL3-X, MAC and MAX TL3-X | 62 | FC03+FC04 / big |
+| [Growatt TL-X and TL-XH inverter](#growatt-tl-x-and-tl-xh-inverter) | Growatt | MIN TL-X, MIN TL-XH, MOD TL3-XH and MID TL3-XH | 62 | FC03+FC04 / big |
 | [Huawei DTSU666-H meter (via SUN2000)](#huawei-dtsu666-h-meter-via-sun2000) | Huawei | DTSU666-H / DDSU666-H power meter behind a SUN2000 | 21 | FC03 / big |
 | [Huawei LUNA2000 battery (via SUN2000)](#huawei-luna2000-battery-via-sun2000) | Huawei | LUNA2000 behind a SUN2000 hybrid inverter | 23 | FC03 / big |
 | [Huawei SUN2000 inverter](#huawei-sun2000-inverter) | Huawei | SUN2000 (KTL-L1 / KTL-M0/M1/M2 and similar) | 56 | FC03 / big |
+| [KEBA KeContact P30 wallbox](#keba-kecontact-p30-wallbox) | KEBA | KeContact P30 c-series and x-series | 17 | FC03 / big |
+| [KEBA KeContact P40 wallbox](#keba-kecontact-p40-wallbox) | KEBA | KeContact P40 and P40 Pro | 17 | FC03 / big |
+| [Kostal Plenticore inverter](#kostal-plenticore-inverter) | Kostal | PLENTICORE plus, PLENTICORE G2/G3, PLENTICORE BI, PIKO IQ | 74 | FC03 / little |
 | [Generic MQTT (JSON)](#generic-mqtt-json) | Generic | MQTT JSON source | 3 | MQTT |
+| [NIBE S-series ground source heat pump](#nibe-s-series-ground-source-heat-pump) | NIBE | S1155, S1255, S1156, S1256 (ground source) | 42 | FC03+FC04 / little |
+| [NIBE S-series air/water heat pump with indoor module](#nibe-s-series-airwater-heat-pump-with-indoor-module) | NIBE | VVM S320, VVM S325, S320, S325, S330, S332 with an outdoor unit F2040, F2120, S2125 | 40 | FC03+FC04 / little |
+| [Orno OR-WE-516 / OR-WE-517 (3-phase)](#orno-or-we-516--or-we-517-3-phase) | Orno | OR-WE-516, OR-WE-517 | 35 | FC03 / big |
+| [Panasonic Aquarea with HeishaMon (MQTT)](#panasonic-aquarea-with-heishamon-mqtt) | Panasonic | Aquarea H, J, K and L series air-to-water heat pumps with a HeishaMon board | 51 | MQTT |
+| [Phoenix Contact EMpro EEM-MA370 / MA371 (3-phase)](#phoenix-contact-empro-eem-ma370--ma371-3-phase) | Phoenix Contact | EEM-MA370, EEM-MA371, EEM-MB370 | 13 | FC03 / little |
 | [Pylontech CAN (BMS → inverter link, listen-only)](#pylontech-can-bms--inverter-link-listen-only) | Pylontech (protocol) | Pylontech-compatible BMS CAN | 30 | CAN (listen-only) |
 | [Samsung MIM-B19N Modbus interface (DVM / EHS)](#samsung-mim-b19n-modbus-interface-dvm--ehs) | Samsung | MIM-B19N / MIM-B19NT | 60 | FC03 / big |
 | [Schneider iEM3000 (3-phase)](#schneider-iem3000-3-phase) | Schneider Electric | iEM3150 / iEM3155 / iEM3255 / iEM3455 / iEM3555 | 76 | FC03 / big |
+| [Schneider PowerLogic PM5000 (3-phase)](#schneider-powerlogic-pm5000-3-phase) | Schneider Electric | PM5110, PM5111, PM5310, PM5320, PM5330, PM5331, PM5340, PM5341, PM5560, PM5561, PM5563, PM5570, PM5580, PM5650, PM5660, PM5661, PM5760, PM5761 | 32 | FC03 / big |
 | [Seplos BMS V3 bank (via seplos-bms-mqtt)](#seplos-bms-v3-bank-via-seplos-bms-mqtt) | Seplos | BMS V3 bank | 28 | MQTT |
 | [Seplos BMS V3 (via seplos-bms-mqtt)](#seplos-bms-v3-via-seplos-bms-mqtt) | Seplos | BMS V3 | 58 | MQTT |
 | [Seplos BMS V2 pack (ASCII protocol, read-only)](#seplos-bms-v2-pack-ascii-protocol-read-only) | Seplos | BMS V2 | 107 | Seplos V2 ASCII (virtual map) |
 | [Seplos BMS V2 pack (inter-pack tap, listen-only)](#seplos-bms-v2-pack-inter-pack-tap-listen-only) | Seplos | BMS V2 | 22 | Seplos V2 ASCII (virtual map) |
 | [Seplos BMS V3 pack (RTU tap, listen-only)](#seplos-bms-v3-pack-rtu-tap-listen-only) | Seplos | BMS V3 | 84 | RTU tap FC01+FC04 / big |
+| [Shelly Pro EM / EM Gen3 single-phase meters (HTTP)](#shelly-pro-em--em-gen3-single-phase-meters-http) | Shelly | Pro EM-50, EM Gen3, Pro 3EM in the monophase profile | 25 | HTTP/JSON |
+| [Shelly PM Mini single-phase meter (HTTP)](#shelly-pm-mini-single-phase-meter-http) | Shelly | Plus PM Mini, PM Mini Gen3 and other devices with a PM1 component | 7 | HTTP/JSON |
+| [Shelly Plus / Pro relay or plug with metering (HTTP)](#shelly-plus--pro-relay-or-plug-with-metering-http) | Shelly | Plus 1PM, Plus 2PM, Pro 1PM, Pro 2PM, Pro 4PM, Plus Plug S, Plug S Gen3 and later relays | 9 | HTTP/JSON |
+| [Shelly Pro 3EM three-phase meter (HTTP)](#shelly-pro-3em-three-phase-meter-http) | Shelly | Pro 3EM, Pro 3EM-400, 3EM-63 Gen3 in the triphase profile | 30 | HTTP/JSON |
+| [Siemens SENTRON PAC2200 / PAC3200 (3-phase)](#siemens-sentron-pac2200--pac3200-3-phase) | Siemens | SENTRON PAC2200, PAC3200 | 36 | FC03 / big |
+| [SMA Sunny Tripower Smart Energy (hybrid)](#sma-sunny-tripower-smart-energy-hybrid) | SMA | STP5.0-3SE-40 to STP10.0-3SE-40 | 49 | FC03 / big |
+| [SMA inverter (SMA Modbus profile)](#sma-inverter-sma-modbus-profile) | SMA | Sunny Boy and Sunny Tripower PV inverters | 42 | FC03 / big |
+| [SMA Sunny Boy Storage](#sma-sunny-boy-storage) | SMA | SBS3.7-10, SBS5.0-10, SBS6.0-10 | 43 | FC03 / big |
+| [Socomec COUNTIS E33 / E34 / E43 / E44 (3-phase)](#socomec-countis-e33--e34--e43--e44-3-phase) | Socomec | COUNTIS E33, E34, E43, E44 with RS485 Modbus | 29 | FC03 / big |
+| [Socomec DIRIS A-10 (3-phase)](#socomec-diris-a-10-3-phase) | Socomec | DIRIS A-10 with RS485 Modbus (48250401) | 30 | FC03 / big |
+| [SolarEdge battery 1 (via the inverter)](#solaredge-battery-1-via-the-inverter) | SolarEdge | First DC-coupled battery behind a SolarEdge StorEdge / Home Hub inverter | 18 | FC03 / little |
+| [SolarEdge meter 1 (via the inverter)](#solaredge-meter-1-via-the-inverter) | SolarEdge | First Modbus meter behind a SolarEdge inverter | 42 | FC03 / big |
+| [SolarEdge inverter (SunSpec)](#solaredge-inverter-sunspec) | SolarEdge | Single and three phase inverters with SetApp or display (SunSpec map) | 39 | FC03 / big |
+| [Solis hybrid inverter (S5, S6)](#solis-hybrid-inverter-s5-s6) | Solis (Ginlong) | Solis S5 and S6 hybrid inverters, single and three phase (RHI, S5-EH, S6-EH) | 71 | FC04 / big |
+| [Solis string inverter](#solis-string-inverter) | Solis (Ginlong) | Solis single-phase 0.7-10K and three-phase 3-136K grid-connected inverters | 52 | FC04 / big |
+| [Stiebel Eltron / Tecalor heat pump with WPM (ISG)](#stiebel-eltron--tecalor-heat-pump-with-wpm-isg) | Stiebel Eltron | WPMsystem, WPM 3 and WPM 3i controllers behind an ISG web or ISG plus | 59 | FC03+FC04 / big |
+| [Stiebel Eltron LWZ / Tecalor THZ ventilation heat pump (ISG)](#stiebel-eltron-lwz--tecalor-thz-ventilation-heat-pump-isg) | Stiebel Eltron | LWZ and LWA integral ventilation units, Tecalor THZ, behind an ISG web or ISG plus | 52 | FC03+FC04 / big |
+| [Sungrow SG string inverter](#sungrow-sg-string-inverter) | Sungrow | SG-RS, SG-RT, SG-CX, SG-KTL-M and similar string inverters | 61 | FC04 / little |
+| [Sungrow SH hybrid inverter](#sungrow-sh-hybrid-inverter) | Sungrow | SH-RS, SH-RT and SH-T residential hybrids, MG-RL | 75 | FC04 / little |
+| [SunSpec inverter (generic, int + scale factor)](#sunspec-inverter-generic-int--scale-factor) | SunSpec | Any inverter with SunSpec model 101, 102 or 103 at 40000 | 47 | FC03 / big |
 | [Tasmota device (relays, energy, Wi-Fi)](#tasmota-device-relays-energy-wi-fi) | Tasmota | any Tasmota device | 12 | MQTT |
+| [Victron EV Charging Station](#victron-ev-charging-station) | Victron Energy | EV Charging Station and EV Charging Station NS (AC22, AC22E, AC22NS, 32A V2, 32A NS V2) | 17 | FC03 / big |
 | [Victron GX (Venus OS) over MQTT](#victron-gx-venus-os-over-mqtt) | Victron Energy | GX device (Cerbo, Ekrano, Venus GX) | 38 | MQTT |
 | [Waveshare Modbus relay, 8 channels](#waveshare-modbus-relay-8-channels) | Waveshare | Modbus RTU Relay 8-ch / Modbus POE ETH Relay | 10 | FC01+FC03 / big |
 | [Waveshare Modbus relay, 8 channels + 8 inputs](#waveshare-modbus-relay-8-channels--8-inputs) | Waveshare | Modbus RTU Relay (D), 8-ch | 26 | FC01+FC02+FC03 / big |
@@ -127,6 +177,7 @@ _Large built-in map (4126 registers) — not dumped here._ Categories: thd_harmo
 
 **id** `abb_terra_ac` · **vendor** ABB · **model** Terra AC (firmware 1.8 and newer, models with Modbus) · **version** 0.1.0 · **registers** 17
 
+- **Preview, untested:** made from published register maps, not yet tried on a device
 - **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
 - **Source / provenance:** ABB Terra AC Charger Modbus Communication v1.11 (March 2025); error codes from the Terra AC user manual V004, section 6.2. Not checked on a charger.
 
@@ -158,6 +209,75 @@ _Large built-in map (4126 registers) — not dumped here._ Categories: thd_harmo
 |---|---|---|---|
 | `ev_status` | `ev_status` | `(charging_state_word // 256) % 128` | 6 states |
 | `ev_connected` | `ev_connected` | `1 if 1 <= (charging_state_word // 256) % 128 <= 4 else 0` | — |
+
+## Alfen Eve charging station (one socket)
+
+**id** `alfen_eve` · **vendor** Alfen · **model** Eve Single, Eve Double and other NG9xx platform stations · **version** 0.1.0 · **registers** 27
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Alfen, Implementation of Modbus Slave TCP/IP for Alfen NG9xx platform, v2.3, 2020-10-30 (https://taphome.com/compatibility/devices/alfen-socket/manufacturer/modbus-register-mapping.pdf); cross-read with tabnul/alfen-eve-modbus-ha (https://github.com/tabnul/alfen-eve-modbus-ha) and evcc charger/alfen.go (https://github.com/evcc-io/evcc/blob/master/charger/alfen.go)
+
+> One socket of an Alfen Eve charging station (NG9xx platform) over Modbus TCP: port 502, function 3, big-endian, the register numbers of the maker's document used as they are.
+
+The unit id is the socket: 1 for the first, 2 for the second socket of an Eve Double (add a second device). The station's own data (unit 200) is in the template alfen_eve_station.
+
+Modbus needs the Active Load Balancing licence and is switched on with the ACE Service Installer: Active balancing, data source Energy Management System, protocol TCP/IP. The station takes at most two Modbus masters at a time.
+
+This template only reads. A station that expects an energy manager goes back to its safe current when nobody writes a setpoint within the validity time: that is how it works, not a fault of the reading.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 306 / 0x0132 | `voltage_l1_n` | Voltage L1-N | float | 1 | V | fast |
+| 308 / 0x0134 | `voltage_l2_n` | Voltage L2-N | float | 1 | V | fast |
+| 310 / 0x0136 | `voltage_l3_n` | Voltage L3-N | float | 1 | V | fast |
+| 318 / 0x013E | `current_n` | Neutral current | float | 1 | A | fast |
+| 320 / 0x0140 | `current_l1` | Current L1 | float | 1 | A | fast |
+| 322 / 0x0142 | `current_l2` | Current L2 | float | 1 | A | fast |
+| 324 / 0x0144 | `current_l3` | Current L3 | float | 1 | A | fast |
+| 328 / 0x0148 | `power_factor_l1` | Power factor L1 | float | 1 | — | energy |
+| 330 / 0x014A | `power_factor_l2` | Power factor L2 | float | 1 | — | energy |
+| 332 / 0x014C | `power_factor_l3` | Power factor L3 | float | 1 | — | energy |
+| 334 / 0x014E | `power_factor_total` | Power factor | float | 1 | — | energy |
+| 336 / 0x0150 | `frequency` | Frequency | float | 1 | Hz | energy |
+| 338 / 0x0152 | `power_active_l1` | Power L1 | float | 1 | W | fast |
+| 340 / 0x0154 | `power_active_l2` | Power L2 | float | 1 | W | fast |
+| 342 / 0x0156 | `power_active_l3` | Power L3 | float | 1 | W | fast |
+| 344 / 0x0158 | `ev_power` | Charging power | float | 1 | W | fast |
+| 352 / 0x0160 | `power_apparent_total` | Apparent power | float | 1 | VA | energy |
+| 360 / 0x0168 | `power_reactive_total` | Reactive power | float | 1 | var | energy |
+| 374 / 0x0176 | `ev_energy_total` | Total energy charged | double | 1 | Wh | energy |
+| 1200 / 0x04B0 | `available` | Socket available | uint16 | 1 | — | fast |
+| 1201 / 0x04B1 | `mode3_state` | Mode 3 state | string:5 | 1 | — | fast |
+| 1206 / 0x04B6 | `ev_current_limit` | Current limit in force | float | 1 | A | fast |
+| 1208 / 0x04B8 | `setpoint_valid_time` | Setpoint still valid for | uint32 | 1 | s | energy |
+| 1210 / 0x04BA | `current_setpoint` | Current asked over Modbus | float | 1 | A | energy |
+| 1212 / 0x04BC | `current_safe` | Safe current | float | 1 | A | energy |
+| 1214 / 0x04BE | `setpoint_used` | Modbus setpoint in use | uint16 | 1 | — | energy |
+| 1215 / 0x04BF | `charging_phases` | Phases used | uint16 | 1 | — | energy |
+
+## Alfen Eve charging station (station data)
+
+**id** `alfen_eve_station` · **vendor** Alfen · **model** Eve Single, Eve Double and other NG9xx platform stations · **version** 0.1.0 · **registers** 8
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Alfen, Implementation of Modbus Slave TCP/IP for Alfen NG9xx platform, v2.3, 2020-10-30 (https://taphome.com/compatibility/devices/alfen-socket/manufacturer/modbus-register-mapping.pdf); cross-read with tabnul/alfen-eve-modbus-ha (https://github.com/tabnul/alfen-eve-modbus-ha)
+
+> The station part of an Alfen Eve (NG9xx platform) over Modbus TCP: board temperature, station current limit, OCPP link, firmware. Port 502, unit id 200, function 3, big-endian, the register numbers of the maker's document used as they are. The sockets, with power and energy, are units 1 and 2: template alfen_eve.
+
+Modbus needs the Active Load Balancing licence and is switched on with the ACE Service Installer. The station takes at most two Modbus masters at a time.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 117 / 0x0075 | `manufacturer` | Manufacturer | string:5 | 1 | — | identity |
+| 123 / 0x007B | `firmware_rev` | Firmware | string:17 | 1 | — | identity |
+| 140 / 0x008C | `platform_type` | Platform | string:17 | 1 | — | identity |
+| 157 / 0x009D | `serial` | Serial number | string:11 | 1 | — | identity |
+| 1100 / 0x044C | `current_max_active` | Highest current of the station | float | 1 | A | energy |
+| 1102 / 0x044E | `temperature` | Board temperature | float | 1 | °C | energy |
+| 1104 / 0x0450 | `ocpp_connected` | OCPP back office | uint16 | 1 | — | energy |
+| 1105 / 0x0451 | `socket_count` | Sockets | uint16 | 1 | — | identity |
 
 ## BLE sensor (Theengs / BTHome → MQTT)
 
@@ -205,6 +325,244 @@ _Large built-in map (4126 registers) — not dumped here._ Categories: thd_harmo
 | 68 / 0x0044 | `energy_active_import_l3` | Import active energy L3 | int32 | 0.01 | Wh | slow |
 | 78 / 0x004E | `energy_active_export` | Export active energy (total) | int32 | 0.01 | Wh | slow |
 
+## Carlo Gavazzi EM340 / EM330 (3-phase)
+
+**id** `carlo_gavazzi_em340` · **vendor** Carlo Gavazzi · **model** EM340, EM330, ET340, ET330 with RS485 (S1) · **version** 0.1.0 · **registers** 35
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **little-endian, low word first (CDAB / word-swapped)**
+- **Source / provenance:** Carlo Gavazzi, EM300 and ET300 Series Communication Protocol, version 2 revision 17 (https://www.gavazziautomation.com/fileadmin/images/PIM/OTHERSTUFF/COMPRO/EM330_EM340_ET330_ET340_CP.pdf); cross-read against volkszaehler/mbmd carlogavazzi-ex3x0.go (https://github.com/volkszaehler/mbmd/blob/master/meters/rs485/carlogavazzi-ex3x0.go), victronenergy/dbus-cgwacs (https://github.com/victronenergy/dbus-cgwacs), OpenEMS MeterCarloGavazziEm300Impl for apparent and reactive power, and https://episensor.com/devices/carlo-gavazzi-em330-em340 for line and average voltages and reactive energy.
+
+> Carlo Gavazzi three-phase energy meters with Modbus RTU (the S1 versions): EM340 and ET340, direct connection up to 65 A; EM330 and ET330, with current transformers. HOLDING registers (FC03; FC04 gives the same), 32-bit integers with the LOW word first, 16-bit for power factor and frequency. The maker numbers the registers 3xxxxx from 1: address = register - 300001 (register 300041, total active power, is address 0x0028). Energy is kept in 0.1 kWh and given in Wh. At most 20 registers in one read: the protocol document gives 50 in its text and 20 in its frame table, so the smaller one is used. Connection: RS485, factory settings address 1, 9600 baud, no parity, 1 stop bit. On the EM330 the transformer ratios are set in the meter, which then gives primary values. The EM24 and EM540 have their own templates. Read-only.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 0 / 0x0000 | `voltage_l1_n` | Voltage L1-N | int32 | 10 | V | fast |
+| 2 / 0x0002 | `voltage_l2_n` | Voltage L2-N | int32 | 10 | V | fast |
+| 4 / 0x0004 | `voltage_l3_n` | Voltage L3-N | int32 | 10 | V | fast |
+| 6 / 0x0006 | `voltage_l1_l2` | Voltage L1-L2 | int32 | 10 | V | normal |
+| 8 / 0x0008 | `voltage_l2_l3` | Voltage L2-L3 | int32 | 10 | V | normal |
+| 10 / 0x000A | `voltage_l3_l1` | Voltage L3-L1 | int32 | 10 | V | normal |
+| 12 / 0x000C | `current_l1` | Current L1 | int32 | 1000 | A | fast |
+| 14 / 0x000E | `current_l2` | Current L2 | int32 | 1000 | A | fast |
+| 16 / 0x0010 | `current_l3` | Current L3 | int32 | 1000 | A | fast |
+| 18 / 0x0012 | `power_active_l1` | Active power L1 | int32 | 10 | W | fast |
+| 20 / 0x0014 | `power_active_l2` | Active power L2 | int32 | 10 | W | fast |
+| 22 / 0x0016 | `power_active_l3` | Active power L3 | int32 | 10 | W | fast |
+| 24 / 0x0018 | `power_apparent_l1` | Apparent power L1 | int32 | 10 | VA | normal |
+| 26 / 0x001A | `power_apparent_l2` | Apparent power L2 | int32 | 10 | VA | normal |
+| 28 / 0x001C | `power_apparent_l3` | Apparent power L3 | int32 | 10 | VA | normal |
+| 30 / 0x001E | `power_reactive_l1` | Reactive power L1 | int32 | 10 | var | normal |
+| 32 / 0x0020 | `power_reactive_l2` | Reactive power L2 | int32 | 10 | var | normal |
+| 34 / 0x0022 | `power_reactive_l3` | Reactive power L3 | int32 | 10 | var | normal |
+| 36 / 0x0024 | `voltage_ln_avg` | Voltage L-N average | int32 | 10 | V | normal |
+| 38 / 0x0026 | `voltage_ll_avg` | Voltage L-L average | int32 | 10 | V | normal |
+| 40 / 0x0028 | `power_active_total` | Active power total | int32 | 10 | W | fast |
+| 42 / 0x002A | `power_apparent_total` | Apparent power total | int32 | 10 | VA | normal |
+| 44 / 0x002C | `power_reactive_total` | Reactive power total | int32 | 10 | var | normal |
+| 46 / 0x002E | `power_factor_l1` | Power factor L1 | int16 | 1000 | — | normal |
+| 47 / 0x002F | `power_factor_l2` | Power factor L2 | int16 | 1000 | — | normal |
+| 48 / 0x0030 | `power_factor_l3` | Power factor L3 | int16 | 1000 | — | normal |
+| 49 / 0x0031 | `power_factor_total` | Power factor total | int16 | 1000 | — | normal |
+| 51 / 0x0033 | `frequency` | Frequency | int16 | 10 | Hz | fast |
+| 52 / 0x0034 | `energy_active_import` | Active energy import | int32 | 0.01 | Wh | energy |
+| 54 / 0x0036 | `energy_reactive_import` | Reactive energy import | int32 | 0.01 | varh | energy |
+| 64 / 0x0040 | `energy_active_import_l1` | Active energy import L1 | int32 | 0.01 | Wh | energy |
+| 66 / 0x0042 | `energy_active_import_l2` | Active energy import L2 | int32 | 0.01 | Wh | energy |
+| 68 / 0x0044 | `energy_active_import_l3` | Active energy import L3 | int32 | 0.01 | Wh | energy |
+| 78 / 0x004E | `energy_active_export` | Active energy export | int32 | 0.01 | Wh | energy |
+| 80 / 0x0050 | `energy_reactive_export` | Reactive energy export | int32 | 0.01 | varh | energy |
+
+## Carlo Gavazzi EM540 / EM530 (3-phase)
+
+**id** `carlo_gavazzi_em540` · **vendor** Carlo Gavazzi · **model** EM540, EM530 with RS485 (S1) · **version** 0.1.0 · **registers** 35
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **little-endian, low word first (CDAB / word-swapped)**
+- **Source / provenance:** Carlo Gavazzi, EM530 and EM540 Modbus communication protocol, V1.11, August 2025 (https://www.gavazziautomation.com/fileadmin/images/PIM/OTHERSTUFF/COMPRO/EM500_CPP.pdf); cross-read against victronenergy/dbus-cgwacs Em540Commands (https://github.com/victronenergy/dbus-cgwacs) and volkszaehler/mbmd carlogavazzi-ex3x0.go (https://github.com/volkszaehler/mbmd/blob/master/meters/rs485/carlogavazzi-ex3x0.go). The rows neither of them reads say so.
+
+> Carlo Gavazzi EM540 (direct connection up to 65 A) and EM530 (with current transformers) three-phase energy meters with Modbus RTU. HOLDING registers (FC03; FC04 gives the same), 32-bit integers with the LOW word first, 16-bit for power factor and frequency. The maker numbers the registers 3xxxxx from 1: address = register - 300001 (register 300041, total active power, is address 0x0028). Energy is kept in 0.1 kWh and given in Wh. Addresses that are not in the maker's table are refused, so keep to the rows given here. The rows are at the same addresses as on the EM340, but the protocol, the identification and the read limit are those of the EM500 series. At most 20 registers in one read: the protocol document gives 125 in its text and 20 in its frame table, so the smaller one is used. Connection: RS485, factory settings address 1, 9600 baud, no parity, 1 stop bit. On the EM530 the transformer ratios are set in the meter. Read-only.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 0 / 0x0000 | `voltage_l1_n` | Voltage L1-N | int32 | 10 | V | fast |
+| 2 / 0x0002 | `voltage_l2_n` | Voltage L2-N | int32 | 10 | V | fast |
+| 4 / 0x0004 | `voltage_l3_n` | Voltage L3-N | int32 | 10 | V | fast |
+| 6 / 0x0006 | `voltage_l1_l2` | Voltage L1-L2 | int32 | 10 | V | normal |
+| 8 / 0x0008 | `voltage_l2_l3` | Voltage L2-L3 | int32 | 10 | V | normal |
+| 10 / 0x000A | `voltage_l3_l1` | Voltage L3-L1 | int32 | 10 | V | normal |
+| 12 / 0x000C | `current_l1` | Current L1 | int32 | 1000 | A | fast |
+| 14 / 0x000E | `current_l2` | Current L2 | int32 | 1000 | A | fast |
+| 16 / 0x0010 | `current_l3` | Current L3 | int32 | 1000 | A | fast |
+| 18 / 0x0012 | `power_active_l1` | Active power L1 | int32 | 10 | W | fast |
+| 20 / 0x0014 | `power_active_l2` | Active power L2 | int32 | 10 | W | fast |
+| 22 / 0x0016 | `power_active_l3` | Active power L3 | int32 | 10 | W | fast |
+| 24 / 0x0018 | `power_apparent_l1` | Apparent power L1 | int32 | 10 | VA | normal |
+| 26 / 0x001A | `power_apparent_l2` | Apparent power L2 | int32 | 10 | VA | normal |
+| 28 / 0x001C | `power_apparent_l3` | Apparent power L3 | int32 | 10 | VA | normal |
+| 30 / 0x001E | `power_reactive_l1` | Reactive power L1 | int32 | 10 | var | normal |
+| 32 / 0x0020 | `power_reactive_l2` | Reactive power L2 | int32 | 10 | var | normal |
+| 34 / 0x0022 | `power_reactive_l3` | Reactive power L3 | int32 | 10 | var | normal |
+| 36 / 0x0024 | `voltage_ln_avg` | Voltage L-N average | int32 | 10 | V | normal |
+| 38 / 0x0026 | `voltage_ll_avg` | Voltage L-L average | int32 | 10 | V | normal |
+| 40 / 0x0028 | `power_active_total` | Active power total | int32 | 10 | W | fast |
+| 42 / 0x002A | `power_apparent_total` | Apparent power total | int32 | 10 | VA | normal |
+| 44 / 0x002C | `power_reactive_total` | Reactive power total | int32 | 10 | var | normal |
+| 46 / 0x002E | `power_factor_l1` | Power factor L1 | int16 | 1000 | — | normal |
+| 47 / 0x002F | `power_factor_l2` | Power factor L2 | int16 | 1000 | — | normal |
+| 48 / 0x0030 | `power_factor_l3` | Power factor L3 | int16 | 1000 | — | normal |
+| 49 / 0x0031 | `power_factor_total` | Power factor total | int16 | 1000 | — | normal |
+| 51 / 0x0033 | `frequency` | Frequency | int16 | 10 | Hz | fast |
+| 52 / 0x0034 | `energy_active_import` | Active energy import | int32 | 0.01 | Wh | energy |
+| 54 / 0x0036 | `energy_reactive_import` | Reactive energy import | int32 | 0.01 | varh | energy |
+| 64 / 0x0040 | `energy_active_import_l1` | Active energy import L1 | int32 | 0.01 | Wh | energy |
+| 66 / 0x0042 | `energy_active_import_l2` | Active energy import L2 | int32 | 0.01 | Wh | energy |
+| 68 / 0x0044 | `energy_active_import_l3` | Active energy import L3 | int32 | 0.01 | Wh | energy |
+| 78 / 0x004E | `energy_active_export` | Active energy export | int32 | 0.01 | Wh | energy |
+| 80 / 0x0050 | `energy_reactive_export` | Reactive energy export | int32 | 0.01 | varh | energy |
+
+## Carlo Gavazzi ET112 / EM112 / EM111 (1-phase)
+
+**id** `carlo_gavazzi_et112` · **vendor** Carlo Gavazzi · **model** ET112, EM112, EM111, EM110 with RS485 (S1) · **version** 0.1.0 · **registers** 11
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **little-endian, low word first (CDAB / word-swapped)**
+- **Source / provenance:** Carlo Gavazzi, EM100 and ET100 Series Communication Protocol, version 4.0, June 2025 (https://www.gavazziautomation.com/fileadmin/images/PIM/OTHERSTUFF/COMPRO/EM100_ET100_Series_CPP.pdf); cross-read against victronenergy/dbus-cgwacs Em112Commands (https://github.com/victronenergy/dbus-cgwacs), OpenEMS MeterCarloGavazziEm100 and, for power factor and reactive energy, https://episensor.com/devices/carlo-gavazzi-et112.
+
+> Carlo Gavazzi single-phase energy meters with Modbus RTU (the S1 versions): ET112 and EM112 up to 100 A, EM111 and EM110. HOLDING registers (FC03; FC04 gives the same), 32-bit integers with the LOW word first, 16-bit for power factor and frequency. The maker numbers the registers 3xxxxx from 1: address = register - 300001 (register 300005, active power, is address 0x0004). Energy is kept in 0.1 kWh and given in Wh. At most 50 registers in one read, the limit of the EM111 (the EM112 and ET112 take more). Connection: RS485, factory settings address 1, 9600 baud, no parity, 1 stop bit. The ET112 has no display: compare with another meter or a clamp. Read-only.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 0 / 0x0000 | `voltage_l1_n` | Voltage L1-N | int32 | 10 | V | fast |
+| 2 / 0x0002 | `current_l1` | Current L1 | int32 | 1000 | A | fast |
+| 4 / 0x0004 | `power_active_total` | Active power total | int32 | 10 | W | fast |
+| 6 / 0x0006 | `power_apparent_total` | Apparent power total | int32 | 10 | VA | normal |
+| 8 / 0x0008 | `power_reactive_total` | Reactive power total | int32 | 10 | var | normal |
+| 14 / 0x000E | `power_factor_total` | Power factor total | int16 | 1000 | — | normal |
+| 15 / 0x000F | `frequency` | Frequency | int16 | 10 | Hz | fast |
+| 16 / 0x0010 | `energy_active_import` | Active energy import | int32 | 0.01 | Wh | energy |
+| 18 / 0x0012 | `energy_reactive_import` | Reactive energy import | int32 | 0.01 | varh | energy |
+| 32 / 0x0020 | `energy_active_export` | Active energy export | int32 | 0.01 | Wh | energy |
+| 34 / 0x0022 | `energy_reactive_export` | Reactive energy export | int32 | 0.01 | varh | energy |
+
+## Chint DDSU666 (1-phase, stand-alone)
+
+**id** `chint_ddsu666` · **vendor** Chint · **model** DDSU666 with RS485 · **version** 0.1.0 · **registers** 8
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Chint, DDSU666 User Manual ZTY0.464.1413, March 2021 (https://chint.it/wp-content/uploads/product-docs/iStoragE/Manuali/iStoragE%20Meter%20DDSU666%20User%20Manual%20EN.pdf); cross-read against wuwentao/chint-ddsu (https://github.com/wuwentao/chint-ddsu) for every register, OpenEMS MeterChintDdsu666Impl for voltage, current, power, frequency and import, and https://episensor.com/devices/chint-ddsu666.
+
+> Chint DDSU666 single-phase energy meter with RS485, bought as a stand-alone meter. HOLDING registers (FC03), 32-bit floats, high word first; the maker gives the addresses in hexadecimal as sent on the bus, so nothing is converted. The meter keeps power in kW and kvar and energy in kWh, given here in W, var and Wh. Connection: RS485, terminals 24 (A) and 25 (B), 9600 baud, no parity, 1 stop bit; the address is shown on the display of the meter: the manual gives 3 as the factory value, some integrations use 1. The protocol on the meter must be Modbus, not DL/T 645. Reads are at most 10 registers, so that the export counter is read on its own: older meters do not have it. NOT for the DDSU666-H and other versions made for one inverter brand: their registers differ. Read-only.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 8192 / 0x2000 | `voltage_l1_n` | Voltage L1-N | float | 1 | V | fast |
+| 8194 / 0x2002 | `current_l1` | Current L1 | float | 1 | A | fast |
+| 8196 / 0x2004 | `power_active_total` | Active power total | float | 0.001 | W | fast |
+| 8198 / 0x2006 | `power_reactive_total` | Reactive power total | float | 0.001 | var | normal |
+| 8202 / 0x200A | `power_factor_total` | Power factor total | float | 1 | — | normal |
+| 8206 / 0x200E | `frequency` | Frequency | float | 1 | Hz | fast |
+| 16384 / 0x4000 | `energy_active_import` | Active energy import | float | 0.001 | Wh | energy |
+| 16394 / 0x400A | `energy_active_export` | Active energy export | float | 0.001 | Wh | energy |
+
+## Chint DTSU666 (3-phase, stand-alone)
+
+**id** `chint_dtsu666` · **vendor** Chint · **model** DTSU666 with RS485 (also DSSU666, 3-wire) · **version** 0.1.0 · **registers** 30
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Chint, DTSU666/DSSU666 User Manual ZTW0.464.0104, October 2023 (https://www.chintglobal.com/content/dam/chint/global/product-center/instruments-meters/electricity-meter/din-rail-meter/dtsu666/manual/DTSU666%20DSSU666%20User%20Manual.pdf); cross-read, every register except the line voltages, against volkszaehler/mbmd meters/rs485/dtsu666.go (https://github.com/volkszaehler/mbmd/blob/master/meters/rs485/dtsu666.go); all rows also against the register list at https://episensor.com/devices/chint-dtsu666.
+
+> Chint DTSU666 three-phase energy meter with RS485, bought as a stand-alone meter. HOLDING registers (FC03), 32-bit floats, high word first; the maker gives the addresses in hexadecimal as sent on the bus, so nothing is converted. The measured values are scaled by the meter (voltage x10, current x1000, power x10, power factor x1000, frequency x100) and divided back here; energy is kept in kWh and given in Wh. Active power is + while the site consumes. Reads are at most 16 registers, so that they do not cross the reserved registers after the reactive power. Connection: RS485, terminals 24 (A) and 25 (B), factory settings address 1, 9600 baud, no parity, 1 stop bit. The protocol on the meter must be Modbus, not DL/T 645 (menu of the meter). Current and voltage transformers: see the notes. NOT for the meters that inverter makers deliver under the same name with their own firmware (Huawei DTSU666-H, Growatt, FoxESS, SolaX and others): their registers differ; for the Huawei one use huawei_dtsu666_via_sun2000. The 3-wire DSSU666 has no phase to neutral values. Read-only.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 4126 / 0x101E | `energy_active_import` | Active energy import | float | 0.001 | Wh | energy |
+| 4128 / 0x1020 | `energy_active_import_l1` | Active energy import L1 | float | 0.001 | Wh | energy |
+| 4130 / 0x1022 | `energy_active_import_l2` | Active energy import L2 | float | 0.001 | Wh | energy |
+| 4132 / 0x1024 | `energy_active_import_l3` | Active energy import L3 | float | 0.001 | Wh | energy |
+| 4136 / 0x1028 | `energy_active_export` | Active energy export | float | 0.001 | Wh | energy |
+| 4138 / 0x102A | `energy_active_export_l1` | Active energy export L1 | float | 0.001 | Wh | energy |
+| 4140 / 0x102C | `energy_active_export_l2` | Active energy export L2 | float | 0.001 | Wh | energy |
+| 4142 / 0x102E | `energy_active_export_l3` | Active energy export L3 | float | 0.001 | Wh | energy |
+| 8192 / 0x2000 | `voltage_l1_l2` | Voltage L1-L2 | float | 10 | V | normal |
+| 8194 / 0x2002 | `voltage_l2_l3` | Voltage L2-L3 | float | 10 | V | normal |
+| 8196 / 0x2004 | `voltage_l3_l1` | Voltage L3-L1 | float | 10 | V | normal |
+| 8198 / 0x2006 | `voltage_l1_n` | Voltage L1-N | float | 10 | V | fast |
+| 8200 / 0x2008 | `voltage_l2_n` | Voltage L2-N | float | 10 | V | fast |
+| 8202 / 0x200A | `voltage_l3_n` | Voltage L3-N | float | 10 | V | fast |
+| 8204 / 0x200C | `current_l1` | Current L1 | float | 1000 | A | fast |
+| 8206 / 0x200E | `current_l2` | Current L2 | float | 1000 | A | fast |
+| 8208 / 0x2010 | `current_l3` | Current L3 | float | 1000 | A | fast |
+| 8210 / 0x2012 | `power_active_total` | Active power total | float | 10 | W | fast |
+| 8212 / 0x2014 | `power_active_l1` | Active power L1 | float | 10 | W | fast |
+| 8214 / 0x2016 | `power_active_l2` | Active power L2 | float | 10 | W | fast |
+| 8216 / 0x2018 | `power_active_l3` | Active power L3 | float | 10 | W | fast |
+| 8218 / 0x201A | `power_reactive_total` | Reactive power total | float | 10 | var | normal |
+| 8220 / 0x201C | `power_reactive_l1` | Reactive power L1 | float | 10 | var | normal |
+| 8222 / 0x201E | `power_reactive_l2` | Reactive power L2 | float | 10 | var | normal |
+| 8224 / 0x2020 | `power_reactive_l3` | Reactive power L3 | float | 10 | var | normal |
+| 8234 / 0x202A | `power_factor_total` | Power factor total | float | 1000 | — | normal |
+| 8236 / 0x202C | `power_factor_l1` | Power factor L1 | float | 1000 | — | normal |
+| 8238 / 0x202E | `power_factor_l2` | Power factor L2 | float | 1000 | — | normal |
+| 8240 / 0x2030 | `power_factor_l3` | Power factor L3 | float | 1000 | — | normal |
+| 8260 / 0x2044 | `frequency` | Frequency | float | 100 | Hz | fast |
+
+## Daikin Altherma 3 through HomeHub (EKRHH)
+
+**id** `daikin_homehub` · **vendor** Daikin · **model** EKRHH HomeHub with an Altherma 3 air-to-water heat pump · **version** 0.1.0 · **registers** 37
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers), FC04 (read input registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Daikin EKRHH Installer reference guide, 4PEN744838-1E, 2026.01, chapter 9 (https://www.daikin.eu/content/dam/document-library/Installer-reference-guide/heat/accessories/ekrhh/EKRHH_Installer%20reference%20guide_4PEN744838-1E_English.pdf); cross-read with gerione/daikin-ha-ekrhh-modbus (https://github.com/gerione/daikin-ha-ekrhh-modbus) and evcc daikin-homehub.yaml (https://github.com/evcc-io/evcc/blob/master/templates/definition/charger/daikin-homehub.yaml)
+
+> Daikin Altherma 3 air-to-water heat pumps read through a Daikin HomeHub (EKRHH), over Modbus TCP on port 502 or Modbus RTU on its RS-485 terminals (9600 baud, 8 data bits, no parity, 1 stop bit). Unit id 1 unless it was changed.
+
+Set the HomeHub to Modbus for the heat pump in the ONECTA app first. The guide lists which indoor units and software work; multi-split air conditioners behind the same HomeHub have another map and are not covered. An Altherma 4 has Modbus of its own with differences and is not covered either.
+
+The guide counts register offsets from 1, so the address here is the offset minus one; each row names the guide's offset. Values are input registers (function 4), settings holding registers (function 3). The guide's codes 32765, 32766 and 32767 mean not available and stay empty here. Only the main zone is included.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 0 / 0x0000 | `heating_supply_setpoint` | Leaving water heating setpoint | int16 | 1 | °C | slow |
+| 1 / 0x0001 | `cooling_supply_setpoint` | Leaving water cooling setpoint | int16 | 1 | °C | slow |
+| 2 / 0x0002 | `operation_mode_set` | Mode set | int16 | 1 | — | slow |
+| 3 / 0x0003 | `space_enabled` | Space heating or cooling enabled | int16 | 1 | — | slow |
+| 5 / 0x0005 | `room_heating_setpoint` | Room heating setpoint | int16 | 1 | °C | slow |
+| 6 / 0x0006 | `room_cooling_setpoint` | Room cooling setpoint | int16 | 1 | °C | slow |
+| 9 / 0x0009 | `dhw_setpoint` | Hot water reheat setpoint | int16 | 1 | °C | slow |
+| 11 / 0x000B | `dhw_reheat` | Hot water reheat | int16 | 1 | — | slow |
+| 12 / 0x000C | `dhw_booster` | Hot water booster mode | int16 | 1 | — | slow |
+| 52 / 0x0034 | `weather_mode` | Weather-dependent mode | int16 | 1 | — | slow |
+| 53 / 0x0035 | `heating_offset` | Weather-dependent heating offset | int16 | 1 | °C | slow |
+| 54 / 0x0036 | `cooling_offset` | Weather-dependent cooling offset | int16 | 1 | °C | slow |
+| 55 / 0x0037 | `smart_grid_mode` | Smart grid mode | int16 | 1 | — | slow |
+| 56 / 0x0038 | `power_limit_buffering` | Power limit while buffering | int16 | 0.1 | W | slow |
+| 57 / 0x0039 | `power_limit` | General power limit | int16 | 0.1 | W | slow |
+| 20 / 0x0014 | `unit_error` | Unit error | int16 | 1 | — | fast |
+| 21 / 0x0015 | `unit_error_code` | Error code | string:1 | 1 | — | fast |
+| 22 / 0x0016 | `unit_error_subcode` | Error sub code | int16 | 1 | — | fast |
+| 29 / 0x001D | `circulation_pump` | Circulation pump | int16 | 1 | — | fast |
+| 30 / 0x001E | `compressor` | Compressor | int16 | 1 | — | fast |
+| 31 / 0x001F | `booster_heater` | Booster heater | int16 | 1 | — | fast |
+| 32 / 0x0020 | `disinfection` | Disinfection | int16 | 1 | — | fast |
+| 34 / 0x0022 | `defrost` | Defrost or start-up | int16 | 1 | — | fast |
+| 35 / 0x0023 | `hot_start` | Hot start | int16 | 1 | — | fast |
+| 36 / 0x0024 | `three_way_valve` | Three-way valve | int16 | 1 | — | fast |
+| 37 / 0x0025 | `operation_mode_actual` | Works in | int16 | 1 | — | fast |
+| 39 / 0x0027 | `supply_temp_phe` | Leaving water before the backup heater | int16 | 100 | °C | fast |
+| 40 / 0x0028 | `supply_temp` | Leaving water temperature | int16 | 100 | °C | fast |
+| 41 / 0x0029 | `return_temp` | Return water temperature | int16 | 100 | °C | fast |
+| 42 / 0x002A | `dhw_temp` | Hot water temperature | int16 | 100 | °C | fast |
+| 43 / 0x002B | `outdoor_temp` | Outside temperature | int16 | 100 | °C | fast |
+| 44 / 0x002C | `liquid_line_temp` | Liquid refrigerant temperature | int16 | 100 | °C | fast |
+| 48 / 0x0030 | `flow` | Water flow | int16 | 100 | l/min | fast |
+| 49 / 0x0031 | `room_temp` | Room temperature | int16 | 100 | °C | fast |
+| 50 / 0x0032 | `power_consumption` | Electric power used | int16 | 0.1 | W | fast |
+| 51 / 0x0033 | `dhw_operation` | Hot water heating | int16 | 1 | — | fast |
+| 52 / 0x0034 | `space_operation` | Space heating or cooling | int16 | 1 | — | fast |
+
 ## Delta VFD-EL frequency drive
 
 **id** `delta_vfd_el` · **vendor** Delta Electronics · **model** VFD-EL (e.g. VFD022EL43A) · **version** 0.4.0 · **registers** 16
@@ -245,16 +603,145 @@ _Large built-in map (4126 registers) — not dumped here._ Categories: thd_harmo
 | `command_from_comm` | `command_from_comm` | `(status_word // 1024) % 2` | — |
 | `output_apparent_power` | `output_apparent_power` | `1.732 * output_voltage * output_current` | — |
 
-## Deye single-phase hybrid inverter (read-only)
+## Deye single-phase hybrid inverter
 
-**id** `deye_hybrid_1p` · **vendor** Deye · **model** SUN-xK-SG0xLP1 (e.g. SUN-8K-SG05LP1-EU) · **version** 0.11.1 · **registers** 128
+**id** `deye_hybrid_1p` · **vendor** Deye · **model** SUN-xK-SG0xLP1 (e.g. SUN-8K-SG05LP1-EU) · **version** 0.12.0 · **registers** 128
 
 - **Transport:** FC03 (read holding registers) · byte order **little-endian, low word first (CDAB / word-swapped)**
 - **Source / provenance:** Deye single-phase hybrid Modbus map as published by the ha-solarman project (deye_hybrid.yaml, SUN-xK-SG01LP1/SG03LP1/SG05LP1) and cross-read against kellerza/sunsynk (src/sunsynk/definitions/single_phase.py: the same Deye/Sunsynk single-phase firmware; there a negative factor marks a signed register, not an inversion) and Deye's 'Modbus RTU protocol' for single-phase energy storage inverters. Reference only, no code copied. Checked on a SUN-8K-SG05LP1 (protocol 0x0201) on 2026-10-27; each row says whether it was. The GEN port, BMS block and battery settings (0.3.0) come from the same maps; the BMS temperature (319) from the Deye document only.
 
-> Deye single-phase low-voltage hybrid inverter (SUN-xK-SG0xLP1 family, e.g. SUN-8K-SG05LP1-EU), mostly READ-ONLY (FC03 holding registers): every telemetry row is read-only, and the only writable registers are the four battery/grid-charge set points behind the optional commands set_max_charge_current (210), set_max_discharge_current (211), set_grid_charge_current (230) and grid_charge (232) — all disabled by default, each written as a single FC16 register (the template never sets single_register_writes), so nothing is written until an admin enables a command on a device. Wire the inverter's RS485 "Modbus" port (not the BMS/CAN port, not the Wi-Fi logger port), Modbus RTU 9600 8N1, unit ID 1. Reads identity and serial, the running state, PV1/PV2 voltage, current and power, grid voltage, current, frequency and power, the inverter and load power, battery voltage, current, power, SOC and temperature, the GEN port (an AC-coupled microinverter there: its power, voltage and daily and total energy), the BMS block as the inverter receives it (voltage, current, temperature, SOC, charge/discharge current limits and voltages), the battery type and rated capacity settings, the load voltage, daily and total energies as counters, the inverter temperatures and the warning/fault words (bits named by the Fxx code the display shows). 32-bit totals are low word first, so the template's word order is little (CDAB); the total grid import is split across 78 and 80 (79 is the frequency) and is rebuilt as the calculated energy_active_import. Signs follow the gateway's canonical conventions: battery_power and battery_current + charging (Deye reports + discharging, so both are inverted with a negative scale), power_grid + import / - export (as Deye reports it), power_load negative = consuming (inverted). First checked on hardware on a SUN-8K-SG05LP1 (2026-10-27, no BMS connected): the rows that agreed say so, the rest are still to be verified on site against the inverter display. Version 0.4.0 adds the inverter's settings block as read-only rows (battery charge/discharge limits and SOC/voltage thresholds, grid charging, energy pattern, work mode and export, the time-of-use table, the special-functions word with the lithium-loss fault bit, the real-time clock, the grid-connected flag, the BMS alarm/fault flags and the selected BMS protocol) so the operator sees today's values; they are read, never written, and are all still to be checked on hardware.
+> Deye single-phase low-voltage hybrid inverter (SUN-xK-SG0xLP1 family, e.g. SUN-8K-SG05LP1-EU), mostly READ-ONLY (FC03 holding registers): every telemetry row is read-only. What can be written (charge, discharge and grid-charge currents, grid charging and where it starts, work mode, sell and zero-export power, the six time-of-use slots) goes only through the optional commands, all disabled by default, each register written with FC16 (protocol.fc16_only: the gateway never sends FC6 to it), so nothing is written until an admin enables a command on a device. Wire the inverter's RS485 "Modbus" port (not the BMS/CAN port, not the Wi-Fi logger port), Modbus RTU 9600 8N1, unit ID 1. Reads identity and serial, the running state, PV1/PV2 voltage, current and power, grid voltage, current, frequency and power, the inverter and load power, battery voltage, current, power, SOC and temperature, the GEN port (an AC-coupled microinverter there: its power, voltage and daily and total energy), the BMS block as the inverter receives it (voltage, current, temperature, SOC, charge/discharge current limits and voltages), the battery type and rated capacity settings, the load voltage, daily and total energies as counters, the inverter temperatures and the warning/fault words (bits named by the Fxx code the display shows). 32-bit totals are low word first, so the template's word order is little (CDAB); the total grid import is split across 78 and 80 (79 is the frequency) and is rebuilt as the calculated energy_active_import. Signs follow the gateway's canonical conventions: battery_power and battery_current + charging (Deye reports + discharging, so both are inverted with a negative scale), power_grid + import / - export (as Deye reports it), power_load negative = consuming (inverted). First checked on hardware on a SUN-8K-SG05LP1 (2026-10-27, no BMS connected): the rows that agreed say so, the rest are still to be verified on site against the inverter display. Version 0.4.0 adds the inverter's settings block as read-only rows (battery charge/discharge limits and SOC/voltage thresholds, grid charging, energy pattern, work mode and export, the time-of-use table, the special-functions word with the lithium-loss fault bit, the real-time clock, the grid-connected flag, the BMS alarm/fault flags and the selected BMS protocol) so the operator sees today's values; they are read, never written, and are all still to be checked on hardware.
 
-_Large built-in map (128 registers) — not dumped here._ Categories: tou (31), energy (16), bms (14), battery_settings (13), battery (7), settings (7), alarms (6), pv (6), grid (5), identity (4).
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 0 / 0x0000 | `device_type` | Device type | uint16 | 1 | — | static |
+| 2 / 0x0002 | `protocol_version` | Modbus protocol version | uint16 | 1 | — | static |
+| 3 / 0x0003 | `serial` | Serial number | string:5 | 1 | — | static |
+| 16 / 0x0010 | `rated_power` | Rated power | uint32 | 10 | W | static |
+| 22 / 0x0016 | `rtc_year_month` | Inverter clock (year/month) | uint16 | 1 | — | static |
+| 23 / 0x0017 | `rtc_day_hour` | Inverter clock (day/hour) | uint16 | 1 | — | static |
+| 24 / 0x0018 | `rtc_minute_second` | Inverter clock (minute/second) | uint16 | 1 | — | static |
+| 59 / 0x003B | `vendor_state` | Running state code | uint16 | 1 | — | normal |
+| 62 / 0x003E | `gen_energy_today` | GEN port energy today | uint16 | 0.01 | Wh | energy |
+| 63 / 0x003F | `energy_lifetime` | Cumulative production (active) | uint32 | 0.01 | Wh | energy |
+| 70 / 0x0046 | `battery_energy_charged_today` | Battery charged today | uint16 | 0.01 | Wh | energy |
+| 71 / 0x0047 | `battery_energy_discharged_today` | Battery discharged today | uint16 | 0.01 | Wh | energy |
+| 72 / 0x0048 | `battery_energy_charged_total` | Battery charged (total) | uint32 | 0.01 | Wh | energy |
+| 74 / 0x004A | `battery_energy_discharged_total` | Battery discharged (total) | uint32 | 0.01 | Wh | energy |
+| 76 / 0x004C | `grid_energy_import_today` | Grid import today | uint16 | 0.01 | Wh | energy |
+| 77 / 0x004D | `grid_energy_export_today` | Grid export today | uint16 | 0.01 | Wh | energy |
+| 78 / 0x004E | `grid_import_total_low` | Grid import total (low word) | uint16 | 1 | — | energy |
+| 79 / 0x004F | `frequency` | Grid frequency | uint16 | 100 | Hz | fast |
+| 80 / 0x0050 | `grid_import_total_high` | Grid import total (high word) | uint16 | 1 | — | energy |
+| 81 / 0x0051 | `energy_active_export` | Grid export (total) | uint32 | 0.01 | Wh | energy |
+| 84 / 0x0054 | `load_energy_today` | Load today | uint16 | 0.01 | Wh | energy |
+| 85 / 0x0055 | `load_energy_total` | Load (total) | uint32 | 0.01 | Wh | energy |
+| 90 / 0x005A | `temperature_transformer` | DC transformer temperature | uint16 | 10 | °C | normal |
+| 91 / 0x005B | `temperature_heatsink` | Heatsink temperature | uint16 | 10 | °C | normal |
+| 92 / 0x005C | `gen_energy_total_low` | GEN port energy total (low word) | uint16 | 1 | — | energy |
+| 95 / 0x005F | `gen_energy_total_high` | GEN port energy total (high word) | uint16 | 1 | — | energy |
+| 96 / 0x0060 | `energy_active_generated` | PV production (total) | uint32 | 0.01 | Wh | energy |
+| 100 / 0x0064 | `bms_interface_flags` | BMS interface flags | uint16 | 1 | — | normal |
+| 101 / 0x0065 | `warning_word_1` | Warning word 1 | uint16 | 1 | — | normal |
+| 102 / 0x0066 | `warning_word_2` | Warning word 2 | uint16 | 1 | — | normal |
+| 103 / 0x0067 | `fault_word_1` | Fault word 1 | uint16 | 1 | — | normal |
+| 104 / 0x0068 | `fault_word_2` | Fault word 2 | uint16 | 1 | — | normal |
+| 105 / 0x0069 | `fault_word_3` | Fault word 3 | uint16 | 1 | — | normal |
+| 106 / 0x006A | `fault_word_4` | Fault word 4 | uint16 | 1 | — | normal |
+| 108 / 0x006C | `energy_today` | PV production today | uint16 | 0.01 | Wh | energy |
+| 109 / 0x006D | `voltage_dc_mppt1` | PV1 voltage | uint16 | 10 | V | fast |
+| 110 / 0x006E | `current_dc_mppt1` | PV1 current | uint16 | 10 | A | fast |
+| 111 / 0x006F | `voltage_dc_mppt2` | PV2 voltage | uint16 | 10 | V | fast |
+| 112 / 0x0070 | `current_dc_mppt2` | PV2 current | uint16 | 10 | A | fast |
+| 150 / 0x0096 | `voltage_l1_n` | Grid voltage | uint16 | 10 | V | fast |
+| 157 / 0x009D | `load_voltage` | Load voltage | uint16 | 10 | V | fast |
+| 160 / 0x00A0 | `current_l1` | Grid current | int16 | 100 | A | fast |
+| 164 / 0x00A4 | `inverter_current` | Inverter output current | int16 | 100 | A | fast |
+| 166 / 0x00A6 | `gen_power` | GEN port power (microinverter) | int16 | 1 | W | fast |
+| 169 / 0x00A9 | `power_grid` | Grid power (inverter GRID port) | int16 | 1 | W | fast |
+| 172 / 0x00AC | `grid_ct_power` | Grid power (external CT) | int16 | 1 | W | fast |
+| 175 / 0x00AF | `power_active_total` | Inverter power | int16 | 1 | W | fast |
+| 178 / 0x00B2 | `power_load` | Load power (− consuming) | int16 | -1 | W | fast |
+| 181 / 0x00B5 | `gen_voltage` | GEN port voltage | uint16 | 10 | V | fast |
+| 182 / 0x00B6 | `battery_temperature` | Battery temperature | uint16 | 10 | °C | normal |
+| 183 / 0x00B7 | `pack_voltage` | Battery voltage | uint16 | 100 | V | fast |
+| 184 / 0x00B8 | `soc` | Battery SOC | uint16 | 1 | % | fast |
+| 186 / 0x00BA | `power_dc_mppt1` | PV1 power | uint16 | 1 | W | fast |
+| 187 / 0x00BB | `power_dc_mppt2` | PV2 power | uint16 | 1 | W | fast |
+| 190 / 0x00BE | `battery_power` | Battery power | int16 | -1 | W | fast |
+| 191 / 0x00BF | `battery_current` | Battery current | int16 | -100 | A | fast |
+| 194 / 0x00C2 | `grid_connected` | Grid connected | uint16 | 1 | — | normal |
+| 200 / 0x00C8 | `battery_type` | Battery type | uint16 | 1 | — | static |
+| 201 / 0x00C9 | `battery_equalization_voltage` | Battery equalization voltage | uint16 | 100 | V | settings |
+| 202 / 0x00CA | `battery_absorption_voltage` | Battery absorption voltage | uint16 | 100 | V | settings |
+| 203 / 0x00CB | `battery_float_voltage` | Battery float voltage | uint16 | 100 | V | settings |
+| 204 / 0x00CC | `battery_rated_capacity` | Battery rated capacity | uint16 | 1 | Ah | static |
+| 206 / 0x00CE | `zero_export_power` | Zero-export power target | int16 | 1 | W | settings |
+| 210 / 0x00D2 | `battery_max_charge_current` | Battery max charge current | uint16 | 1 | A | settings |
+| 211 / 0x00D3 | `battery_max_discharge_current` | Battery max discharge current | uint16 | 1 | A | settings |
+| 213 / 0x00D5 | `battery_operation_mode` | Battery operation mode | uint16 | 1 | — | settings |
+| 214 / 0x00D6 | `battery_wake_up` | Battery wake-up | uint16 | 1 | — | settings |
+| 217 / 0x00D9 | `battery_shutdown_soc` | Battery shutdown SOC | uint16 | 1 | % | settings |
+| 218 / 0x00DA | `battery_restart_soc` | Battery restart SOC | uint16 | 1 | % | settings |
+| 219 / 0x00DB | `battery_low_soc` | Battery low SOC | uint16 | 1 | % | settings |
+| 220 / 0x00DC | `battery_shutdown_voltage` | Battery shutdown voltage | uint16 | 100 | V | settings |
+| 221 / 0x00DD | `battery_restart_voltage` | Battery restart voltage | uint16 | 100 | V | settings |
+| 222 / 0x00DE | `battery_low_voltage` | Battery low voltage | uint16 | 100 | V | settings |
+| 228 / 0x00E4 | `grid_charge_start_voltage` | Grid charge start voltage | uint16 | 100 | V | settings |
+| 229 / 0x00E5 | `grid_charge_start_soc` | Grid charge start SOC | uint16 | 1 | % | settings |
+| 230 / 0x00E6 | `grid_charge_current` | Grid charge current | uint16 | 1 | A | settings |
+| 232 / 0x00E8 | `grid_charge_enable` | Grid charging | uint16 | 1 | — | settings |
+| 235 / 0x00EB | `gen_port_mode` | GEN port mode | uint16 | 1 | — | settings |
+| 243 / 0x00F3 | `battery_charge_priority` | Energy pattern (battery/load first) | uint16 | 1 | — | settings |
+| 244 / 0x00F4 | `work_mode` | Work mode (grid export) | uint16 | 1 | — | settings |
+| 245 / 0x00F5 | `max_sell_power` | Max sell power (export limit) | uint16 | 1 | W | settings |
+| 247 / 0x00F7 | `solar_sell` | Solar sell | uint16 | 1 | — | settings |
+| 248 / 0x00F8 | `tou_enable` | Time-of-use enable | uint16 | 1 | — | settings |
+| 250 / 0x00FA | `tou_time_1` | TOU slot 1 start time | uint16 | 1 | — | settings |
+| 251 / 0x00FB | `tou_time_2` | TOU slot 2 start time | uint16 | 1 | — | settings |
+| 252 / 0x00FC | `tou_time_3` | TOU slot 3 start time | uint16 | 1 | — | settings |
+| 253 / 0x00FD | `tou_time_4` | TOU slot 4 start time | uint16 | 1 | — | settings |
+| 254 / 0x00FE | `tou_time_5` | TOU slot 5 start time | uint16 | 1 | — | settings |
+| 255 / 0x00FF | `tou_time_6` | TOU slot 6 start time | uint16 | 1 | — | settings |
+| 256 / 0x0100 | `tou_power_1` | TOU slot 1 power | uint16 | 1 | W | settings |
+| 257 / 0x0101 | `tou_power_2` | TOU slot 2 power | uint16 | 1 | W | settings |
+| 258 / 0x0102 | `tou_power_3` | TOU slot 3 power | uint16 | 1 | W | settings |
+| 259 / 0x0103 | `tou_power_4` | TOU slot 4 power | uint16 | 1 | W | settings |
+| 260 / 0x0104 | `tou_power_5` | TOU slot 5 power | uint16 | 1 | W | settings |
+| 261 / 0x0105 | `tou_power_6` | TOU slot 6 power | uint16 | 1 | W | settings |
+| 262 / 0x0106 | `tou_voltage_1` | TOU slot 1 voltage | uint16 | 100 | V | settings |
+| 263 / 0x0107 | `tou_voltage_2` | TOU slot 2 voltage | uint16 | 100 | V | settings |
+| 264 / 0x0108 | `tou_voltage_3` | TOU slot 3 voltage | uint16 | 100 | V | settings |
+| 265 / 0x0109 | `tou_voltage_4` | TOU slot 4 voltage | uint16 | 100 | V | settings |
+| 266 / 0x010A | `tou_voltage_5` | TOU slot 5 voltage | uint16 | 100 | V | settings |
+| 267 / 0x010B | `tou_voltage_6` | TOU slot 6 voltage | uint16 | 100 | V | settings |
+| 268 / 0x010C | `tou_soc_1` | TOU slot 1 SOC | uint16 | 1 | % | settings |
+| 269 / 0x010D | `tou_soc_2` | TOU slot 2 SOC | uint16 | 1 | % | settings |
+| 270 / 0x010E | `tou_soc_3` | TOU slot 3 SOC | uint16 | 1 | % | settings |
+| 271 / 0x010F | `tou_soc_4` | TOU slot 4 SOC | uint16 | 1 | % | settings |
+| 272 / 0x0110 | `tou_soc_5` | TOU slot 5 SOC | uint16 | 1 | % | settings |
+| 273 / 0x0111 | `tou_soc_6` | TOU slot 6 SOC | uint16 | 1 | % | settings |
+| 274 / 0x0112 | `tou_flags_1` | TOU slot 1 flags | uint16 | 1 | — | settings |
+| 275 / 0x0113 | `tou_flags_2` | TOU slot 2 flags | uint16 | 1 | — | settings |
+| 276 / 0x0114 | `tou_flags_3` | TOU slot 3 flags | uint16 | 1 | — | settings |
+| 277 / 0x0115 | `tou_flags_4` | TOU slot 4 flags | uint16 | 1 | — | settings |
+| 278 / 0x0116 | `tou_flags_5` | TOU slot 5 flags | uint16 | 1 | — | settings |
+| 279 / 0x0117 | `tou_flags_6` | TOU slot 6 flags | uint16 | 1 | — | settings |
+| 280 / 0x0118 | `special_functions` | Special functions | uint16 | 1 | — | settings |
+| 312 / 0x0138 | `charge_voltage_limit` | BMS charge voltage | uint16 | 100 | V | normal |
+| 313 / 0x0139 | `discharge_voltage_limit` | BMS discharge voltage | uint16 | 100 | V | normal |
+| 314 / 0x013A | `charge_current_limit` | BMS charge current limit | uint16 | 1 | A | normal |
+| 315 / 0x013B | `discharge_current_limit` | BMS discharge current limit | uint16 | 1 | A | normal |
+| 316 / 0x013C | `bms_soc` | BMS SOC | uint16 | 1 | % | fast |
+| 317 / 0x013D | `bms_voltage` | BMS voltage | uint16 | 100 | V | fast |
+| 318 / 0x013E | `bms_current` | BMS current | int16 | 1 | A | fast |
+| 319 / 0x013F | `bms_temperature` | BMS temperature | uint16 | 10 | °C | normal |
+| 320 / 0x0140 | `bms_max_charge_current` | BMS max charge current | uint16 | 1 | A | normal |
+| 321 / 0x0141 | `bms_max_discharge_current` | BMS max discharge current | uint16 | 1 | A | normal |
+| 322 / 0x0142 | `bms_alarm_flag` | BMS alarm flag | uint16 | 1 | — | normal |
+| 323 / 0x0143 | `bms_fault_flag` | BMS fault flag | uint16 | 1 | — | normal |
+| 324 / 0x0144 | `bms_flag_2` | BMS flag 2 | uint16 | 1 | — | normal |
+| 325 / 0x0145 | `bms_protocol` | BMS protocol | uint16 | 1 | — | static |
 
 **Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
 
@@ -315,6 +802,32 @@ _Large built-in map (128 registers) — not dumped here._ Categories: tou (31), 
 | 342 / 0x0156 | `energy_active_total` | Total active energy | float | 0.001 | Wh | slow |
 | 344 / 0x0158 | `energy_reactive_total` | Total reactive energy | float | 0.001 | varh | slow |
 
+## Eastron SDM230-Modbus (1-phase)
+
+**id** `eastron_sdm230` · **vendor** Eastron · **model** SDM230-Modbus / SDM230-Modbus MID · **version** 0.1.0 · **registers** 13
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC04 (read input registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Eastron, SDM230Modbus Protocol V1.3 (https://d320a1b4.delivery.rocketcdn.me/wp-content/uploads/2023/10/sdm230-2t-mid-energiemeters-eastron-en-pro-modbus-2023.pdf); cross-read, every register, against volkszaehler/mbmd meters/rs485/sdm230.go (https://github.com/volkszaehler/mbmd/blob/master/meters/rs485/sdm230.go).
+
+> Eastron SDM230-Modbus single-phase energy meter, direct connection. INPUT registers (FC04), 32-bit floats, high word first. The maker numbers the registers 3xxxx from 1: address = register - 30001 (register 30013, active power, is address 0x000C). Energy is kept by the meter in kWh and kvarh and given here in Wh and varh. The maker allows at most 40 values (80 registers) in one read. Connection: RS485, two wires; the address, baud rate and parity are set with the button of the meter or by Modbus. Address 1 and 2400 baud are the factory values of the protocol document; some deliveries come at 9600, so read both on the display. The SDM220 and SDM120 are other meters: use eastron_sdm120 for the SDM120. Read-only.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 0 / 0x0000 | `voltage_l1_n` | Voltage L1-N | float | 1 | V | fast |
+| 6 / 0x0006 | `current_l1` | Current L1 | float | 1 | A | fast |
+| 12 / 0x000C | `power_active_total` | Active power total | float | 1 | W | fast |
+| 18 / 0x0012 | `power_apparent_total` | Apparent power total | float | 1 | VA | normal |
+| 24 / 0x0018 | `power_reactive_total` | Reactive power total | float | 1 | var | normal |
+| 30 / 0x001E | `power_factor_total` | Power factor total | float | 1 | — | normal |
+| 70 / 0x0046 | `frequency` | Frequency | float | 1 | Hz | fast |
+| 72 / 0x0048 | `energy_active_import` | Active energy import | float | 0.001 | Wh | energy |
+| 74 / 0x004A | `energy_active_export` | Active energy export | float | 0.001 | Wh | energy |
+| 76 / 0x004C | `energy_reactive_import` | Reactive energy import | float | 0.001 | varh | energy |
+| 78 / 0x004E | `energy_reactive_export` | Reactive energy export | float | 0.001 | varh | energy |
+| 342 / 0x0156 | `energy_active_total` | Active energy total | float | 0.001 | Wh | energy |
+| 344 / 0x0158 | `energy_reactive_total` | Reactive energy total | float | 0.001 | varh | energy |
+
 ## Eastron SDM630 (3-phase)
 
 **id** `eastron_sdm630` · **vendor** Eastron · **model** SDM630 Modbus V2 · **version** 0.9.0 · **registers** 29
@@ -355,6 +868,255 @@ _Large built-in map (128 registers) — not dumped here._ Categories: tou (31), 
 | 78 / 0x004E | `energy_reactive_export` | Export reactive energy | float | 0.001 | varh | slow |
 | 342 / 0x0156 | `energy_active_total` | Total active energy | float | 0.001 | Wh | slow |
 | 344 / 0x0158 | `energy_reactive_total` | Total reactive energy | float | 0.001 | varh | slow |
+
+## Eastron SDM72D-M V2 (3-phase)
+
+**id** `eastron_sdm72` · **vendor** Eastron · **model** SDM72D-M V2 (SDM72D-M-2, SDM72DM-V2) · **version** 0.1.0 · **registers** 32
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC04 (read input registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Eastron, SDM72D-M-2 User Manual V1.1.1, 2023 (https://xn--stromzhler-v5a.eu/media/5f/b6/aa/1696582672/sdm72dm-v2.pdf); cross-read against volkszaehler/mbmd meters/rs485/sdm72v2.go (https://github.com/volkszaehler/mbmd/blob/master/meters/rs485/sdm72v2.go) and, for the line voltages, the average voltage and the neutral current, the register list at https://episensor.com/devices/eastron-sdm72dm-v2.
+
+> Eastron SDM72D-M version 2 three-phase energy meter, direct connection up to 100 A. INPUT registers (FC04), 32-bit floats, high word first. The maker numbers the registers 3xxxx from 1: address = register - 30001 (register 30053, total active power, is address 0x0034). Energy is kept by the meter in kWh and kvarh and given here in Wh and varh. At most 30 values (60 registers) in one read. Connection: RS485, factory settings address 1, 9600 baud, no parity, 1 stop bit. Only for version 2: the first SDM72D-M (without V2) answers only total power, total, import and export energy at the same addresses, and its other registers do not exist. Read-only.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 0 / 0x0000 | `voltage_l1_n` | Voltage L1-N | float | 1 | V | fast |
+| 2 / 0x0002 | `voltage_l2_n` | Voltage L2-N | float | 1 | V | fast |
+| 4 / 0x0004 | `voltage_l3_n` | Voltage L3-N | float | 1 | V | fast |
+| 6 / 0x0006 | `current_l1` | Current L1 | float | 1 | A | fast |
+| 8 / 0x0008 | `current_l2` | Current L2 | float | 1 | A | fast |
+| 10 / 0x000A | `current_l3` | Current L3 | float | 1 | A | fast |
+| 12 / 0x000C | `power_active_l1` | Active power L1 | float | 1 | W | fast |
+| 14 / 0x000E | `power_active_l2` | Active power L2 | float | 1 | W | fast |
+| 16 / 0x0010 | `power_active_l3` | Active power L3 | float | 1 | W | fast |
+| 18 / 0x0012 | `power_apparent_l1` | Apparent power L1 | float | 1 | VA | normal |
+| 20 / 0x0014 | `power_apparent_l2` | Apparent power L2 | float | 1 | VA | normal |
+| 22 / 0x0016 | `power_apparent_l3` | Apparent power L3 | float | 1 | VA | normal |
+| 24 / 0x0018 | `power_reactive_l1` | Reactive power L1 | float | 1 | var | normal |
+| 26 / 0x001A | `power_reactive_l2` | Reactive power L2 | float | 1 | var | normal |
+| 28 / 0x001C | `power_reactive_l3` | Reactive power L3 | float | 1 | var | normal |
+| 30 / 0x001E | `power_factor_l1` | Power factor L1 | float | 1 | — | normal |
+| 32 / 0x0020 | `power_factor_l2` | Power factor L2 | float | 1 | — | normal |
+| 34 / 0x0022 | `power_factor_l3` | Power factor L3 | float | 1 | — | normal |
+| 42 / 0x002A | `voltage_ln_avg` | Voltage L-N average | float | 1 | V | normal |
+| 52 / 0x0034 | `power_active_total` | Active power total | float | 1 | W | fast |
+| 56 / 0x0038 | `power_apparent_total` | Apparent power total | float | 1 | VA | normal |
+| 60 / 0x003C | `power_reactive_total` | Reactive power total | float | 1 | var | normal |
+| 62 / 0x003E | `power_factor_total` | Power factor total | float | 1 | — | normal |
+| 70 / 0x0046 | `frequency` | Frequency | float | 1 | Hz | fast |
+| 72 / 0x0048 | `energy_active_import` | Active energy import | float | 0.001 | Wh | energy |
+| 74 / 0x004A | `energy_active_export` | Active energy export | float | 0.001 | Wh | energy |
+| 200 / 0x00C8 | `voltage_l1_l2` | Voltage L1-L2 | float | 1 | V | normal |
+| 202 / 0x00CA | `voltage_l2_l3` | Voltage L2-L3 | float | 1 | V | normal |
+| 204 / 0x00CC | `voltage_l3_l1` | Voltage L3-L1 | float | 1 | V | normal |
+| 224 / 0x00E0 | `current_n` | Neutral current | float | 1 | A | normal |
+| 342 / 0x0156 | `energy_active_total` | Active energy total | float | 0.001 | Wh | energy |
+| 344 / 0x0158 | `energy_reactive_total` | Reactive energy total | float | 0.001 | varh | energy |
+
+## FoxESS H1 hybrid inverter (first generation, LAN port)
+
+**id** `foxess_h1_hybrid` · **vendor** FoxESS · **model** H1-x.0-E, AC1 (first generation, read through the LAN port) · **version** 0.1.0 · **registers** 22
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** No maker document for this generation. nathanmarlor/foxess_modbus (https://github.com/nathanmarlor/foxess_modbus); cross-read against joverell/foxess-modbus (https://github.com/joverell/foxess-modbus), the register list of StealthChesnut/HA-FoxESS-Modbus (https://github.com/StealthChesnut/HA-FoxESS-Modbus/wiki) and evcc template fox-ess-h1 (https://github.com/evcc-io/evcc). Not yet tried on a device.
+
+> FoxESS single phase hybrid inverters H1 and AC1 of the first generation, read through the inverter's LAN port (31000 register block, holding registers), read-only: two PV inputs, AC voltage, current, power, frequency, grid and load power, backup output, battery, temperatures and state. IMPORTANT: FoxESS's current Modbus document does not cover this generation; the map is what independent open integrations use and agree on. Over RS485 the same inverter serves these values at other addresses (input registers from 11000), so this template is for the LAN port only. The LAN port does not serve the energy counters, so there are none here. The H1-G2, the KH and the US version have differences and are not covered. Addresses are protocol addresses; function code 3. Connection: Modbus TCP on port 502; unit ID 247 (factory setting). Signs: Fox counts + for battery discharge and for feed-in; both are inverted here to + charging and + import, and the load to - consuming.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 31000 / 0x7918 | `voltage_dc_mppt1` | PV1 voltage | int16 | 10 | V | fast |
+| 31001 / 0x7919 | `current_dc_mppt1` | PV1 current | int16 | 10 | A | fast |
+| 31002 / 0x791A | `power_dc_mppt1` | PV1 power | int16 | 1 | W | fast |
+| 31003 / 0x791B | `voltage_dc_mppt2` | PV2 voltage | int16 | 10 | V | fast |
+| 31004 / 0x791C | `current_dc_mppt2` | PV2 current | int16 | 10 | A | fast |
+| 31005 / 0x791D | `power_dc_mppt2` | PV2 power | int16 | 1 | W | fast |
+| 31006 / 0x791E | `voltage_l1_n` | Grid voltage | uint16 | 10 | V | fast |
+| 31007 / 0x791F | `current_l1` | Inverter current | int16 | 10 | A | fast |
+| 31008 / 0x7920 | `power_active_total` | Inverter power | int16 | 1 | W | fast |
+| 31009 / 0x7921 | `frequency` | Grid frequency | uint16 | 100 | Hz | fast |
+| 31010 / 0x7922 | `backup_voltage` | Backup voltage | uint16 | 10 | V | fast |
+| 31012 / 0x7924 | `backup_power` | Backup power | int16 | 1 | W | fast |
+| 31013 / 0x7925 | `backup_frequency` | Backup frequency | uint16 | 100 | Hz | fast |
+| 31014 / 0x7926 | `power_grid` | Grid power | int16 | -1 | W | fast |
+| 31016 / 0x7928 | `power_load` | House load | int16 | -1 | W | fast |
+| 31018 / 0x792A | `temperature` | Inverter temperature | int16 | 10 | °C | fast |
+| 31019 / 0x792B | `temperature_cabinet` | Ambient temperature | int16 | 10 | °C | fast |
+| 31020 / 0x792C | `pack_voltage` | Battery voltage | int16 | 10 | V | fast |
+| 31022 / 0x792E | `battery_power` | Battery power | int16 | -1 | W | fast |
+| 31023 / 0x792F | `battery_temperature` | Battery temperature | int16 | 10 | °C | fast |
+| 31024 / 0x7930 | `soc` | State of charge | uint16 | 1 | % | fast |
+| 31027 / 0x7933 | `vendor_state` | Inverter state | uint16 | 1 | — | fast |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `power_pv` | `power_pv` | `power_dc_mppt1 + power_dc_mppt2` | — |
+| `status_text` | `status/text` | `vendor_state` | 6 states |
+| `status_alarm` | `status/alarm` | `1 if (vendor_state == 4 or vendor_state == 5) else 0` | — |
+
+## FoxESS H3 hybrid inverter (first generation)
+
+**id** `foxess_h3_hybrid` · **vendor** FoxESS · **model** H3-x.0-E, AC3, AIO-H3 (and rebadged versions, for example Kuara H3) · **version** 0.1.0 · **registers** 48
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** No maker document for this generation. nathanmarlor/foxess_modbus (https://github.com/nathanmarlor/foxess_modbus); cross-read against jrx-code/foxess-modbus (https://github.com/jrx-code/foxess-modbus), joverell/foxess-modbus (https://github.com/joverell/foxess-modbus) and evcc template fox-ess-h3 (https://github.com/evcc-io/evcc). Not yet tried on a device.
+
+> FoxESS three phase hybrid inverters of the first H3 generation (31000 register block), read-only: two PV inputs, AC voltages, currents and power per phase, grid and load power, backup output, battery, temperatures, total and daily energy. IMPORTANT: FoxESS's current Modbus document covers only the newer H3 Smart / H3 Pro map (template foxess_h3_smart_pro); this one is what independent open integrations use and agree on. H3 Smart and H3 Pro do not have these registers. Addresses are protocol addresses; function code 3 (holding), 32 bit values high word first. Connection: RS485 through an adapter (9600 8N1); unit ID 247 (factory setting). Open integrations read this generation over RS485; whether its LAN port serves the same registers is not confirmed. Signs: Fox counts + for battery discharge and for feed-in; both are inverted here to + charging and + import. The three phases are added up in power_active_total, power_grid and power_load. Battery energy of the day is left out: newer manager firmware (1.93 and later) writes other numbers there.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 30000 / 0x7530 | `model` | Model | string:15 | 1 | — | static |
+| 31000 / 0x7918 | `voltage_dc_mppt1` | PV1 voltage | int16 | 10 | V | fast |
+| 31001 / 0x7919 | `current_dc_mppt1` | PV1 current | int16 | 10 | A | fast |
+| 31002 / 0x791A | `power_dc_mppt1` | PV1 power | int16 | 1 | W | fast |
+| 31003 / 0x791B | `voltage_dc_mppt2` | PV2 voltage | int16 | 10 | V | fast |
+| 31004 / 0x791C | `current_dc_mppt2` | PV2 current | int16 | 10 | A | fast |
+| 31005 / 0x791D | `power_dc_mppt2` | PV2 power | int16 | 1 | W | fast |
+| 31006 / 0x791E | `voltage_l1_n` | L1-N voltage | uint16 | 10 | V | fast |
+| 31007 / 0x791F | `voltage_l2_n` | L2-N voltage | uint16 | 10 | V | fast |
+| 31008 / 0x7920 | `voltage_l3_n` | L3-N voltage | uint16 | 10 | V | fast |
+| 31009 / 0x7921 | `current_l1` | L1 inverter current | int16 | 10 | A | fast |
+| 31010 / 0x7922 | `current_l2` | L2 inverter current | int16 | 10 | A | fast |
+| 31011 / 0x7923 | `current_l3` | L3 inverter current | int16 | 10 | A | fast |
+| 31012 / 0x7924 | `power_active_l1` | L1 inverter power | int16 | 1 | W | fast |
+| 31013 / 0x7925 | `power_active_l2` | L2 inverter power | int16 | 1 | W | fast |
+| 31014 / 0x7926 | `power_active_l3` | L3 inverter power | int16 | 1 | W | fast |
+| 31015 / 0x7927 | `frequency` | Grid frequency | uint16 | 100 | Hz | fast |
+| 31022 / 0x792E | `backup_power_l1` | L1 backup power | int16 | 1 | W | fast |
+| 31023 / 0x792F | `backup_power_l2` | L2 backup power | int16 | 1 | W | fast |
+| 31024 / 0x7930 | `backup_power_l3` | L3 backup power | int16 | 1 | W | fast |
+| 31025 / 0x7931 | `backup_frequency` | Backup frequency | uint16 | 100 | Hz | fast |
+| 31026 / 0x7932 | `grid_power_l1` | Grid power L1 | int16 | -1 | W | fast |
+| 31027 / 0x7933 | `grid_power_l2` | Grid power L2 | int16 | -1 | W | fast |
+| 31028 / 0x7934 | `grid_power_l3` | Grid power L3 | int16 | -1 | W | fast |
+| 31029 / 0x7935 | `load_power_l1` | L1 load | int16 | 1 | W | fast |
+| 31030 / 0x7936 | `load_power_l2` | L2 load | int16 | 1 | W | fast |
+| 31031 / 0x7937 | `load_power_l3` | L3 load | int16 | 1 | W | fast |
+| 31032 / 0x7938 | `temperature` | Inverter temperature | int16 | 10 | °C | fast |
+| 31033 / 0x7939 | `temperature_cabinet` | Ambient temperature | int16 | 10 | °C | fast |
+| 31034 / 0x793A | `pack_voltage` | Battery voltage | uint16 | 10 | V | fast |
+| 31036 / 0x793C | `battery_power` | Battery power | int16 | -1 | W | fast |
+| 31037 / 0x793D | `battery_temperature` | Battery temperature | int16 | 10 | °C | fast |
+| 31038 / 0x793E | `soc` | State of charge | uint16 | 1 | % | fast |
+| 31041 / 0x7941 | `vendor_state` | State code | uint16 | 1 | — | fast |
+| 32000 / 0x7D00 | `energy_active_generated` | PV energy (total) | uint32 | 0.01 | Wh | energy |
+| 32002 / 0x7D02 | `energy_today` | PV energy today | uint16 | 0.01 | Wh | energy |
+| 32003 / 0x7D03 | `battery_energy_charged_total` | Charged (total) | uint32 | 0.01 | Wh | energy |
+| 32006 / 0x7D06 | `battery_energy_discharged_total` | Discharged (total) | uint32 | 0.01 | Wh | energy |
+| 32009 / 0x7D09 | `energy_active_export` | Exported to the grid | uint32 | 0.01 | Wh | energy |
+| 32011 / 0x7D0B | `grid_energy_export_today` | Exported today | uint16 | 0.01 | Wh | energy |
+| 32012 / 0x7D0C | `energy_active_import` | Drawn from the grid | uint32 | 0.01 | Wh | energy |
+| 32014 / 0x7D0E | `grid_energy_import_today` | Drawn today | uint16 | 0.01 | Wh | energy |
+| 32015 / 0x7D0F | `inverter_output_energy_total` | Inverter output (total) | uint32 | 0.01 | Wh | energy |
+| 32017 / 0x7D11 | `inverter_output_energy_today` | Inverter output today | uint16 | 0.01 | Wh | energy |
+| 32018 / 0x7D12 | `inverter_input_energy_total` | Inverter input (total) | uint32 | 0.01 | Wh | energy |
+| 32020 / 0x7D14 | `inverter_input_energy_today` | Inverter input today | uint16 | 0.01 | Wh | energy |
+| 32021 / 0x7D15 | `load_energy_total` | Load energy (total) | uint32 | 0.01 | Wh | energy |
+| 32023 / 0x7D17 | `load_energy_today` | Load energy today | uint16 | 0.01 | Wh | energy |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `power_active_total` | `power_active_total` | `power_active_l1 + power_active_l2 + power_active_l3` | — |
+| `power_grid` | `power_grid` | `grid_power_l1 + grid_power_l2 + grid_power_l3` | — |
+| `power_load` | `power_load` | `0 - (load_power_l1 + load_power_l2 + load_power_l3)` | — |
+| `power_pv` | `power_pv` | `power_dc_mppt1 + power_dc_mppt2` | — |
+
+## FoxESS H3 Smart / H3 Pro hybrid inverter
+
+**id** `foxess_h3_smart_pro` · **vendor** FoxESS · **model** H3 Smart, H3 Pro (and rebadged versions, for example A-Tronix AX Plus) · **version** 0.1.0 · **registers** 72
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** FoxESS 'FOX Inverter Modbus definition' V1.05.04.00, 2025-12-15 (copy: https://github.com/wimb0/home-assistant-nextenergy-battery-modbus); cross-read against nathanmarlor/foxess_modbus (https://github.com/nathanmarlor/foxess_modbus) and evcc template fox-ess-h3-smart (https://github.com/evcc-io/evcc). Not yet tried on a device.
+
+> FoxESS three phase hybrid inverters of the H3 Smart and H3 Pro series, read-only: status, four PV inputs, AC voltages, currents and power, house load, backup output, battery, grid meter, total and daily energy. This is the register map of FoxESS's current Modbus document; the older H3 and the H1 have other registers (templates foxess_h3_hybrid and foxess_h1_hybrid). The document's register numbers are protocol addresses, used as they are; function code 3, 32 bit values high word first. Connection: RS485 (9600 8N1) or the inverter's LAN port with Modbus TCP on port 502; unit ID 247 (factory setting). Signs: Fox counts + for battery discharge and for feed-in; both are inverted here to + charging and + import, and the load to - consuming. The H3 Smart answers the battery management registers (37609-37620 and 37632-37636) only one at a time, so each has a poll group of its own. H3 Pro models have up to six PV inputs; inputs 5 and 6 are not read here. Battery values come from battery 1; battery_power is both batteries together.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 30000 / 0x7530 | `model` | Model | string:16 | 1 | — | static |
+| 36001 / 0x8CA1 | `master_version` | Master firmware | uint16 | 1 | — | static3 |
+| 36003 / 0x8CA3 | `manager_version` | Manager firmware | uint16 | 1 | — | static3 |
+| 37611 / 0x92EB | `battery_temperature` | Battery temperature | int16 | 10 | °C | bms_temp |
+| 37612 / 0x92EC | `soc` | State of charge | uint16 | 1 | % | bms_soc |
+| 37619 / 0x92F3 | `max_cell_voltage` | Highest cell voltage | uint16 | 1000 | V | bms_cell_max |
+| 37620 / 0x92F4 | `min_cell_voltage` | Lowest cell voltage | uint16 | 1000 | V | bms_cell_min |
+| 37632 / 0x9300 | `energy_remaining` | Remaining energy | uint16 | 0.1 | Wh | bms_energy |
+| 38814 / 0x979E | `power_grid` | Grid power | int32 | -10 | W | fast |
+| 38816 / 0x97A0 | `grid_power_l1` | Grid power L1 | int32 | -10 | W | fast |
+| 38818 / 0x97A2 | `grid_power_l2` | Grid power L2 | int32 | -10 | W | fast |
+| 38820 / 0x97A4 | `grid_power_l3` | Grid power L3 | int32 | -10 | W | fast |
+| 39018 / 0x986A | `serial` | Serial number | string:16 | 1 | — | static2 |
+| 39063 / 0x9897 | `state_1` | Inverter status | uint16 | 1 | — | normal |
+| 39065 / 0x9899 | `off_grid` | Off-grid flag | uint32 | 1 | — | normal |
+| 39067 / 0x989B | `alarm_1` | Alarm 1 | uint16 | 1 | — | normal |
+| 39068 / 0x989C | `alarm_2` | Alarm 2 | uint16 | 1 | — | normal |
+| 39069 / 0x989D | `alarm_3` | Alarm 3 | uint16 | 1 | — | normal |
+| 39070 / 0x989E | `voltage_dc_mppt1` | PV1 voltage | int16 | 10 | V | fast |
+| 39071 / 0x989F | `current_dc_mppt1` | PV1 current | int16 | 100 | A | fast |
+| 39072 / 0x98A0 | `voltage_dc_mppt2` | PV2 voltage | int16 | 10 | V | fast |
+| 39073 / 0x98A1 | `current_dc_mppt2` | PV2 current | int16 | 100 | A | fast |
+| 39074 / 0x98A2 | `voltage_dc_mppt3` | PV3 voltage | int16 | 10 | V | fast |
+| 39075 / 0x98A3 | `current_dc_mppt3` | PV3 current | int16 | 100 | A | fast |
+| 39076 / 0x98A4 | `voltage_dc_mppt4` | PV4 voltage | int16 | 10 | V | fast |
+| 39077 / 0x98A5 | `current_dc_mppt4` | PV4 current | int16 | 100 | A | fast |
+| 39123 / 0x98D3 | `voltage_l1_n` | L1-N voltage | int16 | 10 | V | fast |
+| 39124 / 0x98D4 | `voltage_l2_n` | L2-N voltage | int16 | 10 | V | fast |
+| 39125 / 0x98D5 | `voltage_l3_n` | L3-N voltage | int16 | 10 | V | fast |
+| 39126 / 0x98D6 | `current_l1` | L1 inverter current | int32 | 1000 | A | fast |
+| 39128 / 0x98D8 | `current_l2` | L2 inverter current | int32 | 1000 | A | fast |
+| 39130 / 0x98DA | `current_l3` | L3 inverter current | int32 | 1000 | A | fast |
+| 39134 / 0x98DE | `power_active_total` | Inverter power | int32 | 1 | W | fast |
+| 39136 / 0x98E0 | `power_reactive_total` | Inverter reactive power | int32 | 1 | var | fast |
+| 39139 / 0x98E3 | `frequency` | Grid frequency | int16 | 100 | Hz | fast |
+| 39141 / 0x98E5 | `temperature` | Internal temperature | int16 | 10 | °C | fast |
+| 39201 / 0x9921 | `backup_voltage_l1` | L1 backup voltage | uint16 | 10 | V | fast |
+| 39202 / 0x9922 | `backup_voltage_l2` | L2 backup voltage | uint16 | 10 | V | fast |
+| 39203 / 0x9923 | `backup_voltage_l3` | L3 backup voltage | uint16 | 10 | V | fast |
+| 39210 / 0x992A | `backup_power_l1` | L1 backup power | int32 | 1 | W | fast |
+| 39212 / 0x992C | `backup_power_l2` | L2 backup power | int32 | 1 | W | fast |
+| 39214 / 0x992E | `backup_power_l3` | L3 backup power | int32 | 1 | W | fast |
+| 39219 / 0x9933 | `load_power_l1` | L1 load | int32 | 1 | W | fast |
+| 39221 / 0x9935 | `load_power_l2` | L2 load | int32 | 1 | W | fast |
+| 39223 / 0x9937 | `load_power_l3` | L3 load | int32 | 1 | W | fast |
+| 39225 / 0x9939 | `power_load` | House load | int32 | -1 | W | fast |
+| 39227 / 0x993B | `pack_voltage` | Battery 1 voltage | int16 | 10 | V | fast |
+| 39228 / 0x993C | `battery_current` | Battery 1 current | int32 | -1000 | A | fast |
+| 39237 / 0x9945 | `battery_power` | Battery power | int32 | -1 | W | fast |
+| 39248 / 0x9950 | `power_active_l1` | L1 inverter power | int32 | 1 | W | fast |
+| 39250 / 0x9952 | `power_active_l2` | L2 inverter power | int32 | 1 | W | fast |
+| 39252 / 0x9954 | `power_active_l3` | L3 inverter power | int32 | 1 | W | fast |
+| 39279 / 0x996F | `power_dc_mppt1` | PV1 power | int32 | 1 | W | fast |
+| 39281 / 0x9971 | `power_dc_mppt2` | PV2 power | int32 | 1 | W | fast |
+| 39283 / 0x9973 | `power_dc_mppt3` | PV3 power | int32 | 1 | W | fast |
+| 39285 / 0x9975 | `power_dc_mppt4` | PV4 power | int32 | 1 | W | fast |
+| 39601 / 0x9AB1 | `energy_active_generated` | PV energy (total) | uint32 | 0.1 | Wh | energy |
+| 39603 / 0x9AB3 | `energy_today` | PV energy today | uint32 | 0.1 | Wh | energy |
+| 39605 / 0x9AB5 | `battery_energy_charged_total` | Charged (total) | uint32 | 0.1 | Wh | energy |
+| 39607 / 0x9AB7 | `battery_energy_charged_today` | Charged today | uint32 | 0.1 | Wh | energy |
+| 39609 / 0x9AB9 | `battery_energy_discharged_total` | Discharged (total) | uint32 | 0.1 | Wh | energy |
+| 39611 / 0x9ABB | `battery_energy_discharged_today` | Discharged today | uint32 | 0.1 | Wh | energy |
+| 39613 / 0x9ABD | `energy_active_export` | Exported to the grid | uint32 | 0.1 | Wh | energy |
+| 39615 / 0x9ABF | `grid_energy_export_today` | Exported today | uint32 | 0.1 | Wh | energy |
+| 39617 / 0x9AC1 | `energy_active_import` | Drawn from the grid | uint32 | 0.1 | Wh | energy |
+| 39619 / 0x9AC3 | `grid_energy_import_today` | Drawn today | uint32 | 0.1 | Wh | energy |
+| 39621 / 0x9AC5 | `inverter_output_energy_total` | Inverter output (total) | uint32 | 0.1 | Wh | energy |
+| 39623 / 0x9AC7 | `inverter_output_energy_today` | Inverter output today | uint32 | 0.1 | Wh | energy |
+| 39625 / 0x9AC9 | `inverter_input_energy_total` | Inverter input (total) | uint32 | 0.1 | Wh | energy |
+| 39627 / 0x9ACB | `inverter_input_energy_today` | Inverter input today | uint32 | 0.1 | Wh | energy |
+| 39629 / 0x9ACD | `load_energy_total` | Load energy (total) | uint32 | 0.1 | Wh | energy |
+| 39631 / 0x9ACF | `load_energy_today` | Load energy today | uint32 | 0.1 | Wh | energy |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `power_pv` | `power_pv` | `power_dc_mppt1 + power_dc_mppt2 + power_dc_mppt3 + power_dc_mppt4` | — |
 
 ## Fronius Smart Meter 65A-3 (RTU)
 
@@ -406,11 +1168,11 @@ _Large built-in map (128 registers) — not dumped here._ Categories: tou (31), 
 
 > ONE HTTP request per inverter to the DataManager's Solar API (GetInverterRealtimeData.cgi?Scope=Device&DeviceId=${unit_id}&DataCollection=CommonInverterData).
 
-Measured on a production DataManager 2026-09-12: 54 ms median per call (25 calls, worst 197 ms) against 1945-2376 ms for a single Modbus read of the same box, and those calls over live Modbus polling caused zero overruns and left Modbus latency unchanged - the web server answers from the cache it fills off its own RS-485 side. That cache refreshes about every 2.6 s, so polling faster than 5 s buys nothing real.
+Measured on a DataManager: 54 ms median per call (25 calls, worst 197 ms) against 1945-2376 ms for a single Modbus read of the same box, and those calls over live Modbus polling caused zero overruns and left Modbus latency unchanged - the web server answers from the cache it fills off its own RS-485 side. That cache refreshes about every 2.6 s, so polling faster than 5 s buys nothing real.
 
 This collection carries ONE ac voltage and ONE ac current, not per phase: the per-phase values live in a different collection (3PInverterData) and would cost a second request. They stay on Modbus, together with the four things the Solar API cannot give at all - power factor, reactive and apparent power, the SunSpec event flags, and the per-string MPPT block.
 
-NIGHT BEHAVIOUR, measured 2026-09-12 19:31: when an inverter stops producing, the DataManager OMITS PAC, FAC, UAC and IAC from the response entirely — it does not return them as zero, and the call still succeeds with Status.Code 0. Only UDC, IDC and the energy counters remain. So this source simply stops offering those fields at dusk, which is correct and needs no special handling: under the source model a field nobody offers falls to whichever source still does, and a SunSpec source beside this one keeps supplying them all night. Do not 'fix' the absence by defaulting them to zero — a fabricated zero is indistinguishable from a real one.
+NIGHT BEHAVIOUR, measured: when an inverter stops producing, the DataManager OMITS PAC, FAC, UAC and IAC from the response entirely — it does not return them as zero, and the call still succeeds with Status.Code 0. Only UDC, IDC and the energy counters remain. So this source simply stops offering those fields at dusk, which is correct and needs no special handling: under the source model a field nobody offers falls to whichever source still does, and a SunSpec source beside this one keeps supplying them all night. Do not 'fix' the absence by defaulting them to zero — a fabricated zero is indistinguishable from a real one.
 
 | Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
 |---|---|---|---|---|---|---|
@@ -430,7 +1192,7 @@ NIGHT BEHAVIOUR, measured 2026-09-12 19:31: when an inverter stops producing, th
 
 > ONE HTTP request per inverter to the DataManager's Solar API (GetInverterRealtimeData.cgi?Scope=Device&DeviceId=${unit_id}&DataCollection=3PInverterData): the three line-to-neutral voltages and the three phase currents that CommonInverterData does not carry.
 
-Why a second source (2026-09-14): the over-voltage protection (Node-RED OV, the gateway's ov-u* rules, alertd's ANRE rules) keys on max(L1, L2, L3). On SunSpec those live in the 'normal' block, and four inverters sharing one datalogger could not sweep that block under ~25 s (measured 21-33 s at a 20 s interval, sources flapping ok/degraded ~50 times per unit per 3 h). This call costs the web server ~54 ms and does not touch the Modbus side, so the phase voltages arrive every 5 s and the SunSpec block can slow to 60 s for the things only it carries (PF, VA/var, event flags, temperatures, MPPT).
+Why a second source (2026-09-14): an over-voltage rule needs max(L1, L2, L3) soon. On SunSpec those live in the 'normal' block, and four inverters sharing one datalogger can need 21-33 s to sweep that block. This call costs the web server ~54 ms and does not touch the Modbus side, so the phase voltages arrive every 5 s and the SunSpec block can slow to 60 s for the things only it carries (PF, VA/var, event flags, temperatures, MPPT).
 
 The addresses are the SunSpec model-101/103 addresses of the same points on purpose: the field's identity (HA unique_id, InfluxDB address tag) does not change with the source that happens to own it. Declare this source BEFORE the SunSpec one so it owns the six fields; keep stale_after_s so SunSpec fills them when the DataManager's web server stalls or sleeps at night.
 
@@ -505,7 +1267,7 @@ NIGHT: the DataManager sleeps at night; the source goes offline like the other S
 
 > The whole INSTALLATION in one call — GetPowerFlowRealtimeData.fcgi — not a device on a bus.
 
-Measured on a production DataManager 2026-09-13: 89 ms per call, and the values behind it refresh every 2.5-3.3 s. Polling faster than about 2 s returns the same number twice; the datalogger polls its own RS-485 side on its own rhythm and we cannot outrun it.
+Measured on a DataManager: 89 ms per call, and the values behind it refresh every 2.5-3.3 s. Polling faster than about 2 s returns the same number twice; the datalogger polls its own RS-485 side on its own rhythm and we cannot outrun it.
 
 What makes this worth a source of its own: house load, autonomy and self-consumption are NOT derivable from the inverters. Nothing in an inverter's register map knows what the house consumed. Sum the inverters and you get generation; you still cannot say how much of it stayed on site.
 
@@ -529,7 +1291,7 @@ The URL carries no ${unit_id}: an installation is one thing, so this group holds
 
 ## Fronius SunSpec inverter (int+SF, via datalogger)
 
-**id** `fronius_sunspec_inverter` · **vendor** Fronius · **model** Symo / Primo / Eco (SunSpec 103) · **version** 2.3.1 · **registers** 69
+**id** `fronius_sunspec_inverter` · **vendor** Fronius · **model** Symo / Primo / Eco (SunSpec 103) · **version** 2.3.2 · **registers** 69
 
 - **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
 - **Source / provenance:** SunSpec Information Models (int+SF); register map verified live against a production Fronius fleet (raw-frame decode parity, 2026-09-11)
@@ -676,10 +1438,39 @@ The URL carries no ${unit_id}: an installation is one thing, so this group holds
 | 40121 / 0x9CB9 | `energy_active_import_l3` | L3 imported active energy | uint32 | 1 | Wh | normal |
 | 40123 / 0x9CBB | `wh_sf` | WH Scale Factor | int16 | 1 | — | normal |
 
+## Generator transfer (ESP32)
+
+**id** `generator_transfer_esp` · **vendor** multibus.dev · **model** KC868-A6 · **version** 0.2.0 · **registers** 15
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** MQTT — values by `json_path` from the subscribed payload
+- **Source / provenance:** https://github.com/sm26449/multi-bus-gateway-esphome
+
+> Reads the board that moves the load from the grid to a generator and back (ESPHome, KinCony KC868-A6, an example of the ESP nodes project). Preview: compiled and simulated, never run on a panel; the two contactors must be interlocked mechanically and electrically. The board decides on its own and goes on without this gateway; from here it is watched, and a test run or a block can be asked for. Subscribe topic: the board's topic with /# (generator/transfer/#).
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 1 / 0x0001 | `transfer_state` | State | uint16 | 1 | — | push |
+| 2 / 0x0002 | `fault` | Fault | uint16 | 1 | — | push |
+| 3 / 0x0003 | `starts` | Generator start attempts since the board started | uint32 | 1 | — | push |
+| 4 / 0x0004 | `warning` | Warning | uint16 | 1 | — | push |
+| 10 / 0x000A | `grid_ok` | Grid | uint16 | 1 | — | push |
+| 11 / 0x000B | `grid_side` | Grid contactor | uint16 | 1 | — | push |
+| 12 / 0x000C | `gen_side` | Generator contactor | uint16 | 1 | — | push |
+| 13 / 0x000D | `gen_ok` | Generator voltage | uint16 | 1 | — | push |
+| 14 / 0x000E | `gen_alarm` | Generator alarm contact | uint16 | 1 | — | push |
+| 15 / 0x000F | `automatic` | Selector | uint16 | 1 | — | push |
+| 16 / 0x0010 | `inputs_ok` | Inputs of the board | uint16 | 1 | — | push |
+| 20 / 0x0014 | `run` | Generator asked to run | uint16 | 1 | — | push |
+| 21 / 0x0015 | `horn` | Horn | uint16 | 1 | — | push |
+| 30 / 0x001E | `blocked` | Automatic start blocked | uint16 | 1 | — | push |
+| 31 / 0x001F | `test` | Test run | uint16 | 1 | — | push |
+
 ## go-e Charger (Modbus TCP)
 
 **id** `go_e_charger` · **vendor** go-e · **model** go-e Charger Gemini / HOMEfix / HOME+ (Modbus TCP API v2) · **version** 0.1.0 · **registers** 16
 
+- **Preview, untested:** made from published register maps, not yet tried on a device
 - **Transport:** FC03 (read holding registers), FC04 (read input registers) · byte order **big-endian, high word first (ABCD)**
 - **Source / provenance:** go-eCharger-API-v2, its Modbus document (goecharger on GitHub, read 2026-12-25). Not checked on a charger.
 
@@ -711,10 +1502,501 @@ The URL carries no ${unit_id}: an installation is one thing, so this group holds
 | `ev_status` | `ev_status` | `car_state` | 5 states |
 | `ev_connected` | `ev_connected` | `1 if car_state >= 2 else 0` | — |
 
+## GoodWe ET / EH / BT / BH hybrid inverter
+
+**id** `goodwe_et_hybrid` · **vendor** GoodWe · **model** ET, EH, BT, BH series (high voltage battery) · **version** 0.1.0 · **registers** 66
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** GoodWe 'EMS Protocol (Read Only) for ET/EH/BH/BT Series', V1.7, 2020-02-26 (copy: https://forum.iobroker.net/assets/uploads/files/1666333836822-goodwe_modbus_protocol_hybrid_et_eh_bh_bt__arm205-hv__v1.7-_-read-only_20200226-1.pdf) and GoodWe Modbus map ARM745, 2022-12-31 (copy: https://forum.iobroker.net/assets/uploads/files/1703579717824-arm.745.esg2.et30.modbus.protocol.map.20221231..v1.pdf); cross-read against marcelblijleven/goodwe (https://github.com/marcelblijleven/goodwe) and evcc template goodwe-hybrid (https://github.com/evcc-io/evcc). Not yet tried on a device.
+
+> GoodWe hybrid inverters with a high voltage battery (ET, EH, BT, BH series), read-only: PV inputs, AC power per phase, house and backup load, battery, smart meter at the grid connection, battery management values, total and daily energy, status and errors. GoodWe's register numbers are protocol addresses, used as they are; function code 3, high word first. Connection: RS485 on the EMS port of the inverter, 9600 8N1, unit ID 247 (can be set 1-247); or a LAN / WiFi communication module that offers Modbus TCP (port 502). Modules that speak only GoodWe's own UDP protocol cannot be used. Signs: GoodWe counts + for battery discharge and for export at the meter; both are inverted here to + charging and + import, and the load to - consuming. Models: single phase EH and BH have no L2 and L3 values; smaller models have two PV inputs. The 32 bit meter values need ARM firmware newer than 09. A second battery (some ET 15-30 kW) is not read.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 35001 / 0x88B9 | `rated_power` | Rated power | uint16 | 1 | W | static |
+| 35003 / 0x88BB | `serial` | Serial number | string:8 | 1 | — | static |
+| 35011 / 0x88C3 | `model` | Model | string:5 | 1 | — | static |
+| 35103 / 0x891F | `voltage_dc_mppt1` | PV1 voltage | uint16 | 10 | V | fast |
+| 35104 / 0x8920 | `current_dc_mppt1` | PV1 current | uint16 | 10 | A | fast |
+| 35105 / 0x8921 | `power_dc_mppt1` | PV1 power | uint32 | 1 | W | fast |
+| 35107 / 0x8923 | `voltage_dc_mppt2` | PV2 voltage | uint16 | 10 | V | fast |
+| 35108 / 0x8924 | `current_dc_mppt2` | PV2 current | uint16 | 10 | A | fast |
+| 35109 / 0x8925 | `power_dc_mppt2` | PV2 power | uint32 | 1 | W | fast |
+| 35111 / 0x8927 | `voltage_dc_mppt3` | PV3 voltage | uint16 | 10 | V | fast |
+| 35112 / 0x8928 | `current_dc_mppt3` | PV3 current | uint16 | 10 | A | fast |
+| 35113 / 0x8929 | `power_dc_mppt3` | PV3 power | uint32 | 1 | W | fast |
+| 35115 / 0x892B | `voltage_dc_mppt4` | PV4 voltage | uint16 | 10 | V | fast |
+| 35116 / 0x892C | `current_dc_mppt4` | PV4 current | uint16 | 10 | A | fast |
+| 35117 / 0x892D | `power_dc_mppt4` | PV4 power | uint32 | 1 | W | fast |
+| 35121 / 0x8931 | `voltage_l1_n` | L1-N voltage | uint16 | 10 | V | fast |
+| 35122 / 0x8932 | `current_l1` | L1 current | uint16 | 10 | A | fast |
+| 35123 / 0x8933 | `frequency` | Grid frequency | uint16 | 100 | Hz | fast |
+| 35125 / 0x8935 | `power_active_l1` | L1 inverter power | int16 | 1 | W | fast |
+| 35126 / 0x8936 | `voltage_l2_n` | L2-N voltage | uint16 | 10 | V | fast |
+| 35127 / 0x8937 | `current_l2` | L2 current | uint16 | 10 | A | fast |
+| 35130 / 0x893A | `power_active_l2` | L2 inverter power | int16 | 1 | W | fast |
+| 35131 / 0x893B | `voltage_l3_n` | L3-N voltage | uint16 | 10 | V | fast |
+| 35132 / 0x893C | `current_l3` | L3 current | uint16 | 10 | A | fast |
+| 35135 / 0x893F | `power_active_l3` | L3 inverter power | int16 | 1 | W | fast |
+| 35136 / 0x8940 | `grid_mode` | Grid status | uint16 | 1 | — | fast |
+| 35138 / 0x8942 | `power_active_total` | Inverter power | int16 | 1 | W | fast |
+| 35145 / 0x8949 | `backup_voltage_l1` | Backup L1 voltage | uint16 | 10 | V | fast |
+| 35170 / 0x8962 | `backup_power` | Backup load | int16 | 1 | W | fast |
+| 35172 / 0x8964 | `power_load` | House load | int16 | -1 | W | fast |
+| 35174 / 0x8966 | `temperature` | Internal temperature | int16 | 10 | °C | fast |
+| 35176 / 0x8968 | `temperature_heatsink` | Heatsink temperature | int16 | 10 | °C | fast |
+| 35178 / 0x896A | `voltage_dc` | DC bus voltage | uint16 | 10 | V | fast |
+| 35180 / 0x896C | `pack_voltage` | Battery voltage | uint16 | 10 | V | fast |
+| 35181 / 0x896D | `battery_current` | Battery current | int16 | -10 | A | fast |
+| 35182 / 0x896E | `battery_power` | Battery power | int32 | -1 | W | fast |
+| 35184 / 0x8970 | `battery_status` | Battery mode | uint16 | 1 | — | fast |
+| 35187 / 0x8973 | `vendor_state` | Work mode | uint16 | 1 | — | fast |
+| 35189 / 0x8975 | `error_bits` | Errors | uint32 | 1 | — | fast |
+| 35191 / 0x8977 | `energy_active_generated` | PV energy (total) | uint32 | 0.01 | Wh | energy |
+| 35193 / 0x8979 | `energy_today` | PV energy today | uint32 | 0.01 | Wh | energy |
+| 35195 / 0x897B | `energy_active_export` | Exported to the grid | uint32 | 0.01 | Wh | energy |
+| 35197 / 0x897D | `uptime_hours` | Feeding hours | uint32 | 1 | h | energy |
+| 35199 / 0x897F | `grid_energy_export_today` | Exported today | uint16 | 0.01 | Wh | energy |
+| 35200 / 0x8980 | `energy_active_import` | Drawn from the grid | uint32 | 0.01 | Wh | energy |
+| 35202 / 0x8982 | `grid_energy_import_today` | Drawn today | uint16 | 0.01 | Wh | energy |
+| 35203 / 0x8983 | `load_energy_total` | Load energy (total) | uint32 | 0.01 | Wh | energy |
+| 35205 / 0x8985 | `load_energy_today` | Load energy today | uint16 | 0.01 | Wh | energy |
+| 35206 / 0x8986 | `battery_energy_charged_total` | Charged (total) | uint32 | 0.01 | Wh | energy |
+| 35208 / 0x8988 | `battery_energy_charged_today` | Charged today | uint16 | 0.01 | Wh | energy |
+| 35209 / 0x8989 | `battery_energy_discharged_total` | Discharged (total) | uint32 | 0.01 | Wh | energy |
+| 35211 / 0x898B | `battery_energy_discharged_today` | Discharged today | uint16 | 0.01 | Wh | energy |
+| 36004 / 0x8CA4 | `meter_status` | Meter communication | uint16 | 1 | — | meter |
+| 36019 / 0x8CB3 | `grid_power_l1` | Grid power L1 | int32 | -1 | W | meter |
+| 36021 / 0x8CB5 | `grid_power_l2` | Grid power L2 | int32 | -1 | W | meter |
+| 36023 / 0x8CB7 | `grid_power_l3` | Grid power L3 | int32 | -1 | W | meter |
+| 36025 / 0x8CB9 | `power_grid` | Grid power | int32 | -1 | W | meter |
+| 37003 / 0x908B | `battery_temperature` | Battery temperature | int16 | 10 | °C | bms |
+| 37004 / 0x908C | `charge_current_limit` | Charge current limit | uint16 | 1 | A | bms |
+| 37005 / 0x908D | `discharge_current_limit` | Discharge current limit | uint16 | 1 | A | bms |
+| 37007 / 0x908F | `soc` | State of charge | uint16 | 1 | % | bms |
+| 37008 / 0x9090 | `soh` | State of health | uint16 | 1 | % | bms |
+| 37020 / 0x909C | `max_cell_temp` | Highest cell temperature | int16 | 10 | °C | bms |
+| 37021 / 0x909D | `min_cell_temp` | Lowest cell temperature | int16 | 10 | °C | bms |
+| 37022 / 0x909E | `max_cell_voltage` | Highest cell voltage | uint16 | 1000 | V | bms |
+| 37023 / 0x909F | `min_cell_voltage` | Lowest cell voltage | uint16 | 1000 | V | bms |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `power_pv` | `power_pv` | `power_dc_mppt1 + power_dc_mppt2 + power_dc_mppt3 + power_dc_mppt4` | — |
+| `status_text` | `status/text` | `vendor_state` | 6 states |
+| `status_alarm` | `status/alarm` | `1 if (vendor_state == 3 or error_bits > 0) else 0` | — |
+
+## Growatt SPA AC-coupled storage
+
+**id** `growatt_spa` · **vendor** Growatt · **model** SPA 3000-6000TL BL (single phase) · **version** 0.1.0 · **registers** 36
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers), FC04 (read input registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Growatt 'Growatt Inverter Modbus RTU Protocol II' V1.24, https://raw.githubusercontent.com/johanmeijer/grott/master/documentatie/Growatt-Inverter-Modbus-RTU-Protocol-II-V1-24-English-new.pdf ; cross-read against 0xAHA/Growatt_ModbusTCP (https://github.com/0xAHA/Growatt_ModbusTCP), wills106/homeassistant-solax-modbus (plugin_growatt, https://github.com/wills106/homeassistant-solax-modbus), WouterTuinstra/Homeassistant-Growatt-Local-Modbus (https://github.com/WouterTuinstra/Homeassistant-Growatt-Local-Modbus) and evcc (https://github.com/evcc-io/evcc). Reference only, no code copied.
+
+> Growatt SPA single-phase AC-coupled battery inverters without PV inputs, read-only (FC04 input registers 1000-1124 and 2000-2124, identity over FC03): SPA 3000-6000TL BL. Connect to the inverter's RS485 terminals (often in the COM or SYS COM connector) at 9600 8N1 through a serial gateway or adapter; the default unit ID is 1, set on the inverter's display or in the app. The ShineWiFi and ShineLAN sticks are not Modbus servers. The document gives the protocol addresses themselves: no offset. 32-bit values are high word first (word order big). The maker asks for at least 850 ms between two requests, better 1 s, and at most 125 registers in one read: set the endpoint minimum gap of the connection to 1 s. battery_power is charge minus discharge, + charging; power_grid is import minus export, + import; power_load is negative while consuming. The three-phase SPA TL3 is not covered: one owner reports that it does not answer these ranges. The 2000 range has the maker's document and one project that read it on an SPA 3000TL behind it. The SPH inverters with PV have their own template (growatt_sph, growatt_sph_tl3).
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 9 / 0x0009 | `firmware_version` | Firmware version | string:3 | 1 | — | static |
+| 12 / 0x000C | `firmware_version_control` | Control firmware version | string:3 | 1 | — | static |
+| 23 / 0x0017 | `serial` | Serial number | string:5 | 1 | — | static |
+| 43 / 0x002B | `model_id` | Device type code | uint16 | 1 | — | static |
+| 88 / 0x0058 | `modbus_version` | Modbus protocol version | uint16 | 100 | — | static |
+| 1000 / 0x03E8 | `vendor_state` | System work mode code | uint16 | 1 | — | normal |
+| 1009 / 0x03F1 | `battery_discharge_power` | Battery discharge power | uint32 | 10 | W | battery |
+| 1011 / 0x03F3 | `battery_charge_power` | Battery charge power | uint32 | 10 | W | battery |
+| 1013 / 0x03F5 | `pack_voltage` | Battery voltage | uint16 | 10 | V | battery |
+| 1014 / 0x03F6 | `soc` | Battery state of charge | uint16 | 1 | % | battery |
+| 1021 / 0x03FD | `grid_import_power` | Grid import power | uint32 | 10 | W | flow |
+| 1029 / 0x0405 | `grid_export_power` | Grid export power | int32 | 10 | W | flow |
+| 1037 / 0x040D | `power_load` | Load power | uint32 | -10 | W | flow |
+| 1040 / 0x0410 | `battery_temperature` | Battery temperature | int16 | 10 | °C | battery_info |
+| 1044 / 0x0414 | `grid_energy_import_today` | Grid import today | uint32 | 0.01 | Wh | storage_energy |
+| 1046 / 0x0416 | `energy_active_import` | Grid import total | uint32 | 0.01 | Wh | storage_energy |
+| 1048 / 0x0418 | `grid_energy_export_today` | Grid export today | uint32 | 0.01 | Wh | storage_energy |
+| 1050 / 0x041A | `energy_active_export` | Grid export total | uint32 | 0.01 | Wh | storage_energy |
+| 1052 / 0x041C | `battery_energy_discharged_today` | Battery discharged today | uint32 | 0.01 | Wh | storage_energy |
+| 1054 / 0x041E | `battery_energy_discharged_total` | Battery discharged total | uint32 | 0.01 | Wh | storage_energy |
+| 1056 / 0x0420 | `battery_energy_charged_today` | Battery charged today | uint32 | 0.01 | Wh | storage_energy |
+| 1058 / 0x0422 | `battery_energy_charged_total` | Battery charged total | uint32 | 0.01 | Wh | storage_energy |
+| 1060 / 0x0424 | `load_energy_today` | Load energy today | uint32 | 0.01 | Wh | storage_energy |
+| 1062 / 0x0426 | `load_energy_total` | Load energy total | uint32 | 0.01 | Wh | storage_energy |
+| 1088 / 0x0440 | `battery_current` | Battery current | int16 | 100 | A | bms_current |
+| 1095 / 0x0447 | `cycles` | Battery cycles | uint16 | 1 | — | bms |
+| 1096 / 0x0448 | `soh` | Battery state of health | uint16 | 1 | % | bms |
+| 2035 / 0x07F3 | `power_active_total` | Active power | int32 | 10 | W | ac |
+| 2037 / 0x07F5 | `frequency` | Grid frequency | uint16 | 100 | Hz | ac |
+| 2038 / 0x07F6 | `voltage_l1_n` | Voltage L1 | uint16 | 10 | V | ac |
+| 2039 / 0x07F7 | `current_l1` | Current L1 | uint16 | 10 | A | ac |
+| 2040 / 0x07F8 | `power_apparent_total` | Apparent power | uint32 | 10 | VA | ac |
+| 2053 / 0x0805 | `ac_energy_today` | AC output today | uint32 | 0.01 | Wh | ac_energy |
+| 2055 / 0x0807 | `energy_active_generated` | AC output total | uint32 | 0.01 | Wh | ac_energy |
+| 2093 / 0x082D | `temperature` | Inverter temperature | int16 | 10 | °C | ac_temperature |
+| 2094 / 0x082E | `temperature_heatsink` | Power module temperature | int16 | 10 | °C | ac_temperature |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `status_text` | `status/text` | `vendor_state` | 8 states |
+| `status_alarm` | `status/alarm` | `1 if (vendor_state == 3) else 0` | — |
+| `status_active` | `status/active` | `1 if (vendor_state >= 5) else 0` | — |
+| `power_grid` | `power_grid` | `grid_import_power - max(grid_export_power, 0)` | — |
+| `battery_power` | `battery_power` | `battery_charge_power - battery_discharge_power` | — |
+| `battery_status` | `battery_status` | `1 if battery_charge_power > battery_discharge_power else (2 if battery_discharge_power > 0 else 0)` | 3 states |
+
+## Growatt SPH hybrid inverter
+
+**id** `growatt_sph` · **vendor** Growatt · **model** SPH 3000-6000TL and SPH 7000-10000TL-HU (single phase) · **version** 0.1.0 · **registers** 57
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers), FC04 (read input registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Growatt 'Growatt Inverter Modbus RTU Protocol II' V1.24, https://raw.githubusercontent.com/johanmeijer/grott/master/documentatie/Growatt-Inverter-Modbus-RTU-Protocol-II-V1-24-English-new.pdf ; cross-read against 0xAHA/Growatt_ModbusTCP (https://github.com/0xAHA/Growatt_ModbusTCP), wills106/homeassistant-solax-modbus (plugin_growatt, https://github.com/wills106/homeassistant-solax-modbus), WouterTuinstra/Homeassistant-Growatt-Local-Modbus (https://github.com/WouterTuinstra/Homeassistant-Growatt-Local-Modbus) and evcc (https://github.com/evcc-io/evcc). Reference only, no code copied.
+
+> Growatt SPH storage inverters with PV and battery, read-only (FC04 input registers 0-124 and 1000-1124, identity over FC03): SPH 3000-6000TL and SPH 7000-10000TL-HU, single phase. Connect to the inverter's RS485 terminals (often in the COM or SYS COM connector) at 9600 8N1 through a serial gateway or adapter; the default unit ID is 1, set on the inverter's display or in the app. The ShineWiFi and ShineLAN sticks are not Modbus servers. The document gives the protocol addresses themselves: no offset. 32-bit values are high word first (word order big). The maker asks for at least 850 ms between two requests, better 1 s, and at most 125 registers in one read: set the endpoint minimum gap of the connection to 1 s. battery_power is charge minus discharge, + charging; power_grid is import minus export, + import; power_load is negative while consuming. energy_today is the sum of the PV inputs; the AC output counters (53, 55) also hold what the battery gives. The three-phase SPH TL3 gives other voltages in the same registers: use growatt_sph_tl3. The AC-coupled SPA storage has no PV and other AC registers: it has its own template (growatt_spa).
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 9 / 0x0009 | `firmware_version` | Firmware version | string:3 | 1 | — | static |
+| 12 / 0x000C | `firmware_version_control` | Control firmware version | string:3 | 1 | — | static |
+| 23 / 0x0017 | `serial` | Serial number | string:5 | 1 | — | static |
+| 43 / 0x002B | `model_id` | Device type code | uint16 | 1 | — | static |
+| 88 / 0x0058 | `modbus_version` | Modbus protocol version | uint16 | 100 | — | static |
+| 1 / 0x0001 | `power_pv` | PV power | uint32 | 10 | W | fast |
+| 3 / 0x0003 | `voltage_dc_mppt1` | PV1 voltage | uint16 | 10 | V | fast |
+| 4 / 0x0004 | `current_dc_mppt1` | PV1 current | uint16 | 10 | A | fast |
+| 5 / 0x0005 | `power_dc_mppt1` | PV1 power | uint32 | 10 | W | fast |
+| 7 / 0x0007 | `voltage_dc_mppt2` | PV2 voltage | uint16 | 10 | V | fast |
+| 8 / 0x0008 | `current_dc_mppt2` | PV2 current | uint16 | 10 | A | fast |
+| 9 / 0x0009 | `power_dc_mppt2` | PV2 power | uint32 | 10 | W | fast |
+| 11 / 0x000B | `voltage_dc_mppt3` | PV3 voltage | uint16 | 10 | V | fast |
+| 12 / 0x000C | `current_dc_mppt3` | PV3 current | uint16 | 10 | A | fast |
+| 13 / 0x000D | `power_dc_mppt3` | PV3 power | uint32 | 10 | W | fast |
+| 35 / 0x0023 | `power_active_total` | Active power | int32 | 10 | W | fast |
+| 37 / 0x0025 | `frequency` | Grid frequency | uint16 | 100 | Hz | fast |
+| 38 / 0x0026 | `voltage_l1_n` | Voltage L1 | uint16 | 10 | V | fast |
+| 39 / 0x0027 | `current_l1` | Current L1 | uint16 | 10 | A | fast |
+| 53 / 0x0035 | `ac_energy_today` | AC output today | uint32 | 0.01 | Wh | energy |
+| 55 / 0x0037 | `energy_active_generated` | AC output total | uint32 | 0.01 | Wh | energy |
+| 59 / 0x003B | `pv1_energy_today` | PV1 energy today | uint32 | 0.01 | Wh | energy |
+| 63 / 0x003F | `pv2_energy_today` | PV2 energy today | uint32 | 0.01 | Wh | energy |
+| 67 / 0x0043 | `pv3_energy_today` | PV3 energy today | uint32 | 0.01 | Wh | energy |
+| 91 / 0x005B | `energy_lifetime` | PV energy total | uint32 | 0.01 | Wh | energy |
+| 93 / 0x005D | `temperature` | Inverter temperature | int16 | 10 | °C | normal |
+| 94 / 0x005E | `temperature_heatsink` | Power module temperature | int16 | 10 | °C | normal |
+| 95 / 0x005F | `temperature_boost` | Boost temperature | int16 | 10 | °C | normal |
+| 105 / 0x0069 | `fault_code` | Fault code | uint16 | 1 | — | normal |
+| 112 / 0x0070 | `battery_energy_ac_charged_today` | Battery charged from AC today | uint32 | 0.01 | Wh | energy |
+| 114 / 0x0072 | `battery_energy_ac_charged_total` | Battery charged from AC total | uint32 | 0.01 | Wh | energy |
+| 118 / 0x0076 | `priority_mode` | Priority | uint16 | 1 | — | normal |
+| 1000 / 0x03E8 | `vendor_state` | System work mode code | uint16 | 1 | — | normal |
+| 1009 / 0x03F1 | `battery_discharge_power` | Battery discharge power | uint32 | 10 | W | battery |
+| 1011 / 0x03F3 | `battery_charge_power` | Battery charge power | uint32 | 10 | W | battery |
+| 1013 / 0x03F5 | `pack_voltage` | Battery voltage | uint16 | 10 | V | battery |
+| 1014 / 0x03F6 | `soc` | Battery state of charge | uint16 | 1 | % | battery |
+| 1021 / 0x03FD | `grid_import_power` | Grid import power | uint32 | 10 | W | flow |
+| 1029 / 0x0405 | `grid_export_power` | Grid export power | int32 | 10 | W | flow |
+| 1037 / 0x040D | `power_load` | Load power | uint32 | -10 | W | flow |
+| 1040 / 0x0410 | `battery_temperature` | Battery temperature | int16 | 10 | °C | battery_info |
+| 1044 / 0x0414 | `grid_energy_import_today` | Grid import today | uint32 | 0.01 | Wh | storage_energy |
+| 1046 / 0x0416 | `energy_active_import` | Grid import total | uint32 | 0.01 | Wh | storage_energy |
+| 1048 / 0x0418 | `grid_energy_export_today` | Grid export today | uint32 | 0.01 | Wh | storage_energy |
+| 1050 / 0x041A | `energy_active_export` | Grid export total | uint32 | 0.01 | Wh | storage_energy |
+| 1052 / 0x041C | `battery_energy_discharged_today` | Battery discharged today | uint32 | 0.01 | Wh | storage_energy |
+| 1054 / 0x041E | `battery_energy_discharged_total` | Battery discharged total | uint32 | 0.01 | Wh | storage_energy |
+| 1056 / 0x0420 | `battery_energy_charged_today` | Battery charged today | uint32 | 0.01 | Wh | storage_energy |
+| 1058 / 0x0422 | `battery_energy_charged_total` | Battery charged total | uint32 | 0.01 | Wh | storage_energy |
+| 1060 / 0x0424 | `load_energy_today` | Load energy today | uint32 | 0.01 | Wh | storage_energy |
+| 1062 / 0x0426 | `load_energy_total` | Load energy total | uint32 | 0.01 | Wh | storage_energy |
+| 1067 / 0x042B | `backup_frequency` | Backup frequency | uint16 | 100 | Hz | backup |
+| 1068 / 0x042C | `backup_voltage_l1` | Backup voltage L1 | uint16 | 10 | V | backup |
+| 1069 / 0x042D | `backup_current_l1` | Backup current L1 | uint16 | 10 | A | backup |
+| 1070 / 0x042E | `backup_apparent_power_l1` | Backup apparent power L1 | uint32 | 10 | VA | backup |
+| 1095 / 0x0447 | `cycles` | Battery cycles | uint16 | 1 | — | bms |
+| 1096 / 0x0448 | `soh` | Battery state of health | uint16 | 1 | % | bms |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `status_text` | `status/text` | `vendor_state` | 8 states |
+| `status_alarm` | `status/alarm` | `1 if (vendor_state == 3) else 0` | — |
+| `status_active` | `status/active` | `1 if (vendor_state >= 5) else 0` | — |
+| `power_grid` | `power_grid` | `grid_import_power - max(grid_export_power, 0)` | — |
+| `battery_power` | `battery_power` | `battery_charge_power - battery_discharge_power` | — |
+| `battery_status` | `battery_status` | `1 if battery_charge_power > battery_discharge_power else (2 if battery_discharge_power > 0 else 0)` | 3 states |
+| `energy_today` | `energy_today` | `pv1_energy_today + pv2_energy_today + pv3_energy_today` | — |
+
+## Growatt SPH TL3 three-phase hybrid inverter
+
+**id** `growatt_sph_tl3` · **vendor** Growatt · **model** SPH 4000-10000TL3 BH and BH-UP (three phase) · **version** 0.1.0 · **registers** 67
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers), FC04 (read input registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Growatt 'Growatt Inverter Modbus RTU Protocol II' V1.24, https://raw.githubusercontent.com/johanmeijer/grott/master/documentatie/Growatt-Inverter-Modbus-RTU-Protocol-II-V1-24-English-new.pdf ; cross-read against 0xAHA/Growatt_ModbusTCP (https://github.com/0xAHA/Growatt_ModbusTCP), wills106/homeassistant-solax-modbus (plugin_growatt, https://github.com/wills106/homeassistant-solax-modbus), WouterTuinstra/Homeassistant-Growatt-Local-Modbus (https://github.com/WouterTuinstra/Homeassistant-Growatt-Local-Modbus) and evcc (https://github.com/evcc-io/evcc). Reference only, no code copied.
+
+> Growatt SPH storage inverters with PV and battery, read-only (FC04 input registers 0-124 and 1000-1124, identity over FC03): SPH 4000-10000TL3 BH and BH-UP, three phase. Connect to the inverter's RS485 terminals (often in the COM or SYS COM connector) at 9600 8N1 through a serial gateway or adapter; the default unit ID is 1, set on the inverter's display or in the app. The ShineWiFi and ShineLAN sticks are not Modbus servers. The document gives the protocol addresses themselves: no offset. 32-bit values are high word first (word order big). The maker asks for at least 850 ms between two requests, better 1 s, and at most 125 registers in one read: set the endpoint minimum gap of the connection to 1 s. battery_power is charge minus discharge, + charging; power_grid is import minus export, + import; power_load is negative while consuming. energy_today is the sum of the PV inputs; the AC output counters (53, 55) also hold what the battery gives. Registers 38, 42 and 46 hold line voltages on this model: the document calls them phase voltages, three inverters measured by the Growatt_ModbusTCP project gave 390-416 V. The single-phase SPH has its own template (growatt_sph). The AC-coupled SPA storage has no PV and other AC registers: it has its own template (growatt_spa).
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 9 / 0x0009 | `firmware_version` | Firmware version | string:3 | 1 | — | static |
+| 12 / 0x000C | `firmware_version_control` | Control firmware version | string:3 | 1 | — | static |
+| 23 / 0x0017 | `serial` | Serial number | string:5 | 1 | — | static |
+| 43 / 0x002B | `model_id` | Device type code | uint16 | 1 | — | static |
+| 88 / 0x0058 | `modbus_version` | Modbus protocol version | uint16 | 100 | — | static |
+| 1 / 0x0001 | `power_pv` | PV power | uint32 | 10 | W | fast |
+| 3 / 0x0003 | `voltage_dc_mppt1` | PV1 voltage | uint16 | 10 | V | fast |
+| 4 / 0x0004 | `current_dc_mppt1` | PV1 current | uint16 | 10 | A | fast |
+| 5 / 0x0005 | `power_dc_mppt1` | PV1 power | uint32 | 10 | W | fast |
+| 7 / 0x0007 | `voltage_dc_mppt2` | PV2 voltage | uint16 | 10 | V | fast |
+| 8 / 0x0008 | `current_dc_mppt2` | PV2 current | uint16 | 10 | A | fast |
+| 9 / 0x0009 | `power_dc_mppt2` | PV2 power | uint32 | 10 | W | fast |
+| 11 / 0x000B | `voltage_dc_mppt3` | PV3 voltage | uint16 | 10 | V | fast |
+| 12 / 0x000C | `current_dc_mppt3` | PV3 current | uint16 | 10 | A | fast |
+| 13 / 0x000D | `power_dc_mppt3` | PV3 power | uint32 | 10 | W | fast |
+| 35 / 0x0023 | `power_active_total` | Active power | int32 | 10 | W | fast |
+| 37 / 0x0025 | `frequency` | Grid frequency | uint16 | 100 | Hz | fast |
+| 38 / 0x0026 | `voltage_l1_l2` | Voltage L1-L2 | uint16 | 10 | V | fast |
+| 39 / 0x0027 | `current_l1` | Current L1 | uint16 | 10 | A | fast |
+| 42 / 0x002A | `voltage_l2_l3` | Voltage L2-L3 | uint16 | 10 | V | fast |
+| 43 / 0x002B | `current_l2` | Current L2 | uint16 | 10 | A | fast |
+| 46 / 0x002E | `voltage_l3_l1` | Voltage L3-L1 | uint16 | 10 | V | fast |
+| 47 / 0x002F | `current_l3` | Current L3 | uint16 | 10 | A | fast |
+| 53 / 0x0035 | `ac_energy_today` | AC output today | uint32 | 0.01 | Wh | energy |
+| 55 / 0x0037 | `energy_active_generated` | AC output total | uint32 | 0.01 | Wh | energy |
+| 59 / 0x003B | `pv1_energy_today` | PV1 energy today | uint32 | 0.01 | Wh | energy |
+| 63 / 0x003F | `pv2_energy_today` | PV2 energy today | uint32 | 0.01 | Wh | energy |
+| 67 / 0x0043 | `pv3_energy_today` | PV3 energy today | uint32 | 0.01 | Wh | energy |
+| 91 / 0x005B | `energy_lifetime` | PV energy total | uint32 | 0.01 | Wh | energy |
+| 93 / 0x005D | `temperature` | Inverter temperature | int16 | 10 | °C | normal |
+| 94 / 0x005E | `temperature_heatsink` | Power module temperature | int16 | 10 | °C | normal |
+| 95 / 0x005F | `temperature_boost` | Boost temperature | int16 | 10 | °C | normal |
+| 105 / 0x0069 | `fault_code` | Fault code | uint16 | 1 | — | normal |
+| 112 / 0x0070 | `battery_energy_ac_charged_today` | Battery charged from AC today | uint32 | 0.01 | Wh | energy |
+| 114 / 0x0072 | `battery_energy_ac_charged_total` | Battery charged from AC total | uint32 | 0.01 | Wh | energy |
+| 118 / 0x0076 | `priority_mode` | Priority | uint16 | 1 | — | normal |
+| 1000 / 0x03E8 | `vendor_state` | System work mode code | uint16 | 1 | — | normal |
+| 1009 / 0x03F1 | `battery_discharge_power` | Battery discharge power | uint32 | 10 | W | battery |
+| 1011 / 0x03F3 | `battery_charge_power` | Battery charge power | uint32 | 10 | W | battery |
+| 1013 / 0x03F5 | `pack_voltage` | Battery voltage | uint16 | 10 | V | battery |
+| 1014 / 0x03F6 | `soc` | Battery state of charge | uint16 | 1 | % | battery |
+| 1021 / 0x03FD | `grid_import_power` | Grid import power | uint32 | 10 | W | flow |
+| 1029 / 0x0405 | `grid_export_power` | Grid export power | int32 | 10 | W | flow |
+| 1037 / 0x040D | `power_load` | Load power | uint32 | -10 | W | flow |
+| 1040 / 0x0410 | `battery_temperature` | Battery temperature | int16 | 10 | °C | battery_info |
+| 1044 / 0x0414 | `grid_energy_import_today` | Grid import today | uint32 | 0.01 | Wh | storage_energy |
+| 1046 / 0x0416 | `energy_active_import` | Grid import total | uint32 | 0.01 | Wh | storage_energy |
+| 1048 / 0x0418 | `grid_energy_export_today` | Grid export today | uint32 | 0.01 | Wh | storage_energy |
+| 1050 / 0x041A | `energy_active_export` | Grid export total | uint32 | 0.01 | Wh | storage_energy |
+| 1052 / 0x041C | `battery_energy_discharged_today` | Battery discharged today | uint32 | 0.01 | Wh | storage_energy |
+| 1054 / 0x041E | `battery_energy_discharged_total` | Battery discharged total | uint32 | 0.01 | Wh | storage_energy |
+| 1056 / 0x0420 | `battery_energy_charged_today` | Battery charged today | uint32 | 0.01 | Wh | storage_energy |
+| 1058 / 0x0422 | `battery_energy_charged_total` | Battery charged total | uint32 | 0.01 | Wh | storage_energy |
+| 1060 / 0x0424 | `load_energy_today` | Load energy today | uint32 | 0.01 | Wh | storage_energy |
+| 1062 / 0x0426 | `load_energy_total` | Load energy total | uint32 | 0.01 | Wh | storage_energy |
+| 1067 / 0x042B | `backup_frequency` | Backup frequency | uint16 | 100 | Hz | backup |
+| 1068 / 0x042C | `backup_voltage_l1` | Backup voltage L1 | uint16 | 10 | V | backup |
+| 1069 / 0x042D | `backup_current_l1` | Backup current L1 | uint16 | 10 | A | backup |
+| 1070 / 0x042E | `backup_apparent_power_l1` | Backup apparent power L1 | uint32 | 10 | VA | backup |
+| 1072 / 0x0430 | `backup_voltage_l2` | Backup voltage L2 | uint16 | 10 | V | backup |
+| 1073 / 0x0431 | `backup_current_l2` | Backup current L2 | uint16 | 10 | A | backup |
+| 1074 / 0x0432 | `backup_apparent_power_l2` | Backup apparent power L2 | uint32 | 10 | VA | backup |
+| 1076 / 0x0434 | `backup_voltage_l3` | Backup voltage L3 | uint16 | 10 | V | backup |
+| 1077 / 0x0435 | `backup_current_l3` | Backup current L3 | uint16 | 10 | A | backup |
+| 1078 / 0x0436 | `backup_apparent_power_l3` | Backup apparent power L3 | uint32 | 10 | VA | backup |
+| 1095 / 0x0447 | `cycles` | Battery cycles | uint16 | 1 | — | bms |
+| 1096 / 0x0448 | `soh` | Battery state of health | uint16 | 1 | % | bms |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `status_text` | `status/text` | `vendor_state` | 8 states |
+| `status_alarm` | `status/alarm` | `1 if (vendor_state == 3) else 0` | — |
+| `status_active` | `status/active` | `1 if (vendor_state >= 5) else 0` | — |
+| `power_grid` | `power_grid` | `grid_import_power - max(grid_export_power, 0)` | — |
+| `battery_power` | `battery_power` | `battery_charge_power - battery_discharge_power` | — |
+| `battery_status` | `battery_status` | `1 if battery_charge_power > battery_discharge_power else (2 if battery_discharge_power > 0 else 0)` | 3 states |
+| `energy_today` | `energy_today` | `pv1_energy_today + pv2_energy_today + pv3_energy_today` | — |
+
+## Growatt TL3-X three-phase string inverter
+
+**id** `growatt_tl3x` · **vendor** Growatt · **model** MOD TL3-X, MID TL3-X, MAC and MAX TL3-X · **version** 0.1.0 · **registers** 62
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers), FC04 (read input registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Growatt 'Growatt Inverter Modbus RTU Protocol II' V1.24, https://raw.githubusercontent.com/johanmeijer/grott/master/documentatie/Growatt-Inverter-Modbus-RTU-Protocol-II-V1-24-English-new.pdf ; cross-read against 0xAHA/Growatt_ModbusTCP (https://github.com/0xAHA/Growatt_ModbusTCP), wills106/homeassistant-solax-modbus (plugin_growatt, https://github.com/wills106/homeassistant-solax-modbus), WouterTuinstra/Homeassistant-Growatt-Local-Modbus (https://github.com/WouterTuinstra/Homeassistant-Growatt-Local-Modbus) and evcc (https://github.com/evcc-io/evcc). Reference only, no code copied.
+
+> Growatt three-phase string inverters without battery, read-only (FC04 input registers 0-124, identity over FC03): MOD 3-15KTL3-X, MID 15-40KTL3-X, MAC and MAX. Connect to the inverter's RS485 terminals (often in the COM or SYS COM connector) at 9600 8N1 through a serial gateway or adapter; the default unit ID is 1, set on the inverter's display or in the app. The ShineWiFi and ShineLAN sticks are not Modbus servers. The document gives the protocol addresses themselves: no offset. 32-bit values are high word first (word order big). The maker asks for at least 850 ms between two requests, better 1 s, and at most 125 registers in one read: set the endpoint minimum gap of the connection to 1 s. PV5-PV8 are a separate read, for the MAC and MAX models. The older TL3-S series has another layout in the same range and is not covered. This range has no grid meter values. Single-phase MIN TL-X and the hybrids (TL-XH, TL3-XH) use the 3000 range and have their own template (growatt_tlx); SPH and SPA storage have growatt_sph, growatt_sph_tl3 and growatt_spa.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 9 / 0x0009 | `firmware_version` | Firmware version | string:3 | 1 | — | static |
+| 12 / 0x000C | `firmware_version_control` | Control firmware version | string:3 | 1 | — | static |
+| 23 / 0x0017 | `serial` | Serial number | string:5 | 1 | — | static |
+| 43 / 0x002B | `model_id` | Device type code | uint16 | 1 | — | static |
+| 88 / 0x0058 | `modbus_version` | Modbus protocol version | uint16 | 100 | — | static |
+| 0 / 0x0000 | `vendor_state` | Inverter state code | uint16 | 1 | — | normal |
+| 1 / 0x0001 | `power_pv` | PV power | uint32 | 10 | W | fast |
+| 3 / 0x0003 | `voltage_dc_mppt1` | PV1 voltage | uint16 | 10 | V | fast |
+| 4 / 0x0004 | `current_dc_mppt1` | PV1 current | uint16 | 10 | A | fast |
+| 5 / 0x0005 | `power_dc_mppt1` | PV1 power | uint32 | 10 | W | fast |
+| 7 / 0x0007 | `voltage_dc_mppt2` | PV2 voltage | uint16 | 10 | V | fast |
+| 8 / 0x0008 | `current_dc_mppt2` | PV2 current | uint16 | 10 | A | fast |
+| 9 / 0x0009 | `power_dc_mppt2` | PV2 power | uint32 | 10 | W | fast |
+| 11 / 0x000B | `voltage_dc_mppt3` | PV3 voltage | uint16 | 10 | V | fast |
+| 12 / 0x000C | `current_dc_mppt3` | PV3 current | uint16 | 10 | A | fast |
+| 13 / 0x000D | `power_dc_mppt3` | PV3 power | uint32 | 10 | W | fast |
+| 15 / 0x000F | `voltage_dc_mppt4` | PV4 voltage | uint16 | 10 | V | fast |
+| 16 / 0x0010 | `current_dc_mppt4` | PV4 current | uint16 | 10 | A | fast |
+| 17 / 0x0011 | `power_dc_mppt4` | PV4 power | uint32 | 10 | W | fast |
+| 19 / 0x0013 | `voltage_dc_mppt5` | PV5 voltage | uint16 | 10 | V | pv_5_8 |
+| 20 / 0x0014 | `current_dc_mppt5` | PV5 current | uint16 | 10 | A | pv_5_8 |
+| 21 / 0x0015 | `power_dc_mppt5` | PV5 power | uint32 | 10 | W | pv_5_8 |
+| 23 / 0x0017 | `voltage_dc_mppt6` | PV6 voltage | uint16 | 10 | V | pv_5_8 |
+| 24 / 0x0018 | `current_dc_mppt6` | PV6 current | uint16 | 10 | A | pv_5_8 |
+| 25 / 0x0019 | `power_dc_mppt6` | PV6 power | uint32 | 10 | W | pv_5_8 |
+| 27 / 0x001B | `voltage_dc_mppt7` | PV7 voltage | uint16 | 10 | V | pv_5_8 |
+| 28 / 0x001C | `current_dc_mppt7` | PV7 current | uint16 | 10 | A | pv_5_8 |
+| 29 / 0x001D | `power_dc_mppt7` | PV7 power | uint32 | 10 | W | pv_5_8 |
+| 31 / 0x001F | `voltage_dc_mppt8` | PV8 voltage | uint16 | 10 | V | pv_5_8 |
+| 32 / 0x0020 | `current_dc_mppt8` | PV8 current | uint16 | 10 | A | pv_5_8 |
+| 33 / 0x0021 | `power_dc_mppt8` | PV8 power | uint32 | 10 | W | pv_5_8 |
+| 35 / 0x0023 | `power_active_total` | Active power | int32 | 10 | W | fast |
+| 37 / 0x0025 | `frequency` | Grid frequency | uint16 | 100 | Hz | fast |
+| 38 / 0x0026 | `voltage_l1_n` | Voltage L1 | uint16 | 10 | V | fast |
+| 39 / 0x0027 | `current_l1` | Current L1 | uint16 | 10 | A | fast |
+| 42 / 0x002A | `voltage_l2_n` | Voltage L2 | uint16 | 10 | V | fast |
+| 43 / 0x002B | `current_l2` | Current L2 | uint16 | 10 | A | fast |
+| 46 / 0x002E | `voltage_l3_n` | Voltage L3 | uint16 | 10 | V | fast |
+| 47 / 0x002F | `current_l3` | Current L3 | uint16 | 10 | A | fast |
+| 50 / 0x0032 | `voltage_l1_l2` | Voltage L1-L2 | uint16 | 10 | V | fast |
+| 51 / 0x0033 | `voltage_l2_l3` | Voltage L2-L3 | uint16 | 10 | V | fast |
+| 52 / 0x0034 | `voltage_l3_l1` | Voltage L3-L1 | uint16 | 10 | V | fast |
+| 53 / 0x0035 | `energy_today` | Energy today | uint32 | 0.01 | Wh | energy |
+| 55 / 0x0037 | `energy_lifetime` | Energy total | uint32 | 0.01 | Wh | energy |
+| 57 / 0x0039 | `running_time_total` | Running time total | uint32 | 7200 | h | energy |
+| 59 / 0x003B | `pv1_energy_today` | PV1 energy today | uint32 | 0.01 | Wh | energy |
+| 61 / 0x003D | `pv1_energy_total` | PV1 energy total | uint32 | 0.01 | Wh | energy |
+| 63 / 0x003F | `pv2_energy_today` | PV2 energy today | uint32 | 0.01 | Wh | energy |
+| 65 / 0x0041 | `pv2_energy_total` | PV2 energy total | uint32 | 0.01 | Wh | energy |
+| 67 / 0x0043 | `pv3_energy_today` | PV3 energy today | uint32 | 0.01 | Wh | energy |
+| 69 / 0x0045 | `pv3_energy_total` | PV3 energy total | uint32 | 0.01 | Wh | energy |
+| 71 / 0x0047 | `pv4_energy_today` | PV4 energy today | uint32 | 0.01 | Wh | energy |
+| 73 / 0x0049 | `pv4_energy_total` | PV4 energy total | uint32 | 0.01 | Wh | energy |
+| 91 / 0x005B | `pv_energy_total` | PV energy total | uint32 | 0.01 | Wh | energy |
+| 93 / 0x005D | `temperature` | Inverter temperature | int16 | 10 | °C | normal |
+| 94 / 0x005E | `temperature_heatsink` | Power module temperature | int16 | 10 | °C | normal |
+| 95 / 0x005F | `temperature_boost` | Boost temperature | int16 | 10 | °C | normal |
+| 98 / 0x0062 | `bus_voltage_p` | P bus voltage | uint16 | 10 | V | normal |
+| 99 / 0x0063 | `bus_voltage_n` | N bus voltage | uint16 | 10 | V | normal |
+| 104 / 0x0068 | `derating_mode` | Derating mode | uint16 | 1 | — | normal |
+| 105 / 0x0069 | `fault_code` | Fault code | uint16 | 1 | — | normal |
+| 112 / 0x0070 | `warning_code` | Warning code | uint16 | 1 | — | normal |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `status_text` | `status/text` | `vendor_state` | 3 states |
+| `status_alarm` | `status/alarm` | `1 if (vendor_state == 3) else 0` | — |
+| `status_active` | `status/active` | `1 if (vendor_state == 1) else 0` | — |
+
+## Growatt TL-X and TL-XH inverter
+
+**id** `growatt_tlx` · **vendor** Growatt · **model** MIN TL-X, MIN TL-XH, MOD TL3-XH and MID TL3-XH · **version** 0.1.0 · **registers** 62
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers), FC04 (read input registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Growatt 'Growatt Inverter Modbus RTU Protocol II' V1.24, https://raw.githubusercontent.com/johanmeijer/grott/master/documentatie/Growatt-Inverter-Modbus-RTU-Protocol-II-V1-24-English-new.pdf ; cross-read against 0xAHA/Growatt_ModbusTCP (https://github.com/0xAHA/Growatt_ModbusTCP), wills106/homeassistant-solax-modbus (plugin_growatt, https://github.com/wills106/homeassistant-solax-modbus), WouterTuinstra/Homeassistant-Growatt-Local-Modbus (https://github.com/WouterTuinstra/Homeassistant-Growatt-Local-Modbus) and evcc (https://github.com/evcc-io/evcc). Reference only, no code copied.
+
+> Growatt inverters of the 3000 register range, read-only (FC04 input registers, identity over FC03): MIN 2500-10000TL-X (single-phase string), MIN TL-XH (single-phase hybrid, with a battery) and MOD and MID TL3-XH (three-phase hybrid). Connect to the inverter's RS485 terminals (often in the COM or SYS COM connector) at 9600 8N1 through a serial gateway or adapter; the default unit ID is 1, set on the inverter's display or in the app. The ShineWiFi and ShineLAN sticks are not Modbus servers. The document gives the protocol addresses themselves: no offset. 32-bit values are high word first (word order big). The maker asks for at least 850 ms between two requests, better 1 s, and at most 125 registers in one read: set the endpoint minimum gap of the connection to 1 s. The battery rows (3125-3181) are reads of their own: on a string inverter they read 0 or are refused, delete them there. battery_power is charge minus discharge, + charging; power_grid is import minus export, + import; power_load is negative while consuming. The grid and load rows need a meter or CT on the inverter. The three-phase string models MOD, MID and MAX TL3-X use another register range and have their own template (growatt_tl3x). MIN TL-XH2 answers another range (31000) and is not covered.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 9 / 0x0009 | `firmware_version` | Firmware version | string:3 | 1 | — | static |
+| 12 / 0x000C | `firmware_version_control` | Control firmware version | string:3 | 1 | — | static |
+| 43 / 0x002B | `model_id` | Device type code | uint16 | 1 | — | static |
+| 88 / 0x0058 | `modbus_version` | Modbus protocol version | uint16 | 100 | — | static |
+| 3001 / 0x0BB9 | `serial` | Serial number | string:15 | 1 | — | serial |
+| 3000 / 0x0BB8 | `vendor_state` | Inverter state code | uint16 | 1 | — | normal |
+| 3001 / 0x0BB9 | `power_pv` | PV power | uint32 | 10 | W | fast |
+| 3003 / 0x0BBB | `voltage_dc_mppt1` | PV1 voltage | uint16 | 10 | V | fast |
+| 3004 / 0x0BBC | `current_dc_mppt1` | PV1 current | uint16 | 10 | A | fast |
+| 3005 / 0x0BBD | `power_dc_mppt1` | PV1 power | uint32 | 10 | W | fast |
+| 3007 / 0x0BBF | `voltage_dc_mppt2` | PV2 voltage | uint16 | 10 | V | fast |
+| 3008 / 0x0BC0 | `current_dc_mppt2` | PV2 current | uint16 | 10 | A | fast |
+| 3009 / 0x0BC1 | `power_dc_mppt2` | PV2 power | uint32 | 10 | W | fast |
+| 3011 / 0x0BC3 | `voltage_dc_mppt3` | PV3 voltage | uint16 | 10 | V | fast |
+| 3012 / 0x0BC4 | `current_dc_mppt3` | PV3 current | uint16 | 10 | A | fast |
+| 3013 / 0x0BC5 | `power_dc_mppt3` | PV3 power | uint32 | 10 | W | fast |
+| 3015 / 0x0BC7 | `voltage_dc_mppt4` | PV4 voltage | uint16 | 10 | V | fast |
+| 3016 / 0x0BC8 | `current_dc_mppt4` | PV4 current | uint16 | 10 | A | fast |
+| 3017 / 0x0BC9 | `power_dc_mppt4` | PV4 power | uint32 | 10 | W | fast |
+| 3023 / 0x0BCF | `power_active_total` | Active power | int32 | 10 | W | fast |
+| 3025 / 0x0BD1 | `frequency` | Grid frequency | uint16 | 100 | Hz | fast |
+| 3026 / 0x0BD2 | `voltage_l1_n` | Voltage L1 | uint16 | 10 | V | fast |
+| 3027 / 0x0BD3 | `current_l1` | Current L1 | uint16 | 10 | A | fast |
+| 3030 / 0x0BD6 | `voltage_l2_n` | Voltage L2 | uint16 | 10 | V | fast |
+| 3031 / 0x0BD7 | `current_l2` | Current L2 | uint16 | 10 | A | fast |
+| 3034 / 0x0BDA | `voltage_l3_n` | Voltage L3 | uint16 | 10 | V | fast |
+| 3035 / 0x0BDB | `current_l3` | Current L3 | uint16 | 10 | A | fast |
+| 3041 / 0x0BE1 | `grid_import_power` | Grid import power | uint32 | 10 | W | flow |
+| 3043 / 0x0BE3 | `grid_export_power` | Grid export power | int32 | 10 | W | flow |
+| 3045 / 0x0BE5 | `power_load` | Load power | uint32 | -10 | W | flow |
+| 3049 / 0x0BE9 | `energy_today` | Energy today | uint32 | 0.01 | Wh | energy |
+| 3051 / 0x0BEB | `energy_lifetime` | Energy total | uint32 | 0.01 | Wh | energy |
+| 3053 / 0x0BED | `pv_energy_total` | PV energy total | uint32 | 0.01 | Wh | energy |
+| 3055 / 0x0BEF | `pv1_energy_today` | PV1 energy today | uint32 | 0.01 | Wh | energy |
+| 3057 / 0x0BF1 | `pv1_energy_total` | PV1 energy total | uint32 | 0.01 | Wh | energy |
+| 3059 / 0x0BF3 | `pv2_energy_today` | PV2 energy today | uint32 | 0.01 | Wh | energy |
+| 3061 / 0x0BF5 | `pv2_energy_total` | PV2 energy total | uint32 | 0.01 | Wh | energy |
+| 3063 / 0x0BF7 | `pv3_energy_today` | PV3 energy today | uint32 | 0.01 | Wh | energy |
+| 3065 / 0x0BF9 | `pv3_energy_total` | PV3 energy total | uint32 | 0.01 | Wh | energy |
+| 3067 / 0x0BFB | `grid_energy_import_today` | Grid import today | uint32 | 0.01 | Wh | energy |
+| 3069 / 0x0BFD | `energy_active_import` | Grid import total | uint32 | 0.01 | Wh | energy |
+| 3071 / 0x0BFF | `grid_energy_export_today` | Grid export today | uint32 | 0.01 | Wh | energy |
+| 3073 / 0x0C01 | `energy_active_export` | Grid export total | uint32 | 0.01 | Wh | energy |
+| 3075 / 0x0C03 | `load_energy_today` | Load energy today | uint32 | 0.01 | Wh | energy |
+| 3077 / 0x0C05 | `load_energy_total` | Load energy total | uint32 | 0.01 | Wh | energy |
+| 3083 / 0x0C0B | `pv_energy_today` | PV energy today | uint32 | 0.01 | Wh | energy |
+| 3086 / 0x0C0E | `derating_mode` | Derating mode | uint16 | 1 | — | normal |
+| 3093 / 0x0C15 | `temperature` | Inverter temperature | int16 | 10 | °C | normal |
+| 3094 / 0x0C16 | `temperature_heatsink` | Power module temperature | int16 | 10 | °C | normal |
+| 3105 / 0x0C21 | `fault_code` | Fault code | uint16 | 1 | — | normal |
+| 3106 / 0x0C22 | `warning_code` | Warning code | uint16 | 1 | — | normal |
+| 3125 / 0x0C35 | `battery_energy_discharged_today` | Battery discharged today | uint32 | 0.01 | Wh | battery_energy |
+| 3127 / 0x0C37 | `battery_energy_discharged_total` | Battery discharged total | uint32 | 0.01 | Wh | battery_energy |
+| 3129 / 0x0C39 | `battery_energy_charged_today` | Battery charged today | uint32 | 0.01 | Wh | battery_energy |
+| 3131 / 0x0C3B | `battery_energy_charged_total` | Battery charged total | uint32 | 0.01 | Wh | battery_energy |
+| 3133 / 0x0C3D | `battery_energy_ac_charged_today` | Battery charged from AC today | uint32 | 0.01 | Wh | battery_energy |
+| 3135 / 0x0C3F | `battery_energy_ac_charged_total` | Battery charged from AC total | uint32 | 0.01 | Wh | battery_energy |
+| 3144 / 0x0C48 | `priority_mode` | Priority | uint16 | 1 | — | battery |
+| 3169 / 0x0C61 | `pack_voltage` | Battery voltage | uint16 | 100 | V | battery |
+| 3171 / 0x0C63 | `soc` | Battery state of charge | uint16 | 1 | % | battery |
+| 3178 / 0x0C6A | `battery_discharge_power` | Battery discharge power | uint32 | 10 | W | battery |
+| 3180 / 0x0C6C | `battery_charge_power` | Battery charge power | uint32 | 10 | W | battery |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `status_text` | `status/text` | `vendor_state % 256` | 4 states |
+| `status_alarm` | `status/alarm` | `1 if (vendor_state % 256 == 3) else 0` | — |
+| `status_active` | `status/active` | `1 if (vendor_state % 256 == 1) else 0` | — |
+| `power_grid` | `power_grid` | `grid_import_power - max(grid_export_power, 0)` | — |
+| `battery_power` | `battery_power` | `battery_charge_power - battery_discharge_power` | — |
+| `battery_status` | `battery_status` | `1 if battery_charge_power > battery_discharge_power else (2 if battery_discharge_power > 0 else 0)` | 3 states |
+
 ## Huawei DTSU666-H meter (via SUN2000)
 
 **id** `huawei_dtsu666_via_sun2000` · **vendor** Huawei · **model** DTSU666-H / DDSU666-H power meter behind a SUN2000 · **version** 0.1.0 · **registers** 21
 
+- **Preview, untested:** made from published register maps, not yet tried on a device
 - **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
 - **Source / provenance:** Huawei 'Solar Inverter Modbus Interface Definitions', power meter registers 37100-37137; cross-read against wlcrs/huawei-solar-lib (grid_exported_energy 37119, grid_accumulated_energy 37121, power_meter_active_power 37113). Not yet checked on hardware.
 
@@ -748,6 +2030,7 @@ The URL carries no ${unit_id}: an installation is one thing, so this group holds
 
 **id** `huawei_luna2000` · **vendor** Huawei · **model** LUNA2000 behind a SUN2000 hybrid inverter · **version** 0.1.0 · **registers** 23
 
+- **Preview, untested:** made from published register maps, not yet tried on a device
 - **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
 - **Source / provenance:** Huawei 'Solar Inverter Modbus Interface Definitions', energy storage registers 37000-37048 and 37758-37787; cross-read against wlcrs/huawei-solar-lib (storage_* and storage_unit_1_* definitions). Not yet checked on hardware.
 
@@ -783,6 +2066,7 @@ The URL carries no ${unit_id}: an installation is one thing, so this group holds
 
 **id** `huawei_sun2000` · **vendor** Huawei · **model** SUN2000 (KTL-L1 / KTL-M0/M1/M2 and similar) · **version** 0.1.0 · **registers** 56
 
+- **Preview, untested:** made from published register maps, not yet tried on a device
 - **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
 - **Source / provenance:** Huawei 'Solar Inverter Modbus Interface Definitions' (Huawei SUN2000 Modbus interface, register 30000-32114 tables, device status codes, State/Alarm bit fields); cross-read against wlcrs/huawei-solar-lib register definitions. Not yet checked on hardware.
 
@@ -855,6 +2139,181 @@ The URL carries no ${unit_id}: an installation is one thing, so this group holds
 | `status_alarm` | `status/alarm` | `1 if (vendor_state == 768 or fault_code > 0) else 0` | — |
 | `status_active` | `status/active` | `1 if (vendor_state == 512 or vendor_state == 513 or vendor_state == 514 or vendor_state == 515) else 0` | — |
 
+## KEBA KeContact P30 wallbox
+
+**id** `keba_p30` · **vendor** KEBA · **model** KeContact P30 c-series and x-series · **version** 0.1.0 · **registers** 17
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** KEBA KeContact P30 Modbus TCP Programmer's Guide V1.07 (https://taphome.com/compatibility/devices/keba-kecontact-p30-charging-station/manufacturer/modbus-tcp-programmers-guide.pdf); cross-read with evcc charger/keba-modbus.go (https://github.com/evcc-io/evcc/blob/master/charger/keba-modbus.go)
+
+> KEBA KeContact P30 wallbox over Modbus TCP: port 502, unit id 255, read with function 3. The register numbers of the maker's guide are used as they are, nothing is subtracted; every value is 32 bits, high word first.
+
+Switch it on first: on the c-series DIP switch DSW1.3 (firmware 3.10.16 or newer), on the x-series in the web interface (software 1.11 or newer). Do not use Modbus TCP and the UDP interface at the same time. A station without a meter gives 0 for power and energy. For a P40 use keba_p40.
+
+The station answers one value (two registers) per request and wants half a second between requests, so the often-read group is kept small. The RFID tag of the session is left out on purpose: it is personal data.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 1000 / 0x03E8 | `ev_status` | Charging state | uint32 | 1 | — | fast |
+| 1004 / 0x03EC | `cable_state` | Cable and car | uint32 | 1 | — | fast |
+| 1006 / 0x03EE | `error_code` | Error code | uint32 | 1 | — | energy |
+| 1008 / 0x03F0 | `current_l1` | Current L1 | uint32 | 1000 | A | fast |
+| 1010 / 0x03F2 | `current_l2` | Current L2 | uint32 | 1000 | A | fast |
+| 1012 / 0x03F4 | `current_l3` | Current L3 | uint32 | 1000 | A | fast |
+| 1014 / 0x03F6 | `serial` | Serial number | uint32 | 1 | — | identity |
+| 1016 / 0x03F8 | `product_code` | Product code | uint32 | 1 | — | identity |
+| 1018 / 0x03FA | `firmware_code` | Firmware version (code) | uint32 | 1 | — | identity |
+| 1020 / 0x03FC | `ev_power` | Charging power | uint32 | 1000 | W | fast |
+| 1036 / 0x040C | `ev_energy_total` | Total energy charged | uint32 | 10 | Wh | energy |
+| 1040 / 0x0410 | `voltage_l1_n` | Voltage L1 | uint32 | 1 | V | energy |
+| 1042 / 0x0412 | `voltage_l2_n` | Voltage L2 | uint32 | 1 | V | energy |
+| 1044 / 0x0414 | `voltage_l3_n` | Voltage L3 | uint32 | 1 | V | energy |
+| 1100 / 0x044C | `ev_current_limit` | Current limit in force | uint32 | 1000 | A | energy |
+| 1110 / 0x0456 | `current_max_supported` | Highest current of the hardware | uint32 | 1000 | A | identity |
+| 1502 / 0x05DE | `ev_energy_session` | Energy of this session | uint32 | 10 | Wh | fast |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `ev_connected` | `ev_connected` | `state_is(cable_state, "Car connected, not locked", "Car connected, locked")` | — |
+
+## KEBA KeContact P40 wallbox
+
+**id** `keba_p40` · **vendor** KEBA · **model** KeContact P40 and P40 Pro · **version** 0.1.0 · **registers** 17
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** KEBA KeContact P40 Modbus TCP Programmer's Guide V1.02 (https://solar-distribution.baywa-re.de/out/media/12_-_KEBA_KC_P40_kecontactp40modbustcp_pgen.pdf); cross-read with evcc charger/keba-modbus.go (https://github.com/evcc-io/evcc/blob/master/charger/keba-modbus.go)
+
+> KEBA KeContact P40 wallbox over Modbus TCP: port 502, unit id 255, read with function 3. The register numbers of the maker's guide are used as they are, nothing is subtracted; every value is 32 bits, high word first.
+
+Switch Modbus TCP on in the KEBA eMobility App first. The energy counters are in 0.1 Wh from software 1.2.1 on; older software gives whole Wh, so update it first. A P30 has another product and firmware coding: use keba_p30 for it.
+
+The station answers one value (two registers) per request and wants half a second between requests, so the often-read group is kept small. The RFID tag of the session is left out on purpose: it is personal data.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 1000 / 0x03E8 | `ev_status` | Charging state | uint32 | 1 | — | fast |
+| 1004 / 0x03EC | `cable_state` | Cable and car | uint32 | 1 | — | fast |
+| 1006 / 0x03EE | `error_code` | Error code | uint32 | 1 | — | energy |
+| 1008 / 0x03F0 | `current_l1` | Current L1 | uint32 | 1000 | A | fast |
+| 1010 / 0x03F2 | `current_l2` | Current L2 | uint32 | 1000 | A | fast |
+| 1012 / 0x03F4 | `current_l3` | Current L3 | uint32 | 1000 | A | fast |
+| 1014 / 0x03F6 | `serial` | Serial number | uint32 | 1 | — | identity |
+| 1016 / 0x03F8 | `product_code` | Product code | uint32 | 1 | — | identity |
+| 1018 / 0x03FA | `firmware_code` | Firmware version (code) | uint32 | 1 | — | identity |
+| 1020 / 0x03FC | `ev_power` | Charging power | uint32 | 1000 | W | fast |
+| 1036 / 0x040C | `ev_energy_total` | Total energy charged | uint32 | 10 | Wh | energy |
+| 1040 / 0x0410 | `voltage_l1_n` | Voltage L1 | uint32 | 1 | V | energy |
+| 1042 / 0x0412 | `voltage_l2_n` | Voltage L2 | uint32 | 1 | V | energy |
+| 1044 / 0x0414 | `voltage_l3_n` | Voltage L3 | uint32 | 1 | V | energy |
+| 1100 / 0x044C | `ev_current_limit` | Current limit in force | uint32 | 1000 | A | energy |
+| 1110 / 0x0456 | `current_max_supported` | Highest current of the hardware | uint32 | 1000 | A | identity |
+| 1502 / 0x05DE | `ev_energy_session` | Energy of this session | uint32 | 10 | Wh | fast |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `ev_connected` | `ev_connected` | `state_is(cable_state, "Car connected, not locked", "Car connected, locked")` | — |
+
+## Kostal Plenticore inverter
+
+**id** `kostal_plenticore` · **vendor** Kostal · **model** PLENTICORE plus, PLENTICORE G2/G3, PLENTICORE BI, PIKO IQ · **version** 0.1.0 · **registers** 74
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **little-endian, low word first (CDAB / word-swapped)**
+- **Source / provenance:** KOSTAL 'Interface description MODBUS (TCP) & SunSpec', edition 11/2026 (https://www.kostal-solar-electric.com/fileadmin/downloadcenter/kse/BA/Protokollbeschreibung/BA_KOSTAL_Interface_MODBUS-TCP_SunSpec_with_Control.pdf) and the 2020 edition; cross-read against HerrHozi/Kostal (https://github.com/HerrHozi/Kostal), CrunkA3/ha_kostal_plenticore_modbus (https://github.com/CrunkA3/ha_kostal_plenticore_modbus), kilianknoll/kostal-modbusquery (https://github.com/kilianknoll/kostal-modbusquery) and evcc template kostal-plenticore-gen2 (https://github.com/evcc-io/evcc). Not yet tried on a device.
+
+> Kostal PLENTICORE hybrid or PV inverter over Modbus TCP with Kostal's own register map, read-only: identity, inverter state, AC power per phase and total, DC inputs, battery (SOC, voltage, current, power, temperature, cycles), the energy meter at the grid connection, house load by source and energy counters. The register numbers in Kostal's document are protocol addresses, used as they are; function code 3. Word order: low word first (CDAB), which is Kostal's factory setting 'little-endian (CDAB) Standard Modbus'; if the inverter is set to 'big-endian (ABCD) Sunspec', change the device's word order too. Connection: turn Modbus on in the inverter's web interface: Settings, Modbus / SunSpec (TCP); port 1502, unit ID 71 (can be changed there). Keep to one Modbus client. Sign: battery current and power are inverted to + charging; the grid meter is + import already when it is installed at the grid connection. Models: a PLENTICORE BI is a battery inverter without PV inputs, a PIKO IQ or a PLENTICORE without a battery has no battery: those values mean nothing there. Needs firmware UI 01.30 (first generation), SW 02.22 (G2) or SW 3.07.10 (G3) or newer for the whole map.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 6 / 0x0006 | `part_number` | Article number | string:8 | 1 | — | static |
+| 46 / 0x002E | `firmware_version` | IO controller software | string:8 | 1 | — | static |
+| 56 / 0x0038 | `vendor_state` | Inverter state | uint32 | 1 | — | normal |
+| 98 / 0x0062 | `temperature` | Controller temperature | float | 1 | °C | normal |
+| 100 / 0x0064 | `power_dc` | Total DC power | float | 1 | W | fast |
+| 106 / 0x006A | `load_from_battery` | Load covered by battery | float | 1 | W | fast |
+| 108 / 0x006C | `load_from_grid` | Load covered by grid | float | 1 | W | fast |
+| 110 / 0x006E | `load_energy_from_battery` | Load energy from battery | float | 1 | Wh | energy |
+| 112 / 0x0070 | `load_energy_from_grid` | Load energy from grid | float | 1 | Wh | energy |
+| 114 / 0x0072 | `load_energy_from_pv` | Load energy from PV | float | 1 | Wh | energy |
+| 116 / 0x0074 | `load_from_pv` | Load covered by PV | float | 1 | W | fast |
+| 118 / 0x0076 | `load_energy_total` | Load energy (total) | float | 1 | Wh | energy |
+| 120 / 0x0078 | `insulation_resistance` | Insulation resistance | float | 1 | Ohm | normal |
+| 150 / 0x0096 | `power_factor_total` | Power factor | float | 1 | — | fast |
+| 152 / 0x0098 | `frequency` | Grid frequency | float | 1 | Hz | fast |
+| 154 / 0x009A | `current_l1` | L1 current | float | 1 | A | fast |
+| 156 / 0x009C | `power_active_l1` | L1 active power | float | 1 | W | fast |
+| 158 / 0x009E | `voltage_l1_n` | L1-N voltage | float | 1 | V | fast |
+| 160 / 0x00A0 | `current_l2` | L2 current | float | 1 | A | fast |
+| 162 / 0x00A2 | `power_active_l2` | L2 active power | float | 1 | W | fast |
+| 164 / 0x00A4 | `voltage_l2_n` | L2-N voltage | float | 1 | V | fast |
+| 166 / 0x00A6 | `current_l3` | L3 current | float | 1 | A | fast |
+| 168 / 0x00A8 | `power_active_l3` | L3 active power | float | 1 | W | fast |
+| 170 / 0x00AA | `voltage_l3_n` | L3-N voltage | float | 1 | V | fast |
+| 172 / 0x00AC | `power_active_total` | Active power | float | 1 | W | fast |
+| 174 / 0x00AE | `power_reactive_total` | Reactive power | float | 1 | var | fast |
+| 178 / 0x00B2 | `power_apparent_total` | Apparent power | float | 1 | VA | fast |
+| 194 / 0x00C2 | `cycles` | Battery cycles | float | 1 | — | normal |
+| 200 / 0x00C8 | `battery_current` | Battery current | float | -1 | A | fast |
+| 210 / 0x00D2 | `soc` | State of charge | float | 1 | % | fast |
+| 214 / 0x00D6 | `battery_temperature` | Battery temperature | float | 1 | °C | normal |
+| 216 / 0x00D8 | `pack_voltage` | Battery voltage | float | 1 | V | fast |
+| 222 / 0x00DE | `grid_current_l1` | Meter L1 current | float | 1 | A | fast |
+| 224 / 0x00E0 | `grid_power_l1` | Meter L1 power | float | 1 | W | fast |
+| 230 / 0x00E6 | `grid_voltage_l1` | Meter L1 voltage | float | 1 | V | fast |
+| 232 / 0x00E8 | `grid_current_l2` | Meter L2 current | float | 1 | A | fast |
+| 234 / 0x00EA | `grid_power_l2` | Meter L2 power | float | 1 | W | fast |
+| 240 / 0x00F0 | `grid_voltage_l2` | Meter L2 voltage | float | 1 | V | fast |
+| 242 / 0x00F2 | `grid_current_l3` | Meter L3 current | float | 1 | A | fast |
+| 244 / 0x00F4 | `grid_power_l3` | Meter L3 power | float | 1 | W | fast |
+| 250 / 0x00FA | `grid_voltage_l3` | Meter L3 voltage | float | 1 | V | fast |
+| 252 / 0x00FC | `power_grid` | Grid power | float | 1 | W | fast |
+| 254 / 0x00FE | `grid_reactive_power` | Meter reactive power | float | 1 | var | fast |
+| 258 / 0x0102 | `current_dc_mppt1` | DC1 current | float | 1 | A | fast |
+| 260 / 0x0104 | `power_dc_mppt1` | DC1 power | float | 1 | W | fast |
+| 266 / 0x010A | `voltage_dc_mppt1` | DC1 voltage | float | 1 | V | fast |
+| 268 / 0x010C | `current_dc_mppt2` | DC2 current | float | 1 | A | fast |
+| 270 / 0x010E | `power_dc_mppt2` | DC2 power | float | 1 | W | fast |
+| 276 / 0x0114 | `voltage_dc_mppt2` | DC2 voltage | float | 1 | V | fast |
+| 278 / 0x0116 | `current_dc_mppt3` | DC3 current | float | 1 | A | fast |
+| 280 / 0x0118 | `power_dc_mppt3` | DC3 power | float | 1 | W | fast |
+| 286 / 0x011E | `voltage_dc_mppt3` | DC3 voltage | float | 1 | V | fast |
+| 320 / 0x0140 | `energy_active_generated` | Total yield | float | 1 | Wh | energy |
+| 322 / 0x0142 | `energy_today` | Yield today | float | 1 | Wh | energy |
+| 324 / 0x0144 | `energy_year` | Yield this year | float | 1 | Wh | energy |
+| 326 / 0x0146 | `energy_month` | Yield this month | float | 1 | Wh | energy |
+| 531 / 0x0213 | `rated_power` | Maximum power | uint16 | 1 | W | static |
+| 535 / 0x0217 | `manufacturer` | Manufacturer | string:16 | 1 | — | static |
+| 559 / 0x022F | `serial` | Serial number | string:16 | 1 | — | static |
+| 582 / 0x0246 | `battery_power` | Battery power | int16 | -1 | W | fast |
+| 768 / 0x0300 | `model` | Product name | string:32 | 1 | — | static |
+| 800 / 0x0320 | `power_class` | Power class | string:32 | 1 | — | static |
+| 1046 / 0x0416 | `battery_energy_charged_dc` | Battery charged, DC side | float | 1 | Wh | energy2 |
+| 1048 / 0x0418 | `battery_energy_discharged_dc` | Battery discharged, DC side | float | 1 | Wh | energy2 |
+| 1050 / 0x041A | `battery_energy_charged_ac` | Battery charged, AC side | float | 1 | Wh | energy2 |
+| 1052 / 0x041C | `battery_energy_to_grid` | Battery to grid | float | 1 | Wh | energy2 |
+| 1054 / 0x041E | `battery_energy_from_grid` | Grid to battery | float | 1 | Wh | energy2 |
+| 1056 / 0x0420 | `pv_energy_total` | PV energy, DC | float | 1 | Wh | energy2 |
+| 1058 / 0x0422 | `energy_dc_mppt1` | PV1 energy | float | 1 | Wh | energy2 |
+| 1060 / 0x0424 | `energy_dc_mppt2` | PV2 energy | float | 1 | Wh | energy2 |
+| 1062 / 0x0426 | `energy_dc_mppt3` | PV3 energy | float | 1 | Wh | energy2 |
+| 1064 / 0x0428 | `ac_energy_to_grid` | AC side to grid | float | 1 | Wh | energy2 |
+| 1066 / 0x042A | `power_pv` | PV power | float | 1 | W | fast2 |
+| 1068 / 0x042C | `battery_work_capacity` | Battery work capacity | float | 1 | Wh | normal2 |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `power_load` | `power_load` | `0 - (load_from_battery + load_from_grid + load_from_pv)` | — |
+| `status_text` | `status/text` | `vendor_state` | 18 states |
+| `status_active` | `status/active` | `1 if (vendor_state == 6 or vendor_state == 7) else 0` | — |
+
 ## Generic MQTT (JSON)
 
 **id** `mqtt_json_generic` · **vendor** Generic · **model** MQTT JSON source · **version** 1.0.0 · **registers** 3
@@ -868,6 +2327,268 @@ The URL carries no ${unit_id}: an installation is one thing, so this group holds
 | 1 / 0x0001 | `power` | Power | float | 1 | W | normal |
 | 2 / 0x0002 | `voltage` | Voltage | float | 1 | V | normal |
 | 3 / 0x0003 | `current` | Current | float | 1 | A | normal |
+
+## NIBE S-series ground source heat pump
+
+**id** `nibe_s_series` · **vendor** NIBE · **model** S1155, S1255, S1156, S1256 (ground source) · **version** 0.1.0 · **registers** 42
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers), FC04 (read input registers) · byte order **little-endian, low word first (CDAB / word-swapped)**
+- **Source / provenance:** NIBE, Technical information MODBUS S-series, M12676EN, TIF EN 2349 (https://headless.nibe.eu/download/18.3bd9d98318c457ffd811678/1703680919076/M12676EN2.pdf) and the older TIF EN 2118; cross-read with the yozik04/nibe register lists (https://github.com/yozik04/nibe) and evcc nibe-s-series.yaml (https://github.com/evcc-io/evcc/blob/master/templates/definition/charger/nibe-s-series.yaml)
+
+> NIBE S-series ground source heat pumps with a variable-speed compressor, over the Modbus TCP server built into the control: port 502, unit id 1. Switch it on in menu 7.5.9; software 2.2.1 or newer is needed. Air/water systems with an indoor module and an outdoor unit use nibe_s_series_air; the older F-series has other registers and needs the MODBUS 40 accessory.
+
+The addresses are the ids of the maker's list, used as they are (community lists that write 30001 or 40001 plus the id mean the same register). Values are input registers (function 4), settings holding registers (function 3). 32-bit values come low word first. One-byte values fill a whole register.
+
+The control takes at most 20 registers in one request and 100 registers per second. Which rows a model has depends on its accessories: the control can export its own list to a USB memory in menu 7.5.9. A row that your model does not have stays empty or is refused: remove it.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 18 / 0x0012 | `degree_minutes` | Degree minutes | int16 | 10 | — | fast |
+| 26 / 0x001A | `heating_curve` | Heating curve | int16 | 1 | — | slow |
+| 30 / 0x001E | `heating_offset` | Heating curve offset | int16 | 1 | — | slow |
+| 56 / 0x0038 | `dhw_demand` | Hot water demand | int16 | 1 | — | slow |
+| 237 / 0x00ED | `operating_mode` | Operating mode | uint16 | 1 | — | slow |
+| 1 / 0x0001 | `outdoor_temp` | Outdoor temperature | int16 | 10 | °C | fast |
+| 5 / 0x0005 | `supply_temp` | Supply temperature | int16 | 10 | °C | fast |
+| 7 / 0x0007 | `return_temp` | Return temperature | int16 | 10 | °C | fast |
+| 8 / 0x0008 | `dhw_top_temp` | Hot water top | int16 | 10 | °C | fast |
+| 9 / 0x0009 | `dhw_charging_temp` | Hot water charging | int16 | 10 | °C | fast |
+| 10 / 0x000A | `brine_in_temp` | Brine in | int16 | 10 | °C | fast |
+| 11 / 0x000B | `brine_out_temp` | Brine out | int16 | 10 | °C | fast |
+| 12 / 0x000C | `condenser_temp` | Condenser supply | int16 | 10 | °C | fast |
+| 13 / 0x000D | `discharge_temp` | Discharge gas | int16 | 10 | °C | fast |
+| 14 / 0x000E | `liquid_line_temp` | Liquid line | int16 | 10 | °C | fast |
+| 16 / 0x0010 | `suction_gas_temp` | Suction gas | int16 | 10 | °C | fast |
+| 26 / 0x001A | `room_temp` | Room temperature 1 | int16 | 10 | °C | slow |
+| 39 / 0x0027 | `external_supply_temp` | External supply temperature | int16 | 10 | °C | fast |
+| 40 / 0x0028 | `flow` | Water flow | int16 | 10 | l/min | fast |
+| 46 / 0x002E | `current_l3` | Current sensor BE3 | uint32 | 10 | A | fast |
+| 48 / 0x0030 | `current_l2` | Current sensor BE2 | uint32 | 10 | A | fast |
+| 50 / 0x0032 | `current_l1` | Current sensor BE1 | uint32 | 10 | A | fast |
+| 86 / 0x0056 | `compressor_sensor_temp` | Compressor sensor | int16 | 10 | °C | fast |
+| 1017 / 0x03F9 | `calculated_supply_temp` | Calculated supply temperature | int16 | 10 | °C | fast |
+| 1025 / 0x0401 | `additional_heat_hours` | Additional heat running time | int32 | 10 | h | energy |
+| 1028 / 0x0404 | `priority` | Works on now | uint16 | 1 | — | fast |
+| 1029 / 0x0405 | `additional_heat_step` | Additional heat step | uint16 | 1 | — | fast |
+| 1046 / 0x0416 | `compressor_frequency` | Compressor frequency | uint16 | 10 | Hz | fast |
+| 1083 / 0x043B | `compressor_starts` | Compressor starts | int32 | 1 | — | slow |
+| 1087 / 0x043F | `compressor_hours` | Compressor running time | int32 | 1 | h | slow |
+| 1100 / 0x044C | `compressor_status` | Compressor | uint16 | 1 | — | fast |
+| 1102 / 0x044E | `heating_pump_speed` | Heating medium pump speed | uint16 | 1 | % | fast |
+| 1104 / 0x0450 | `brine_pump_speed` | Brine pump speed | uint16 | 1 | % | fast |
+| 1575 / 0x0627 | `heat_energy_dhw` | Heat made for hot water | uint32 | 0.01 | Wh | energy |
+| 1577 / 0x0629 | `heat_energy_heating` | Heat made for heating | uint32 | 0.01 | Wh | energy |
+| 1583 / 0x062F | `heat_energy_dhw_compressor` | Heat for hot water, compressor only | uint32 | 0.01 | Wh | energy |
+| 1585 / 0x0631 | `heat_energy_heating_compressor` | Heat for heating, compressor only | uint32 | 0.01 | Wh | energy |
+| 1975 / 0x07B7 | `alarm_number` | Alarm number | uint16 | 1 | — | slow |
+| 2014 / 0x07DE | `dhw_start_temp` | Hot water start sensor | int16 | 10 | °C | fast |
+| 2196 / 0x0894 | `dhw_valve` | Hot water valve | int16 | 1 | — | fast |
+| 2305 / 0x0901 | `power_consumption` | Electric power used | uint32 | 0.1 | W | fast |
+| 3823 / 0x0EEF | `energy_consumption` | Electric energy used | uint32 | 0.01 | Wh | energy |
+
+## NIBE S-series air/water heat pump with indoor module
+
+**id** `nibe_s_series_air` · **vendor** NIBE · **model** VVM S320, VVM S325, S320, S325, S330, S332 with an outdoor unit F2040, F2120, S2125 · **version** 0.1.0 · **registers** 40
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers), FC04 (read input registers) · byte order **little-endian, low word first (CDAB / word-swapped)**
+- **Source / provenance:** NIBE, Technical information MODBUS S-series, M12676EN, TIF EN 2349 (https://headless.nibe.eu/download/18.3bd9d98318c457ffd811678/1703680919076/M12676EN2.pdf) and the older TIF EN 2118; cross-read with the yozik04/nibe register lists (https://github.com/yozik04/nibe) and evcc nibe-s-series.yaml (https://github.com/evcc-io/evcc/blob/master/templates/definition/charger/nibe-s-series.yaml)
+
+> NIBE S-series indoor modules with one air/water outdoor unit, over the Modbus TCP server built into the control: port 502, unit id 1. Switch it on in menu 7.5.9; software 2.2.1 or newer is needed. Ground source models use nibe_s_series; the older F-series has other registers and needs the MODBUS 40 accessory.
+
+The addresses are the ids of the maker's list, used as they are (community lists that write 30001 or 40001 plus the id mean the same register). Values are input registers (function 4), settings holding registers (function 3). 32-bit values come low word first. One-byte values fill a whole register.
+
+The control takes at most 20 registers in one request and 100 registers per second. Which rows a model has depends on its accessories: the control can export its own list to a USB memory in menu 7.5.9. A row that your model does not have stays empty or is refused: remove it.
+
+This map is for outdoor unit 1 (EB101). The S330 and S332 were read only in the second source, not in the maker's document.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 18 / 0x0012 | `degree_minutes` | Degree minutes | int16 | 10 | — | fast |
+| 26 / 0x001A | `heating_curve` | Heating curve | int16 | 1 | — | slow |
+| 30 / 0x001E | `heating_offset` | Heating curve offset | int16 | 1 | — | slow |
+| 56 / 0x0038 | `dhw_demand` | Hot water demand | int16 | 1 | — | slow |
+| 237 / 0x00ED | `operating_mode` | Operating mode | uint16 | 1 | — | slow |
+| 1 / 0x0001 | `outdoor_temp` | Outdoor temperature | int16 | 10 | °C | fast |
+| 5 / 0x0005 | `supply_temp` | Supply temperature | int16 | 10 | °C | fast |
+| 7 / 0x0007 | `return_temp` | Return temperature | int16 | 10 | °C | fast |
+| 8 / 0x0008 | `dhw_top_temp` | Hot water top | int16 | 10 | °C | fast |
+| 9 / 0x0009 | `dhw_charging_temp` | Hot water charging | int16 | 10 | °C | fast |
+| 26 / 0x001A | `room_temp` | Room temperature 1 | int16 | 10 | °C | slow |
+| 40 / 0x0028 | `flow` | Water flow | int16 | 10 | l/min | fast |
+| 46 / 0x002E | `current_l3` | Current sensor BE3 | uint32 | 10 | A | fast |
+| 48 / 0x0030 | `current_l2` | Current sensor BE2 | uint32 | 10 | A | fast |
+| 50 / 0x0032 | `current_l1` | Current sensor BE1 | uint32 | 10 | A | fast |
+| 400 / 0x0190 | `outdoor_alarm_number` | Outdoor unit alarm number | uint16 | 1 | — | slow |
+| 550 / 0x0226 | `low_pressure_temp` | Low pressure as temperature | int16 | 10 | °C | fast |
+| 551 / 0x0227 | `high_pressure_temp` | High pressure as temperature | int16 | 10 | °C | fast |
+| 1017 / 0x03F9 | `calculated_supply_temp` | Calculated supply temperature | int16 | 10 | °C | fast |
+| 1025 / 0x0401 | `additional_heat_hours` | Additional heat running time | int32 | 10 | h | energy |
+| 1028 / 0x0404 | `priority` | Works on now | uint16 | 1 | — | fast |
+| 1029 / 0x0405 | `additional_heat_step` | Additional heat step | uint16 | 1 | — | fast |
+| 1475 / 0x05C3 | `outdoor_unit_return_temp` | Outdoor unit return | int16 | 10 | °C | fast |
+| 1478 / 0x05C6 | `condenser_temp` | Condenser supply | int16 | 10 | °C | fast |
+| 1479 / 0x05C7 | `discharge_temp` | Discharge gas | int16 | 10 | °C | fast |
+| 1480 / 0x05C8 | `liquid_line_temp` | Liquid line | int16 | 10 | °C | fast |
+| 1481 / 0x05C9 | `suction_gas_temp` | Suction gas | int16 | 10 | °C | fast |
+| 1489 / 0x05D1 | `compressor_starts` | Compressor starts | int32 | 1 | — | slow |
+| 1575 / 0x0627 | `heat_energy_dhw` | Heat made for hot water | uint32 | 0.01 | Wh | energy |
+| 1577 / 0x0629 | `heat_energy_heating` | Heat made for heating | uint32 | 0.01 | Wh | energy |
+| 1583 / 0x062F | `heat_energy_dhw_compressor` | Heat for hot water, compressor only | uint32 | 0.01 | Wh | energy |
+| 1585 / 0x0631 | `heat_energy_heating_compressor` | Heat for heating, compressor only | uint32 | 0.01 | Wh | energy |
+| 1621 / 0x0655 | `outdoor_unit_air_temp` | Air temperature at the outdoor unit | int16 | 10 | °C | fast |
+| 1622 / 0x0656 | `evaporator_temp` | Evaporator | int16 | 10 | °C | fast |
+| 1636 / 0x0664 | `heating_pump_speed` | Heating medium pump speed | uint16 | 1 | % | fast |
+| 1803 / 0x070B | `compressor_frequency` | Compressor frequency | int16 | 10 | Hz | fast |
+| 1805 / 0x070D | `defrost` | Defrost | uint16 | 1 | — | fast |
+| 1975 / 0x07B7 | `alarm_number` | Alarm number | uint16 | 1 | — | slow |
+| 2305 / 0x0901 | `power_consumption` | Electric power used | uint32 | 0.1 | W | fast |
+| 3823 / 0x0EEF | `energy_consumption` | Electric energy used | uint32 | 0.01 | Wh | energy |
+
+## Orno OR-WE-516 / OR-WE-517 (3-phase)
+
+**id** `orno_we516` · **vendor** Orno · **model** OR-WE-516, OR-WE-517 · **version** 0.1.0 · **registers** 35
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Orno, OR-WE-513/516/517 Service and assembly manual, 11/2017, for the connection (https://files.orno.pl/manuals/OR-WE-513,516,517_manual_EN.pdf); registers: the list taken from Orno's configuration software, https://github.com/volkszaehler/mbmd/issues/127; cross-read, every register, against OpenEMS MeterBgeTechDrt428M2Impl, the same meter under the name B+G E-Tech DRT428M-2 (https://github.com/OpenEMS/openems/tree/develop/io.openems.edge.meter.bgetech), and, without the import, export and reactive energy, https://gist.github.com/patagonaa/a40529d352873377f352fa2c97266f8f.
+
+> Orno OR-WE-516 and OR-WE-517 three-phase energy meters, direct connection up to 80 A. HOLDING registers (FC03), 32-bit floats, high word first; the addresses are the ones sent on the bus, nothing is converted. Power is kept in kW, kvar and kVA and energy in kWh and kvarh, given here in W, var, VA, Wh and varh. Connection: RS485, factory settings address 1, 9600 baud, EVEN parity, 1 stop bit. The two models answer the same rows here; the OR-WE-517 also counts four tariffs, left out. The OR-WE-504, 514, 515 and 525 have other registers. The registers are not from a document of the maker: Orno's manual gives the connection but no register table. They come from other published sources, a list that a user took from Orno's configuration program and independent integrations. B+G E-Tech sells the same meter as DRT428M. Read-only.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 14 / 0x000E | `voltage_l1_n` | Voltage L1-N | float | 1 | V | fast |
+| 16 / 0x0010 | `voltage_l2_n` | Voltage L2-N | float | 1 | V | fast |
+| 18 / 0x0012 | `voltage_l3_n` | Voltage L3-N | float | 1 | V | fast |
+| 20 / 0x0014 | `frequency` | Frequency | float | 1 | Hz | fast |
+| 22 / 0x0016 | `current_l1` | Current L1 | float | 1 | A | fast |
+| 24 / 0x0018 | `current_l2` | Current L2 | float | 1 | A | fast |
+| 26 / 0x001A | `current_l3` | Current L3 | float | 1 | A | fast |
+| 28 / 0x001C | `power_active_total` | Active power total | float | 0.001 | W | fast |
+| 30 / 0x001E | `power_active_l1` | Active power L1 | float | 0.001 | W | fast |
+| 32 / 0x0020 | `power_active_l2` | Active power L2 | float | 0.001 | W | fast |
+| 34 / 0x0022 | `power_active_l3` | Active power L3 | float | 0.001 | W | fast |
+| 36 / 0x0024 | `power_reactive_total` | Reactive power total | float | 0.001 | var | normal |
+| 38 / 0x0026 | `power_reactive_l1` | Reactive power L1 | float | 0.001 | var | normal |
+| 40 / 0x0028 | `power_reactive_l2` | Reactive power L2 | float | 0.001 | var | normal |
+| 42 / 0x002A | `power_reactive_l3` | Reactive power L3 | float | 0.001 | var | normal |
+| 44 / 0x002C | `power_apparent_total` | Apparent power total | float | 0.001 | VA | normal |
+| 46 / 0x002E | `power_apparent_l1` | Apparent power L1 | float | 0.001 | VA | normal |
+| 48 / 0x0030 | `power_apparent_l2` | Apparent power L2 | float | 0.001 | VA | normal |
+| 50 / 0x0032 | `power_apparent_l3` | Apparent power L3 | float | 0.001 | VA | normal |
+| 52 / 0x0034 | `power_factor_total` | Power factor total | float | 1 | — | normal |
+| 54 / 0x0036 | `power_factor_l1` | Power factor L1 | float | 1 | — | normal |
+| 56 / 0x0038 | `power_factor_l2` | Power factor L2 | float | 1 | — | normal |
+| 58 / 0x003A | `power_factor_l3` | Power factor L3 | float | 1 | — | normal |
+| 256 / 0x0100 | `energy_active_total` | Active energy total | float | 0.001 | Wh | energy |
+| 264 / 0x0108 | `energy_active_import` | Active energy import | float | 0.001 | Wh | energy |
+| 266 / 0x010A | `energy_active_import_l1` | Active energy import L1 | float | 0.001 | Wh | energy |
+| 268 / 0x010C | `energy_active_import_l2` | Active energy import L2 | float | 0.001 | Wh | energy |
+| 270 / 0x010E | `energy_active_import_l3` | Active energy import L3 | float | 0.001 | Wh | energy |
+| 272 / 0x0110 | `energy_active_export` | Active energy export | float | 0.001 | Wh | energy |
+| 274 / 0x0112 | `energy_active_export_l1` | Active energy export L1 | float | 0.001 | Wh | energy |
+| 276 / 0x0114 | `energy_active_export_l2` | Active energy export L2 | float | 0.001 | Wh | energy |
+| 278 / 0x0116 | `energy_active_export_l3` | Active energy export L3 | float | 0.001 | Wh | energy |
+| 280 / 0x0118 | `energy_reactive_total` | Reactive energy total | float | 0.001 | varh | energy |
+| 288 / 0x0120 | `energy_reactive_import` | Reactive energy import | float | 0.001 | varh | energy |
+| 296 / 0x0128 | `energy_reactive_export` | Reactive energy export | float | 0.001 | varh | energy |
+
+## Panasonic Aquarea with HeishaMon (MQTT)
+
+**id** `panasonic_heishamon` · **vendor** Panasonic · **model** Aquarea H, J, K and L series air-to-water heat pumps with a HeishaMon board · **version** 0.1.0 · **registers** 51
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** MQTT — values by `json_path` from the subscribed payload
+- **Source / provenance:** HeishaMon MQTT topics (https://github.com/heishamon/HeishaMon/blob/main/MQTT-Topics.md) and decoding source (https://github.com/heishamon/HeishaMon/tree/main/HeishaMon), read 2026-12-31; cross-read with kamaradclimber/heishamon-homeassistant (https://github.com/kamaradclimber/heishamon-homeassistant)
+
+> Panasonic Aquarea air-to-water heat pumps read from the MQTT topics of a HeishaMon board on the heat pump's CN-CNT connector. HeishaMon is a community project, not a Panasonic product, and its topics are what this template follows.
+
+Set the broker in HeishaMon's web page, then give this device the base topic set there: panasonic_heat_pump unless it was changed. The rows are main/... and extra/... under it; LWT tells whether the board is online. The board sends a value when it changes and everything again at its full resend interval; values are retained.
+
+K and L series give their powers in the extra topics, older series in the main ones: remove the six rows that stay empty. Topic groups can be switched off in HeishaMon's settings; a group that is off sends nothing. Read only: no command topic is used.
+
+The addresses are only row numbers; what is read is the topic.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 1 / 0x0001 | `heatpump_state` | Heat pump | int16 | 1 | — | push |
+| 2 / 0x0002 | `operating_mode` | Operating mode | int16 | 1 | — | push |
+| 3 / 0x0003 | `error` | Error | string:8 | 1 | — | push |
+| 4 / 0x0004 | `defrost` | Defrost | int16 | 1 | — | push |
+| 5 / 0x0005 | `three_way_valve` | Three-way valve | int16 | 1 | — | push |
+| 6 / 0x0006 | `quiet_level` | Quiet mode level | int16 | 1 | — | push |
+| 7 / 0x0007 | `outdoor_temp` | Outside temperature | float | 1 | °C | push |
+| 8 / 0x0008 | `room_temp` | Room temperature | float | 1 | °C | push |
+| 9 / 0x0009 | `zone1_temp` | Zone 1 temperature | float | 1 | °C | push |
+| 10 / 0x000A | `zone2_temp` | Zone 2 temperature | float | 1 | °C | push |
+| 11 / 0x000B | `supply_temp` | Water outlet | float | 1 | °C | push |
+| 12 / 0x000C | `return_temp` | Water inlet | float | 1 | °C | push |
+| 13 / 0x000D | `supply_target_temp` | Water outlet target | float | 1 | °C | push |
+| 14 / 0x000E | `flow` | Water flow | float | 1 | l/min | push |
+| 15 / 0x000F | `pump_speed` | Pump speed | float | 1 | rpm | push |
+| 16 / 0x0010 | `zone1_water_temp` | Zone 1 water | float | 1 | °C | push |
+| 17 / 0x0011 | `zone1_water_target_temp` | Zone 1 water target | float | 1 | °C | push |
+| 18 / 0x0012 | `zone2_water_temp` | Zone 2 water | float | 1 | °C | push |
+| 19 / 0x0013 | `zone2_water_target_temp` | Zone 2 water target | float | 1 | °C | push |
+| 20 / 0x0014 | `buffer_temp` | Buffer temperature | float | 1 | °C | push |
+| 21 / 0x0015 | `dhw_temp` | Hot water temperature | float | 1 | °C | push |
+| 22 / 0x0016 | `dhw_target_temp` | Hot water target | float | 1 | °C | push |
+| 23 / 0x0017 | `force_dhw` | Forced hot water | int16 | 1 | — | push |
+| 24 / 0x0018 | `sterilization` | Sterilization | int16 | 1 | — | push |
+| 25 / 0x0019 | `outdoor_pipe_temp` | Outside pipe | float | 1 | °C | push |
+| 26 / 0x001A | `fan1_speed` | Fan 1 speed | float | 1 | rpm | push |
+| 27 / 0x001B | `fan2_speed` | Fan 2 speed | float | 1 | rpm | push |
+| 28 / 0x001C | `compressor_frequency` | Compressor frequency | float | 1 | Hz | push |
+| 29 / 0x001D | `compressor_current` | Outdoor unit current | float | 1 | A | push |
+| 30 / 0x001E | `discharge_temp` | Discharge gas | float | 1 | °C | push |
+| 31 / 0x001F | `indoor_pipe_temp` | Inside pipe | float | 1 | °C | push |
+| 32 / 0x0020 | `inverter_module_temp` | Inverter module | float | 1 | °C | push |
+| 33 / 0x0021 | `high_pressure` | High pressure | float | 1 | kgf/cm2 | push |
+| 34 / 0x0022 | `internal_heater` | Internal backup heater | int16 | 1 | — | push |
+| 35 / 0x0023 | `external_heater` | External heater | int16 | 1 | — | push |
+| 36 / 0x0024 | `power_consumption_heating` | Electric power, heating | float | 1 | W | push |
+| 37 / 0x0025 | `power_consumption_cooling` | Electric power, cooling | float | 1 | W | push |
+| 38 / 0x0026 | `power_consumption_dhw` | Electric power, hot water | float | 1 | W | push |
+| 39 / 0x0027 | `heat_power_heating` | Heat power, heating | float | 1 | W | push |
+| 40 / 0x0028 | `heat_power_cooling` | Cooling power | float | 1 | W | push |
+| 41 / 0x0029 | `heat_power_dhw` | Heat power, hot water | float | 1 | W | push |
+| 42 / 0x002A | `power_consumption_heating_extra` | Electric power, heating (K and L series) | float | 1 | W | push |
+| 43 / 0x002B | `power_consumption_cooling_extra` | Electric power, cooling (K and L series) | float | 1 | W | push |
+| 44 / 0x002C | `power_consumption_dhw_extra` | Electric power, hot water (K and L series) | float | 1 | W | push |
+| 45 / 0x002D | `heat_power_heating_extra` | Heat power, heating (K and L series) | float | 1 | W | push |
+| 46 / 0x002E | `heat_power_cooling_extra` | Cooling power (K and L series) | float | 1 | W | push |
+| 47 / 0x002F | `heat_power_dhw_extra` | Heat power, hot water (K and L series) | float | 1 | W | push |
+| 48 / 0x0030 | `operating_hours` | Operating hours | float | 1 | h | push |
+| 49 / 0x0031 | `compressor_starts` | Starts | float | 1 | — | push |
+| 50 / 0x0032 | `room_heater_hours` | Electric heater hours, room | float | 1 | h | push |
+| 51 / 0x0033 | `dhw_heater_hours` | Electric heater hours, hot water | float | 1 | h | push |
+
+## Phoenix Contact EMpro EEM-MA370 / MA371 (3-phase)
+
+**id** `phoenix_eem_ma370` · **vendor** Phoenix Contact · **model** EEM-MA370, EEM-MA371, EEM-MB370 · **version** 0.1.0 · **registers** 13
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **little-endian, low word first (CDAB / word-swapped)**
+- **Source / provenance:** No register table of the maker; other published sources: OpenEMS PhoenixContactMeterImpl, written for the EEM-MB370 (https://github.com/OpenEMS/openems/tree/develop/io.openems.edge.meter.phoenixcontact), the register layout of the EEM-MA/MB3xx at https://docs.smart-stuff.nl/koppelingen/modbus-rtu-tcp/phoenix-eem-mx3xx, and https://episensor.com/devices/phoenix-contact-eem-ma370 (frequency, total active power, function codes and word order). Also the user manual of the Xemex smart connect, which imitates the EEM-MA370 (https://pimassetsprdst.blob.core.windows.net/assets/apc_Original/84/13/154058413.pdf), for every register except the frequency; and the online help of Phoenix Contact for the word order, the function codes, 32780 and 32790 (https://www.phoenixcontact.com/empro-help/rm/tasks/Communication/Data_types_and_registers.htm, https://www.phoenixcontact.com/empro-help/pm/tasks/Network%20settings/Modbus/Modbus_mapping.htm). Connection: https://voltmasters.io/en/docs/device-integrations/energy-meters/phoenix-contact/.
+
+> Phoenix Contact EMpro three-phase energy meters EEM-MA370, EEM-MA371 and EEM-MB370. HOLDING registers (FC03; FC04 gives the same), 32-bit floats with the LOW word first. The register numbers are the addresses sent on the bus: nothing is converted (32790 is 0x8016). Values are in V, A, W, Hz and Wh, on the primary side of the current transformers set in the meter. Connection: Modbus TCP on port 502; in the web page of the meter Modbus TCP must be enabled and the compatibility mode disabled. The -R versions also have Modbus RTU: take the serial settings from the meter. Phoenix Contact's own register table could not be opened for this template: the registers come from other published sources, and only those on which independent sources agree are here. The maker's online help confirms the function codes, the word order, the frequency (32780) and the total active power (32790). Read-only.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 32774 / 0x8006 | `voltage_l1_n` | Voltage L1-N | float | 1 | V | fast |
+| 32776 / 0x8008 | `voltage_l2_n` | Voltage L2-N | float | 1 | V | fast |
+| 32778 / 0x800A | `voltage_l3_n` | Voltage L3-N | float | 1 | V | fast |
+| 32780 / 0x800C | `frequency` | Frequency | float | 1 | Hz | fast |
+| 32782 / 0x800E | `current_l1` | Current L1 | float | 1 | A | fast |
+| 32784 / 0x8010 | `current_l2` | Current L2 | float | 1 | A | fast |
+| 32786 / 0x8012 | `current_l3` | Current L3 | float | 1 | A | fast |
+| 32790 / 0x8016 | `power_active_total` | Active power total | float | 1 | W | fast |
+| 32798 / 0x801E | `power_active_l1` | Active power L1 | float | 1 | W | fast |
+| 32800 / 0x8020 | `power_active_l2` | Active power L2 | float | 1 | W | fast |
+| 32802 / 0x8022 | `power_active_l3` | Active power L3 | float | 1 | W | fast |
+| 33024 / 0x8100 | `energy_active_import` | Active energy import | float | 1 | Wh | energy |
+| 33030 / 0x8106 | `energy_active_export` | Active energy export | float | 1 | Wh | energy |
 
 ## Pylontech CAN (BMS → inverter link, listen-only)
 
@@ -916,7 +2637,7 @@ The URL carries no ${unit_id}: an installation is one thing, so this group holds
 **id** `samsung_mim_b19n` · **vendor** Samsung · **model** MIM-B19N / MIM-B19NT · **version** 1.6.5 · **registers** 60
 
 - **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
-- **Source / provenance:** Samsung DB68-07538A-03 Installation manual, Modbus Interface Module MIM-B19N/MIM-B19NT, Table 2 (Modbus register table), p. 13-16; the addresses match a Node-RED flow that read the same unit (FC3, address 50 x28). Field-checked 2026-10-08 on a DVM-S with an HE hydro kit at IU 0: 0x7FFF on the hot water temperature = no tank sensor. Extra registers: Table 3 of DB68-07538A-03 (2022) for the official IDs; community IDs from ZimKev's MIM-B19N notes (EHS) and the 'More Hidden Registers' list.
+- **Source / provenance:** Samsung DB68-07538A-03 Installation manual, Modbus Interface Module MIM-B19N/MIM-B19NT, Table 2 (Modbus register table), p. 13-16; the addresses match what a unit in service answers (FC3, address 50 x28). Field-checked 2026-10-08 on a DVM-S with an HE hydro kit at IU 0: 0x7FFF on the hot water temperature = no tank sensor. Extra registers: Table 3 of DB68-07538A-03 (2022) for the official IDs; community IDs from ZimKev's MIM-B19N notes (EHS) and the 'More Hidden Registers' list.
 
 > Samsung Modbus Interface Module on a DVM/EHS outdoor unit (R1-R2), read over Modbus RTU 9600 8E1. Outdoor block at 0-2, then the indoor unit at address 0 (a hydro kit / EHS, an indoor unit) at 50-79: on/off, mode, set and room temperatures, water in/out, water set point, domestic hot water. Indoor unit N sits at 50 + N*50 + offset (duplicate the rows for more units). The setup steps activate the module's extra values (NASA message ids written to 6000/7000 — a write to the interface module, not a command to the unit). Control registers are written only through the template's Commands (range-checked, spaced 2 s apart, verified by read-back): every write to a holding register is a control command to the unit, so none is enabled until you enable it on the device.
 
@@ -1086,6 +2807,51 @@ The URL carries no ${unit_id}: an installation is one thing, so this group holds
 | 57000 / 0xDEA8 | `phase1_name` | Phase 1 name | string:5 | 1 | — | slow |
 | 57005 / 0xDEAD | `phase2_name` | Phase 2 name | string:5 | 1 | — | slow |
 | 57010 / 0xDEB2 | `phase3_name` | Phase 3 name | string:5 | 1 | — | slow |
+
+## Schneider PowerLogic PM5000 (3-phase)
+
+**id** `schneider_pm5000` · **vendor** Schneider Electric · **model** PM5110, PM5111, PM5310, PM5320, PM5330, PM5331, PM5340, PM5341, PM5560, PM5561, PM5563, PM5570, PM5580, PM5650, PM5660, PM5661, PM5760, PM5761 · **version** 0.1.0 · **registers** 32
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Schneider Electric, PM51xx_PM53xx_PMC Register List v2011_v2021_R01 and PM556x Public Modbus Register List, 10 August 2023, both attached to https://www.se.com/us/en/faqs/FA234017/; cross-read against https://episensor.com/devices/schneider-powerlogic-pm5000 (PM5110 and PM5560) and, for the 64-bit counters and the model, the maps at https://proxus.io/tools/modbus-register-maps/schneider-electric/pm5100-pm5300/ and https://proxus.io/tools/modbus-register-maps/schneider-electric/pm5500-pm5600-pm5700/.
+
+> Schneider Electric PowerLogic PM5000 power meters: PM5100, PM5300, PM5500, PM5600 and PM5700 series. HOLDING registers (FC03), high word first: 32-bit floats for the measured values, 64-bit integers in Wh, varh and VAh for the energy. Schneider numbers the registers from 1: address = register - 1 (register 3060, total active power, is address 3059). Power is kept in kW, kvar and kVA and given here in W, var and VA. Reads are at most 26 registers, which keeps them clear of the two registers after the phase voltages that the lists do not name. Connection: Modbus TCP on port 502 for the models with Ethernet (PM5320, PM5340, PM5341, PM5500 and up), Modbus RTU on RS485 for the others. The PM5500 manual uses 19200 baud, even parity, unit 1 for the first connection over RS485; read the settings on the display. The current and voltage transformer ratios are set in the meter, which then gives primary values. Only the rows that both register lists give for all these models. Not for the PM5350, PM2000 or iEM3000 (the last has schneider_iem3000). Read-only.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 49 / 0x0031 | `model` | Model | string:20 | 1 | — | static |
+| 2999 / 0x0BB7 | `current_l1` | Current L1 | float | 1 | A | fast |
+| 3001 / 0x0BB9 | `current_l2` | Current L2 | float | 1 | A | fast |
+| 3003 / 0x0BBB | `current_l3` | Current L3 | float | 1 | A | fast |
+| 3009 / 0x0BC1 | `current_avg` | Current average | float | 1 | A | normal |
+| 3019 / 0x0BCB | `voltage_l1_l2` | Voltage L1-L2 | float | 1 | V | normal |
+| 3021 / 0x0BCD | `voltage_l2_l3` | Voltage L2-L3 | float | 1 | V | normal |
+| 3023 / 0x0BCF | `voltage_l3_l1` | Voltage L3-L1 | float | 1 | V | normal |
+| 3025 / 0x0BD1 | `voltage_ll_avg` | Voltage L-L average | float | 1 | V | normal |
+| 3027 / 0x0BD3 | `voltage_l1_n` | Voltage L1-N | float | 1 | V | fast |
+| 3029 / 0x0BD5 | `voltage_l2_n` | Voltage L2-N | float | 1 | V | fast |
+| 3031 / 0x0BD7 | `voltage_l3_n` | Voltage L3-N | float | 1 | V | fast |
+| 3035 / 0x0BDB | `voltage_ln_avg` | Voltage L-N average | float | 1 | V | normal |
+| 3053 / 0x0BED | `power_active_l1` | Active power L1 | float | 0.001 | W | fast |
+| 3055 / 0x0BEF | `power_active_l2` | Active power L2 | float | 0.001 | W | fast |
+| 3057 / 0x0BF1 | `power_active_l3` | Active power L3 | float | 0.001 | W | fast |
+| 3059 / 0x0BF3 | `power_active_total` | Active power total | float | 0.001 | W | fast |
+| 3061 / 0x0BF5 | `power_reactive_l1` | Reactive power L1 | float | 0.001 | var | normal |
+| 3063 / 0x0BF7 | `power_reactive_l2` | Reactive power L2 | float | 0.001 | var | normal |
+| 3065 / 0x0BF9 | `power_reactive_l3` | Reactive power L3 | float | 0.001 | var | normal |
+| 3067 / 0x0BFB | `power_reactive_total` | Reactive power total | float | 0.001 | var | normal |
+| 3069 / 0x0BFD | `power_apparent_l1` | Apparent power L1 | float | 0.001 | VA | normal |
+| 3071 / 0x0BFF | `power_apparent_l2` | Apparent power L2 | float | 0.001 | VA | normal |
+| 3073 / 0x0C01 | `power_apparent_l3` | Apparent power L3 | float | 0.001 | VA | normal |
+| 3075 / 0x0C03 | `power_apparent_total` | Apparent power total | float | 0.001 | VA | normal |
+| 3109 / 0x0C25 | `frequency` | Frequency | float | 1 | Hz | fast |
+| 3191 / 0x0C77 | `power_factor_total` | Power factor total | float | 1 | — | normal |
+| 3203 / 0x0C83 | `energy_active_import` | Active energy import | int64 | 1 | Wh | energy |
+| 3207 / 0x0C87 | `energy_active_export` | Active energy export | int64 | 1 | Wh | energy |
+| 3219 / 0x0C93 | `energy_reactive_import` | Reactive energy import | int64 | 1 | varh | energy |
+| 3223 / 0x0C97 | `energy_reactive_export` | Reactive energy export | int64 | 1 | varh | energy |
+| 3235 / 0x0CA3 | `energy_apparent` | Apparent energy | int64 | 1 | VAh | energy |
 
 ## Seplos BMS V3 bank (via seplos-bms-mqtt)
 
@@ -1332,7 +3098,7 @@ The URL carries no ${unit_id}: an installation is one thing, so this group holds
 **id** `seplos_bms_v2_tap` · **vendor** Seplos · **model** BMS V2 · **version** 0.1.0 · **registers** 22
 
 - **Transport:** Seplos V2 ASCII protocol (read-only; **listen only** (the inter-pack tap)) — rows read the driver's fixed virtual input map · byte order **big-endian, high word first (ABCD)**
-- **Source / provenance:** No published layout for CID2 0x5A: the Seplos 'BMS communication protocol V2.0' covers 0x42/0x44/0x47/0x51, and no community decoder handled 0x5A (searched 2026-10-26). Layout from the passive capture tests/fixtures/seplos_v2/ttySC0-interpack-20261026.capture (mbg-bench, listen-only), cross-checked with the CAN 0x355/0x356/0x370 frames of the same bank.
+- **Source / provenance:** No published layout for CID2 0x5A: the Seplos 'BMS communication protocol V2.0' covers 0x42/0x44/0x47/0x51, and no community decoder handled 0x5A (searched 2026-10-26). Layout from the passive capture tests/fixtures/seplos_v2/ttySC0-interpack-20261026.capture (listen-only), cross-checked with the CAN 0x355/0x356/0x370 frames of the same bank.
 
 > One Seplos V2 slave pack of a parallel bank, HEARD on the inter-pack RS485 bus, where the master pack asks each slave for a summary (CID2 0x5A) about once a second. protocol seplos_v2 (a serial port here) or seplos_v2-tcp (a bridge's raw TCP port) with connection.mode listen: the template refuses poll, and the gateway never transmits on that bus. Set unit_id to the pack's ADR (1, 2, ...). The master pack is not on this bus: read it from the CAN link with pylontech_can_inverter. The 0x5A layout is in no published document: it was read off a bench capture (3 x 280 Ah packs, 2026-10-26) and checked against the CAN link of the same bank; each row's description says verified or ASSUMED. The summary carries no per-cell voltages, no cycles and no alarms. Names are the canonical battery names (docs/canonical-fields.md).
 
@@ -1479,6 +3245,1227 @@ The URL carries no ${unit_id}: an installation is one thing, so this group holds
 | `energy_remaining` | `energy_remaining` | `remaining_capacity * pack_voltage` | — |
 | `energy_to_full` | `energy_to_full` | `(total_capacity - remaining_capacity) * pack_voltage` | — |
 
+## Shelly Pro EM / EM Gen3 single-phase meters (HTTP)
+
+**id** `shelly_em1` · **vendor** Shelly · **model** Pro EM-50, EM Gen3, Pro 3EM in the monophase profile · **version** 0.1.0 · **registers** 25
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** HTTP/JSON — values by `json_path`
+- **Source / provenance:** Shelly Gen2+ device API documentation, version 1.0, read 2026-12-31, EM1 (https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/EM1), EM1Data (https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/EM1Data); cross-read with the Home Assistant shelly integration (https://github.com/home-assistant/core/blob/dev/homeassistant/components/shelly/sensor.py) and evcc (https://github.com/evcc-io/evcc/blob/master/meter/shelly/gen2.go)
+
+> Shelly current-transformer meters whose channels are independent single-phase meters (components em1:N and em1data:N), read over their local HTTP RPC: one GET of /rpc/Shelly.GetStatus on port 80 gives all channels, so the device costs one request per interval. No cloud account is needed.
+
+Pro EM-50 and EM Gen3 have channels 1 and 2; a Pro 3EM in the monophase profile has 1 to 3. Channel 1 here is em1:0 in the device. Rows of a channel the device does not have stay empty: remove them. A Pro 3EM in its factory (triphase) profile needs shelly_pro_3em instead.
+
+Local access must be without a password: this source does not do the digest authentication of these devices.
+
+The addresses are only row numbers; what is read is the JSON path. Power is plus for import when the current transformer points the right way.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 1 / 0x0001 | `power_active_ch1` | Channel 1: active power | float | 1 | W | fast |
+| 2 / 0x0002 | `voltage_ch1` | Channel 1: voltage | float | 1 | V | fast |
+| 3 / 0x0003 | `current_ch1` | Channel 1: current | float | 1 | A | fast |
+| 4 / 0x0004 | `power_apparent_ch1` | Channel 1: apparent power | float | 1 | VA | fast |
+| 5 / 0x0005 | `power_factor_ch1` | Channel 1: power factor | float | 1 | — | fast |
+| 6 / 0x0006 | `frequency_ch1` | Channel 1: frequency | float | 1 | Hz | fast |
+| 7 / 0x0007 | `energy_active_import_ch1` | Channel 1: active energy import | float | 1 | Wh | fast |
+| 8 / 0x0008 | `energy_active_export_ch1` | Channel 1: active energy export | float | 1 | Wh | fast |
+| 9 / 0x0009 | `power_active_ch2` | Channel 2: active power | float | 1 | W | fast |
+| 10 / 0x000A | `voltage_ch2` | Channel 2: voltage | float | 1 | V | fast |
+| 11 / 0x000B | `current_ch2` | Channel 2: current | float | 1 | A | fast |
+| 12 / 0x000C | `power_apparent_ch2` | Channel 2: apparent power | float | 1 | VA | fast |
+| 13 / 0x000D | `power_factor_ch2` | Channel 2: power factor | float | 1 | — | fast |
+| 14 / 0x000E | `frequency_ch2` | Channel 2: frequency | float | 1 | Hz | fast |
+| 15 / 0x000F | `energy_active_import_ch2` | Channel 2: active energy import | float | 1 | Wh | fast |
+| 16 / 0x0010 | `energy_active_export_ch2` | Channel 2: active energy export | float | 1 | Wh | fast |
+| 17 / 0x0011 | `power_active_ch3` | Channel 3: active power | float | 1 | W | fast |
+| 18 / 0x0012 | `voltage_ch3` | Channel 3: voltage | float | 1 | V | fast |
+| 19 / 0x0013 | `current_ch3` | Channel 3: current | float | 1 | A | fast |
+| 20 / 0x0014 | `power_apparent_ch3` | Channel 3: apparent power | float | 1 | VA | fast |
+| 21 / 0x0015 | `power_factor_ch3` | Channel 3: power factor | float | 1 | — | fast |
+| 22 / 0x0016 | `frequency_ch3` | Channel 3: frequency | float | 1 | Hz | fast |
+| 23 / 0x0017 | `energy_active_import_ch3` | Channel 3: active energy import | float | 1 | Wh | fast |
+| 24 / 0x0018 | `energy_active_export_ch3` | Channel 3: active energy export | float | 1 | Wh | fast |
+| 25 / 0x0019 | `uptime` | Uptime | float | 1 | s | fast |
+
+## Shelly PM Mini single-phase meter (HTTP)
+
+**id** `shelly_gen2_pm1` · **vendor** Shelly · **model** Plus PM Mini, PM Mini Gen3 and other devices with a PM1 component · **version** 0.1.0 · **registers** 7
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** HTTP/JSON — values by `json_path`
+- **Source / provenance:** Shelly Gen2+ device API documentation, version 1.0, read 2026-12-31, PM1 (https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/PM1); cross-read with the Home Assistant shelly integration (https://github.com/home-assistant/core/blob/dev/homeassistant/components/shelly/sensor.py) and evcc (https://github.com/evcc-io/evcc/blob/master/meter/shelly/gen2.go)
+
+> Shelly inline power meters without a relay (PM1 component), read over their local HTTP RPC: GET /rpc/PM1.GetStatus?id=N on port 80; the device id asked for when you add it is the channel, 0 on the one-channel models. No cloud account is needed.
+
+Local access must be without a password: this source does not do the digest authentication of these devices.
+
+The addresses are only row numbers; what is read is the JSON path.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 1 / 0x0001 | `power_active_total` | Active power | float | 1 | W | fast |
+| 2 / 0x0002 | `voltage_l1_n` | Voltage | float | 1 | V | fast |
+| 3 / 0x0003 | `current_l1` | Current | float | 1 | A | fast |
+| 4 / 0x0004 | `power_factor_total` | Power factor | float | 1 | — | fast |
+| 5 / 0x0005 | `frequency` | Frequency | float | 1 | Hz | fast |
+| 6 / 0x0006 | `energy_active_total` | Active energy, both directions | float | 1 | Wh | fast |
+| 7 / 0x0007 | `energy_active_export` | Active energy returned | float | 1 | Wh | fast |
+
+## Shelly Plus / Pro relay or plug with metering (HTTP)
+
+**id** `shelly_gen2_switch` · **vendor** Shelly · **model** Plus 1PM, Plus 2PM, Pro 1PM, Pro 2PM, Pro 4PM, Plus Plug S, Plug S Gen3 and later relays · **version** 0.1.0 · **registers** 9
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** HTTP/JSON — values by `json_path`
+- **Source / provenance:** Shelly Gen2+ device API documentation, version 1.0, read 2026-12-31, Switch (https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Switch); cross-read with the Home Assistant shelly integration (https://github.com/home-assistant/core/blob/dev/homeassistant/components/shelly/sensor.py) and evcc (https://github.com/evcc-io/evcc/blob/master/meter/shelly/gen2.go)
+
+> One relay channel of a Shelly device of the second or a later generation (Plus, Pro, Gen3, Gen4), read over its local HTTP RPC: GET /rpc/Switch.GetStatus?id=N on port 80. No cloud account is needed. Read only: this template does not switch the relay.
+
+The device id asked for when you add it is the channel: 0 for the first relay (all plugs and the 1PM models have only this one), 1 for the second relay of a 2PM, up to 3 on a Pro 4PM. Add one device per channel.
+
+Models without a power meter (Plus 1, Pro 3) give only the relay state and the temperature. A PM Mini has no relay: use shelly_gen2_pm1. A device set as a roller shutter has no switch channels. Shelly devices of the first generation have another API and are not covered.
+
+Local access must be without a password: this source does not do the digest authentication of these devices.
+
+The addresses are only row numbers; what is read is the JSON path.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 1 / 0x0001 | `output` | Relay | uint16 | 1 | — | fast |
+| 2 / 0x0002 | `power_active_total` | Active power | float | 1 | W | fast |
+| 3 / 0x0003 | `voltage_l1_n` | Voltage | float | 1 | V | fast |
+| 4 / 0x0004 | `current_l1` | Current | float | 1 | A | fast |
+| 5 / 0x0005 | `power_factor_total` | Power factor | float | 1 | — | fast |
+| 6 / 0x0006 | `frequency` | Frequency | float | 1 | Hz | fast |
+| 7 / 0x0007 | `energy_active_total` | Active energy, both directions | float | 1 | Wh | fast |
+| 8 / 0x0008 | `energy_active_export` | Active energy returned | float | 1 | Wh | fast |
+| 9 / 0x0009 | `temperature` | Internal temperature | float | 1 | °C | fast |
+
+## Shelly Pro 3EM three-phase meter (HTTP)
+
+**id** `shelly_pro_3em` · **vendor** Shelly · **model** Pro 3EM, Pro 3EM-400, 3EM-63 Gen3 in the triphase profile · **version** 0.1.0 · **registers** 30
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** HTTP/JSON — values by `json_path`
+- **Source / provenance:** Shelly Gen2+ device API documentation, version 1.0, read 2026-12-31, EM (https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/EM), EMData (https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/EMData), Shelly Pro 3 EM (https://shelly-api-docs.shelly.cloud/gen2/Devices/Gen2/ShellyPro3EM); cross-read with the Home Assistant shelly integration (https://github.com/home-assistant/core/blob/dev/homeassistant/components/shelly/sensor.py) and evcc (https://github.com/evcc-io/evcc/blob/master/meter/shelly/gen2.go)
+
+> Shelly three-phase energy meters of the second and later generations, read over their local HTTP RPC: one GET of /rpc/Shelly.GetStatus on port 80 gives everything, so every row is in one poll group and the meter costs one request per interval. No cloud account is needed.
+
+For the triphase profile (the factory setting, components em:0 and emdata:0). In the monophase profile the device has three separate meters (em1:0 to em1:2) instead: use the Shelly single-phase meter template (shelly_em1) for it. The older Shelly 3EM of the first generation has another API and is not covered.
+
+Local access must be without a password: this source does not do the digest authentication of these devices.
+
+The addresses are only row numbers; what is read is the JSON path. Power is plus for import and minus for export when the current transformers point the right way; the device has a reverse setting per phase for one that does not.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 1 / 0x0001 | `power_active_total` | Total active power | float | 1 | W | fast |
+| 2 / 0x0002 | `power_active_l1` | L1 active power | float | 1 | W | fast |
+| 3 / 0x0003 | `power_active_l2` | L2 active power | float | 1 | W | fast |
+| 4 / 0x0004 | `power_active_l3` | L3 active power | float | 1 | W | fast |
+| 5 / 0x0005 | `current_total` | Total current | float | 1 | A | fast |
+| 6 / 0x0006 | `current_l1` | L1 current | float | 1 | A | fast |
+| 7 / 0x0007 | `current_l2` | L2 current | float | 1 | A | fast |
+| 8 / 0x0008 | `current_l3` | L3 current | float | 1 | A | fast |
+| 9 / 0x0009 | `current_n` | Neutral current | float | 1 | A | fast |
+| 10 / 0x000A | `voltage_l1_n` | L1-N voltage | float | 1 | V | fast |
+| 11 / 0x000B | `voltage_l2_n` | L2-N voltage | float | 1 | V | fast |
+| 12 / 0x000C | `voltage_l3_n` | L3-N voltage | float | 1 | V | fast |
+| 13 / 0x000D | `power_apparent_total` | Total apparent power | float | 1 | VA | fast |
+| 14 / 0x000E | `power_apparent_l1` | L1 apparent power | float | 1 | VA | fast |
+| 15 / 0x000F | `power_apparent_l2` | L2 apparent power | float | 1 | VA | fast |
+| 16 / 0x0010 | `power_apparent_l3` | L3 apparent power | float | 1 | VA | fast |
+| 17 / 0x0011 | `power_factor_l1` | L1 power factor | float | 1 | — | fast |
+| 18 / 0x0012 | `power_factor_l2` | L2 power factor | float | 1 | — | fast |
+| 19 / 0x0013 | `power_factor_l3` | L3 power factor | float | 1 | — | fast |
+| 20 / 0x0014 | `frequency` | Frequency | float | 1 | Hz | fast |
+| 21 / 0x0015 | `energy_active_import` | Active energy import | float | 1 | Wh | fast |
+| 22 / 0x0016 | `energy_active_export` | Active energy export | float | 1 | Wh | fast |
+| 23 / 0x0017 | `energy_active_import_l1` | L1 active energy import | float | 1 | Wh | fast |
+| 24 / 0x0018 | `energy_active_export_l1` | L1 active energy export | float | 1 | Wh | fast |
+| 25 / 0x0019 | `energy_active_import_l2` | L2 active energy import | float | 1 | Wh | fast |
+| 26 / 0x001A | `energy_active_export_l2` | L2 active energy export | float | 1 | Wh | fast |
+| 27 / 0x001B | `energy_active_import_l3` | L3 active energy import | float | 1 | Wh | fast |
+| 28 / 0x001C | `energy_active_export_l3` | L3 active energy export | float | 1 | Wh | fast |
+| 29 / 0x001D | `temperature` | Internal temperature | float | 1 | °C | fast |
+| 30 / 0x001E | `uptime` | Uptime | float | 1 | s | fast |
+
+## Siemens SENTRON PAC2200 / PAC3200 (3-phase)
+
+**id** `siemens_pac` · **vendor** Siemens · **model** SENTRON PAC2200, PAC3200 · **version** 0.1.0 · **registers** 36
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Siemens, PAC2200 Equipment Manual 12/2022, L1V30415167B-06 (https://cache.industry.siemens.com/dl/files/835/109746835/att_1123515/v2/MAN_L1V30415167B-06_en_en-US.pdf) and SENTRON PAC3200 Manual, A5E01168664B-04 (https://cache.industry.siemens.com/dl/files/150/26504150/att_906558/v1/A5E01168664B-04_EN-US_122016_201612221316360495.pdf); cross-read against OpenEMS MeterSiemensPac2200Impl, volkszaehler/mbmd meters/rs485/pac2200.go (https://github.com/volkszaehler/mbmd/blob/master/meters/rs485/pac2200.go), https://episensor.com/devices/siemens-pac3200 and https://episensor.com/devices/siemens-sentron-pac2200. mbmd reads the frequency at 46; both manuals and the other sources give 55, used here.
+
+> Siemens SENTRON PAC2200 and PAC3200 power meters. HOLDING registers (FC03; FC04 gives the same), 32-bit floats and, for energy, 64-bit floats, high word first. The offsets of the maker are the addresses sent on the bus: nothing is converted (a client that counts from 40001 shows offset 65 as 40066). Only the rows both models have are here; offset 71 is the neutral current on the PAC2200 but the voltage unbalance on the PAC3200, so it is left out, as is the harmonic distortion only the PAC3200 has. Connection: Modbus TCP on port 502 (the PAC2200 with Ethernet; every PAC3200). The PAC3200 leaves the factory set to SEAbus TCP: change Protocol to MODBUS TCP under Settings, Communication and restart it. Modbus RTU on the PAC2200 with RS485 or on the RS485 module of the PAC3200: factory settings address 126, 19200 baud, no parity, 2 stop bits. The current transformer ratio is set in the meter, which then gives primary values. Read-only.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 1 / 0x0001 | `voltage_l1_n` | Voltage L1-N | float | 1 | V | fast |
+| 3 / 0x0003 | `voltage_l2_n` | Voltage L2-N | float | 1 | V | fast |
+| 5 / 0x0005 | `voltage_l3_n` | Voltage L3-N | float | 1 | V | fast |
+| 7 / 0x0007 | `voltage_l1_l2` | Voltage L1-L2 | float | 1 | V | normal |
+| 9 / 0x0009 | `voltage_l2_l3` | Voltage L2-L3 | float | 1 | V | normal |
+| 11 / 0x000B | `voltage_l3_l1` | Voltage L3-L1 | float | 1 | V | normal |
+| 13 / 0x000D | `current_l1` | Current L1 | float | 1 | A | fast |
+| 15 / 0x000F | `current_l2` | Current L2 | float | 1 | A | fast |
+| 17 / 0x0011 | `current_l3` | Current L3 | float | 1 | A | fast |
+| 19 / 0x0013 | `power_apparent_l1` | Apparent power L1 | float | 1 | VA | normal |
+| 21 / 0x0015 | `power_apparent_l2` | Apparent power L2 | float | 1 | VA | normal |
+| 23 / 0x0017 | `power_apparent_l3` | Apparent power L3 | float | 1 | VA | normal |
+| 25 / 0x0019 | `power_active_l1` | Active power L1 | float | 1 | W | fast |
+| 27 / 0x001B | `power_active_l2` | Active power L2 | float | 1 | W | fast |
+| 29 / 0x001D | `power_active_l3` | Active power L3 | float | 1 | W | fast |
+| 31 / 0x001F | `power_reactive_l1` | Reactive power L1 | float | 1 | var | normal |
+| 33 / 0x0021 | `power_reactive_l2` | Reactive power L2 | float | 1 | var | normal |
+| 35 / 0x0023 | `power_reactive_l3` | Reactive power L3 | float | 1 | var | normal |
+| 37 / 0x0025 | `power_factor_l1` | Power factor L1 | float | 1 | — | normal |
+| 39 / 0x0027 | `power_factor_l2` | Power factor L2 | float | 1 | — | normal |
+| 41 / 0x0029 | `power_factor_l3` | Power factor L3 | float | 1 | — | normal |
+| 55 / 0x0037 | `frequency` | Frequency | float | 1 | Hz | fast |
+| 57 / 0x0039 | `voltage_ln_avg` | Voltage L-N average | float | 1 | V | normal |
+| 59 / 0x003B | `voltage_ll_avg` | Voltage L-L average | float | 1 | V | normal |
+| 61 / 0x003D | `current_avg` | Current average | float | 1 | A | normal |
+| 63 / 0x003F | `power_apparent_total` | Apparent power total | float | 1 | VA | normal |
+| 65 / 0x0041 | `power_active_total` | Active power total | float | 1 | W | fast |
+| 67 / 0x0043 | `power_reactive_total` | Reactive power total | float | 1 | var | normal |
+| 69 / 0x0045 | `power_factor_total` | Power factor total | float | 1 | — | normal |
+| 801 / 0x0321 | `energy_active_import` | Active energy import | double | 1 | Wh | energy |
+| 805 / 0x0325 | `energy_active_import_t2` | Active energy import, tariff 2 | double | 1 | Wh | energy |
+| 809 / 0x0329 | `energy_active_export` | Active energy export | double | 1 | Wh | energy |
+| 813 / 0x032D | `energy_active_export_t2` | Active energy export, tariff 2 | double | 1 | Wh | energy |
+| 817 / 0x0331 | `energy_reactive_import` | Reactive energy import | double | 1 | varh | energy |
+| 825 / 0x0339 | `energy_reactive_export` | Reactive energy export | double | 1 | varh | energy |
+| 833 / 0x0341 | `energy_apparent` | Apparent energy | double | 1 | VAh | energy |
+
+## SMA Sunny Tripower Smart Energy (hybrid)
+
+**id** `sma_hybrid` · **vendor** SMA · **model** STP5.0-3SE-40 to STP10.0-3SE-40 · **version** 0.1.0 · **registers** 49
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** SMA 'Parameters and measured values STPxx-3SE-40', firmware 3.01.09.R, V11 (https://files.sma.de/downloads/PARAMETER-HTML_STPxx-3SE-40_30109R_V11.zip); cross-read against evcc template sma-hybrid (https://github.com/evcc-io/evcc) and SMA's MODBUS-HTML_SBS3.7-6.0-10-V13. Connection: Technical information 'SMA and SunSpec Modbus interface' version 1.0 (https://files.sma.de/downloads/SMA-Modbus-general-TI-en-10.pdf). Not yet tried on a device.
+
+> SMA Sunny Tripower Smart Energy hybrid inverter with the SMA Modbus profile, read-only: condition, AC power, voltages and currents, two PV inputs, battery (state of charge, power, current, voltage, temperature, energy), power and energy at the grid connection and yield. Addresses are the numbers printed by SMA, used unchanged as the protocol address (the minus-one rule applies only to SMA's separate SunSpec map). Function code 3 (4 works as well), big-endian. Connection: Modbus TCP on port 502, unit ID 3; turn it on as installer: Device Parameters, External Communication, Modbus, TCP Server, Yes. SMA asks for at least ten seconds between reads. A value that does not exist on a model answers SMA's 'not available' number and stays empty, so one map can cover many models. The inverter reports charging and discharging power, and grid import and export, as two positive numbers each; battery_power (+ charging) and power_grid (+ import) are calculated from them. The grid values need an SMA Energy Meter or Sunny Home Manager. The Sunny Boy Storage has another set of registers: template sma_sunny_boy_storage.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 30051 / 0x7563 | `device_class` | Device class | uint32 | 1 | — | static |
+| 30053 / 0x7565 | `device_type` | Device type code | uint32 | 1 | — | static |
+| 30057 / 0x7569 | `serial` | Serial number | uint32 | 1 | — | static |
+| 30201 / 0x75F9 | `condition` | Condition | uint32 | 1 | — | normal |
+| 30217 / 0x7609 | `grid_relay` | Grid relay | uint32 | 1 | — | normal |
+| 30529 / 0x7741 | `energy_active_generated` | Total yield | uint32 | 1 | Wh | energy |
+| 30535 / 0x7747 | `energy_today` | Yield today | uint32 | 1 | Wh | energy |
+| 30581 / 0x7775 | `energy_active_import` | Energy drawn from the grid | uint32 | 1 | Wh | energy |
+| 30583 / 0x7777 | `energy_active_export` | Energy fed into the grid | uint32 | 1 | Wh | energy |
+| 30769 / 0x7831 | `current_dc_mppt1` | DC1 current | int32 | 1000 | A | fast |
+| 30771 / 0x7833 | `voltage_dc_mppt1` | DC1 voltage | int32 | 100 | V | fast |
+| 30773 / 0x7835 | `power_dc_mppt1` | DC1 power | int32 | 1 | W | fast |
+| 30775 / 0x7837 | `power_active_total` | Active power | int32 | 1 | W | fast |
+| 30777 / 0x7839 | `power_active_l1` | L1 active power | int32 | 1 | W | fast |
+| 30779 / 0x783B | `power_active_l2` | L2 active power | int32 | 1 | W | fast |
+| 30781 / 0x783D | `power_active_l3` | L3 active power | int32 | 1 | W | fast |
+| 30783 / 0x783F | `voltage_l1_n` | L1-N voltage | uint32 | 100 | V | fast |
+| 30785 / 0x7841 | `voltage_l2_n` | L2-N voltage | uint32 | 100 | V | fast |
+| 30787 / 0x7843 | `voltage_l3_n` | L3-N voltage | uint32 | 100 | V | fast |
+| 30789 / 0x7845 | `voltage_l1_l2` | L1-L2 voltage | uint32 | 100 | V | fast |
+| 30791 / 0x7847 | `voltage_l2_l3` | L2-L3 voltage | uint32 | 100 | V | fast |
+| 30793 / 0x7849 | `voltage_l3_l1` | L3-L1 voltage | uint32 | 100 | V | fast |
+| 30795 / 0x784B | `current_total` | Grid current | uint32 | 1000 | A | fast |
+| 30803 / 0x7853 | `frequency` | Grid frequency | uint32 | 100 | Hz | fast |
+| 30807 / 0x7857 | `power_reactive_l1` | L1 reactive power | int32 | 1 | var | fast |
+| 30809 / 0x7859 | `power_reactive_l2` | L2 reactive power | int32 | 1 | var | fast |
+| 30811 / 0x785B | `power_reactive_l3` | L3 reactive power | int32 | 1 | var | fast |
+| 30813 / 0x785D | `power_apparent_total` | Apparent power | int32 | 1 | VA | fast |
+| 30843 / 0x787B | `battery_current` | Battery current | int32 | -1000 | A | fast |
+| 30845 / 0x787D | `soc` | State of charge | uint32 | 1 | % | fast |
+| 30847 / 0x787F | `soh` | Current battery capacity | uint32 | 1 | % | normal |
+| 30849 / 0x7881 | `battery_temperature` | Battery temperature | int32 | 10 | °C | normal |
+| 30851 / 0x7883 | `pack_voltage` | Battery voltage | uint32 | 100 | V | fast |
+| 30865 / 0x7891 | `grid_import_power` | Power drawn from the grid | int32 | 1 | W | fast |
+| 30867 / 0x7893 | `grid_export_power` | Power fed into the grid | int32 | 1 | W | fast |
+| 30949 / 0x78E5 | `power_factor_total` | Displacement power factor | uint32 | 1000 | — | normal |
+| 30953 / 0x78E9 | `temperature` | Internal temperature | int32 | 10 | °C | normal |
+| 30955 / 0x78EB | `battery_status` | Battery status | uint32 | 1 | — | normal |
+| 30957 / 0x78ED | `current_dc_mppt2` | DC2 current | int32 | 1000 | A | fast2 |
+| 30959 / 0x78EF | `voltage_dc_mppt2` | DC2 voltage | int32 | 100 | V | fast2 |
+| 30961 / 0x78F1 | `power_dc_mppt2` | DC2 power | int32 | 1 | W | fast2 |
+| 30977 / 0x7901 | `current_l1` | L1 current | int32 | 1000 | A | fast2 |
+| 30979 / 0x7903 | `current_l2` | L2 current | int32 | 1000 | A | fast2 |
+| 30981 / 0x7905 | `current_l3` | L3 current | int32 | 1000 | A | fast2 |
+| 31391 / 0x7A9F | `battery_health_state` | Battery condition | uint32 | 1 | — | normal |
+| 31393 / 0x7AA1 | `battery_charge_power` | Battery charging power | uint32 | 1 | W | fast |
+| 31395 / 0x7AA3 | `battery_discharge_power` | Battery discharging power | uint32 | 1 | W | fast |
+| 31397 / 0x7AA5 | `battery_energy_charged_total` | Charged (total) | uint64 | 1 | Wh | energy2 |
+| 31401 / 0x7AA9 | `battery_energy_discharged_total` | Discharged (total) | uint64 | 1 | Wh | energy2 |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `battery_power` | `battery_power` | `battery_charge_power - battery_discharge_power` | — |
+| `power_grid` | `power_grid` | `grid_import_power - grid_export_power` | — |
+| `power_pv` | `power_pv` | `power_dc_mppt1 + power_dc_mppt2` | — |
+| `status_text` | `status/text` | `condition` | 4 states |
+| `status_alarm` | `status/alarm` | `1 if (condition == 35 or condition == 455) else 0` | — |
+
+## SMA inverter (SMA Modbus profile)
+
+**id** `sma_modbus_inverter` · **vendor** SMA · **model** Sunny Boy and Sunny Tripower PV inverters · **version** 0.1.0 · **registers** 42
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** SMA 'SMA Modbus Interface for Sunny Boy / Sunny Tripower', SMA_Modbus-TI-en-14, version 1.4 (copy: https://googlegroups.com/group/pymodbus/attach/fd700275e6565/SMA_Modbus-TI-en-14.pdf?part=0.1); cross-read against SMA's Modbus list for STP 5000TL-20 to 12000TL-20 (copy: https://forum.iobroker.net/assets/uploads/files/1674653341904-sma_modbus-stp-nn000tl-20-pkg-2.56.pdf), StefanLSA/py-sma-modbus2 (https://github.com/StefanLSA/py-sma-modbus2) and evcc template sma-inverter-modbus (https://github.com/evcc-io/evcc). Connection: Technical information 'SMA and SunSpec Modbus interface' version 1.0 (https://files.sma.de/downloads/SMA-Modbus-general-TI-en-10.pdf). Not yet tried on a device.
+
+> SMA Sunny Boy or Sunny Tripower PV inverter with the SMA Modbus profile, read-only: condition, grid relay, derating, AC power, voltages and currents per phase, reactive and apparent power, two DC inputs, total and daily yield, temperature, insulation. Addresses are the numbers printed by SMA, used unchanged as the protocol address (the minus-one rule applies only to SMA's separate SunSpec map). Function code 3 (4 works as well), big-endian. Connection: Modbus TCP on port 502, unit ID 3; turn it on as installer: Device Parameters, External Communication, Modbus, TCP Server, Yes. SMA asks for at least ten seconds between reads. A value that does not exist on a model answers SMA's 'not available' number and stays empty, so one map can cover many models. Sunny Boy models are single phase: L2 and L3 stay empty. Larger models have more DC inputs than the two read here. Inverters with a battery have their own templates (sma_hybrid, sma_sunny_boy_storage).
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 30051 / 0x7563 | `device_class` | Device class | uint32 | 1 | — | static |
+| 30053 / 0x7565 | `device_type` | Device type code | uint32 | 1 | — | static |
+| 30057 / 0x7569 | `serial` | Serial number | uint32 | 1 | — | static |
+| 30201 / 0x75F9 | `condition` | Condition | uint32 | 1 | — | normal |
+| 30217 / 0x7609 | `grid_relay` | Grid relay | uint32 | 1 | — | normal |
+| 30219 / 0x760B | `derating` | Derating | uint32 | 1 | — | normal |
+| 30225 / 0x7611 | `insulation_resistance` | Insulation resistance | uint32 | 1 | Ohm | normal |
+| 30231 / 0x7617 | `rated_power` | Maximum active power | uint32 | 1 | W | static |
+| 30233 / 0x7619 | `max_active_power` | Set active power limit | uint32 | 1 | W | normal |
+| 30247 / 0x7627 | `event_number` | Current event number | uint32 | 1 | — | normal |
+| 30521 / 0x7739 | `uptime` | Operating time | uint64 | 1 | s | energy |
+| 30529 / 0x7741 | `energy_active_generated` | Total yield | uint32 | 1 | Wh | energy |
+| 30535 / 0x7747 | `energy_today` | Yield today | uint32 | 1 | Wh | energy |
+| 30769 / 0x7831 | `current_dc_mppt1` | DC1 current | int32 | 1000 | A | fast |
+| 30771 / 0x7833 | `voltage_dc_mppt1` | DC1 voltage | int32 | 100 | V | fast |
+| 30773 / 0x7835 | `power_dc_mppt1` | DC1 power | int32 | 1 | W | fast |
+| 30775 / 0x7837 | `power_active_total` | Active power | int32 | 1 | W | fast |
+| 30777 / 0x7839 | `power_active_l1` | L1 active power | int32 | 1 | W | fast |
+| 30779 / 0x783B | `power_active_l2` | L2 active power | int32 | 1 | W | fast |
+| 30781 / 0x783D | `power_active_l3` | L3 active power | int32 | 1 | W | fast |
+| 30783 / 0x783F | `voltage_l1_n` | L1-N voltage | uint32 | 100 | V | fast |
+| 30785 / 0x7841 | `voltage_l2_n` | L2-N voltage | uint32 | 100 | V | fast |
+| 30787 / 0x7843 | `voltage_l3_n` | L3-N voltage | uint32 | 100 | V | fast |
+| 30789 / 0x7845 | `voltage_l1_l2` | L1-L2 voltage | uint32 | 100 | V | fast |
+| 30791 / 0x7847 | `voltage_l2_l3` | L2-L3 voltage | uint32 | 100 | V | fast |
+| 30793 / 0x7849 | `voltage_l3_l1` | L3-L1 voltage | uint32 | 100 | V | fast |
+| 30795 / 0x784B | `current_total` | Grid current | uint32 | 1000 | A | fast |
+| 30803 / 0x7853 | `frequency` | Grid frequency | uint32 | 100 | Hz | fast |
+| 30805 / 0x7855 | `power_reactive_total` | Reactive power | int32 | 1 | var | fast |
+| 30807 / 0x7857 | `power_reactive_l1` | L1 reactive power | int32 | 1 | var | fast |
+| 30809 / 0x7859 | `power_reactive_l2` | L2 reactive power | int32 | 1 | var | fast |
+| 30811 / 0x785B | `power_reactive_l3` | L3 reactive power | int32 | 1 | var | fast |
+| 30813 / 0x785D | `power_apparent_total` | Apparent power | int32 | 1 | VA | fast |
+| 30949 / 0x78E5 | `power_factor_total` | Displacement power factor | uint32 | 1000 | — | normal |
+| 30953 / 0x78E9 | `temperature` | Internal temperature | int32 | 10 | °C | normal |
+| 30957 / 0x78ED | `current_dc_mppt2` | DC2 current | int32 | 1000 | A | fast2 |
+| 30959 / 0x78EF | `voltage_dc_mppt2` | DC2 voltage | int32 | 100 | V | fast2 |
+| 30961 / 0x78F1 | `power_dc_mppt2` | DC2 power | int32 | 1 | W | fast2 |
+| 30975 / 0x78FF | `voltage_dc` | DC link voltage | int32 | 100 | V | fast2 |
+| 30977 / 0x7901 | `current_l1` | L1 current | int32 | 1000 | A | fast2 |
+| 30979 / 0x7903 | `current_l2` | L2 current | int32 | 1000 | A | fast2 |
+| 30981 / 0x7905 | `current_l3` | L3 current | int32 | 1000 | A | fast2 |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `status_text` | `status/text` | `condition` | 4 states |
+| `status_alarm` | `status/alarm` | `1 if (condition == 35 or condition == 455) else 0` | — |
+
+## SMA Sunny Boy Storage
+
+**id** `sma_sunny_boy_storage` · **vendor** SMA · **model** SBS3.7-10, SBS5.0-10, SBS6.0-10 · **version** 0.1.0 · **registers** 43
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** SMA 'Modbus parameters and measured values SBS3.7-10 / SBS5.0-10 / SBS6.0-10', V13, both device generations (https://files.sma.de/downloads/MODBUS-HTML_SBS3.7-6.0-10-V13.zip and MODBUS-HTML_SBS3.7-6.0-10_GG10-V13.zip); cross-read against evcc template sma-sbs-modbus (https://github.com/evcc-io/evcc). Connection: Technical information 'SMA and SunSpec Modbus interface' version 1.0 (https://files.sma.de/downloads/SMA-Modbus-general-TI-en-10.pdf). Not yet tried on a device.
+
+> SMA Sunny Boy Storage battery inverter with the SMA Modbus profile, read-only: condition, AC power, voltage, current and frequency, battery (state of charge, power, current, voltage, temperature, energy, cell voltages) and power and energy at the grid connection. Addresses are the numbers printed by SMA, used unchanged as the protocol address (the minus-one rule applies only to SMA's separate SunSpec map). Function code 3 (4 works as well), big-endian. Connection: Modbus TCP on port 502, unit ID 3; turn it on as installer: Device Parameters, External Communication, Modbus, TCP Server, Yes. SMA asks for at least ten seconds between reads. A value that does not exist on a model answers SMA's 'not available' number and stays empty, so one map can cover many models. Charging and discharging power, and grid import and export, are two positive numbers each; battery_power (+ charging) and power_grid (+ import) are calculated from them. power_active_total is the AC side: + when the battery supplies the house. The grid values need an SMA Energy Meter or Sunny Home Manager. Total reactive power is left out: SMA moved it between device generations.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 30051 / 0x7563 | `device_class` | Device class | uint32 | 1 | — | static |
+| 30053 / 0x7565 | `device_type` | Device type code | uint32 | 1 | — | static |
+| 30057 / 0x7569 | `serial` | Serial number | uint32 | 1 | — | static |
+| 30201 / 0x75F9 | `condition` | Condition | uint32 | 1 | — | normal |
+| 30217 / 0x7609 | `grid_relay` | Grid relay | uint32 | 1 | — | normal |
+| 30581 / 0x7775 | `energy_active_import` | Energy drawn from the grid | uint32 | 1 | Wh | energy |
+| 30583 / 0x7777 | `energy_active_export` | Energy fed into the grid | uint32 | 1 | Wh | energy |
+| 30775 / 0x7837 | `power_active_total` | Active power | int32 | 1 | W | fast |
+| 30777 / 0x7839 | `power_active_l1` | L1 active power | int32 | 1 | W | fast |
+| 30779 / 0x783B | `power_active_l2` | L2 active power | int32 | 1 | W | fast |
+| 30781 / 0x783D | `power_active_l3` | L3 active power | int32 | 1 | W | fast |
+| 30783 / 0x783F | `voltage_l1_n` | L1-N voltage | uint32 | 100 | V | fast |
+| 30785 / 0x7841 | `voltage_l2_n` | L2-N voltage | uint32 | 100 | V | fast |
+| 30787 / 0x7843 | `voltage_l3_n` | L3-N voltage | uint32 | 100 | V | fast |
+| 30789 / 0x7845 | `voltage_l1_l2` | L1-L2 voltage | uint32 | 100 | V | fast |
+| 30791 / 0x7847 | `voltage_l2_l3` | L2-L3 voltage | uint32 | 100 | V | fast |
+| 30793 / 0x7849 | `voltage_l3_l1` | L3-L1 voltage | uint32 | 100 | V | fast |
+| 30795 / 0x784B | `current_total` | Grid current | uint32 | 1000 | A | fast |
+| 30803 / 0x7853 | `frequency` | Grid frequency | uint32 | 100 | Hz | fast |
+| 30807 / 0x7857 | `power_reactive_l1` | L1 reactive power | int32 | 1 | var | fast |
+| 30809 / 0x7859 | `power_reactive_l2` | L2 reactive power | int32 | 1 | var | fast |
+| 30811 / 0x785B | `power_reactive_l3` | L3 reactive power | int32 | 1 | var | fast |
+| 30813 / 0x785D | `power_apparent_total` | Apparent power | int32 | 1 | VA | fast |
+| 30843 / 0x787B | `battery_current` | Battery current | int32 | -1000 | A | fast |
+| 30845 / 0x787D | `soc` | State of charge | uint32 | 1 | % | fast |
+| 30847 / 0x787F | `soh` | Current battery capacity | uint32 | 1 | % | normal |
+| 30849 / 0x7881 | `battery_temperature` | Battery temperature | int32 | 10 | °C | normal |
+| 30851 / 0x7883 | `pack_voltage` | Battery voltage | uint32 | 100 | V | fast |
+| 30865 / 0x7891 | `grid_import_power` | Power drawn from the grid | int32 | 1 | W | fast |
+| 30867 / 0x7893 | `grid_export_power` | Power fed into the grid | int32 | 1 | W | fast |
+| 30949 / 0x78E5 | `power_factor_total` | Displacement power factor | uint32 | 1000 | — | normal |
+| 30953 / 0x78E9 | `temperature` | Internal temperature | int32 | 10 | °C | normal |
+| 30955 / 0x78EB | `battery_status` | Battery status | uint32 | 1 | — | normal |
+| 30977 / 0x7901 | `current_l1` | L1 current | int32 | 1000 | A | fast2 |
+| 30979 / 0x7903 | `current_l2` | L2 current | int32 | 1000 | A | fast2 |
+| 30981 / 0x7905 | `current_l3` | L3 current | int32 | 1000 | A | fast2 |
+| 31391 / 0x7A9F | `battery_health_state` | Battery condition | uint32 | 1 | — | normal |
+| 31393 / 0x7AA1 | `battery_charge_power` | Battery charging power | uint32 | 1 | W | fast |
+| 31395 / 0x7AA3 | `battery_discharge_power` | Battery discharging power | uint32 | 1 | W | fast |
+| 31397 / 0x7AA5 | `battery_energy_charged_total` | Charged (total) | uint64 | 1 | Wh | energy2 |
+| 31401 / 0x7AA9 | `battery_energy_discharged_total` | Discharged (total) | uint64 | 1 | Wh | energy2 |
+| 32269 / 0x7E0D | `min_cell_voltage` | Lowest cell voltage | uint32 | 1000 | V | cells |
+| 32275 / 0x7E13 | `max_cell_voltage` | Highest cell voltage | uint32 | 1000 | V | cells |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `battery_power` | `battery_power` | `battery_charge_power - battery_discharge_power` | — |
+| `power_grid` | `power_grid` | `grid_import_power - grid_export_power` | — |
+| `status_text` | `status/text` | `condition` | 4 states |
+| `status_alarm` | `status/alarm` | `1 if (condition == 35 or condition == 455) else 0` | — |
+
+## Socomec COUNTIS E33 / E34 / E43 / E44 (3-phase)
+
+**id** `socomec_countis_e` · **vendor** Socomec · **model** COUNTIS E33, E34, E43, E44 with RS485 Modbus · **version** 0.1.0 · **registers** 29
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Socomec, COUNTIS E44 communication table CMT201250, version 201.255, through its transcriptions at https://episensor.com/devices/socomec-countis-e44 and https://www.aggsoft.com/serial-data-logger/tutorials/modbus-data-logging/socomec-countis-e34-countis-e44.htm; cross-read, every register, against volkszaehler/mbmd meters/rs485/socomec.go (https://github.com/volkszaehler/mbmd/blob/master/meters/rs485/socomec.go) and, for the measured values, OpenEMS MeterSocomecThreephaseImpl.
+
+> Socomec COUNTIS E three-phase energy meters with RS485 Modbus: E33 and E34, E43 and E44 (with current transformers). HOLDING registers (FC03), 32-bit integers, high word first. The register numbers of Socomec are the addresses sent on the bus: nothing is converted (50520 is 0xC558). The rows are the block behind the current transformers, so primary values, and the energy totals that cannot be reset, in whole kWh and kvarh, given in Wh and varh. Power moves in steps of 10 W. Connection: RS485; the address, baud rate, parity and stop bits are set and shown in the SETUP menu of the meter, take them from there. The COUNTIS E23, E24, E27, E28, E47, E48 and E53 have other tables and are not covered. Socomec's own table could not be opened for this template: the registers come from other published sources, two transcriptions of it and an independent open source driver. Read-only.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 50514 / 0xC552 | `voltage_l1_l2` | Voltage L1-L2 | uint32 | 100 | V | normal |
+| 50516 / 0xC554 | `voltage_l2_l3` | Voltage L2-L3 | uint32 | 100 | V | normal |
+| 50518 / 0xC556 | `voltage_l3_l1` | Voltage L3-L1 | uint32 | 100 | V | normal |
+| 50520 / 0xC558 | `voltage_l1_n` | Voltage L1-N | uint32 | 100 | V | fast |
+| 50522 / 0xC55A | `voltage_l2_n` | Voltage L2-N | uint32 | 100 | V | fast |
+| 50524 / 0xC55C | `voltage_l3_n` | Voltage L3-N | uint32 | 100 | V | fast |
+| 50526 / 0xC55E | `frequency` | Frequency | uint32 | 100 | Hz | fast |
+| 50528 / 0xC560 | `current_l1` | Current L1 | uint32 | 1000 | A | fast |
+| 50530 / 0xC562 | `current_l2` | Current L2 | uint32 | 1000 | A | fast |
+| 50532 / 0xC564 | `current_l3` | Current L3 | uint32 | 1000 | A | fast |
+| 50536 / 0xC568 | `power_active_total` | Active power total | int32 | 0.1 | W | fast |
+| 50538 / 0xC56A | `power_reactive_total` | Reactive power total | int32 | 0.1 | var | normal |
+| 50540 / 0xC56C | `power_apparent_total` | Apparent power total | uint32 | 0.1 | VA | normal |
+| 50542 / 0xC56E | `power_factor_total` | Power factor total | int32 | 1000 | — | normal |
+| 50544 / 0xC570 | `power_active_l1` | Active power L1 | int32 | 0.1 | W | fast |
+| 50546 / 0xC572 | `power_active_l2` | Active power L2 | int32 | 0.1 | W | fast |
+| 50548 / 0xC574 | `power_active_l3` | Active power L3 | int32 | 0.1 | W | fast |
+| 50550 / 0xC576 | `power_reactive_l1` | Reactive power L1 | int32 | 0.1 | var | normal |
+| 50552 / 0xC578 | `power_reactive_l2` | Reactive power L2 | int32 | 0.1 | var | normal |
+| 50554 / 0xC57A | `power_reactive_l3` | Reactive power L3 | int32 | 0.1 | var | normal |
+| 50556 / 0xC57C | `power_apparent_l1` | Apparent power L1 | uint32 | 0.1 | VA | normal |
+| 50558 / 0xC57E | `power_apparent_l2` | Apparent power L2 | uint32 | 0.1 | VA | normal |
+| 50560 / 0xC580 | `power_apparent_l3` | Apparent power L3 | uint32 | 0.1 | VA | normal |
+| 50562 / 0xC582 | `power_factor_l1` | Power factor L1 | int32 | 1000 | — | normal |
+| 50564 / 0xC584 | `power_factor_l2` | Power factor L2 | int32 | 1000 | — | normal |
+| 50566 / 0xC586 | `power_factor_l3` | Power factor L3 | int32 | 1000 | — | normal |
+| 50770 / 0xC652 | `energy_active_import` | Active energy import | uint32 | 0.001 | Wh | energy |
+| 50772 / 0xC654 | `energy_reactive_import` | Reactive energy import | uint32 | 0.001 | varh | energy |
+| 50776 / 0xC658 | `energy_active_export` | Active energy export | uint32 | 0.001 | Wh | energy |
+
+## Socomec DIRIS A-10 (3-phase)
+
+**id** `socomec_diris_a10` · **vendor** Socomec · **model** DIRIS A-10 with RS485 Modbus (48250401) · **version** 0.1.0 · **registers** 30
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Socomec DIRIS A Modbus tables, in the manual published by the distributor AutomationDirect (https://cdn.automationdirect.com/static/manuals/disconnects/dirisa.pdf), and Socomec communication table V202.81 through its transcription at https://episensor.com/devices/socomec-diris-a-10; cross-read against OpenEMS MeterSocomecThreephaseImpl (DIRIS A10) for voltage, current, frequency, active and reactive power and active energy.
+
+> Socomec DIRIS A-10 multifunction meter with RS485 Modbus, reference 48250401 (48250400 has no communication), current through transformers with a 5 A secondary. HOLDING registers (FC03), 32-bit integers, high word first. The register numbers of Socomec are the addresses sent on the bus: nothing is converted (50520 is 0xC558). The rows are the block behind the current transformers, so primary values. Energy is in whole kWh and kvarh, given in Wh and varh, and comes from the partial counters, which can be reset on the meter. Power moves in steps of 10 W. Connection: RS485, terminals 15 (+) and 17 (-); the address, baud rate, parity and stop bits are set and shown in the programming menu of the meter, take them from there. Other DIRIS meters have other tables. Socomec's own table could not be opened for this template: the registers come from other published sources, the manual of a distributor, a transcription of the table and an independent open source driver. Read-only.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 50514 / 0xC552 | `voltage_l1_l2` | Voltage L1-L2 | uint32 | 100 | V | normal |
+| 50516 / 0xC554 | `voltage_l2_l3` | Voltage L2-L3 | uint32 | 100 | V | normal |
+| 50518 / 0xC556 | `voltage_l3_l1` | Voltage L3-L1 | uint32 | 100 | V | normal |
+| 50520 / 0xC558 | `voltage_l1_n` | Voltage L1-N | uint32 | 100 | V | fast |
+| 50522 / 0xC55A | `voltage_l2_n` | Voltage L2-N | uint32 | 100 | V | fast |
+| 50524 / 0xC55C | `voltage_l3_n` | Voltage L3-N | uint32 | 100 | V | fast |
+| 50526 / 0xC55E | `frequency` | Frequency | uint32 | 100 | Hz | fast |
+| 50528 / 0xC560 | `current_l1` | Current L1 | uint32 | 1000 | A | fast |
+| 50530 / 0xC562 | `current_l2` | Current L2 | uint32 | 1000 | A | fast |
+| 50532 / 0xC564 | `current_l3` | Current L3 | uint32 | 1000 | A | fast |
+| 50534 / 0xC566 | `current_n` | Neutral current | uint32 | 1000 | A | normal |
+| 50536 / 0xC568 | `power_active_total` | Active power total | int32 | 0.1 | W | fast |
+| 50538 / 0xC56A | `power_reactive_total` | Reactive power total | int32 | 0.1 | var | normal |
+| 50540 / 0xC56C | `power_apparent_total` | Apparent power total | uint32 | 0.1 | VA | normal |
+| 50542 / 0xC56E | `power_factor_total` | Power factor total | int32 | 1000 | — | normal |
+| 50544 / 0xC570 | `power_active_l1` | Active power L1 | int32 | 0.1 | W | fast |
+| 50546 / 0xC572 | `power_active_l2` | Active power L2 | int32 | 0.1 | W | fast |
+| 50548 / 0xC574 | `power_active_l3` | Active power L3 | int32 | 0.1 | W | fast |
+| 50550 / 0xC576 | `power_reactive_l1` | Reactive power L1 | int32 | 0.1 | var | normal |
+| 50552 / 0xC578 | `power_reactive_l2` | Reactive power L2 | int32 | 0.1 | var | normal |
+| 50554 / 0xC57A | `power_reactive_l3` | Reactive power L3 | int32 | 0.1 | var | normal |
+| 50556 / 0xC57C | `power_apparent_l1` | Apparent power L1 | uint32 | 0.1 | VA | normal |
+| 50558 / 0xC57E | `power_apparent_l2` | Apparent power L2 | uint32 | 0.1 | VA | normal |
+| 50560 / 0xC580 | `power_apparent_l3` | Apparent power L3 | uint32 | 0.1 | VA | normal |
+| 50562 / 0xC582 | `power_factor_l1` | Power factor L1 | int32 | 1000 | — | normal |
+| 50564 / 0xC584 | `power_factor_l2` | Power factor L2 | int32 | 1000 | — | normal |
+| 50566 / 0xC586 | `power_factor_l3` | Power factor L3 | int32 | 1000 | — | normal |
+| 50780 / 0xC65C | `energy_active_import` | Active energy import | uint32 | 0.001 | Wh | energy |
+| 50782 / 0xC65E | `energy_reactive_import` | Reactive energy import | uint32 | 0.001 | varh | energy |
+| 50786 / 0xC662 | `energy_active_export` | Active energy export | uint32 | 0.001 | Wh | energy |
+
+## SolarEdge battery 1 (via the inverter)
+
+**id** `solaredge_battery` · **vendor** SolarEdge · **model** First DC-coupled battery behind a SolarEdge StorEdge / Home Hub inverter · **version** 0.1.0 · **registers** 18
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **little-endian, low word first (CDAB / word-swapped)**
+- **Source / provenance:** No maker document for these registers. WillCodeForCats/solaredge-modbus-multi (https://github.com/WillCodeForCats/solaredge-modbus-multi); cross-read against nmakel/solaredge_modbus (https://github.com/nmakel/solaredge_modbus) and evcc template solaredge-hybrid (https://github.com/evcc-io/evcc). Connection data: SolarEdge SunSpec technical note v3.2. Not yet tried on a device.
+
+> The first battery a SolarEdge inverter manages, served by the INVERTER in a block of its own at 57600 (0xE100), read-only: identity, rated capacity, state of charge and health, power, voltage, current, temperature, available energy, charged and discharged energy, status. IMPORTANT: SolarEdge's public technical notes do not describe these monitoring registers; the map comes from three independent open integrations that agree. Add it as a further device on the same connection and unit ID as solaredge_sunspec, only where the site has a battery. Addresses are protocol addresses. Word order differs from the SunSpec part: low word first (CDAB) for 32 and 64 bit values, which is why the battery has its own template. Sign: + charging, - discharging, already the gateway's convention. Connection: Modbus TCP is off by default; turn it on with SetApp: Site Communication, Modbus TCP, Enable. Port 1502 (inverters with a display: 502), unit ID 1. The inverter accepts ONE Modbus TCP client. RS485: 115200 8N1, protocol 'SunSpec (Non-SE Logger)'.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 57600 / 0xE100 | `manufacturer` | Manufacturer | string:16 | 1 | — | static |
+| 57616 / 0xE110 | `model` | Model | string:16 | 1 | — | static |
+| 57632 / 0xE120 | `firmware_rev` | Firmware version | string:16 | 1 | — | static |
+| 57648 / 0xE130 | `serial` | Serial number | string:16 | 1 | — | static |
+| 57666 / 0xE142 | `rated_capacity` | Rated capacity | float | 1 | Wh | static |
+| 57668 / 0xE144 | `max_charge_power` | Maximum charge power | float | 1 | W | static |
+| 57670 / 0xE146 | `max_discharge_power` | Maximum discharge power | float | 1 | W | static |
+| 57708 / 0xE16C | `battery_temperature` | Battery temperature | float | 1 | °C | normal |
+| 57712 / 0xE170 | `pack_voltage` | Battery voltage | float | 1 | V | fast |
+| 57714 / 0xE172 | `battery_current` | Battery current | float | 1 | A | fast |
+| 57716 / 0xE174 | `battery_power` | Battery power | float | 1 | W | fast |
+| 57718 / 0xE176 | `battery_energy_discharged_total` | Discharged (total) | uint64 | 1 | Wh | energy |
+| 57722 / 0xE17A | `battery_energy_charged_total` | Charged (total) | uint64 | 1 | Wh | energy |
+| 57726 / 0xE17E | `max_energy` | Usable capacity now | float | 1 | Wh | normal |
+| 57728 / 0xE180 | `energy_remaining` | Available energy | float | 1 | Wh | normal |
+| 57730 / 0xE182 | `soh` | State of health | float | 1 | % | normal |
+| 57732 / 0xE184 | `soc` | State of charge | float | 1 | % | fast |
+| 57734 / 0xE186 | `battery_status` | Battery status | uint32 | 1 | — | normal |
+
+## SolarEdge meter 1 (via the inverter)
+
+**id** `solaredge_meter` · **vendor** SolarEdge · **model** First Modbus meter behind a SolarEdge inverter · **version** 0.1.0 · **registers** 42
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** SolarEdge 'SunSpec Logging in SolarEdge Inverters' technical note, version 3.2, June 2025 (https://knowledge-center.solaredge.com/sites/kc/files/sunspec-implementation-technical-note.pdf; read from the copy in https://github.com/WillCodeForCats/solaredge-modbus-multi/tree/main/doc); cross-read against WillCodeForCats/solaredge-modbus-multi (https://github.com/WillCodeForCats/solaredge-modbus-multi) and evcc template solaredge-hybrid for the power sign (https://github.com/evcc-io/evcc). Not yet tried on a device.
+
+> The first energy meter connected to a SolarEdge inverter, served by the INVERTER in its SunSpec map (common block at 40121, meter model 201-204 at 40188), read-only: currents, L-N voltages, frequency, active, apparent and reactive power, imported and exported energy. Add it as a further device on the same connection and unit ID as solaredge_sunspec, only where the site has a meter. Addresses are SolarEdge's count from 0. Sign: SolarEdge counts + for export; active power is inverted here to + import, - export. Only for inverters that are not Synergy (multi-unit) models: there the meter block moves by 50 registers (two units) or 70 (three units) and this template reads the wrong registers. Connection: Modbus TCP is off by default; turn it on with SetApp: Site Communication, Modbus TCP, Enable. Port 1502 (inverters with a display: 502), unit ID 1. The inverter accepts ONE Modbus TCP client. RS485: 115200 8N1, protocol 'SunSpec (Non-SE Logger)'.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 40123 / 0x9CBB | `manufacturer` | Manufacturer | string:16 | 1 | — | static |
+| 40139 / 0x9CCB | `model` | Model | string:16 | 1 | — | static |
+| 40155 / 0x9CDB | `meter_function` | Meter function | string:8 | 1 | — | static |
+| 40163 / 0x9CE3 | `firmware_rev` | Firmware version | string:8 | 1 | — | static |
+| 40171 / 0x9CEB | `serial` | Serial number | string:16 | 1 | — | static |
+| 40188 / 0x9CFC | `model_id` | SunSpec model ID | uint16 | 1 | — | static |
+| 40190 / 0x9CFE | `current_total` | Total current | int16 | 1 | A | fast |
+| 40191 / 0x9CFF | `current_l1` | L1 current | int16 | 1 | A | fast |
+| 40192 / 0x9D00 | `current_l2` | L2 current | int16 | 1 | A | fast |
+| 40193 / 0x9D01 | `current_l3` | L3 current | int16 | 1 | A | fast |
+| 40194 / 0x9D02 | `a_sf` | Current scale factor | int16 | 1 | — | fast |
+| 40195 / 0x9D03 | `voltage_ln_avg` | Average L-N voltage | int16 | 1 | V | fast |
+| 40196 / 0x9D04 | `voltage_l1_n` | L1-N voltage | int16 | 1 | V | fast |
+| 40197 / 0x9D05 | `voltage_l2_n` | L2-N voltage | int16 | 1 | V | fast |
+| 40198 / 0x9D06 | `voltage_l3_n` | L3-N voltage | int16 | 1 | V | fast |
+| 40203 / 0x9D0B | `v_sf` | Voltage scale factor | int16 | 1 | — | fast |
+| 40204 / 0x9D0C | `frequency` | Frequency | int16 | 1 | Hz | fast |
+| 40205 / 0x9D0D | `hz_sf` | Frequency scale factor | int16 | 1 | — | fast |
+| 40206 / 0x9D0E | `power_active_total` | Active power | int16 | -1 | W | fast |
+| 40207 / 0x9D0F | `power_active_l1` | L1 active power | int16 | -1 | W | fast |
+| 40208 / 0x9D10 | `power_active_l2` | L2 active power | int16 | -1 | W | fast |
+| 40209 / 0x9D11 | `power_active_l3` | L3 active power | int16 | -1 | W | fast |
+| 40210 / 0x9D12 | `w_sf` | Active power scale factor | int16 | 1 | — | fast |
+| 40211 / 0x9D13 | `power_apparent_total` | Apparent power | int16 | 1 | VA | fast |
+| 40212 / 0x9D14 | `power_apparent_l1` | L1 apparent power | int16 | 1 | VA | fast |
+| 40213 / 0x9D15 | `power_apparent_l2` | L2 apparent power | int16 | 1 | VA | fast |
+| 40214 / 0x9D16 | `power_apparent_l3` | L3 apparent power | int16 | 1 | VA | fast |
+| 40215 / 0x9D17 | `va_sf` | Apparent power scale factor | int16 | 1 | — | fast |
+| 40216 / 0x9D18 | `power_reactive_total` | Reactive power | int16 | 1 | var | fast |
+| 40217 / 0x9D19 | `power_reactive_l1` | L1 reactive power | int16 | 1 | var | fast |
+| 40218 / 0x9D1A | `power_reactive_l2` | L2 reactive power | int16 | 1 | var | fast |
+| 40219 / 0x9D1B | `power_reactive_l3` | L3 reactive power | int16 | 1 | var | fast |
+| 40220 / 0x9D1C | `var_sf` | Reactive power scale factor | int16 | 1 | — | fast |
+| 40226 / 0x9D22 | `energy_active_export` | Exported energy | uint32 | 1 | Wh | energy |
+| 40228 / 0x9D24 | `energy_active_export_l1` | L1 exported energy | uint32 | 1 | Wh | energy |
+| 40230 / 0x9D26 | `energy_active_export_l2` | L2 exported energy | uint32 | 1 | Wh | energy |
+| 40232 / 0x9D28 | `energy_active_export_l3` | L3 exported energy | uint32 | 1 | Wh | energy |
+| 40234 / 0x9D2A | `energy_active_import` | Imported energy | uint32 | 1 | Wh | energy |
+| 40236 / 0x9D2C | `energy_active_import_l1` | L1 imported energy | uint32 | 1 | Wh | energy |
+| 40238 / 0x9D2E | `energy_active_import_l2` | L2 imported energy | uint32 | 1 | Wh | energy |
+| 40240 / 0x9D30 | `energy_active_import_l3` | L3 imported energy | uint32 | 1 | Wh | energy |
+| 40242 / 0x9D32 | `wh_sf` | Energy scale factor | int16 | 1 | — | energy |
+
+## SolarEdge inverter (SunSpec)
+
+**id** `solaredge_sunspec` · **vendor** SolarEdge · **model** Single and three phase inverters with SetApp or display (SunSpec map) · **version** 0.1.0 · **registers** 39
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** SolarEdge 'SunSpec Logging in SolarEdge Inverters' technical note, version 3.2, June 2025 (https://knowledge-center.solaredge.com/sites/kc/files/sunspec-implementation-technical-note.pdf; read from the copy in https://github.com/WillCodeForCats/solaredge-modbus-multi/tree/main/doc); cross-read against WillCodeForCats/solaredge-modbus-multi (https://github.com/WillCodeForCats/solaredge-modbus-multi) and the SunSpec models. Not yet tried on a device.
+
+> SolarEdge inverter over its SunSpec map (models 1 and 101/102/103, integers with scale factors), read-only: identity, AC currents, voltages, power, power factor, frequency, lifetime energy, DC current, voltage and power, heatsink temperature and status. SolarEdge gives every register twice, counted from 0 and from 1; this template uses the count from 0, which is the protocol address. Function code 3, big-endian. Connection: Modbus TCP is off by default; turn it on with SetApp: Site Communication, Modbus TCP, Enable. Port 1502 (inverters with a display: 502), unit ID 1. The inverter accepts ONE Modbus TCP client. RS485: 115200 8N1, protocol 'SunSpec (Non-SE Logger)'. The meter and the battery behind the inverter have their own templates (solaredge_meter, solaredge_battery): add them as further devices on the same connection and unit ID, only where the site has them. On a site with a DC-coupled battery the DC power is PV and battery together. Synergy units serve the same inverter block for the whole system.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 40004 / 0x9C44 | `manufacturer` | Manufacturer | string:16 | 1 | — | static |
+| 40020 / 0x9C54 | `model` | Model | string:16 | 1 | — | static |
+| 40044 / 0x9C6C | `firmware_rev` | Firmware version | string:8 | 1 | — | static |
+| 40052 / 0x9C74 | `serial` | Serial number | string:16 | 1 | — | static |
+| 40069 / 0x9C85 | `model_id` | SunSpec model ID | uint16 | 1 | — | static |
+| 40071 / 0x9C87 | `current_total` | Total current | uint16 | 1 | A | fast |
+| 40072 / 0x9C88 | `current_l1` | L1 current | uint16 | 1 | A | fast |
+| 40073 / 0x9C89 | `current_l2` | L2 current | uint16 | 1 | A | fast |
+| 40074 / 0x9C8A | `current_l3` | L3 current | uint16 | 1 | A | fast |
+| 40075 / 0x9C8B | `a_sf` | AC current scale factor | int16 | 1 | — | fast |
+| 40076 / 0x9C8C | `voltage_l1_l2` | L1-L2 voltage | uint16 | 1 | V | fast |
+| 40077 / 0x9C8D | `voltage_l2_l3` | L2-L3 voltage | uint16 | 1 | V | fast |
+| 40078 / 0x9C8E | `voltage_l3_l1` | L3-L1 voltage | uint16 | 1 | V | fast |
+| 40079 / 0x9C8F | `voltage_l1_n` | L1-N voltage | uint16 | 1 | V | fast |
+| 40080 / 0x9C90 | `voltage_l2_n` | L2-N voltage | uint16 | 1 | V | fast |
+| 40081 / 0x9C91 | `voltage_l3_n` | L3-N voltage | uint16 | 1 | V | fast |
+| 40082 / 0x9C92 | `v_sf` | AC voltage scale factor | int16 | 1 | — | fast |
+| 40083 / 0x9C93 | `power_active_total` | Active power | int16 | 1 | W | fast |
+| 40084 / 0x9C94 | `w_sf` | Active power scale factor | int16 | 1 | — | fast |
+| 40085 / 0x9C95 | `frequency` | Grid frequency | uint16 | 1 | Hz | fast |
+| 40086 / 0x9C96 | `hz_sf` | Frequency scale factor | int16 | 1 | — | fast |
+| 40087 / 0x9C97 | `power_apparent_total` | Apparent power | int16 | 1 | VA | fast |
+| 40088 / 0x9C98 | `va_sf` | Apparent power scale factor | int16 | 1 | — | fast |
+| 40089 / 0x9C99 | `power_reactive_total` | Reactive power | int16 | 1 | var | fast |
+| 40090 / 0x9C9A | `var_sf` | Reactive power scale factor | int16 | 1 | — | fast |
+| 40091 / 0x9C9B | `power_factor_total` | Power factor | int16 | 100 | — | fast |
+| 40092 / 0x9C9C | `pf_sf` | Power factor scale factor | int16 | 1 | — | fast |
+| 40093 / 0x9C9D | `energy_active_generated` | Lifetime energy | uint32 | 1 | Wh | fast |
+| 40095 / 0x9C9F | `wh_sf` | Energy scale factor | int16 | 1 | — | fast |
+| 40096 / 0x9CA0 | `current_dc` | DC current | uint16 | 1 | A | fast |
+| 40097 / 0x9CA1 | `dca_sf` | DC current scale factor | int16 | 1 | — | fast |
+| 40098 / 0x9CA2 | `voltage_dc` | DC voltage | uint16 | 1 | V | fast |
+| 40099 / 0x9CA3 | `dcv_sf` | DC voltage scale factor | int16 | 1 | — | fast |
+| 40100 / 0x9CA4 | `power_dc` | DC power | int16 | 1 | W | fast |
+| 40101 / 0x9CA5 | `dcw_sf` | DC power scale factor | int16 | 1 | — | fast |
+| 40103 / 0x9CA7 | `temperature_heatsink` | Heatsink temperature | int16 | 1 | °C | fast |
+| 40106 / 0x9CAA | `tmp_sf` | Temperature scale factor | int16 | 1 | — | fast |
+| 40107 / 0x9CAB | `operating_state` | Operating state | uint16 | 1 | — | fast |
+| 40119 / 0x9CB7 | `vendor_event_flags_4` | Vendor status | uint32 | 1 | — | fast |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `status_text` | `status/text` | `operating_state` | 8 states |
+| `status_alarm` | `status/alarm` | `1 if operating_state == 7 else 0` | — |
+| `status_active` | `status/active` | `1 if (operating_state == 4 or operating_state == 5) else 0` | — |
+
+## Solis hybrid inverter (S5, S6)
+
+**id** `solis_hybrid` · **vendor** Solis (Ginlong) · **model** Solis S5 and S6 hybrid inverters, single and three phase (RHI, S5-EH, S6-EH) · **version** 0.1.0 · **registers** 71
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC04 (read input registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Ginlong Solis 'Communication Protocol for Energy Storage Inverters' Ver3.5 (ESINV-33000ID), https://oss.soliscloud.com/file/RS485_MODBUS(ESINV-33000ID)%20Hybrid%20Inverter.pdf ; an older version of the same document for the fault words and the BMS limits, https://community.openenergymonitor.org/uploads/short-url/kbwIjN8pl8idrCP04UstaxtSmlC.pdf ; cross-read against Pho3niX90/solis_modbus (https://github.com/Pho3niX90/solis_modbus) and evcc (https://github.com/evcc-io/evcc). Reference only, no code copied.
+
+> Solis (Ginlong) hybrid inverters with battery, read-only (FC04 input registers, 33000 map): RHI and S5 single phase low voltage, S5 three phase high voltage, S6 single and three phase, and the AC-coupled versions. Connect to the inverter's RS485 port at 9600 8N1, or to its LAN port over Modbus TCP, port 502, on the models that have one; that port takes one Modbus TCP connection only. The default unit ID is 1. The document gives the protocol addresses themselves: no offset. 32-bit values are high word first (word order big). The maker asks for more than 300 ms between two requests: set the endpoint minimum gap of the connection to 0.3 s. Registers a model does not have read 0. The battery registers give an amount and a separate direction; battery_power and battery_current are built from both, + charging, - discharging. power_grid comes from the meter, + import, - export (inverted, the inverter says + to the grid); power_load is house plus backup load, negative while consuming. String inverters have their own template (solis_string).
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 33000 / 0x80E8 | `model_id` | Product model code | uint16 | 1 | — | static |
+| 33004 / 0x80EC | `serial` | Serial number | string:16 | 1 | — | static |
+| 33029 / 0x8105 | `energy_lifetime` | PV energy total | uint32 | 0.001 | Wh | energy |
+| 33035 / 0x810B | `energy_today` | PV energy today | uint16 | 0.01 | Wh | energy |
+| 33049 / 0x8119 | `voltage_dc_mppt1` | PV1 voltage | uint16 | 10 | V | fast |
+| 33050 / 0x811A | `current_dc_mppt1` | PV1 current | uint16 | 10 | A | fast |
+| 33051 / 0x811B | `voltage_dc_mppt2` | PV2 voltage | uint16 | 10 | V | fast |
+| 33052 / 0x811C | `current_dc_mppt2` | PV2 current | uint16 | 10 | A | fast |
+| 33053 / 0x811D | `voltage_dc_mppt3` | PV3 voltage | uint16 | 10 | V | fast |
+| 33054 / 0x811E | `current_dc_mppt3` | PV3 current | uint16 | 10 | A | fast |
+| 33055 / 0x811F | `voltage_dc_mppt4` | PV4 voltage | uint16 | 10 | V | fast |
+| 33056 / 0x8120 | `current_dc_mppt4` | PV4 current | uint16 | 10 | A | fast |
+| 33057 / 0x8121 | `power_pv` | PV power | uint32 | 1 | W | fast |
+| 33073 / 0x8131 | `voltage_l1_n` | Voltage L1 | uint16 | 10 | V | fast |
+| 33074 / 0x8132 | `voltage_l2_n` | Voltage L2 | uint16 | 10 | V | fast |
+| 33075 / 0x8133 | `voltage_l3_n` | Voltage L3 | uint16 | 10 | V | fast |
+| 33076 / 0x8134 | `current_l1` | Current L1 | uint16 | 10 | A | fast |
+| 33077 / 0x8135 | `current_l2` | Current L2 | uint16 | 10 | A | fast |
+| 33078 / 0x8136 | `current_l3` | Current L3 | uint16 | 10 | A | fast |
+| 33079 / 0x8137 | `power_active_total` | Active power | int32 | 1 | W | fast |
+| 33081 / 0x8139 | `power_reactive_total` | Reactive power | int32 | 1 | var | fast |
+| 33083 / 0x813B | `power_apparent_total` | Apparent power | int32 | 1 | VA | fast |
+| 33093 / 0x8145 | `temperature` | Inverter temperature | int16 | 10 | °C | normal |
+| 33094 / 0x8146 | `frequency` | Grid frequency | uint16 | 100 | Hz | fast |
+| 33095 / 0x8147 | `vendor_state` | Inverter status code | uint16 | 1 | — | normal |
+| 33116 / 0x815C | `grid_fault` | Grid faults | uint16 | 1 | — | alarms |
+| 33117 / 0x815D | `backup_fault` | Backup load faults | uint16 | 1 | — | alarms |
+| 33118 / 0x815E | `battery_fault` | Battery faults | uint16 | 1 | — | alarms |
+| 33119 / 0x815F | `device_fault_1` | Device faults 1 | uint16 | 1 | — | alarms |
+| 33120 / 0x8160 | `device_fault_2` | Device faults 2 | uint16 | 1 | — | alarms |
+| 33121 / 0x8161 | `operating_state` | Operating state | uint16 | 1 | — | normal |
+| 33133 / 0x816D | `pack_voltage` | Battery voltage | uint16 | 10 | V | battery |
+| 33134 / 0x816E | `battery_current_raw` | Battery current (as read) | int16 | 10 | A | battery |
+| 33135 / 0x816F | `battery_direction` | Battery direction | uint16 | 1 | — | battery |
+| 33137 / 0x8171 | `backup_voltage_l1` | Backup voltage L1 | uint16 | 10 | V | battery |
+| 33138 / 0x8172 | `backup_current_l1` | Backup current L1 | uint16 | 10 | A | battery |
+| 33139 / 0x8173 | `soc` | Battery state of charge | uint16 | 1 | % | battery |
+| 33140 / 0x8174 | `soh` | Battery state of health | uint16 | 1 | % | battery |
+| 33143 / 0x8177 | `charge_current_limit` | BMS charge current limit | uint16 | 10 | A | battery |
+| 33144 / 0x8178 | `discharge_current_limit` | BMS discharge current limit | uint16 | 10 | A | battery |
+| 33147 / 0x817B | `house_load_power` | House load power | uint16 | 1 | W | battery |
+| 33148 / 0x817C | `backup_load_power` | Backup load power | int16 | 1 | W | battery |
+| 33149 / 0x817D | `battery_power_raw` | Battery power (as read) | int32 | 1 | W | battery |
+| 33151 / 0x817F | `ac_port_power` | AC grid port power | int32 | 1 | W | battery |
+| 33153 / 0x8181 | `backup_voltage_l2` | Backup voltage L2 | uint16 | 10 | V | backup |
+| 33154 / 0x8182 | `backup_current_l2` | Backup current L2 | uint16 | 10 | A | backup |
+| 33155 / 0x8183 | `backup_voltage_l3` | Backup voltage L3 | uint16 | 10 | V | backup |
+| 33156 / 0x8184 | `backup_current_l3` | Backup current L3 | uint16 | 10 | A | backup |
+| 33161 / 0x8189 | `battery_energy_charged_total` | Battery charged total | uint32 | 0.001 | Wh | energy |
+| 33163 / 0x818B | `battery_energy_charged_today` | Battery charged today | uint16 | 0.01 | Wh | energy |
+| 33165 / 0x818D | `battery_energy_discharged_total` | Battery discharged total | uint32 | 0.001 | Wh | energy |
+| 33167 / 0x818F | `battery_energy_discharged_today` | Battery discharged today | uint16 | 0.01 | Wh | energy |
+| 33169 / 0x8191 | `energy_active_import` | Grid import total | uint32 | 0.001 | Wh | energy |
+| 33171 / 0x8193 | `grid_energy_import_today` | Grid import today | uint16 | 0.01 | Wh | energy |
+| 33173 / 0x8195 | `energy_active_export` | Grid export total | uint32 | 0.001 | Wh | energy |
+| 33175 / 0x8197 | `grid_energy_export_today` | Grid export today | uint16 | 0.01 | Wh | energy |
+| 33177 / 0x8199 | `load_energy_total` | Load energy total | uint32 | 0.001 | Wh | energy |
+| 33179 / 0x819B | `load_energy_today` | Load energy today | uint16 | 0.01 | Wh | energy |
+| 33251 / 0x81E3 | `meter_voltage_l1` | Meter voltage L1 | uint16 | 10 | V | meter |
+| 33252 / 0x81E4 | `meter_current_l1` | Meter current L1 | uint16 | 100 | A | meter |
+| 33253 / 0x81E5 | `meter_voltage_l2` | Meter voltage L2 | uint16 | 10 | V | meter |
+| 33254 / 0x81E6 | `meter_current_l2` | Meter current L2 | uint16 | 100 | A | meter |
+| 33255 / 0x81E7 | `meter_voltage_l3` | Meter voltage L3 | uint16 | 10 | V | meter |
+| 33256 / 0x81E8 | `meter_current_l3` | Meter current L3 | uint16 | 100 | A | meter |
+| 33257 / 0x81E9 | `grid_power_l1` | Grid power L1 | int32 | -1 | W | meter |
+| 33259 / 0x81EB | `grid_power_l2` | Grid power L2 | int32 | -1 | W | meter |
+| 33261 / 0x81ED | `grid_power_l3` | Grid power L3 | int32 | -1 | W | meter |
+| 33263 / 0x81EF | `power_grid` | Grid power | int32 | -1 | W | meter |
+| 33283 / 0x8203 | `meter_energy_import` | Meter import total | uint32 | 0.1 | Wh | meter_energy |
+| 33285 / 0x8205 | `meter_energy_export` | Meter export total | uint32 | 0.1 | Wh | meter_energy |
+| 35000 / 0x88B8 | `inverter_type` | Inverter type | uint16 | 1 | — | static |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `status_text` | `status/text` | `vendor_state` | 40 states |
+| `status_alarm` | `status/alarm` | `1 if (vendor_state >= 4096) else 0` | — |
+| `status_active` | `status/active` | `1 if (vendor_state == 3 or vendor_state == 4) else 0` | — |
+| `battery_power` | `battery_power` | `abs(battery_power_raw) if battery_direction == 0 else 0 - abs(battery_power_raw)` | — |
+| `battery_current` | `battery_current` | `abs(battery_current_raw) if battery_direction == 0 else 0 - abs(battery_current_raw)` | — |
+| `battery_status` | `battery_status` | `0 if battery_power_raw == 0 else (1 if battery_direction == 0 else 2)` | 3 states |
+| `power_load` | `power_load` | `0 - (house_load_power + backup_load_power)` | — |
+| `power_dc_mppt1` | `power_dc_mppt1` | `voltage_dc_mppt1 * current_dc_mppt1` | — |
+| `power_dc_mppt2` | `power_dc_mppt2` | `voltage_dc_mppt2 * current_dc_mppt2` | — |
+
+## Solis string inverter
+
+**id** `solis_string` · **vendor** Solis (Ginlong) · **model** Solis single-phase 0.7-10K and three-phase 3-136K grid-connected inverters · **version** 0.1.0 · **registers** 52
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC04 (read input registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Ginlong Solis 'RS485_MODBUS Communication Protocol' Ver18 for PV grid-connected inverters, https://www.haiercondizionatori.it/media/12153/d-1/t-file/RS485_MODBUS-PV-Grid-Connected-Inverter.pdf ; cross-read against Pho3niX90/solis_modbus (https://github.com/Pho3niX90/solis_modbus) and evcc (https://github.com/evcc-io/evcc). Reference only, no code copied.
+
+> Solis (Ginlong) grid-connected string inverters without battery, read-only (FC04 input registers): single phase 0.7-10K, three phase 3-50K, and 50K and larger with the extra MPPT rows. Connect to the inverter's RS485 (COM) port at 9600 8N1 through a serial gateway or adapter; the default unit ID is 1. The Wi-Fi or LAN data logger on the COM port is not a plain Modbus server on every version, so RS485 is the sure way; the logger and a gateway cannot both be masters on the same port. The document needs an offset of one: every row is read at the document number minus 1, except the type code 35000, read at its own number. 32-bit values are high word first (word order big). The maker asks for more than 300 ms between two requests and at most 50 registers in one read: set the endpoint minimum gap of the connection to 0.3 s. MPPT 1-4 are in the main block; MPPT 5-10 are a separate read for the large models. The grid rows need a Solis meter wired to the inverter: power_grid is + import, - export (inverted, the inverter says + to the grid). Solis hybrids have their own template (solis_hybrid).
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 2999 / 0x0BB7 | `model_id` | Product model code | uint16 | 1 | — | static |
+| 3002 / 0x0BBA | `output_type` | Output type | uint16 | 1 | — | static |
+| 3004 / 0x0BBC | `power_active_total` | Active power | int32 | 1 | W | fast |
+| 3006 / 0x0BBE | `power_pv` | PV power | uint32 | 1 | W | fast |
+| 3008 / 0x0BC0 | `energy_lifetime` | Energy total | uint32 | 0.001 | Wh | energy |
+| 3010 / 0x0BC2 | `energy_month` | Energy this month | uint32 | 0.001 | Wh | energy |
+| 3014 / 0x0BC6 | `energy_today` | Energy today | uint16 | 0.01 | Wh | energy |
+| 3016 / 0x0BC8 | `energy_year` | Energy this year | uint32 | 0.001 | Wh | energy |
+| 3021 / 0x0BCD | `voltage_dc_mppt1` | PV1 voltage | uint16 | 10 | V | fast |
+| 3022 / 0x0BCE | `current_dc_mppt1` | PV1 current | uint16 | 10 | A | fast |
+| 3023 / 0x0BCF | `voltage_dc_mppt2` | PV2 voltage | uint16 | 10 | V | fast |
+| 3024 / 0x0BD0 | `current_dc_mppt2` | PV2 current | uint16 | 10 | A | fast |
+| 3025 / 0x0BD1 | `voltage_dc_mppt3` | PV3 voltage | uint16 | 10 | V | fast |
+| 3026 / 0x0BD2 | `current_dc_mppt3` | PV3 current | uint16 | 10 | A | fast |
+| 3027 / 0x0BD3 | `voltage_dc_mppt4` | PV4 voltage | uint16 | 10 | V | fast |
+| 3028 / 0x0BD4 | `current_dc_mppt4` | PV4 current | uint16 | 10 | A | fast |
+| 3033 / 0x0BD9 | `voltage_l1_n` | Voltage L1 | uint16 | 10 | V | fast |
+| 3034 / 0x0BDA | `voltage_l2_n` | Voltage L2 | uint16 | 10 | V | fast |
+| 3035 / 0x0BDB | `voltage_l3_n` | Voltage L3 | uint16 | 10 | V | fast |
+| 3036 / 0x0BDC | `current_l1` | Current L1 | uint16 | 10 | A | fast |
+| 3037 / 0x0BDD | `current_l2` | Current L2 | uint16 | 10 | A | fast |
+| 3038 / 0x0BDE | `current_l3` | Current L3 | uint16 | 10 | A | fast |
+| 3041 / 0x0BE1 | `temperature` | Inverter temperature | int16 | 10 | °C | normal |
+| 3042 / 0x0BE2 | `frequency` | Grid frequency | uint16 | 100 | Hz | fast |
+| 3043 / 0x0BE3 | `vendor_state` | Inverter status code | uint16 | 1 | — | normal |
+| 3250 / 0x0CB2 | `meter_voltage_l1` | Meter voltage L1 | uint16 | 10 | V | meter |
+| 3251 / 0x0CB3 | `meter_current_l1` | Meter current L1 | uint16 | 100 | A | meter |
+| 3252 / 0x0CB4 | `meter_voltage_l2` | Meter voltage L2 | uint16 | 10 | V | meter |
+| 3253 / 0x0CB5 | `meter_current_l2` | Meter current L2 | uint16 | 100 | A | meter |
+| 3254 / 0x0CB6 | `meter_voltage_l3` | Meter voltage L3 | uint16 | 10 | V | meter |
+| 3255 / 0x0CB7 | `meter_current_l3` | Meter current L3 | uint16 | 100 | A | meter |
+| 3256 / 0x0CB8 | `grid_power_l1` | Grid power L1 | int32 | -1 | W | meter |
+| 3258 / 0x0CBA | `grid_power_l2` | Grid power L2 | int32 | -1 | W | meter |
+| 3260 / 0x0CBC | `grid_power_l3` | Grid power L3 | int32 | -1 | W | meter |
+| 3262 / 0x0CBE | `power_grid` | Grid power | int32 | -1 | W | meter |
+| 3280 / 0x0CD0 | `meter_power_factor` | Meter power factor | int16 | 1000 | — | meter_energy |
+| 3281 / 0x0CD1 | `meter_frequency` | Meter frequency | uint16 | 100 | Hz | meter_energy |
+| 3282 / 0x0CD2 | `energy_active_import` | Grid import total | uint32 | 0.1 | Wh | meter_energy |
+| 3284 / 0x0CD4 | `energy_active_export` | Grid export total | uint32 | 0.1 | Wh | meter_energy |
+| 3503 / 0x0DAF | `voltage_dc_mppt5` | PV5 voltage | uint16 | 10 | V | pv_5_10 |
+| 3504 / 0x0DB0 | `voltage_dc_mppt6` | PV6 voltage | uint16 | 10 | V | pv_5_10 |
+| 3505 / 0x0DB1 | `voltage_dc_mppt7` | PV7 voltage | uint16 | 10 | V | pv_5_10 |
+| 3506 / 0x0DB2 | `voltage_dc_mppt8` | PV8 voltage | uint16 | 10 | V | pv_5_10 |
+| 3507 / 0x0DB3 | `voltage_dc_mppt9` | PV9 voltage | uint16 | 10 | V | pv_5_10 |
+| 3508 / 0x0DB4 | `voltage_dc_mppt10` | PV10 voltage | uint16 | 10 | V | pv_5_10 |
+| 3533 / 0x0DCD | `current_dc_mppt5` | PV5 current | int16 | 10 | A | pv_5_10 |
+| 3534 / 0x0DCE | `current_dc_mppt6` | PV6 current | int16 | 10 | A | pv_5_10 |
+| 3535 / 0x0DCF | `current_dc_mppt7` | PV7 current | int16 | 10 | A | pv_5_10 |
+| 3536 / 0x0DD0 | `current_dc_mppt8` | PV8 current | int16 | 10 | A | pv_5_10 |
+| 3537 / 0x0DD1 | `current_dc_mppt9` | PV9 current | int16 | 10 | A | pv_5_10 |
+| 3538 / 0x0DD2 | `current_dc_mppt10` | PV10 current | int16 | 10 | A | pv_5_10 |
+| 35000 / 0x88B8 | `inverter_type` | Inverter type code | uint16 | 1 | — | static |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `status_text` | `status/text` | `vendor_state` | 46 states |
+| `status_alarm` | `status/alarm` | `1 if (vendor_state >= 4096) else 0` | — |
+| `status_active` | `status/active` | `1 if (vendor_state == 3) else 0` | — |
+| `power_dc_mppt1` | `power_dc_mppt1` | `voltage_dc_mppt1 * current_dc_mppt1` | — |
+| `power_dc_mppt2` | `power_dc_mppt2` | `voltage_dc_mppt2 * current_dc_mppt2` | — |
+
+## Stiebel Eltron / Tecalor heat pump with WPM (ISG)
+
+**id** `stiebel_isg` · **vendor** Stiebel Eltron · **model** WPMsystem, WPM 3 and WPM 3i controllers behind an ISG web or ISG plus · **version** 0.1.0 · **registers** 59
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers), FC04 (read input registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Stiebel Eltron, Modbus TCP/IP software documentation for ISG, doc-00081716 (https://www.stiebel-eltron.com/content/dam/ste/cdbassets/current/commissioning_manual/commissioning_manual_doc-00081716.pdf); cross-read with python-stiebel-eltron (https://github.com/ThyMYthOS/python-stiebel-eltron) and evcc stiebel.tpl (https://github.com/evcc-io/evcc)
+
+> Stiebel Eltron and Tecalor heat pumps with a WPMsystem, WPM 3 or WPM 3i controller, over the Modbus TCP of the ISG internet gateway: port 502, unit id 1. The ISG web or ISG plus needs the Modbus software; do not combine it with another software interface of the ISG.
+
+The manual counts registers from 1, so the address here is the manual's number minus one; each row names the manual's number. Values are input registers (function 4), settings holding registers (function 3). A value the heat pump does not have comes as 0x8000 and stays empty here.
+
+Energy totals come in two registers, kWh from 0 to 999 and whole MWh; the calculated rows put them together.
+
+The three controllers do not have the same rows; the description of a row says when it belongs to one of them. Integral ventilation units (LWZ, THZ) have another map: use stiebel_isg_lwz.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 1500 / 0x05DC | `operating_mode` | Operating mode | uint16 | 1 | — | energy |
+| 1501 / 0x05DD | `hc1_comfort_temp` | Heating circuit 1 comfort temperature | int16 | 10 | °C | energy |
+| 1502 / 0x05DE | `hc1_eco_temp` | Heating circuit 1 eco temperature | int16 | 10 | °C | energy |
+| 1509 / 0x05E5 | `dhw_comfort_temp` | Hot water comfort temperature | int16 | 10 | °C | energy |
+| 1510 / 0x05E6 | `dhw_eco_temp` | Hot water eco temperature | int16 | 10 | °C | energy |
+| 500 / 0x01F4 | `room_temp_fe7` | Room temperature, remote control FE7 | int16 | 10 | °C | fast |
+| 501 / 0x01F5 | `room_set_temp_fe7` | Room set temperature, FE7 | int16 | 10 | °C | fast |
+| 502 / 0x01F6 | `room_temp_fek` | Room temperature, remote control FEK | int16 | 10 | °C | fast |
+| 503 / 0x01F7 | `room_set_temp_fek` | Room set temperature, FEK | int16 | 10 | °C | fast |
+| 504 / 0x01F8 | `room_humidity` | Room humidity | int16 | 10 | % | fast |
+| 505 / 0x01F9 | `dew_point` | Dew point | int16 | 10 | °C | fast |
+| 506 / 0x01FA | `outdoor_temp` | Outside temperature | int16 | 10 | °C | fast |
+| 507 / 0x01FB | `hc1_temp` | Heating circuit 1 temperature | int16 | 10 | °C | fast |
+| 508 / 0x01FC | `hc1_set_temp_wpm3i` | Heating circuit 1 set temperature (WPM 3i) | int16 | 10 | °C | fast |
+| 509 / 0x01FD | `hc1_set_temp` | Heating circuit 1 set temperature | int16 | 10 | °C | fast |
+| 510 / 0x01FE | `hc2_temp` | Heating circuit 2 temperature | int16 | 10 | °C | fast |
+| 511 / 0x01FF | `hc2_set_temp` | Heating circuit 2 set temperature | int16 | 10 | °C | fast |
+| 512 / 0x0200 | `supply_temp` | Flow temperature, heat pump | int16 | 10 | °C | fast |
+| 513 / 0x0201 | `reheating_flow_temp` | Flow temperature, electric reheating | int16 | 10 | °C | fast |
+| 515 / 0x0203 | `return_temp` | Return temperature | int16 | 10 | °C | fast |
+| 517 / 0x0205 | `buffer_temp` | Buffer temperature | int16 | 10 | °C | fast |
+| 518 / 0x0206 | `buffer_set_temp` | Buffer set temperature | int16 | 10 | °C | fast |
+| 519 / 0x0207 | `heating_pressure` | Heating circuit pressure | int16 | 100 | bar | fast |
+| 520 / 0x0208 | `flow` | Water flow | int16 | 100 | l/min | fast |
+| 521 / 0x0209 | `dhw_temp` | Hot water temperature | int16 | 10 | °C | fast |
+| 522 / 0x020A | `dhw_set_temp` | Hot water set temperature | int16 | 10 | °C | fast |
+| 535 / 0x0217 | `source_temp` | Source temperature | int16 | 10 | °C | fast |
+| 536 / 0x0218 | `source_min_temp` | Lowest source temperature | int16 | 10 | °C | fast |
+| 537 / 0x0219 | `source_pressure` | Source pressure | int16 | 100 | bar | fast |
+| 538 / 0x021A | `hot_gas_temp_wpm3i` | Hot gas temperature (WPM 3i) | int16 | 10 | °C | fast |
+| 539 / 0x021B | `high_pressure_wpm3i` | High pressure (WPM 3i) | int16 | 10 | bar | fast |
+| 540 / 0x021C | `low_pressure_wpm3i` | Low pressure (WPM 3i) | int16 | 10 | bar | fast |
+| 541 / 0x021D | `hp1_return_temp` | Heat pump 1 return | int16 | 10 | °C | fast |
+| 542 / 0x021E | `hp1_flow_temp` | Heat pump 1 flow | int16 | 10 | °C | fast |
+| 543 / 0x021F | `hp1_hot_gas_temp` | Heat pump 1 hot gas | int16 | 10 | °C | fast |
+| 544 / 0x0220 | `hp1_low_pressure` | Heat pump 1 low pressure | int16 | 100 | bar | fast |
+| 545 / 0x0221 | `hp1_mean_pressure` | Heat pump 1 mean pressure | int16 | 100 | bar | fast |
+| 546 / 0x0222 | `hp1_high_pressure` | Heat pump 1 high pressure | int16 | 100 | bar | fast |
+| 547 / 0x0223 | `hp1_flow` | Heat pump 1 water flow | int16 | 10 | l/min | fast |
+| 2500 / 0x09C4 | `status_bits` | Operating status | uint16 | 1 | — | fast |
+| 2503 / 0x09C7 | `fault` | Fault | uint16 | 1 | — | fast |
+| 3500 / 0x0DAC | `heat_heating_today` | Heat for heating, today | uint16 | 1 | kWh | energy |
+| 3501 / 0x0DAD | `heat_heating_total_kwh_part` | Heat for heating, total, kWh part | uint16 | 1 | kWh | energy |
+| 3502 / 0x0DAE | `heat_heating_total_mwh_part` | Heat for heating, total, MWh part | uint16 | 1 | MWh | energy |
+| 3503 / 0x0DAF | `heat_dhw_today` | Heat for hot water, today | uint16 | 1 | kWh | energy |
+| 3504 / 0x0DB0 | `heat_dhw_total_kwh_part` | Heat for hot water, total, kWh part | uint16 | 1 | kWh | energy |
+| 3505 / 0x0DB1 | `heat_dhw_total_mwh_part` | Heat for hot water, total, MWh part | uint16 | 1 | MWh | energy |
+| 3506 / 0x0DB2 | `heat_reheating_heating_total_kwh_part` | Electric reheating for heating, total, kWh part | uint16 | 1 | kWh | energy |
+| 3507 / 0x0DB3 | `heat_reheating_heating_total_mwh_part` | Electric reheating for heating, total, MWh part | uint16 | 1 | MWh | energy |
+| 3508 / 0x0DB4 | `heat_reheating_dhw_total_kwh_part` | Electric reheating for hot water, total, kWh part | uint16 | 1 | kWh | energy |
+| 3509 / 0x0DB5 | `heat_reheating_dhw_total_mwh_part` | Electric reheating for hot water, total, MWh part | uint16 | 1 | MWh | energy |
+| 3510 / 0x0DB6 | `consumption_heating_today` | Electricity for heating, today | uint16 | 1 | kWh | energy |
+| 3511 / 0x0DB7 | `consumption_heating_total_kwh_part` | Electricity for heating, total, kWh part | uint16 | 1 | kWh | energy |
+| 3512 / 0x0DB8 | `consumption_heating_total_mwh_part` | Electricity for heating, total, MWh part | uint16 | 1 | MWh | energy |
+| 3513 / 0x0DB9 | `consumption_dhw_today` | Electricity for hot water, today | uint16 | 1 | kWh | energy |
+| 3514 / 0x0DBA | `consumption_dhw_total_kwh_part` | Electricity for hot water, total, kWh part | uint16 | 1 | kWh | energy |
+| 3515 / 0x0DBB | `consumption_dhw_total_mwh_part` | Electricity for hot water, total, MWh part | uint16 | 1 | MWh | energy |
+| 3679 / 0x0E5F | `power_consumption` | Inverter power used | int16 | 0.01 | W | fast |
+| 5000 / 0x1388 | `sg_ready_state` | SG Ready state | uint16 | 1 | — | fast |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `heat_heating_total` | `heat_heating_total` | `(heat_heating_total_mwh_part * 1000 + heat_heating_total_kwh_part) * 1000` | — |
+| `heat_dhw_total` | `heat_dhw_total` | `(heat_dhw_total_mwh_part * 1000 + heat_dhw_total_kwh_part) * 1000` | — |
+| `heat_reheating_heating_total` | `heat_reheating_heating_total` | `(heat_reheating_heating_total_mwh_part * 1000 + heat_reheating_heating_total_kwh_part) * 1000` | — |
+| `heat_reheating_dhw_total` | `heat_reheating_dhw_total` | `(heat_reheating_dhw_total_mwh_part * 1000 + heat_reheating_dhw_total_kwh_part) * 1000` | — |
+| `consumption_heating_total` | `consumption_heating_total` | `(consumption_heating_total_mwh_part * 1000 + consumption_heating_total_kwh_part) * 1000` | — |
+| `consumption_dhw_total` | `consumption_dhw_total` | `(consumption_dhw_total_mwh_part * 1000 + consumption_dhw_total_kwh_part) * 1000` | — |
+
+## Stiebel Eltron LWZ / Tecalor THZ ventilation heat pump (ISG)
+
+**id** `stiebel_isg_lwz` · **vendor** Stiebel Eltron · **model** LWZ and LWA integral ventilation units, Tecalor THZ, behind an ISG web or ISG plus · **version** 0.1.0 · **registers** 52
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers), FC04 (read input registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Stiebel Eltron, Modbus TCP/IP software documentation for ISG, doc-00081716 (https://www.stiebel-eltron.com/content/dam/ste/cdbassets/current/commissioning_manual/commissioning_manual_doc-00081716.pdf); cross-read with python-stiebel-eltron (https://github.com/ThyMYthOS/python-stiebel-eltron)
+
+> Stiebel Eltron integral ventilation units with heat pump (LWZ, LWA) and Tecalor THZ, over the Modbus TCP of the ISG internet gateway: port 502, unit id 1. The ISG web or ISG plus needs the Modbus software; do not combine it with another software interface of the ISG.
+
+The manual counts registers from 1, so the address here is the manual's number minus one; each row names the manual's number. Values are input registers (function 4), settings holding registers (function 3). A value the heat pump does not have comes as 0x8000 and stays empty here; so do -60 and -50 degrees on a temperature sensor, which the manual gives for a broken or missing sensor and for a short circuit.
+
+Energy totals come in two registers, kWh from 0 to 999 and whole MWh; the calculated rows put them together.
+
+For the units without refrigerant R290: the maker gives the newer R290 units (LWZ Plus with an ISG Connect) a different map, with the numbers of the WPM one. Heat pumps with a WPM controller use stiebel_isg.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 1000 / 0x03E8 | `operating_mode` | Operating mode | uint16 | 1 | — | energy |
+| 0 / 0x0000 | `room_temp_hc1` | Room temperature, heating circuit 1 | int16 | 10 | °C | fast |
+| 1 / 0x0001 | `room_set_temp_hc1` | Room set temperature, heating circuit 1 | int16 | 10 | °C | fast |
+| 2 / 0x0002 | `humidity_hc1` | Humidity, heating circuit 1 | int16 | 10 | % | fast |
+| 3 / 0x0003 | `room_temp_hc2` | Room temperature, heating circuit 2 | int16 | 10 | °C | fast |
+| 4 / 0x0004 | `room_set_temp_hc2` | Room set temperature, heating circuit 2 | int16 | 10 | °C | fast |
+| 5 / 0x0005 | `humidity_hc2` | Humidity, heating circuit 2 | int16 | 10 | % | fast |
+| 6 / 0x0006 | `outdoor_temp` | Outside temperature | int16 | 10 | °C | fast |
+| 7 / 0x0007 | `hc1_temp` | Heating circuit 1 temperature | int16 | 10 | °C | fast |
+| 8 / 0x0008 | `hc1_set_temp` | Heating circuit 1 set temperature | int16 | 10 | °C | fast |
+| 9 / 0x0009 | `hc2_temp` | Heating circuit 2 temperature | int16 | 10 | °C | fast |
+| 10 / 0x000A | `hc2_set_temp` | Heating circuit 2 set temperature | int16 | 10 | °C | fast |
+| 11 / 0x000B | `supply_temp` | Flow temperature | int16 | 10 | °C | fast |
+| 12 / 0x000C | `return_temp` | Return temperature | int16 | 10 | °C | fast |
+| 13 / 0x000D | `heating_pressure` | Heating circuit pressure | int16 | 10 | bar | fast |
+| 14 / 0x000E | `flow` | Water flow | int16 | 10 | l/min | fast |
+| 15 / 0x000F | `dhw_temp` | Hot water temperature | int16 | 10 | °C | fast |
+| 16 / 0x0010 | `dhw_set_temp` | Hot water set temperature | int16 | 10 | °C | fast |
+| 17 / 0x0011 | `supply_fan_speed` | Ventilation air fan | uint16 | 1 | Hz | fast |
+| 18 / 0x0012 | `supply_air_set_flow` | Ventilation air flow set | uint16 | 1 | m3/h | fast |
+| 19 / 0x0013 | `extract_fan_speed` | Extract air fan | uint16 | 1 | Hz | fast |
+| 20 / 0x0014 | `extract_air_set_flow` | Extract air flow set | uint16 | 1 | m3/h | fast |
+| 21 / 0x0015 | `extract_air_humidity` | Extract air humidity | uint16 | 1 | % | fast |
+| 27 / 0x001B | `hot_gas_temp` | Hot gas temperature | int16 | 10 | °C | fast |
+| 28 / 0x001C | `high_pressure` | High pressure | int16 | 100 | bar | fast |
+| 29 / 0x001D | `low_pressure` | Low pressure | int16 | 100 | bar | fast |
+| 2000 / 0x07D0 | `status_bits` | Operating status | uint16 | 1 | — | fast |
+| 2001 / 0x07D1 | `fault` | Fault | uint16 | 1 | — | fast |
+| 3000 / 0x0BB8 | `heat_heating_today` | Heat for heating, today | uint16 | 1 | kWh | energy |
+| 3001 / 0x0BB9 | `heat_heating_total_kwh_part` | Heat for heating, total, kWh part | uint16 | 1 | kWh | energy |
+| 3002 / 0x0BBA | `heat_heating_total_mwh_part` | Heat for heating, total, MWh part | uint16 | 1 | MWh | energy |
+| 3003 / 0x0BBB | `heat_dhw_today` | Heat for hot water, today | uint16 | 1 | kWh | energy |
+| 3004 / 0x0BBC | `heat_dhw_total_kwh_part` | Heat for hot water, total, kWh part | uint16 | 1 | kWh | energy |
+| 3005 / 0x0BBD | `heat_dhw_total_mwh_part` | Heat for hot water, total, MWh part | uint16 | 1 | MWh | energy |
+| 3006 / 0x0BBE | `heat_reheating_heating_total_kwh_part` | Electric reheating for heating, total, kWh part | uint16 | 1 | kWh | energy |
+| 3007 / 0x0BBF | `heat_reheating_heating_total_mwh_part` | Electric reheating for heating, total, MWh part | uint16 | 1 | MWh | energy |
+| 3008 / 0x0BC0 | `heat_reheating_dhw_total_kwh_part` | Electric reheating for hot water, total, kWh part | uint16 | 1 | kWh | energy |
+| 3009 / 0x0BC1 | `heat_reheating_dhw_total_mwh_part` | Electric reheating for hot water, total, MWh part | uint16 | 1 | MWh | energy |
+| 3010 / 0x0BC2 | `heat_recovery_today` | Heat recovered, today | uint16 | 1 | kWh | energy |
+| 3011 / 0x0BC3 | `heat_recovery_total_kwh_part` | Heat recovered, total, kWh part | uint16 | 1 | kWh | energy |
+| 3012 / 0x0BC4 | `heat_recovery_total_mwh_part` | Heat recovered, total, MWh part | uint16 | 1 | MWh | energy |
+| 3021 / 0x0BCD | `consumption_heating_today` | Electricity for heating, today | uint16 | 1 | kWh | energy |
+| 3022 / 0x0BCE | `consumption_heating_total_kwh_part` | Electricity for heating, total, kWh part | uint16 | 1 | kWh | energy |
+| 3023 / 0x0BCF | `consumption_heating_total_mwh_part` | Electricity for heating, total, MWh part | uint16 | 1 | MWh | energy |
+| 3024 / 0x0BD0 | `consumption_dhw_today` | Electricity for hot water, today | uint16 | 1 | kWh | energy |
+| 3025 / 0x0BD1 | `consumption_dhw_total_kwh_part` | Electricity for hot water, total, kWh part | uint16 | 1 | kWh | energy |
+| 3026 / 0x0BD2 | `consumption_dhw_total_mwh_part` | Electricity for hot water, total, MWh part | uint16 | 1 | MWh | energy |
+| 3027 / 0x0BD3 | `hours_heating` | Compressor hours, heating | uint16 | 1 | h | energy |
+| 3028 / 0x0BD4 | `hours_cooling` | Compressor hours, cooling | uint16 | 1 | h | energy |
+| 3029 / 0x0BD5 | `hours_dhw` | Compressor hours, hot water | uint16 | 1 | h | energy |
+| 3030 / 0x0BD6 | `hours_reheating_heating` | Electric reheating hours, heating | uint16 | 1 | h | energy |
+| 3031 / 0x0BD7 | `hours_reheating_dhw` | Electric reheating hours, hot water | uint16 | 1 | h | energy |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `heat_heating_total` | `heat_heating_total` | `(heat_heating_total_mwh_part * 1000 + heat_heating_total_kwh_part) * 1000` | — |
+| `heat_dhw_total` | `heat_dhw_total` | `(heat_dhw_total_mwh_part * 1000 + heat_dhw_total_kwh_part) * 1000` | — |
+| `heat_reheating_heating_total` | `heat_reheating_heating_total` | `(heat_reheating_heating_total_mwh_part * 1000 + heat_reheating_heating_total_kwh_part) * 1000` | — |
+| `heat_reheating_dhw_total` | `heat_reheating_dhw_total` | `(heat_reheating_dhw_total_mwh_part * 1000 + heat_reheating_dhw_total_kwh_part) * 1000` | — |
+| `heat_recovery_total` | `heat_recovery_total` | `(heat_recovery_total_mwh_part * 1000 + heat_recovery_total_kwh_part) * 1000` | — |
+| `consumption_heating_total` | `consumption_heating_total` | `(consumption_heating_total_mwh_part * 1000 + consumption_heating_total_kwh_part) * 1000` | — |
+| `consumption_dhw_total` | `consumption_dhw_total` | `(consumption_dhw_total_mwh_part * 1000 + consumption_dhw_total_kwh_part) * 1000` | — |
+
+## Sungrow SG string inverter
+
+**id** `sungrow_sg_string` · **vendor** Sungrow · **model** SG-RS, SG-RT, SG-CX, SG-KTL-M and similar string inverters · **version** 0.1.0 · **registers** 61
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC04 (read input registers) · byte order **little-endian, low word first (CDAB / word-swapped)**
+- **Source / provenance:** Sungrow 'Communication Protocol of PV Grid-Connected String Inverters' V1.1.37 (2021-07-12), https://raw.githubusercontent.com/bohdan-s/Sungrow-Inverter/main/Modbus%20Information/Communication%20Protocol%20of%20PV%20Grid-Connected%20String%20Inverters_V1.1.37_EN.pdf ; and its later version V1.1.53 (2023-01-13), which adds the SG RS models, https://github.com/bohdan-s/Sungrow-Inverter/tree/main/Modbus%20Information ; cross-read against mkaiser/Sungrow-SHx-Inverter-Modbus-Home-Assistant (string inverter map, https://github.com/mkaiser/Sungrow-SHx-Inverter-Modbus-Home-Assistant), SunGather (https://github.com/bohdan-s/SunGather) and evcc (https://github.com/evcc-io/evcc). Reference only, no code copied.
+
+> Sungrow SG string inverters without battery, read-only (FC04 input registers): SG RS (single phase), SG RT and SG KTL-M (three phase), SG CX (commercial). Connect to the inverter's own LAN port or its WiNet-S dongle over Modbus TCP, port 502, or to its RS485 terminals at 9600 8N1; the default unit ID is 1. The document counts registers from 1: every row is read at the document number minus 1, and its description gives both. 32-bit values are low word first (word order little). MPPT 4 and above, apparent power, the meter block and the 0.1 kWh total are separate reads, because models differ there: a model that refuses one keeps the rest. The grid and load rows need a Sungrow meter wired to the inverter and read 0 without one. power_grid is + import, - export; power_load is negative while consuming. SH hybrid inverters have their own template (sungrow_sh_hybrid).
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 4989 / 0x137D | `serial` | Serial number | string:10 | 1 | — | static |
+| 4999 / 0x1387 | `model_id` | Device type code | uint16 | 1 | — | static |
+| 5000 / 0x1388 | `rated_power` | Rated power | uint16 | 0.01 | W | static |
+| 5001 / 0x1389 | `output_type` | Output type | uint16 | 1 | — | static |
+| 5002 / 0x138A | `energy_today` | Energy today | uint16 | 0.01 | Wh | energy |
+| 5003 / 0x138B | `energy_lifetime` | Energy total | uint32 | 0.001 | Wh | energy |
+| 5005 / 0x138D | `running_time_total` | Running time total | uint32 | 1 | h | energy |
+| 5007 / 0x138F | `temperature` | Inverter temperature | int16 | 10 | °C | normal |
+| 5008 / 0x1390 | `power_apparent_total` | Apparent power | uint32 | 1 | VA | apparent |
+| 5010 / 0x1392 | `voltage_dc_mppt1` | PV1 voltage | uint16 | 10 | V | fast |
+| 5011 / 0x1393 | `current_dc_mppt1` | PV1 current | uint16 | 10 | A | fast |
+| 5012 / 0x1394 | `voltage_dc_mppt2` | PV2 voltage | uint16 | 10 | V | fast |
+| 5013 / 0x1395 | `current_dc_mppt2` | PV2 current | uint16 | 10 | A | fast |
+| 5014 / 0x1396 | `voltage_dc_mppt3` | PV3 voltage | uint16 | 10 | V | fast |
+| 5015 / 0x1397 | `current_dc_mppt3` | PV3 current | uint16 | 10 | A | fast |
+| 5016 / 0x1398 | `power_pv` | PV power | uint32 | 1 | W | fast |
+| 5018 / 0x139A | `voltage_l1_n` | Voltage L1 | uint16 | 10 | V | fast |
+| 5019 / 0x139B | `voltage_l2_n` | Voltage L2 | uint16 | 10 | V | fast |
+| 5020 / 0x139C | `voltage_l3_n` | Voltage L3 | uint16 | 10 | V | fast |
+| 5021 / 0x139D | `current_l1` | Current L1 | uint16 | 10 | A | fast |
+| 5022 / 0x139E | `current_l2` | Current L2 | uint16 | 10 | A | fast |
+| 5023 / 0x139F | `current_l3` | Current L3 | uint16 | 10 | A | fast |
+| 5030 / 0x13A6 | `power_active_total` | Active power | uint32 | 1 | W | fast |
+| 5032 / 0x13A8 | `power_reactive_total` | Reactive power | int32 | 1 | var | fast |
+| 5034 / 0x13AA | `power_factor_total` | Power factor | int16 | 1000 | — | fast |
+| 5035 / 0x13AB | `frequency` | Grid frequency | uint16 | 10 | Hz | fast |
+| 5037 / 0x13AD | `vendor_state` | Work state code | uint16 | 1 | — | normal |
+| 5044 / 0x13B4 | `fault_code` | Fault or alarm code | uint16 | 1 | — | normal |
+| 5070 / 0x13CE | `insulation_resistance` | Insulation resistance | uint16 | 1 | kΩ | normal |
+| 5082 / 0x13DA | `power_grid` | Grid power | int32 | 1 | W | meter |
+| 5084 / 0x13DC | `grid_power_l1` | Grid power L1 | int32 | 1 | W | meter |
+| 5086 / 0x13DE | `grid_power_l2` | Grid power L2 | int32 | 1 | W | meter |
+| 5088 / 0x13E0 | `grid_power_l3` | Grid power L3 | int32 | 1 | W | meter |
+| 5090 / 0x13E2 | `power_load` | Load power | int32 | -1 | W | meter |
+| 5092 / 0x13E4 | `grid_energy_export_today` | Grid export today | uint32 | 0.01 | Wh | meter_energy |
+| 5094 / 0x13E6 | `energy_active_export` | Grid export total | uint32 | 0.01 | Wh | meter_energy |
+| 5096 / 0x13E8 | `grid_energy_import_today` | Grid import today | uint32 | 0.01 | Wh | meter_energy |
+| 5098 / 0x13EA | `energy_active_import` | Grid import total | uint32 | 0.01 | Wh | meter_energy |
+| 5112 / 0x13F8 | `running_time_today` | Running time today | uint16 | 1 | min | normal |
+| 5114 / 0x13FA | `voltage_dc_mppt4` | PV4 voltage | uint16 | 10 | V | pv_4_8 |
+| 5115 / 0x13FB | `current_dc_mppt4` | PV4 current | uint16 | 10 | A | pv_4_8 |
+| 5116 / 0x13FC | `voltage_dc_mppt5` | PV5 voltage | uint16 | 10 | V | pv_4_8 |
+| 5117 / 0x13FD | `current_dc_mppt5` | PV5 current | uint16 | 10 | A | pv_4_8 |
+| 5118 / 0x13FE | `voltage_dc_mppt6` | PV6 voltage | uint16 | 10 | V | pv_4_8 |
+| 5119 / 0x13FF | `current_dc_mppt6` | PV6 current | uint16 | 10 | A | pv_4_8 |
+| 5120 / 0x1400 | `voltage_dc_mppt7` | PV7 voltage | uint16 | 10 | V | pv_4_8 |
+| 5121 / 0x1401 | `current_dc_mppt7` | PV7 current | uint16 | 10 | A | pv_4_8 |
+| 5122 / 0x1402 | `voltage_dc_mppt8` | PV8 voltage | uint16 | 10 | V | pv_4_8 |
+| 5123 / 0x1403 | `current_dc_mppt8` | PV8 current | uint16 | 10 | A | pv_4_8 |
+| 5127 / 0x1407 | `energy_month` | Energy this month | uint32 | 0.01 | Wh | energy_fine |
+| 5129 / 0x1409 | `voltage_dc_mppt9` | PV9 voltage | uint16 | 10 | V | pv_9_12 |
+| 5130 / 0x140A | `current_dc_mppt9` | PV9 current | uint16 | 10 | A | pv_9_12 |
+| 5131 / 0x140B | `voltage_dc_mppt10` | PV10 voltage | uint16 | 10 | V | pv_9_12 |
+| 5132 / 0x140C | `current_dc_mppt10` | PV10 current | uint16 | 10 | A | pv_9_12 |
+| 5133 / 0x140D | `voltage_dc_mppt11` | PV11 voltage | uint16 | 10 | V | pv_9_12 |
+| 5134 / 0x140E | `current_dc_mppt11` | PV11 current | uint16 | 10 | A | pv_9_12 |
+| 5135 / 0x140F | `voltage_dc_mppt12` | PV12 voltage | uint16 | 10 | V | pv_9_12 |
+| 5136 / 0x1410 | `current_dc_mppt12` | PV12 current | uint16 | 10 | A | pv_9_12 |
+| 5143 / 0x1417 | `energy_lifetime_fine` | Energy total (0.1 kWh) | uint32 | 0.01 | Wh | energy_fine |
+| 5146 / 0x141A | `bus_voltage` | DC bus voltage | uint16 | 10 | V | late |
+| 5147 / 0x141B | `frequency_fine` | Grid frequency (0.01 Hz) | uint16 | 100 | Hz | late |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `status_text` | `status/text` | `vendor_state` | 12 states |
+| `status_alarm` | `status/alarm` | `1 if (vendor_state == 21760 or vendor_state == 37120 or vendor_state == 9472) else 0` | — |
+| `status_active` | `status/active` | `1 if (vendor_state == 0 or vendor_state == 33024 or vendor_state == 33280 or vendor_state == 37120) else 0` | — |
+| `power_dc_mppt1` | `power_dc_mppt1` | `voltage_dc_mppt1 * current_dc_mppt1` | — |
+| `power_dc_mppt2` | `power_dc_mppt2` | `voltage_dc_mppt2 * current_dc_mppt2` | — |
+
+## Sungrow SH hybrid inverter
+
+**id** `sungrow_sh_hybrid` · **vendor** Sungrow · **model** SH-RS, SH-RT and SH-T residential hybrids, MG-RL · **version** 0.1.0 · **registers** 75
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC04 (read input registers) · byte order **little-endian, low word first (CDAB / word-swapped)**
+- **Source / provenance:** Sungrow 'Communication Protocol of Residential Hybrid Inverter' V1.1.11 (2025-11-17), https://forum.iobroker.net/assets/uploads/files/1771841809177-ti_20251119_communication-protocol-of-residential-hybrid-inverter_v1.1.11_en.pdf ; cross-read against mkaiser/Sungrow-SHx-Inverter-Modbus-Home-Assistant (register map and the register dumps of real inverters published there, https://github.com/mkaiser/Sungrow-SHx-Inverter-Modbus-Home-Assistant) and evcc (https://github.com/evcc-io/evcc). Reference only, no code copied.
+
+> Sungrow SH residential hybrid inverters with battery, read-only (FC04 input registers): SH3.0-6.0RS and SH8.0-10RS (single phase), SH5.0-10RT and its -20, -V112 and -V122 versions, SH5T-SH25T (three phase) and MG5-10RL. Connect to the inverter's own LAN port or its WiNet-S dongle over Modbus TCP, port 502, or to its RS485 terminals at 9600 8N1; the default unit ID is 1. The document counts registers from 1: every row is read at the document number minus 1, and its description gives both. 32-bit values are low word first (word order little). Signs: battery_power and battery_current are + charging (the inverter says + discharging, so both are inverted), power_grid is + import, - export (from the export power, inverted), power_load is negative while consuming (inverted). Models differ in MPPT count (2 to 4), in the backup output and in the newer blocks from 5214 and 5601; those are separate reads, so a model or firmware that refuses them keeps the rest. SG string inverters have their own template (sungrow_sg_string).
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 4989 / 0x137D | `serial` | Serial number | string:10 | 1 | — | static |
+| 4999 / 0x1387 | `model_id` | Device type | uint16 | 1 | — | static |
+| 5000 / 0x1388 | `rated_power` | Rated power | uint16 | 0.01 | W | static |
+| 5001 / 0x1389 | `output_type` | Output type | uint16 | 1 | — | static |
+| 5002 / 0x138A | `ac_energy_today` | AC output today | uint16 | 0.01 | Wh | energy |
+| 5003 / 0x138B | `energy_active_generated` | AC output total | uint32 | 0.01 | Wh | energy |
+| 5007 / 0x138F | `temperature` | Inverter temperature | int16 | 10 | °C | normal |
+| 5010 / 0x1392 | `voltage_dc_mppt1` | PV1 voltage | uint16 | 10 | V | fast |
+| 5011 / 0x1393 | `current_dc_mppt1` | PV1 current | uint16 | 10 | A | fast |
+| 5012 / 0x1394 | `voltage_dc_mppt2` | PV2 voltage | uint16 | 10 | V | fast |
+| 5013 / 0x1395 | `current_dc_mppt2` | PV2 current | uint16 | 10 | A | fast |
+| 5014 / 0x1396 | `voltage_dc_mppt3` | PV3 voltage | uint16 | 10 | V | fast |
+| 5015 / 0x1397 | `current_dc_mppt3` | PV3 current | uint16 | 10 | A | fast |
+| 5016 / 0x1398 | `power_pv` | PV power | uint32 | 1 | W | fast |
+| 5018 / 0x139A | `voltage_l1_n` | Voltage L1 | uint16 | 10 | V | fast |
+| 5019 / 0x139B | `voltage_l2_n` | Voltage L2 | uint16 | 10 | V | fast |
+| 5020 / 0x139C | `voltage_l3_n` | Voltage L3 | uint16 | 10 | V | fast |
+| 5032 / 0x13A8 | `power_reactive_total` | Reactive power | int32 | 1 | var | fast |
+| 5034 / 0x13AA | `power_factor_total` | Power factor | int16 | 1000 | — | fast |
+| 5035 / 0x13AB | `frequency` | Grid frequency | uint16 | 10 | Hz | fast |
+| 5114 / 0x13FA | `voltage_dc_mppt4` | PV4 voltage | uint16 | 10 | V | pv_4 |
+| 5115 / 0x13FB | `current_dc_mppt4` | PV4 current | uint16 | 10 | A | pv_4 |
+| 5213 / 0x145D | `battery_power` | Battery power | int32 | -1 | W | battery_power |
+| 5600 / 0x15E0 | `meter_power` | Meter power | int32 | 1 | W | meter |
+| 5602 / 0x15E2 | `meter_power_l1` | Meter power L1 | int32 | 1 | W | meter |
+| 5604 / 0x15E4 | `meter_power_l2` | Meter power L2 | int32 | 1 | W | meter |
+| 5606 / 0x15E6 | `meter_power_l3` | Meter power L3 | int32 | 1 | W | meter |
+| 5627 / 0x15FB | `bdc_rated_power` | Battery converter rated power | uint16 | 0.01 | W | battery_limits |
+| 5630 / 0x15FE | `battery_current` | Battery current | int16 | -10 | A | battery_limits |
+| 5634 / 0x1602 | `charge_current_limit` | BMS charge current limit | uint16 | 1 | A | battery_limits |
+| 5635 / 0x1603 | `discharge_current_limit` | BMS discharge current limit | uint16 | 1 | A | battery_limits |
+| 5638 / 0x1606 | `battery_capacity` | Battery capacity | uint16 | 0.1 | Wh | battery_limits |
+| 5719 / 0x1657 | `backup_current_l1` | Backup current L1 | int16 | 10 | A | backup |
+| 5720 / 0x1658 | `backup_current_l2` | Backup current L2 | int16 | 10 | A | backup |
+| 5721 / 0x1659 | `backup_current_l3` | Backup current L3 | int16 | 10 | A | backup |
+| 5722 / 0x165A | `backup_power_l1` | Backup power L1 | int16 | 1 | W | backup |
+| 5723 / 0x165B | `backup_power_l2` | Backup power L2 | int16 | 1 | W | backup |
+| 5724 / 0x165C | `backup_power_l3` | Backup power L3 | int16 | 1 | W | backup |
+| 5725 / 0x165D | `backup_power` | Backup power | int32 | 1 | W | backup |
+| 5730 / 0x1662 | `backup_voltage_l1` | Backup voltage L1 | uint16 | 10 | V | backup |
+| 5731 / 0x1663 | `backup_voltage_l2` | Backup voltage L2 | uint16 | 10 | V | backup |
+| 5732 / 0x1664 | `backup_voltage_l3` | Backup voltage L3 | uint16 | 10 | V | backup |
+| 12999 / 0x32C7 | `vendor_state` | Running state code | uint16 | 1 | — | normal |
+| 13000 / 0x32C8 | `power_flow` | Power flow | uint16 | 1 | — | normal |
+| 13001 / 0x32C9 | `energy_today` | PV energy today | uint16 | 0.01 | Wh | energy |
+| 13002 / 0x32CA | `energy_lifetime` | PV energy total | uint32 | 0.01 | Wh | energy |
+| 13007 / 0x32CF | `power_load` | Load power | int32 | -1 | W | flow |
+| 13009 / 0x32D1 | `power_grid` | Grid power | int32 | -1 | W | flow |
+| 13019 / 0x32DB | `pack_voltage` | Battery voltage | uint16 | 10 | V | battery |
+| 13022 / 0x32DE | `soc` | Battery state of charge | uint16 | 10 | % | battery |
+| 13023 / 0x32DF | `soh` | Battery state of health | uint16 | 10 | % | battery |
+| 13024 / 0x32E0 | `battery_temperature` | Battery temperature | int16 | 10 | °C | battery |
+| 13025 / 0x32E1 | `battery_energy_discharged_today` | Battery discharged today | uint16 | 0.01 | Wh | energy |
+| 13026 / 0x32E2 | `battery_energy_discharged_total` | Battery discharged total | uint32 | 0.01 | Wh | energy |
+| 13028 / 0x32E4 | `self_consumption` | Self-consumption today | uint16 | 10 | % | energy |
+| 13030 / 0x32E6 | `current_l1` | Current L1 | int16 | 10 | A | ac |
+| 13031 / 0x32E7 | `current_l2` | Current L2 | int16 | 10 | A | ac |
+| 13032 / 0x32E8 | `current_l3` | Current L3 | int16 | 10 | A | ac |
+| 13033 / 0x32E9 | `power_active_total` | Active power | int32 | 1 | W | ac |
+| 13035 / 0x32EB | `grid_energy_import_today` | Grid import today | uint16 | 0.01 | Wh | energy |
+| 13036 / 0x32EC | `energy_active_import` | Grid import total | uint32 | 0.01 | Wh | energy |
+| 13039 / 0x32EF | `battery_energy_charged_today` | Battery charged today | uint16 | 0.01 | Wh | energy |
+| 13040 / 0x32F0 | `battery_energy_charged_total` | Battery charged total | uint32 | 0.01 | Wh | energy |
+| 13044 / 0x32F4 | `grid_energy_export_today` | Grid export today | uint16 | 0.01 | Wh | energy |
+| 13045 / 0x32F5 | `energy_active_export` | Grid export total | uint32 | 0.01 | Wh | energy |
+| 13049 / 0x32F9 | `inverter_alarm` | Inverter alarm | uint32 | 1 | — | alarms |
+| 13051 / 0x32FB | `grid_side_fault` | Grid-side fault | uint32 | 1 | — | alarms |
+| 13053 / 0x32FD | `system_fault_1` | System fault 1 | uint32 | 1 | — | alarms |
+| 13055 / 0x32FF | `system_fault_2` | System fault 2 | uint32 | 1 | — | alarms |
+| 13057 / 0x3301 | `dc_side_fault` | DC-side fault | uint32 | 1 | — | alarms |
+| 13059 / 0x3303 | `permanent_fault` | Permanent fault | uint32 | 1 | — | alarms |
+| 13061 / 0x3305 | `bdc_fault` | Battery converter fault | uint32 | 1 | — | alarms |
+| 13063 / 0x3307 | `bdc_permanent_fault` | Battery converter permanent fault | uint32 | 1 | — | alarms |
+| 13065 / 0x3309 | `battery_fault` | Battery fault | uint32 | 1 | — | alarms |
+| 13067 / 0x330B | `battery_alarm` | Battery alarm | uint32 | 1 | — | alarms |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `status_text` | `status/text` | `vendor_state` | 35 states |
+| `status_alarm` | `status/alarm` | `1 if (vendor_state == 21760 or vendor_state == 256 or vendor_state == 37120 or vendor_state == 9472 or vendor_state == 512) else 0` | — |
+| `status_active` | `status/active` | `1 if (vendor_state == 0 or vendor_state == 64 or vendor_state == 20 or vendor_state == 1024 or vendor_state == 2048 or vendor_state == 4096 or vendor_state == 16384 or vendor_state == 16385 or vendor_state == 33024 or vendor_state == 128 or vendor_state == 33280 or vendor_state == 37120) else 0` | — |
+| `power_dc_mppt1` | `power_dc_mppt1` | `voltage_dc_mppt1 * current_dc_mppt1` | — |
+| `power_dc_mppt2` | `power_dc_mppt2` | `voltage_dc_mppt2 * current_dc_mppt2` | — |
+
+## SunSpec inverter (generic, int + scale factor)
+
+**id** `sunspec_inverter_generic` · **vendor** SunSpec · **model** Any inverter with SunSpec model 101, 102 or 103 at 40000 · **version** 0.1.0 · **registers** 47
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** SunSpec Alliance information models 1, 101 and 103 (https://github.com/sunspec/models, json/model_1.json, model_101.json, model_103.json); cross-read against the SolarEdge 'SunSpec Logging in SolarEdge Inverters' technical note v3.2, the volkszaehler/mbmd SunSpec reader (https://github.com/volkszaehler/mbmd) and the fronius_sunspec_inverter template of this project. Not yet tried on a device.
+
+> Any PV inverter that serves the SunSpec map with integer values and scale factors: the common model at 40002 and inverter model 101 (single phase), 102 (split phase) or 103 (three phase) at 40069, read-only. Values: identity, AC currents, voltages, active, apparent and reactive power, power factor, frequency, lifetime energy, DC current, voltage and power, temperatures, operating state and events. Addressing: SunSpec offsets are counted from the base 40000 and used as they are as the protocol address; a manual that counts from 1 shows every number one higher (40072 for the total current read here at 40071). Function code 3, big-endian. The template needs the base address 40000 and a common model of length 65: on an inverter whose common model is 66 long (for example Kostal Plenticore) every address after it moves by one and this template does not fit. The float models 111-113 do not fit either: set the inverter to 'int + SF' if it lets you choose. Connection: Modbus TCP, usually port 502, or RTU; the unit ID depends on the maker (often 1; SMA uses 126 for its SunSpec map). Points an inverter does not implement answer the SunSpec 'not implemented' value and stay empty. For Fronius and SolarEdge use their own templates.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 40004 / 0x9C44 | `manufacturer` | Manufacturer | string:16 | 1 | — | static |
+| 40020 / 0x9C54 | `model` | Model | string:16 | 1 | — | static |
+| 40044 / 0x9C6C | `firmware_rev` | Firmware version | string:8 | 1 | — | static |
+| 40052 / 0x9C74 | `serial` | Serial number | string:16 | 1 | — | static |
+| 40069 / 0x9C85 | `model_id` | SunSpec model ID | uint16 | 1 | — | static |
+| 40071 / 0x9C87 | `current_total` | Total current | uint16 | 1 | A | fast |
+| 40072 / 0x9C88 | `current_l1` | L1 current | uint16 | 1 | A | fast |
+| 40073 / 0x9C89 | `current_l2` | L2 current | uint16 | 1 | A | fast |
+| 40074 / 0x9C8A | `current_l3` | L3 current | uint16 | 1 | A | fast |
+| 40075 / 0x9C8B | `a_sf` | AC current scale factor | int16 | 1 | — | fast |
+| 40076 / 0x9C8C | `voltage_l1_l2` | L1-L2 voltage | uint16 | 1 | V | fast |
+| 40077 / 0x9C8D | `voltage_l2_l3` | L2-L3 voltage | uint16 | 1 | V | fast |
+| 40078 / 0x9C8E | `voltage_l3_l1` | L3-L1 voltage | uint16 | 1 | V | fast |
+| 40079 / 0x9C8F | `voltage_l1_n` | L1-N voltage | uint16 | 1 | V | fast |
+| 40080 / 0x9C90 | `voltage_l2_n` | L2-N voltage | uint16 | 1 | V | fast |
+| 40081 / 0x9C91 | `voltage_l3_n` | L3-N voltage | uint16 | 1 | V | fast |
+| 40082 / 0x9C92 | `v_sf` | AC voltage scale factor | int16 | 1 | — | fast |
+| 40083 / 0x9C93 | `power_active_total` | Active power | int16 | 1 | W | fast |
+| 40084 / 0x9C94 | `w_sf` | Active power scale factor | int16 | 1 | — | fast |
+| 40085 / 0x9C95 | `frequency` | Grid frequency | uint16 | 1 | Hz | fast |
+| 40086 / 0x9C96 | `hz_sf` | Frequency scale factor | int16 | 1 | — | fast |
+| 40087 / 0x9C97 | `power_apparent_total` | Apparent power | int16 | 1 | VA | fast |
+| 40088 / 0x9C98 | `va_sf` | Apparent power scale factor | int16 | 1 | — | fast |
+| 40089 / 0x9C99 | `power_reactive_total` | Reactive power | int16 | 1 | var | fast |
+| 40090 / 0x9C9A | `var_sf` | Reactive power scale factor | int16 | 1 | — | fast |
+| 40091 / 0x9C9B | `power_factor_total` | Power factor | int16 | 100 | — | fast |
+| 40092 / 0x9C9C | `pf_sf` | Power factor scale factor | int16 | 1 | — | fast |
+| 40093 / 0x9C9D | `energy_active_generated` | Lifetime energy | uint32 | 1 | Wh | fast |
+| 40095 / 0x9C9F | `wh_sf` | Energy scale factor | int16 | 1 | — | fast |
+| 40096 / 0x9CA0 | `current_dc` | DC current | uint16 | 1 | A | fast |
+| 40097 / 0x9CA1 | `dca_sf` | DC current scale factor | int16 | 1 | — | fast |
+| 40098 / 0x9CA2 | `voltage_dc` | DC voltage | uint16 | 1 | V | fast |
+| 40099 / 0x9CA3 | `dcv_sf` | DC voltage scale factor | int16 | 1 | — | fast |
+| 40100 / 0x9CA4 | `power_dc` | DC power | int16 | 1 | W | fast |
+| 40101 / 0x9CA5 | `dcw_sf` | DC power scale factor | int16 | 1 | — | fast |
+| 40102 / 0x9CA6 | `temperature_cabinet` | Cabinet temperature | int16 | 1 | °C | fast |
+| 40103 / 0x9CA7 | `temperature_heatsink` | Heatsink temperature | int16 | 1 | °C | fast |
+| 40104 / 0x9CA8 | `temperature_transformer` | Transformer temperature | int16 | 1 | °C | fast |
+| 40105 / 0x9CA9 | `temperature_other` | Other temperature | int16 | 1 | °C | fast |
+| 40106 / 0x9CAA | `tmp_sf` | Temperature scale factor | int16 | 1 | — | fast |
+| 40107 / 0x9CAB | `operating_state` | Operating state | uint16 | 1 | — | fast |
+| 40108 / 0x9CAC | `vendor_state` | Vendor state | uint16 | 1 | — | fast |
+| 40109 / 0x9CAD | `event_flags_1` | Events 1 | uint32 | 1 | — | fast |
+| 40113 / 0x9CB1 | `vendor_event_flags_1` | Vendor events 1 | uint32 | 1 | — | fast |
+| 40115 / 0x9CB3 | `vendor_event_flags_2` | Vendor events 2 | uint32 | 1 | — | fast |
+| 40117 / 0x9CB5 | `vendor_event_flags_3` | Vendor events 3 | uint32 | 1 | — | fast |
+| 40119 / 0x9CB7 | `vendor_event_flags_4` | Vendor events 4 | uint32 | 1 | — | fast |
+
+**Derived measurements** — computed from the registers above and seeded into every device made from this template, so each unit publishes them identically.
+
+| Name | MQTT topic | Formula | Decoded |
+|---|---|---|---|
+| `status_text` | `status/text` | `operating_state` | 8 states |
+| `status_alarm` | `status/alarm` | `1 if operating_state == 7 else 0` | — |
+| `status_active` | `status/active` | `1 if (operating_state == 4 or operating_state == 5) else 0` | — |
+
 ## Tasmota device (relays, energy, Wi-Fi)
 
 **id** `tasmota_generic` · **vendor** Tasmota · **model** any Tasmota device · **version** 1.0.0 · **registers** 12
@@ -1502,6 +4489,38 @@ The URL carries no ${unit_id}: an installation is one thing, so this group holds
 | 14 / 0x000E | `energy_today` | Energy today | float | 0.001 | Wh | push |
 | 20 / 0x0014 | `wifi_signal` | Wi-Fi signal | float | 1 | dBm | push |
 | 21 / 0x0015 | `uptime` | Uptime | float | 1 | s | push |
+
+## Victron EV Charging Station
+
+**id** `victron_evcs` · **vendor** Victron Energy · **model** EV Charging Station and EV Charging Station NS (AC22, AC22E, AC22NS, 32A V2, 32A NS V2) · **version** 0.1.0 · **registers** 17
+
+- **Preview, untested:** made from published register maps, not yet tried on a device
+- **Transport:** FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Victron EVCS Modbus TCP register list v3.9 (https://www.victronenergy.com/upload/documents/EVCS-Modbus-TCP-register-list-v3.9.xlsx); cross-read with the maker's own GX driver, ev_charger.py (https://github.com/victronenergy/dbus-modbus-client/blob/master/ev_charger.py), and evcc charger/victron.go (https://github.com/evcc-io/evcc/blob/master/charger/victron.go)
+
+> Victron EV Charging Station over Modbus TCP: port 502, unit id 1, function 3, the register numbers of the maker's list used as they are. This is the charger itself, at its own address; a charger seen through a GX device has other registers.
+
+Switch Modbus TCP on in the charger's web interface and, if a list of allowed addresses is there, add the gateway to it. Firmware before 1.21 answers only for registers 5000 to 5049. The serial number and the name are left out: the charger stores their letters in swapped byte order.
+
+| Address (dec / hex) | Name | Description | Type | Scale | Unit | Poll |
+|---|---|---|---|---|---|---|
+| 5000 / 0x1388 | `product_id` | Product | uint16 | 1 | — | identity |
+| 5009 / 0x1391 | `charge_mode` | Mode | uint16 | 1 | — | fast |
+| 5010 / 0x1392 | `charging_enabled` | Start / stop | uint16 | 1 | — | fast |
+| 5011 / 0x1393 | `power_active_l1` | Power L1 | uint16 | 1 | W | fast |
+| 5012 / 0x1394 | `power_active_l2` | Power L2 | uint16 | 1 | W | fast |
+| 5013 / 0x1395 | `power_active_l3` | Power L3 | uint16 | 1 | W | fast |
+| 5014 / 0x1396 | `ev_power` | Charging power | uint16 | 1 | W | fast |
+| 5015 / 0x1397 | `ev_status` | Charging state | uint16 | 1 | — | fast |
+| 5016 / 0x1398 | `ev_current_limit` | Charging current set | uint16 | 1 | A | fast |
+| 5017 / 0x1399 | `current_max` | Highest charging current | uint16 | 1 | A | fast |
+| 5018 / 0x139A | `current_actual` | Charging current | uint16 | 10 | A | fast |
+| 5019 / 0x139B | `session_time` | Time of this session | uint32 | 1 | s | fast |
+| 5021 / 0x139D | `ev_energy_session` | Energy of this session | uint16 | 0.1 | Wh | fast |
+| 5023 / 0x139F | `ev_energy_total` | Total energy charged | uint32 | 0.1 | Wh | energy |
+| 5026 / 0x13A2 | `position` | Place in the installation | uint16 | 1 | — | identity |
+| 5049 / 0x13B9 | `autostart` | Start by itself | uint16 | 1 | — | identity |
+| 5062 / 0x13C6 | `current_min` | Lowest charging current | uint16 | 1 | A | identity |
 
 ## Victron GX (Venus OS) over MQTT
 
@@ -1664,6 +4683,7 @@ Added to a device of this template any number of times, by instance (`{instance}
 
 **id** `waveshare_relay_8ch` · **vendor** Waveshare · **model** Modbus RTU Relay 8-ch / Modbus POE ETH Relay · **version** 0.1.0 · **registers** 10
 
+- **Preview, untested:** made from published register maps, not yet tried on a device
 - **Transport:** FC01 (read coils), FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
 - **Source / provenance:** Waveshare wiki, Modbus RTU Relay, protocol V2/V3, and Modbus POE ETH Relay (read 2026-12-25). Not checked on a board.
 
@@ -1686,6 +4706,7 @@ Added to a device of this template any number of times, by instance (`{instance}
 
 **id** `waveshare_relay_8ch_di` · **vendor** Waveshare · **model** Modbus RTU Relay (D), 8-ch · **version** 0.1.0 · **registers** 26
 
+- **Preview, untested:** made from published register maps, not yet tried on a device
 - **Transport:** FC01 (read coils), FC02 (read discrete inputs), FC03 (read holding registers) · byte order **big-endian, high word first (ABCD)**
 - **Source / provenance:** Waveshare wiki, Modbus RTU Relay (D), protocol V2 (read 2026-12-25). Not checked on a board.
 

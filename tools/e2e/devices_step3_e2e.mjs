@@ -386,8 +386,8 @@ try {
   await openDev(page, 'pv-u1', 'commands');
   await page.waitForSelector('.cmd-channels');
   const ch = await page.locator('.cmd-channels').innerText();
-  check('commands: "Who drives it" names the armed rule and its layer', /ov-u1/.test(ch) && /safety/.test(ch), ch);
-  // ov-u1 is a safety rule: the server never pauses it (pause_channel skips
+  check('commands: "Who drives it" names the armed rule and its layer', /ov-inv1/.test(ch) && /safety/.test(ch), ch);
+  // ov-inv1 is a safety rule: the server never pauses it (pause_channel skips
   // priority ≥ 90) — the card says protection, not a pause
   check('commands: a safety owner is "protection — cannot be paused", no pause asked',
         /cannot be paused/i.test(await page.locator('.cmd-card[data-cmd="power_limit"] [data-cmd-protect]').innerText())
@@ -398,8 +398,8 @@ try {
   // (the sandbox runs without login, so Run is off and says why; its question is what is tested here)
   const runBtn = page.locator('.cmd-card[data-cmd="power_limit"] [data-action="runDeviceCommand"]').first();
   check('commands: without a login Run is off and says why', await runBtn.isDisabled() && /login|API key/i.test(await runBtn.getAttribute('title') || ''));
-  await runBtn.evaluate(b => { b.disabled = false; });
-  await runBtn.click();
+  // pressed at once: leaving the field turns the button off again
+  await runBtn.evaluate(b => { b.disabled = false; b.click(); });
   await page.waitForTimeout(900);
   const runAsk = page.dlg.seen[page.dlg.seen.length - 1] || {};
   check('commands: Run\'s confirmation says the safety rule is not paused, never that it pauses',

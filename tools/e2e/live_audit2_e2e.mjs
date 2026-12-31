@@ -136,7 +136,7 @@ await part('m8-hidden', BASE + '/#/devices/em1', async page => {
   check('M8 device page: nothing hidden is in sight', !(await seen()).length, await seen());
   await menu(page, 'Polling').catch(() => {});
   check('M8 an editor with its own Save shows no second one', !(await seen()).length, await seen());
-  for (const p of ['alarms', 'config', 'status', 'rules', 'history']) {
+  for (const p of ['alarms', 'config', 'status', 'rules', 'sequences', 'history']) {
     await page.goto(BASE + '/#/' + p);
     await page.waitForTimeout(700);
     const s = await seen();

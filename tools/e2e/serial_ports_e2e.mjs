@@ -40,7 +40,7 @@ const api = async (path, opts = {}) => {
   return { status: r.status, body: await r.json().catch(() => ({})) };
 };
 
-const BY_ID = '/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_B0045K08-if00-port0';
+const BY_ID = '/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_B0012345-if00-port0';
 const port = (name, kind, extra = {}) => ({
   name, dev: `/dev/${name}`, path: `/dev/${name}`, stable_path: `/dev/${name}`, by_id: [], kind,
   vendor_id: '', product_id: '', serial: '', manufacturer: '', model: '', label: '', driver: '',
@@ -48,7 +48,7 @@ const port = (name, kind, extra = {}) => ({
   fix: null, ...extra });
 const PORTS = () => [
   port('ttyUSB0', 'usb', { model: 'USB Serial', vendor_id: '1a86', product_id: '7523' }),
-  port('ttyUSB1', 'usb', { model: 'FT232R USB UART', serial: 'B0045K08', stable_path: BY_ID, by_id: [BY_ID] }),
+  port('ttyUSB1', 'usb', { model: 'FT232R USB UART', serial: 'B0012345', stable_path: BY_ID, by_id: [BY_ID] }),
   port('ttySC0', 'hat', { label: 'SC16IS752 ch0 (spi0.0)', state: 'listened', listened_by: ['seplos-adr1', 'seplos-adr2'],
     reason: 'listened to by seplos-adr1, seplos-adr2' }),
   port('ttySC1', 'hat', { label: 'SC16IS752 ch1 (spi0.0)', state: 'polled', polled_by: ['deye'], reason: 'polled by deye' }),
@@ -208,17 +208,17 @@ try {
   const pb = put ? (JSON.parse(put.body || '{}').sections || {}) : {};
   check('device page: the Edit modal\'s PATCH sends the picked path', pb.connection?.serial_port === '/dev/ttyUSB0', put?.body);
   // ---- 9b. production: the adapter is in the container only as an alias ----
-  // (review B1) sysfs says ttyUSB0, compose maps it as /dev/ttyFRONIUS only
+  // (review B1) sysfs says ttyUSB0, compose maps it as /dev/ttyMETER only
   const FR = 'sp-e2e-fr';
-  const frBody = { ...body, id: FR, name: 'Fronius alias', connection: { ...body.connection, serial_port: '/dev/ttyFRONIUS' } };
+  const frBody = { ...body, id: FR, name: 'Fronius alias', connection: { ...body.connection, serial_port: '/dev/ttyMETER' } };
   const made = await api('/api/devices', { method: 'POST', body: JSON.stringify(frBody) });
   check('the alias device is created', made.status < 300, JSON.stringify(made.body).slice(0, 200));
-  answer = { ports: PORTS().map(p => p.name !== 'ttyUSB0' ? p : { ...p, mapped: true, aliases: ['/dev/ttyFRONIUS'],
-    stable_path: '/dev/ttyFRONIUS', state: 'polled', base_state: 'free', polled_by: [FR] })
+  answer = { ports: PORTS().map(p => p.name !== 'ttyUSB0' ? p : { ...p, mapped: true, aliases: ['/dev/ttyMETER'],
+    stable_path: '/dev/ttyMETER', state: 'polled', base_state: 'free', polled_by: [FR] })
     // a host port whose name the container gave another device (a renamed mapping)
-    .concat([port('ttyFRONIUS', 'usb', { stable_path: '', path_taken: true, mapped: false, state: 'not_mapped',
-      base_state: 'not_mapped', fix: { docker_run: '--device /dev/ttyFRONIUS:/dev/ttyFRONIUS-x',
-        compose: '- /dev/ttyFRONIUS:/dev/ttyFRONIUS-x', note: 'another device' } })]), hidden: 1 };
+    .concat([port('ttyMETER', 'usb', { stable_path: '', path_taken: true, mapped: false, state: 'not_mapped',
+      base_state: 'not_mapped', fix: { docker_run: '--device /dev/ttyMETER:/dev/ttyMETER-x',
+        compose: '- /dev/ttyMETER:/dev/ttyMETER-x', note: 'another device' } })]), hidden: 1 };
   await page.evaluate(() => { window.app._serialPorts = null; });
   await page.evaluate(id => window.app.openDeviceDetail(id), FR);
   await openDeviceTab(page, 'connection');
@@ -228,11 +228,11 @@ try {
   check('alias: a host port whose name is taken here is not lit too',
     (await page.locator('#ddvSerialList button.cf-port[aria-pressed="true"]').count()) === 1);
   check('alias: the row shows the alias, never /dev/ttyUSB0',
-    /\/dev\/ttyFRONIUS/.test(await frBtn.innerText()) && !/\/dev\/ttyUSB0/.test(await frBtn.innerText()));
+    /\/dev\/ttyMETER/.test(await frBtn.innerText()) && !/\/dev\/ttyUSB0/.test(await frBtn.innerText()));
   check('alias: the path field keeps the alias, Advanced closed',
-    (await page.inputValue('#ddvSerial')) === '/dev/ttyFRONIUS' && (await page.getAttribute('#ddvSerialAdv', 'open')) === null);
+    (await page.inputValue('#ddvSerial')) === '/dev/ttyMETER' && (await page.getAttribute('#ddvSerialAdv', 'open')) === null);
   await frBtn.click();
-  check('alias: picking its row again keeps the alias', (await page.inputValue('#ddvSerial')) === '/dev/ttyFRONIUS');
+  check('alias: picking its row again keeps the alias', (await page.inputValue('#ddvSerial')) === '/dev/ttyMETER');
   await api(`/api/devices/${FR}`, { method: 'DELETE' });
   check('no page errors (en)', page.errs.length === 0, page.errs.join(' | '));
 

@@ -9,18 +9,21 @@
 // typed "abc" on as null, and cannot be styled, translated or tested.
 //
 //   confirmAction({title, message, details, confirmLabel, cancelLabel,
-//                  danger, typed, submit})                → Promise<boolean>
+//                  danger, careful, typed, submit})       → Promise<boolean>
+//     (careful: it writes to a device, so Cancel has the keyboard, not OK)
 //   askValues({title, message, details, confirmLabel, danger,
 //              fields: [{name, label, kind, min, max, step, unit, initial,
 //                        required, placeholder, hint, validate,
 //                        options}], submit})
-//     (kind: 'number' | 'text' | 'password' | 'select' — a select takes
-//      options [{value, label}]; an empty value reads as null)
+//     (kind: 'number' | 'text' | 'password' | 'date' | 'select' — a select
+//      takes options [{value, label}]; a date reads as 2026-12-31; an empty
+//      value reads as null)
 //                                                         → Promise<object|null>
 //   askValue({title, message, …one field's props, submit}) → Promise<value|null>
 //
 // submit (optional) runs on OK with the button busy; a returned string is an
-// error shown in the dialog, which stays open. One dialog at a time — a second
+// error shown in the dialog, which stays open. stop (optional): Cancel while
+// submit runs calls it, and submit is to return soon. One dialog at a time — a second
 // call while one is open answers "no" at once. The API-key prompt has its own
 // dialog (#appKeyDialog) because it is asked from inside a request, possibly
 // one a dialog's submit started.
@@ -170,10 +173,15 @@ Object.assign(JanitzaMonitor.prototype, {
             this._dialogWire(modal);
             // a submit in flight cannot be cancelled: its request is already
             // sent, and "cancelled" would hide whether it went through
-            modal._keepOpen = () => !!this._dlg?.busy;
+            // (unless the caller says how: `stop`, for something that only reads)
+            modal._keepOpen = () => {
+                if (!this._dlg?.busy) return false;
+                this._dlg.o.stop?.();
+                return true;
+            };
             modal._onClose = () => this._dialogDone(cancelled);
             const first = box.querySelector('input, select');
-            this.openModal('appDialog', { focus: first || (o.danger ? cancel : ok) });
+            this.openModal('appDialog', { focus: first || (o.danger || o.careful ? cancel : ok) });
             document.dispatchEvent(new CustomEvent('mbg:dialog', { detail: {
                 kind, title: o.title || '', message: o.message || '', details: o.details || [],
                 danger: !!o.danger, typed: o.typed || null,
@@ -211,7 +219,8 @@ Object.assign(JanitzaMonitor.prototype, {
         } else {
             // a number is typed as text: a type=number input hides "abc" from
             // the page (value ''), and RO users type a decimal comma
-            inp.type = f.kind === 'password' ? 'password' : 'text';
+            inp.type = f.kind === 'password' || f.kind === 'date' ? f.kind : 'text';
+            if (f.kind === 'date' && f.max) inp.max = f.max;
             if (f.kind === 'number') inp.inputMode = 'decimal';
             if (f.placeholder) inp.placeholder = f.placeholder;
         }
@@ -258,13 +267,13 @@ Object.assign(JanitzaMonitor.prototype, {
         if (modal._wired) return;
         modal._wired = true;
         document.getElementById('appDialogOk').addEventListener('click', () => this._dialogOk());
-        const cancel = () => { if (!this._dlg?.busy) this.closeModal('appDialog'); };
+        const cancel = () => this.closeModal('appDialog');            // busy: _keepOpen says
         document.getElementById('appDialogCancel').addEventListener('click', cancel);
         document.getElementById('appDialogClose').addEventListener('click', cancel);
         // capture: runs before openModal's Escape handler on the same modal
         modal.addEventListener('keydown', e => {
             if (!this._dlg) return;
-            if (e.key === 'Escape' && this._dlg.busy) { e.preventDefault(); e.stopPropagation(); return; }
+            if (e.key === 'Escape' && this._dlg.busy) { e.preventDefault(); e.stopPropagation(); this._dlg.o.stop?.(); return; }
             if (e.key !== 'Enter' || e.isComposing) return;
             // Enter on a button is that button (Cancel stays Cancel on a red
             // dialog); from a field or the dialog body it is OK
@@ -273,6 +282,8 @@ Object.assign(JanitzaMonitor.prototype, {
             if (e.target.tagName === 'BUTTON') return;
             e.preventDefault();
             e.stopPropagation();
+            // what deletes, or tells a device something, wants its button: Enter from nowhere is not a yes
+            if (!this._dlg.fields.length && (this._dlg.o.danger || this._dlg.o.careful)) return;
             this._dialogOk();
         }, true);
     },
@@ -341,8 +352,8 @@ Object.assign(JanitzaMonitor.prototype, {
             if (box) { box.tabIndex = -1; box.focus(); }
             ok.disabled = true;
             ok.textContent = this.t('dialog.busy', 'Working…');
-            document.getElementById('appDialogCancel').disabled = true;
-            document.getElementById('appDialogClose').disabled = true;
+            document.getElementById('appDialogCancel').disabled = !st.o.stop;
+            document.getElementById('appDialogClose').disabled = !st.o.stop;
             let err;
             try { err = await (st.kind === 'confirm' ? submit() : submit(values)); }
             catch (e) { err = (e && e.message) || String(e); }

@@ -72,6 +72,32 @@ class Reader:
         self._known[bucket] = (time.monotonic(), got)
         return got
 
+    @staticmethod
+    def cut(reach: Dict[str, float], start: float, stop: float, every: int) -> float:
+        """The archive is read up to here, the raw points from here: where they begin, or for a step the archive
+        holds ready, as far as it is complete."""
+        if not reach:
+            return start
+        first = reach['first_raw']
+        cut = max(first if first > start else start, min(reach['until'], stop) if every >= ha.STEP_S else start)
+        return start if cut <= start else min(stop, cut // every * every if cut > first else -(-cut // every) * every)
+
+    def archived(self, bucket: str, where: str, field: str, start: float, cut: float, every: int) -> Dict[float, Tuple[float, ...]]:
+        """{window end: (mean, low, high, last)} from the 5-minute archive."""
+        rows: Dict[float, Tuple[float, ...]] = {}
+        parts = [('sum', field + '__sum', 'sum'), ('secs', field + '__secs', 'sum'), ('low', field + '__min', 'min'), ('high', field + '__max', 'max'), ('last', field + '__last', 'last')]
+        flux = '\n'.join(
+            f'from(bucket: "{ha.flux_text(bucket + ha.SUFFIX)}") |> range(start: {ha.iso(start)}, stop: {ha.iso(cut)})'
+            f' |> filter(fn: (r) => r["_field"] == "{ha.flux_text(f)}"{where}) |> group() |> sort(columns: ["_time"])'
+            f' |> aggregateWindow(every: {max(every, ha.STEP_S)}s, fn: {fn}, createEmpty: false) |> yield(name: "{name}")' for name, f, fn in parts)
+        got: Dict[float, Dict[str, float]] = {}
+        for r in self.db.rows(flux):
+            got.setdefault(ha.nanos(r['_time'][1]) / 1e9, {})[r['result'][1]] = float(r['_value'][1])
+        for t, w in got.items():
+            if w.get('secs') and len(w) == 5:
+                rows[t] = (min(max(w['sum'] / w['secs'], w['low']), w['high']), w['low'], w['high'], w['last'])
+        return rows
+
     def series(self, bucket: str, where: str, field: str, start: float, stop: float, every: int,
                hold: float) -> Optional[Dict[str, Any]]:
         """{rows: [(window end, mean, low, high, last)], archived_before, rest}. ``rest`` = from there on there are
@@ -79,26 +105,9 @@ class Reader:
         ``hold`` 0: the heartbeat is off, a value stands while something of its own is still written."""
         if (stop - start) / every > ROWS_CAP:
             raise TooFine(f'every {every} s is too fine for this range')
-        reach = self.reach(bucket)
-        cut = start
-        if reach:
-            first = reach['first_raw']
-            cut = max(first if first > start else start, min(reach['until'], stop) if every >= ha.STEP_S else start)
-            cut = start if cut <= start else min(stop, cut // every * every if cut > first else -(-cut // every) * every)
-        rows: Dict[float, Tuple[float, ...]] = {}
+        cut = self.cut(self.reach(bucket), start, stop, every)
+        rows: Dict[float, Tuple[float, ...]] = self.archived(bucket, where, field, start, cut, every) if cut > start else {}
         rest = None
-        if cut > start:
-            parts = [('sum', field + '__sum', 'sum'), ('secs', field + '__secs', 'sum'), ('low', field + '__min', 'min'), ('high', field + '__max', 'max'), ('last', field + '__last', 'last')]
-            flux = '\n'.join(
-                f'from(bucket: "{ha.flux_text(bucket + ha.SUFFIX)}") |> range(start: {ha.iso(start)}, stop: {ha.iso(cut)})'
-                f' |> filter(fn: (r) => r["_field"] == "{ha.flux_text(f)}"{where}) |> group() |> sort(columns: ["_time"])'
-                f' |> aggregateWindow(every: {max(every, ha.STEP_S)}s, fn: {fn}, createEmpty: false) |> yield(name: "{name}")' for name, f, fn in parts)
-            got: Dict[float, Dict[str, float]] = {}
-            for r in self.db.rows(flux):
-                got.setdefault(ha.nanos(r['_time'][1]) / 1e9, {})[r['result'][1]] = float(r['_value'][1])
-            for t, w in got.items():
-                if w.get('secs') and len(w) == 5:
-                    rows[t] = (min(max(w['sum'] / w['secs'], w['low']), w['high']), w['low'], w['high'], w['last'])
         if cut < stop:
             pts = [(ha.nanos(r['_time'][1]) / 1e9, float(r['_value'][1])) for r in self.db.rows(
                 f'from(bucket: "{ha.flux_text(bucket)}") |> range(start: {ha.iso(cut - (hold or HOLD_ALIVE_S))}, stop: {ha.iso(stop)})'
@@ -108,12 +117,12 @@ class Reader:
                 rest = cut
             else:
                 pts.sort(key=lambda p: p[0])
-                end = stop if hold or not pts else min(stop, pts[-1][0] + self._quiet_after(bucket, where, pts[-1][0]))
+                end = stop if hold or not pts else min(stop, pts[-1][0] + self.quiet_after(bucket, where, pts[-1][0]))
                 for t, w in windows(pts, cut, end, every, hold or HOLD_ALIVE_S).items():
                     rows[min(t + every, stop)] = (w.mean, w.low, w.high, w.last)
         return {'rows': [(t, *rows[t]) for t in sorted(rows)], 'archived_before': cut if cut > start else None, 'rest': rest}
 
-    def _quiet_after(self, bucket: str, where: str, last: float) -> float:
+    def quiet_after(self, bucket: str, where: str, last: float) -> float:
         """How long the last value may be drawn on: until its device's own silence began."""
         dev = re.search(r'r\["device"\] == "(?:\\.|[^"\\])*"', where)
         found = [ha.nanos(r['_time'][1]) / 1e9 for r in self.db.rows(

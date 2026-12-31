@@ -76,7 +76,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     ${fact(t('components.type', 'Type'), this._esc(s.component_type_name || s.component_type))}
                     ${fact(t('components.instance', 'Instance'), this._esc(s.component_instance))}
                 </div>
-                <p class="field-hint" style="margin:0;">${this._esc(this._roleHint('components.readThroughEdit', 'Its connection is its device’s: change it from that device’s ⋯ → Edit connection….', 'components.readThroughOther', 'Its connection is its device’s, set there.'))}</p>
+                <p class="field-hint" style="margin:0;">${this._esc(this._roleHint('components.readThroughEdit', 'Its connection is its device’s: change it from that device’s ⋯ → Edit connection.', 'components.readThroughOther', 'Its connection is its device’s, set there.'))}</p>
             </div>
         </div>`;
     },
@@ -281,7 +281,7 @@ Object.assign(JanitzaMonitor.prototype, {
             this._paintFoundComponents(this._compFoundLast);
         } catch (e) {
             const b = document.getElementById('compFound');
-            if (b) b.innerHTML = `<div class="field-hint" style="margin-top:10px;color:var(--danger,#ef4444);">${this._esc(e.message)}</div>`;
+            if (b) b.innerHTML = `<div class="field-hint" style="margin-top:10px;color:var(--danger-text);">${this._esc(e.message)}</div>`;
         } finally {
             const b2 = document.getElementById('compFindBtn');
             if (b2) b2.disabled = false;

@@ -2,7 +2,7 @@
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """MQTT-RATE-1: optional per-topic throttling of value topics.
 
-Prod published ~219 msg/s in `changed` mode: a meter polled at 4 Hz has ~25
+A plant published ~200 msg/s in `changed` mode: a meter polled at 4 Hz has ~25
 analog fields whose floats change on every read. ``mqtt.min_interval_s`` caps
 each topic's rate without ever losing the final value; ``mqtt.deadband_pct``
 suppresses noise. Both off by default = byte-for-byte the old behaviour.

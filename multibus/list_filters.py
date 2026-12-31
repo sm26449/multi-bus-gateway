@@ -20,6 +20,7 @@ from .catalog.device_kind import KINDS, normalize
 DEVICE_STATES = ('online', 'offline', 'listening', 'waiting', 'disabled')
 DEVICE_SORTS = ('name', 'id', 'kind', 'state', 'protocol')
 TEMPLATE_ORIGINS = ('builtin', 'custom')
+TEMPLATE_MATURITY = ('tried', 'preview')
 TEMPLATE_SORTS = ('name', 'id', 'vendor', 'kind', 'used_by')
 # one vocabulary for both lists: a device's own protocols, plus `modbus` for
 # any of them — a template is filed by transport (modbus / http / mqtt)
@@ -236,7 +237,7 @@ def template_transport_of(protocol: str) -> str:
 def filter_templates(rows: List[Tuple[Dict, str]], *, q: Optional[str] = None,
                      kind: Optional[str] = None, protocol: Optional[str] = None,
                      origin: Optional[str] = None, sort: Optional[str] = None,
-                     type: Optional[str] = None) -> List[Dict]:  # noqa: A002 — the API's word
+                     type: Optional[str] = None, maturity: Optional[str] = None) -> List[Dict]:  # noqa: A002 — the API's word
     """``rows`` = [(summary, device kind)] in library order. ``type``: the
     templates for a device type — its built-in kind's, and the ones that
     list it (ADR-0027)."""
@@ -247,6 +248,8 @@ def filter_templates(rows: List[Tuple[Dict, str]], *, q: Optional[str] = None,
     protos = {template_transport_of(p) for p in _protocols(protocol, errors)}
     origins = _list('origin', origin, errors)
     _check('origin', origins, TEMPLATE_ORIGINS, errors)
+    tried = _list('maturity', maturity, errors)
+    _check('maturity', tried, TEMPLATE_MATURITY, errors)
     words = _q(q, errors)
     order = _sort_key(sort, TEMPLATE_SORTS, errors)
     if errors:
@@ -260,6 +263,8 @@ def filter_templates(rows: List[Tuple[Dict, str]], *, q: Optional[str] = None,
         if protos and str(s.get('transport') or '').lower() not in protos:
             continue
         if origins and ('builtin' if s.get('builtin') else 'custom') not in origins:
+            continue
+        if tried and ('preview' if s.get('maturity') == 'preview' else 'tried') not in tried:
             continue
         if words and not all(w in _text([s.get('id'), s.get('name'), s.get('vendor'), s.get('model'),
                                          dkind, s.get('transport')]) for w in words):

@@ -56,6 +56,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from multibus.codec.register_parser import RegisterParser
 from multibus.codec.value_decode import apply_corrections
+from multibus.transports.driver import prepared
 from multibus.core import why as _why
 from multibus.transports.health import health
 
@@ -1280,6 +1281,7 @@ class SeplosV2Client:
     stop = disconnect
 
     def update_registers(self, registers: list, poll_groups: dict = None) -> None:
+        registers = prepared(self, registers)
         with self._lock:
             self.registers = registers or []
             if poll_groups is not None:

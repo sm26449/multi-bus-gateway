@@ -1,0 +1,914 @@
+{
+ "titles": {
+  "s1": "What you need",
+  "s2": "Installing with Docker",
+  "s4": "Every page, in order",
+  "s5": "Devices and device templates",
+  "s14": "Direct register writes",
+  "s14b": "Commands",
+  "s14c": "Rules",
+  "s19": "Troubleshooting, the whole table",
+  "s13": "Diagnostics: monitor and probes",
+  "s18c": "What the others see when a source is lost",
+  "s11c": "Power quality (Janitza)",
+  "s11d": "OPC UA for SCADA",
+  "s18b": "On a Raspberry Pi",
+  "s15": "Backups and going back",
+  "s17": "Status, metrics and events",
+  "s6": "Measurements, polling and thresholds",
+  "s7": "Calculated fields",
+  "s11": "Virtual meters",
+  "r1": "Replacing a broken device",
+  "g9": "Diagnostics — Register probe",
+  "g18": "Add a device, step by step",
+  "g13": "Settings — Backup & Restore"
+ },
+ "areas": [
+  {
+   "t": "First steps",
+   "icon": "bi-flag",
+   "s": [
+    "s1",
+    "s2",
+    "s3",
+    "s4"
+   ]
+  },
+  {
+   "t": "Devices",
+   "icon": "bi-cpu",
+   "s": [
+    "s5",
+    "s5b",
+    "r1",
+    "s5c",
+    "s6",
+    "s7"
+   ]
+  },
+  {
+   "t": "Where the values go",
+   "icon": "bi-broadcast",
+   "s": [
+    "s8",
+    "s9",
+    "s10",
+    "s11",
+    "s11d",
+    "s18c"
+   ]
+  },
+  {
+   "t": "Commands and rules",
+   "icon": "bi-sliders2",
+   "s": [
+    "s14b",
+    "s14c",
+    "s14"
+   ]
+  },
+  {
+   "t": "Keeping watch",
+   "icon": "bi-activity",
+   "s": [
+    "s12",
+    "s17",
+    "s13",
+    "s11c"
+   ]
+  },
+  {
+   "t": "Administration",
+   "icon": "bi-shield-lock",
+   "s": [
+    "s15",
+    "s16",
+    "s18",
+    "s18b"
+   ]
+  },
+  {
+   "t": "Separate modules",
+   "icon": "bi-puzzle",
+   "s": [
+    "s11e",
+    "s11b"
+   ]
+  },
+  {
+   "t": "Pages of the interface",
+   "icon": "bi-window",
+   "s": [
+    "g1",
+    "g2",
+    "g3",
+    "g4",
+    "g5",
+    "g6",
+    "g7",
+    "g8",
+    "g9",
+    "g10",
+    "g11",
+    "g12",
+    "g13",
+    "g14",
+    "g15",
+    "g16",
+    "g17",
+    "g18",
+    "g19",
+    "g20",
+    "g21",
+    "g22",
+    "g23",
+    "g24",
+    "g25",
+    "g26",
+    "g27",
+    "g28",
+    "g29",
+    "g30"
+   ]
+  }
+ ],
+ "common": [
+  "s19-p1",
+  "s19-p2",
+  "s19-p14",
+  "s19-p7",
+  "s19-p5",
+  "s14c-5-p4"
+ ],
+ "same": {
+  "password": "login",
+  "phone": "alerts",
+  "sms": "klopot",
+  "wifi": "reconnect",
+  "copy": "backup",
+  "save": "backup",
+  "ha": "home assistant",
+  "homeassistant": "home assistant",
+  "sensor": "measurement",
+  "battery": "bms"
+ },
+ "skip": "how to the a an of on in is it my do i can with for and or not what why from",
+ "guides": [
+  {
+   "id": "guide-device",
+   "t": "Add a device",
+   "d": "From the cable to the first value read",
+   "need": "The device's address (unit id or IP) and the administrator role",
+   "ok": "The device is in the list with a green sign and values that change.",
+   "steps": [
+    {
+     "t": "Open “Add Device”",
+     "d": "In <b>Assets → Devices</b>, the button at the top right.",
+     "show": "devices:add"
+    },
+    {
+     "t": "Say what it is",
+     "d": "Search the model by name, brand or type and pick its card. Don't know it? Pick <b>I don't know the model — start from the connection</b>."
+    },
+    {
+     "t": "Say how it is reached",
+     "d": "The port, the place of the bus, the protocol and the address. Then the role: <b>Master</b> if the gateway asks, <b>Listen-only</b> if something else already does.",
+     "warn": "Two cannot ask on one bus. If an inverter already reads the meter, pick Listen-only."
+    },
+    {
+     "t": "Check the values",
+     "d": "The gateway does one test read and shows what it got. It writes nothing to the device. “Looks byte-swapped” means the byte order of the template does not fit."
+    },
+    {
+     "t": "Name it and save",
+     "d": "The name can change any time. <b>The id cannot:</b> its topics and its history are named after it."
+    },
+    {
+     "t": "Look at the first reading",
+     "d": "Press <b>Open it</b>. The device is read; writes stay locked until you unlock them in ⋯."
+    }
+   ],
+   "icon": "bi-plus-circle",
+   "more": [
+    "s5-2",
+    "s5-1",
+    "s5-5"
+   ]
+  },
+  {
+   "id": "guide-rule",
+   "t": "Make a rule",
+   "d": "Start, stop or limit something by a value",
+   "need": "A command enabled on the device the rule drives",
+   "ok": "The row of the rule says “Armed”, and “Asks for” and “Device has” show the same value.",
+   "steps": [
+    {
+     "t": "Check that it has a command",
+     "d": "A rule can only drive a device with an enabled command. If it has none, start with the guide “Enable a command”.",
+     "guide": "guide-command"
+    },
+    {
+     "t": "Press “New rule”",
+     "d": "In <b>Automations</b>, at the top right.",
+     "show": "rules:new"
+    },
+    {
+     "t": "Pick the kind",
+     "d": "<b>Condition</b>: something is true or not. <b>Steps</b>: several thresholds, each with its value. <b>Trim</b>: little by little, until the value is inside a band."
+    },
+    {
+     "t": "Write what it watches and what it asks for",
+     "d": "Pick the live values and the thresholds. <b>Preview now</b> shows what it would decide at this moment, and sends nothing."
+    },
+    {
+     "t": "Save it and leave it in shadow",
+     "d": "A new rule always starts <b>in shadow</b>: it decides and writes that down, but commands nothing. Leave it a day and read its decisions."
+    },
+    {
+     "t": "Arm it",
+     "d": "When the decisions are the ones you wanted, press <b>Arm…</b>. From now on it commands for real.",
+     "warn": "Read the confirmation: it says which device it commands and which other rules command it too."
+    }
+   ],
+   "icon": "bi-sliders2",
+   "more": [
+    "s14c-1",
+    "s14c-3",
+    "s14c-4"
+   ]
+  },
+  {
+   "id": "guide-command",
+   "t": "Enable a command",
+   "d": "So you can start or limit a device from MBG",
+   "need": "The administrator role and a template that has commands",
+   "ok": "The last result of the command is the one asked for, and the device confirms it.",
+   "steps": [
+    {
+     "t": "Allow writes",
+     "d": "Three things are needed: writes on in the security settings, a login or an API key, and the device unlocked (⋯ → <b>Unlock writes…</b>).",
+     "show": "settings:security"
+    },
+    {
+     "t": "Open “Commands & bindings…”",
+     "d": "In the ⋯ menu of the device. If the template has no commands, the list is empty.",
+     "show": "devices:menu"
+    },
+    {
+     "t": "Try it with “Test”",
+     "d": "It reads the device and shows exactly what would be written. It writes nothing, so it works before the command is enabled."
+    },
+    {
+     "t": "Enable it and save",
+     "d": "Tick <b>Enabled on this device</b>, then <b>Save</b>."
+    },
+    {
+     "t": "Run the command",
+     "d": "In the <b>Commands</b> tab, with a small value at first. Watch the device too.",
+     "warn": "The command reaches real equipment."
+    }
+   ],
+   "icon": "bi-send",
+   "more": [
+    "s14b-1",
+    "s14b-4",
+    "s14b-3"
+   ]
+  },
+  {
+   "id": "guide-replace",
+   "t": "Replace a broken device",
+   "d": "Without losing its history, its rules or Home Assistant",
+   "need": "A restore point made before",
+   "ok": "The history goes on in the same place, and the alarm is over.",
+   "steps": [
+    {
+     "t": "Do not delete it",
+     "d": "The history, the rules, the virtual meters and Home Assistant know it by its id. Keep it and change only what differs."
+    },
+    {
+     "t": "Make a restore point",
+     "d": "<b>System → Settings → Backup & Restore</b>.",
+     "show": "settings:backup",
+     "guide": "guide-backup"
+    },
+    {
+     "t": "Stop what commands it",
+     "d": "Put the rules that write to it in shadow and pick ⋯ → <b>Lock writes</b>.",
+     "show": "rules:list"
+    },
+    {
+     "t": "Give the new one the same communication settings",
+     "d": "Address, speed, parity. They are in ⋯ → <b>Show settings</b>.",
+     "warn": "Work inside the electrical panel is for a licensed electrician."
+    },
+    {
+     "t": "Change what differs",
+     "d": "Another address: ⋯ → <b>Edit connection…</b>. Another model: ⋯ → <b>Edit device…</b> → Model.",
+     "show": "devices:menu"
+    },
+    {
+     "t": "Compare, then start the rules again",
+     "d": "Compare two or three values with the device's own screen, the sign of the power too. Then unlock writes and arm the rules."
+    }
+   ],
+   "icon": "bi-arrow-left-right",
+   "more": [
+    "r1"
+   ]
+  },
+  {
+   "id": "guide-ha",
+   "t": "Send the values to Home Assistant",
+   "d": "Over MQTT, without writing the entities by hand",
+   "need": "The address of the MQTT broker, with a user and a password",
+   "ok": "The devices are in Home Assistant and their values change.",
+   "steps": [
+    {
+     "t": "Turn MQTT on",
+     "d": "In <b>System → Settings → MQTT</b>: broker, port, user and password. Save.",
+     "show": "settings:mqtt"
+    },
+    {
+     "t": "Check the connection",
+     "d": "In <b>Status → Outputs</b>, MQTT has to be connected.",
+     "show": "status:outputs"
+    },
+    {
+     "t": "Pick which devices are sent",
+     "d": "On each device, ⋯ → <b>Outputs…</b>: MQTT and Home Assistant on. On a new device they already are.",
+     "show": "devices:menu"
+    },
+    {
+     "t": "Find them in Home Assistant",
+     "d": "They appear by themselves under the MQTT integration, one device with its sensors each.",
+     "warn": "Home Assistant has to use the same broker."
+    }
+   ],
+   "icon": "bi-house",
+   "more": [
+    "s8"
+   ]
+  },
+  {
+   "id": "guide-meter",
+   "t": "Make a virtual meter",
+   "d": "So an inverter reads the values from MBG as from a meter",
+   "need": "A free port between 1502 and 1512",
+   "ok": "The log shows frequent requests, without errors.",
+   "steps": [
+    {
+     "t": "Pick the emulation",
+     "d": "The meter the other system expects: EM24 for a Victron, Smart Meter TS for a Fronius, for example."
+    },
+    {
+     "t": "Add the instance",
+     "d": "In <b>Assets → Virtual Meters</b>: the emulation, a free port and the source device. It starts disabled.",
+     "show": "vmeters:add"
+    },
+    {
+     "t": "Pick what it answers when the source is silent",
+     "d": "For a system that controls something, pick <b>fail</b>: it refuses to serve old values."
+    },
+    {
+     "t": "Try it in parallel",
+     "d": "Enable it and read it with something other than the final system. Compare it with the real meter.",
+     "warn": "A virtual meter can drive an inverter. Do not skip this step."
+    },
+    {
+     "t": "Move the real system to it",
+     "d": "Only now put the address and the port into the Victron or the Fronius, and watch the <b>Logs</b> tab."
+    }
+   ],
+   "icon": "bi-speedometer2",
+   "more": [
+    "s11"
+   ]
+  },
+  {
+   "id": "guide-backup",
+   "t": "Make a copy and go back to it",
+   "d": "Before a big change or a move",
+   "need": "The administrator role",
+   "ok": "The snapshot is in the list with your note, and the file is kept somewhere else.",
+   "steps": [
+    {
+     "t": "Open “Backup & Restore”",
+     "d": "In <b>System → Settings</b>.",
+     "show": "settings:backup"
+    },
+    {
+     "t": "Make a snapshot with a note",
+     "d": "It is a point to go back to on the same gateway. One is also made by itself at every change."
+    },
+    {
+     "t": "Download a file too",
+     "d": "The <b>export</b> is for another machine, or for the day the disk breaks. Keep it somewhere else.",
+     "warn": "Without secrets, as it comes by default, the passwords have to be typed again after a restore."
+    },
+    {
+     "t": "To go back, compare first",
+     "d": "Any snapshot can be compared with what you have now. See exactly what would change, then restore.",
+     "warn": "Leave “Lock all writes” ticked. It also stops the armed rules until you unlock."
+    }
+   ],
+   "icon": "bi-archive",
+   "more": [
+    "s15"
+   ]
+  },
+  {
+   "id": "guide-alert",
+   "t": "Get a message when something is wrong",
+   "d": "The list of alarms works by itself, the message to your phone does not",
+   "need": "A service that carries the message: Klopot, an MQTT topic or a web address",
+   "ok": "The test alert reached your phone.",
+   "steps": [
+    {
+     "t": "Turn alerts on",
+     "d": "In <b>System → Settings → Alerts</b>. They are off on a new install.",
+     "show": "settings:alerts"
+    },
+    {
+     "t": "Say where they go",
+     "d": "Klopot for SMS, Telegram and e-mail, or MQTT and a webhook for your own automations."
+    },
+    {
+     "t": "Pick what matters to you",
+     "d": "Devices that go down, their own alarms and the virtual meters speak as soon as alerts are on. Serial buses and thresholds have their own switch, off on a new install.",
+     "warn": "A crossed threshold reaches MQTT and the webhook, not Klopot."
+    },
+    {
+     "t": "Press “Test”",
+     "d": "It sends a test alert on every path that is on and says whether it left."
+    }
+   ],
+   "icon": "bi-bell",
+   "more": [
+    "s12"
+   ]
+  }
+ ],
+ "shows": {
+  "devices:add": "Press here to add a device.",
+  "devices:menu": "The ⋯ menu of the device: its connection, outputs, commands and writes.",
+  "rules:new": "Press here to make a rule.",
+  "rules:list": "The rules are here. Open one and put it in shadow with the buttons at its top.",
+  "settings:mqtt": "The MQTT tab, with the broker and its switch.",
+  "settings:backup": "The snapshots and the export are here.",
+  "settings:security": "The login and the permission to write are here.",
+  "settings:alerts": "Here you turn alerts on and pick where they go.",
+  "status:outputs": "Here you see whether MQTT and InfluxDB are connected.",
+  "vmeters:add": "Pick the emulation and press here to add a virtual meter."
+ },
+ "pages": {
+  "dashboard": {
+   "t": "Dashboard",
+   "p": "What the installation does now. A click on a device opens its values.",
+   "g": [],
+   "s": [
+    "g1",
+    "s4",
+    "s18c"
+   ],
+   "q": [
+    "s19-p1",
+    "s5b-6-p5",
+    "a1-p1"
+   ]
+  },
+  "actions": {
+   "t": "Actions",
+   "p": "The commands you give most often, one press away. An action with a duration ends by itself, with the safe value of the command.",
+   "g": [
+    "guide-command"
+   ],
+   "s": [
+    "g25",
+    "g21",
+    "s14b",
+    "s14b-4"
+   ],
+   "q": [
+    "s19-p14",
+    "s14b-5-p2",
+    "s14b-5-p3"
+   ]
+  },
+  "history": {
+   "t": "History",
+   "p": "The chart of any measurement kept in InfluxDB. Pick the measurements on the left and the time range at the top.",
+   "g": [],
+   "s": [
+    "g3",
+    "s9",
+    "s6"
+   ],
+   "q": [
+    "a5-p2",
+    "a5-p3",
+    "s19-p8"
+   ]
+  },
+  "energy": {
+   "t": "Energy",
+   "p": "The energy totals by day, from the counters picked under “Fields”.",
+   "g": [],
+   "s": [
+    "g26",
+    "s4",
+    "s9"
+   ],
+   "q": [
+    "a5-p2",
+    "s5b-6-p6"
+   ]
+  },
+  "alarms": {
+   "t": "Alarms",
+   "p": "What is wrong now, and what happened that nobody has acknowledged. To acknowledge says you saw it; it repairs and stops nothing.",
+   "g": [
+    "guide-alert"
+   ],
+   "s": [
+    "s12",
+    "s19"
+   ],
+   "q": [
+    "a1-p1",
+    "a1-p2",
+    "a2-p1",
+    "a5-p1",
+    "a4-p1"
+   ]
+  },
+  "devices": {
+   "t": "Devices",
+   "p": "Every device the gateway reads, with its state. A click on a row opens it; all that changes it is in the ⋯ menu.",
+   "g": [
+    "guide-device",
+    "guide-replace",
+    "guide-command"
+   ],
+   "s": [
+    "g4",
+    "s5-2",
+    "s5-1",
+    "s6",
+    "s7"
+   ],
+   "q": [
+    "s19-p1",
+    "s19-p2",
+    "s19-p3",
+    "a2-p1",
+    "s19-p18"
+   ]
+  },
+  "device": {
+   "t": "The device's page",
+   "p": "The values, commands and settings of one device. All that changes it is in the ⋯ menu at the top right.",
+   "g": [
+    "guide-command",
+    "guide-replace",
+    "guide-ha"
+   ],
+   "s": [
+    "g20",
+    "s6",
+    "s14b",
+    "s5c"
+   ],
+   "q": [
+    "s19-p1",
+    "s19-p2",
+    "s19-p15",
+    "s19-p14",
+    "s19-p16"
+   ]
+  },
+  "installation": {
+   "t": "The installation's page",
+   "p": "Several units read through one device, with their totals.",
+   "g": [
+    "guide-replace"
+   ],
+   "s": [
+    "g19",
+    "s5b",
+    "s5b-3",
+    "s5b-5"
+   ],
+   "q": [
+    "s5b-6-p2",
+    "s5b-6-p3",
+    "s5b-6-p5",
+    "s5b-6-p6",
+    "s5b-6-p7"
+   ]
+  },
+  "templates": {
+   "t": "Templates",
+   "p": "A template tells the gateway how a model of device is read and commanded.",
+   "g": [
+    "guide-device"
+   ],
+   "s": [
+    "g5",
+    "s5",
+    "s5-3",
+    "s6-1"
+   ],
+   "q": [
+    "s19-p2",
+    "s14b-5-p1"
+   ]
+  },
+  "vmeters": {
+   "t": "Virtual Meters",
+   "p": "A virtual meter serves the values of a device as an ordinary Modbus meter. An inverter can read it as its own.",
+   "g": [
+    "guide-meter"
+   ],
+   "s": [
+    "g7",
+    "s11",
+    "s18c"
+   ],
+   "q": [
+    "s19-p5",
+    "s19-p6",
+    "a3-p1",
+    "a3-p2",
+    "a3-p3"
+   ]
+  },
+  "vbms": {
+   "t": "Virtual BMS",
+   "p": "Several batteries shown to an inverter as one. It is experimental: do not arm it on an inverter in service.",
+   "g": [],
+   "s": [
+    "g24",
+    "s11e",
+    "s5-5"
+   ],
+   "q": [
+    "s19-p19"
+   ]
+  },
+  "points": {
+   "t": "Point list",
+   "p": "Every measurement: where it is read, under which name it goes out and what it says now. For mapping it into another system.",
+   "g": [],
+   "s": [
+    "s4",
+    "s6-1"
+   ],
+   "q": []
+  },
+  "drm": {
+   "t": "DRM",
+   "p": "What each contact of the grid operator's equipment asks of the whole plant, and what was asked until now. The page writes to no device; the rules named on it do.",
+   "g": [],
+   "s": [
+    "g30",
+    "s5-8"
+   ],
+   "q": []
+  },
+  "check": {
+   "t": "Installation check",
+   "p": "Finds clamps on the wrong phase or turned round, wrong scales and signs, from the values the gateway already has. It asks no device anything and changes nothing.",
+   "g": [],
+   "s": [
+    "g27",
+    "s5-7"
+   ],
+   "q": []
+  },
+  "rules": {
+   "t": "Automations",
+   "p": "A rule watches live values and commands a device. A new one starts in shadow: it decides and says so, and commands nothing until you arm it.",
+   "g": [
+    "guide-rule",
+    "guide-command"
+   ],
+   "s": [
+    "g22",
+    "s14c-1",
+    "s14c-4",
+    "s14c-2"
+   ],
+   "q": [
+    "s14c-5-p1",
+    "s14c-5-p4",
+    "s14c-5-p6",
+    "s14c-5-p2",
+    "a4-p1"
+   ]
+  },
+  "rule": {
+   "t": "The rule's page",
+   "p": "What the rule asks for now and why, what it decided before, and what it was before the last change.",
+   "g": [
+    "guide-rule"
+   ],
+   "s": [
+    "g22",
+    "s14c-3",
+    "s14c-4"
+   ],
+   "q": [
+    "s14c-5-p4",
+    "s14c-5-p8",
+    "s14c-5-p9",
+    "s14c-5-p2",
+    "s14c-5-p7"
+   ]
+  },
+  "status": {
+   "t": "Status",
+   "p": "What needs attention now, and the state of every connection.",
+   "g": [
+    "guide-alert"
+   ],
+   "s": [
+    "g6",
+    "s17",
+    "s18c"
+   ],
+   "q": [
+    "a5-p1",
+    "a5-p2",
+    "a6-p1",
+    "a1-p1"
+   ]
+  },
+  "diagnostics": {
+   "t": "Diagnostics",
+   "p": "What goes over the bus, and what a device answers to a test read. The probes read, they do not write.",
+   "g": [],
+   "s": [
+    "g8",
+    "s13",
+    "s5-1"
+   ],
+   "q": [
+    "a2-p1",
+    "a2-p2",
+    "s19-p20",
+    "s19-p17"
+   ]
+  },
+  "config/mqtt": {
+   "t": "Settings: MQTT",
+   "p": "The broker the values are sent to. Home Assistant and other programs take them from there.",
+   "g": [
+    "guide-ha"
+   ],
+   "s": [
+    "g11",
+    "s8",
+    "s18c"
+   ],
+   "q": [
+    "a5-p1",
+    "s19-p7",
+    "s14b-5-p8"
+   ]
+  },
+  "config/influxdb": {
+   "t": "Settings: InfluxDB",
+   "p": "The database the history is kept in.",
+   "g": [],
+   "s": [
+    "g12",
+    "s9"
+   ],
+   "q": [
+    "a5-p2",
+    "a5-p3",
+    "a5-p6",
+    "a6-p1"
+   ]
+  },
+  "config/backup": {
+   "t": "Settings: Backup & Restore",
+   "p": "Points to go back to, and files to keep somewhere else.",
+   "g": [
+    "guide-backup"
+   ],
+   "s": [
+    "g13",
+    "s15"
+   ],
+   "q": [
+    "s19-p13",
+    "a6-p2",
+    "a6-p3"
+   ]
+  },
+  "config/security": {
+   "t": "Settings: Security",
+   "p": "Who reaches the gateway, who signs in, and what the gateway may write.",
+   "g": [
+    "guide-command"
+   ],
+   "s": [
+    "g14",
+    "s16",
+    "s16-1",
+    "s16-4",
+    "s16-6"
+   ],
+   "q": [
+    "s19-p10",
+    "s19-p11",
+    "s19-p9",
+    "s19-p12",
+    "s19-p14"
+   ]
+  },
+  "config/alerts": {
+   "t": "Settings: Alerts",
+   "p": "What the gateway tells you by itself and where the message goes. On a new install nothing is sent.",
+   "g": [
+    "guide-alert"
+   ],
+   "s": [
+    "g16",
+    "s12"
+   ],
+   "q": [
+    "a1-p4",
+    "a1-p2"
+   ]
+  },
+  "config/general": {
+   "t": "Settings: General",
+   "p": "The time zone of the reports, the colours of the phases and other settings of the whole gateway.",
+   "g": [],
+   "s": [
+    "g17",
+    "s18",
+    "s17"
+   ],
+   "q": [
+    "s19-p4"
+   ]
+  },
+  "config/can": {
+   "t": "Settings: CAN",
+   "p": "The mode of each CAN interface. Listen-only only listens; only Transmit can send.",
+   "g": [],
+   "s": [
+    "g23",
+    "s5-5",
+    "s11e"
+   ],
+   "q": [
+    "s19-p19"
+   ]
+  },
+  "config/opcua": {
+   "t": "Settings: OPC UA",
+   "p": "The server a SCADA or an HMI panel reads the same values from.",
+   "g": [],
+   "s": [
+    "s11d"
+   ],
+   "q": []
+  },
+  "config/modbus": {
+   "t": "Settings: Modbus",
+   "p": "How much a test read may load a bus.",
+   "g": [],
+   "s": [
+    "s6-2",
+    "s5-2"
+   ],
+   "q": [
+    "s5b-6-p4"
+   ]
+  },
+  "config/plant": {
+   "t": "Settings: Site",
+   "p": "Where the installation is, how it is connected and what stands on it. The sun in formulas, the night of the inverters and the notes for whoever comes next are taken from here.",
+   "g": [],
+   "s": [
+    "g29",
+    "s5c"
+   ],
+   "q": []
+  },
+  "config/modules": {
+   "t": "Settings: Modules",
+   "p": "Services installed beside this gateway, each from its own image, and whether they answer.",
+   "g": [],
+   "s": [
+    "s11b"
+   ],
+   "q": []
+  }
+ }
+}

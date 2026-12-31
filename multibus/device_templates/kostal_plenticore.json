@@ -1,0 +1,1092 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "kostal_plenticore",
+    "name": "Kostal Plenticore inverter",
+    "vendor": "Kostal",
+    "model": "PLENTICORE plus, PLENTICORE G2/G3, PLENTICORE BI, PIKO IQ",
+    "kind": "inverter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Kostal PLENTICORE hybrid or PV inverter over Modbus TCP with Kostal's own register map, read-only: identity, inverter state, AC power per phase and total, DC inputs, battery (SOC, voltage, current, power, temperature, cycles), the energy meter at the grid connection, house load by source and energy counters. The register numbers in Kostal's document are protocol addresses, used as they are; function code 3. Word order: low word first (CDAB), which is Kostal's factory setting 'little-endian (CDAB) Standard Modbus'; if the inverter is set to 'big-endian (ABCD) Sunspec', change the device's word order too. Connection: turn Modbus on in the inverter's web interface: Settings, Modbus / SunSpec (TCP); port 1502, unit ID 71 (can be changed there). Keep to one Modbus client. Sign: battery current and power are inverted to + charging; the grid meter is + import already when it is installed at the grid connection. Models: a PLENTICORE BI is a battery inverter without PV inputs, a PIKO IQ or a PLENTICORE without a battery has no battery: those values mean nothing there. Needs firmware UI 01.30 (first generation), SW 02.22 (G2) or SW 3.07.10 (G3) or newer for the whole map.",
+    "source_document": "KOSTAL 'Interface description MODBUS (TCP) & SunSpec', edition 11/2026 (https://www.kostal-solar-electric.com/fileadmin/downloadcenter/kse/BA/Protokollbeschreibung/BA_KOSTAL_Interface_MODBUS-TCP_SunSpec_with_Control.pdf) and the 2020 edition; cross-read against HerrHozi/Kostal (https://github.com/HerrHozi/Kostal), CrunkA3/ha_kostal_plenticore_modbus (https://github.com/CrunkA3/ha_kostal_plenticore_modbus), kilianknoll/kostal-modbusquery (https://github.com/kilianknoll/kostal-modbusquery) and evcc template kostal-plenticore-gen2 (https://github.com/evcc-io/evcc). Not yet tried on a device.",
+    "protocol": {
+      "transports": [
+        "tcp"
+      ],
+      "byte_order": "little",
+      "default_unit_id": 71,
+      "max_registers_per_read": 64
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 10,
+        "description": "AC, meter, DC and battery values"
+      },
+      "fast2": {
+        "interval": 10,
+        "description": "PV power, a read of its own"
+      },
+      "normal": {
+        "interval": 30,
+        "description": "status, temperatures, cycles"
+      },
+      "normal2": {
+        "interval": 60,
+        "description": "battery work capacity, a read of its own"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "yield and load counters"
+      },
+      "energy2": {
+        "interval": 60,
+        "description": "battery and per-input counters, a read of their own"
+      },
+      "static": {
+        "interval": 3600,
+        "description": "identity, maximum power"
+      }
+    },
+    "categories": {
+      "ac": {
+        "label": "AC measurements",
+        "order": 1
+      },
+      "grid": {
+        "label": "Grid connection",
+        "order": 2
+      },
+      "battery": {
+        "label": "Battery",
+        "order": 3
+      },
+      "pv": {
+        "label": "PV strings",
+        "order": 4
+      },
+      "dc": {
+        "label": "DC side",
+        "order": 5
+      },
+      "load": {
+        "label": "House load",
+        "order": 6
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 7
+      },
+      "temperature": {
+        "label": "Temperatures",
+        "order": 8
+      },
+      "status": {
+        "label": "Status",
+        "order": 9
+      },
+      "identity": {
+        "label": "Device identity",
+        "order": 10
+      }
+    },
+    "canonical": false,
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the inverter's own display before you rely on them."
+      },
+      {
+        "level": "warning",
+        "text": "Word order: this template expects the factory setting 'little-endian (CDAB)'. If voltages or powers are absurd, look at Settings, Modbus / SunSpec in the inverter's web interface and set the same order on the device here."
+      },
+      {
+        "level": "warning",
+        "text": "battery_power must be positive while the battery charges: Kostal documents the sign for the battery current only.",
+        "fields": [
+          "battery_power",
+          "battery_current"
+        ]
+      },
+      {
+        "level": "info",
+        "text": "power_grid is the grid power only when the energy meter sits at the grid connection (sensor position 2). In the house-consumption position it is the consumption.",
+        "fields": [
+          "power_grid"
+        ]
+      },
+      {
+        "level": "info",
+        "text": "Setup: web interface, Settings, Modbus / SunSpec (TCP), enable. Port 1502, unit ID 71. Do not connect a second Modbus client."
+      },
+      {
+        "level": "info",
+        "text": "If a read answers 'illegal data address' (a register this model or firmware does not have), set the device's max gap to 0 or list the address in its illegal registers: the other values keep reading."
+      }
+    ],
+    "registers": [
+      {
+        "address": 6,
+        "name": "part_number",
+        "label": "Article number",
+        "unit": "",
+        "data_type": "string:8",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "6. Inverter article number. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 46,
+        "name": "firmware_version",
+        "label": "IO controller software",
+        "unit": "",
+        "data_type": "string:8",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "46. Software version of the IO controller (IOC). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 768,
+        "name": "model",
+        "label": "Product name",
+        "unit": "",
+        "data_type": "string:32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "768. Product name, for example PLENTICORE plus. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 800,
+        "name": "power_class",
+        "label": "Power class",
+        "unit": "",
+        "data_type": "string:32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "800. Power class, for example 10. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 559,
+        "name": "serial",
+        "label": "Serial number",
+        "unit": "",
+        "data_type": "string:16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "559. Inverter serial number. Source: KOSTAL interface description, editions 2020 and 2026 (no second independent source).",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 535,
+        "name": "manufacturer",
+        "label": "Manufacturer",
+        "unit": "",
+        "data_type": "string:16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "535. Inverter manufacturer. Source: KOSTAL interface description, editions 2020 and 2026 (no second independent source).",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 531,
+        "name": "rated_power",
+        "label": "Maximum power",
+        "unit": "W",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "531. Inverter maximum power. KOSTAL lists a scale factor for it in 532, not applied here. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against evcc template kostal-plenticore-gen2.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 56,
+        "name": "vendor_state",
+        "label": "Inverter state",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "normal",
+        "description": "56. Inverter state code (text in status_text). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against ha_kostal_plenticore_modbus."
+      },
+      {
+        "address": 98,
+        "name": "temperature",
+        "label": "Controller temperature",
+        "unit": "°C",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "temperature",
+        "poll_group": "normal",
+        "description": "98. Temperature of the controller board. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 100,
+        "name": "power_dc",
+        "label": "Total DC power",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "dc",
+        "poll_group": "fast",
+        "description": "100. Total DC power. For PV only use power_pv (1066). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 106,
+        "name": "load_from_battery",
+        "label": "Load covered by battery",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "load",
+        "poll_group": "fast",
+        "description": "106. Home own consumption from battery. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 108,
+        "name": "load_from_grid",
+        "label": "Load covered by grid",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "load",
+        "poll_group": "fast",
+        "description": "108. Home own consumption from grid. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 116,
+        "name": "load_from_pv",
+        "label": "Load covered by PV",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "load",
+        "poll_group": "fast",
+        "description": "116. Home own consumption from PV. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 110,
+        "name": "load_energy_from_battery",
+        "label": "Load energy from battery",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "110. Total home consumption, battery. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "monotonic": true
+      },
+      {
+        "address": 112,
+        "name": "load_energy_from_grid",
+        "label": "Load energy from grid",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "112. Total home consumption, grid. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "monotonic": true
+      },
+      {
+        "address": 114,
+        "name": "load_energy_from_pv",
+        "label": "Load energy from PV",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "114. Total home consumption, PV. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "monotonic": true
+      },
+      {
+        "address": 118,
+        "name": "load_energy_total",
+        "label": "Load energy (total)",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "118. Total home consumption. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "monotonic": true
+      },
+      {
+        "address": 120,
+        "name": "insulation_resistance",
+        "label": "Insulation resistance",
+        "unit": "Ohm",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "normal",
+        "description": "120. Isolation resistance. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 150,
+        "name": "power_factor_total",
+        "label": "Power factor",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "150. Actual cos phi. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 152,
+        "name": "frequency",
+        "label": "Grid frequency",
+        "unit": "Hz",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "152. Grid frequency. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 154,
+        "name": "current_l1",
+        "label": "L1 current",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "154. Current phase 1. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 156,
+        "name": "power_active_l1",
+        "label": "L1 active power",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "156. Active power phase 1. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 158,
+        "name": "voltage_l1_n",
+        "label": "L1-N voltage",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "158. Voltage phase 1. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 160,
+        "name": "current_l2",
+        "label": "L2 current",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "160. Current phase 2. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 162,
+        "name": "power_active_l2",
+        "label": "L2 active power",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "162. Active power phase 2. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 164,
+        "name": "voltage_l2_n",
+        "label": "L2-N voltage",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "164. Voltage phase 2. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 166,
+        "name": "current_l3",
+        "label": "L3 current",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "166. Current phase 3. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 168,
+        "name": "power_active_l3",
+        "label": "L3 active power",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "168. Active power phase 3. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 170,
+        "name": "voltage_l3_n",
+        "label": "L3-N voltage",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "170. Voltage phase 3. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 172,
+        "name": "power_active_total",
+        "label": "Active power",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "172. Total AC active power of the inverter. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 174,
+        "name": "power_reactive_total",
+        "label": "Reactive power",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "174. Total AC reactive power. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 178,
+        "name": "power_apparent_total",
+        "label": "Apparent power",
+        "unit": "VA",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "178. Total AC apparent power. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 194,
+        "name": "cycles",
+        "label": "Battery cycles",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "normal",
+        "description": "194. Number of battery cycles. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 200,
+        "name": "battery_current",
+        "label": "Battery current",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "scale": -1,
+        "description": "200. Actual battery current. KOSTAL counts - for charge and + for discharge; inverted here: + charging. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 210,
+        "name": "soc",
+        "label": "State of charge",
+        "unit": "%",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "description": "210. Actual state of charge. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 214,
+        "name": "battery_temperature",
+        "label": "Battery temperature",
+        "unit": "°C",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "normal",
+        "description": "214. Battery temperature. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 216,
+        "name": "pack_voltage",
+        "label": "Battery voltage",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "description": "216. Battery voltage. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 582,
+        "name": "battery_power",
+        "label": "Battery power",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "scale": -1,
+        "description": "582. Actual battery charge/discharge power. KOSTAL does not state the sign here; taken as for the current in 200 (+ discharge) and inverted: + charging. KOSTAL lists a scale factor for it in 576, not applied here. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against kilianknoll/kostal-modbusquery."
+      },
+      {
+        "address": 222,
+        "name": "grid_current_l1",
+        "label": "Meter L1 current",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "description": "222. Current phase 1 (powermeter). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 224,
+        "name": "grid_power_l1",
+        "label": "Meter L1 power",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "description": "224. Active power phase 1 (powermeter). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 230,
+        "name": "grid_voltage_l1",
+        "label": "Meter L1 voltage",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "description": "230. Voltage phase 1 (powermeter). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 232,
+        "name": "grid_current_l2",
+        "label": "Meter L2 current",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "description": "232. Current phase 2 (powermeter). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 234,
+        "name": "grid_power_l2",
+        "label": "Meter L2 power",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "description": "234. Active power phase 2 (powermeter). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 240,
+        "name": "grid_voltage_l2",
+        "label": "Meter L2 voltage",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "description": "240. Voltage phase 2 (powermeter). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 242,
+        "name": "grid_current_l3",
+        "label": "Meter L3 current",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "description": "242. Current phase 3 (powermeter). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 244,
+        "name": "grid_power_l3",
+        "label": "Meter L3 power",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "description": "244. Active power phase 3 (powermeter). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 250,
+        "name": "grid_voltage_l3",
+        "label": "Meter L3 voltage",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "description": "250. Voltage phase 3 (powermeter). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 252,
+        "name": "power_grid",
+        "label": "Grid power",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "description": "252. Total active power (powermeter). With the meter at the grid connection (sensor position 2): + supply from the grid, - feed-in, the gateway convention. With sensor position 1 this is the house consumption. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 254,
+        "name": "grid_reactive_power",
+        "label": "Meter reactive power",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "description": "254. Total reactive power (powermeter). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 258,
+        "name": "current_dc_mppt1",
+        "label": "DC1 current",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "description": "258. Current DC1. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 260,
+        "name": "power_dc_mppt1",
+        "label": "DC1 power",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "description": "260. Power DC1. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 266,
+        "name": "voltage_dc_mppt1",
+        "label": "DC1 voltage",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "description": "266. Voltage DC1. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 268,
+        "name": "current_dc_mppt2",
+        "label": "DC2 current",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "description": "268. Current DC2. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 270,
+        "name": "power_dc_mppt2",
+        "label": "DC2 power",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "description": "270. Power DC2. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 276,
+        "name": "voltage_dc_mppt2",
+        "label": "DC2 voltage",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "description": "276. Voltage DC2. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 278,
+        "name": "current_dc_mppt3",
+        "label": "DC3 current",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "description": "278. Current DC3. On a hybrid the third input can be the battery connection. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 280,
+        "name": "power_dc_mppt3",
+        "label": "DC3 power",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "description": "280. Power DC3. On a hybrid the third input can be the battery connection. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 286,
+        "name": "voltage_dc_mppt3",
+        "label": "DC3 voltage",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "description": "286. Voltage DC3. On a hybrid the third input can be the battery connection. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 320,
+        "name": "energy_active_generated",
+        "label": "Total yield",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "320. Total yield. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "monotonic": true
+      },
+      {
+        "address": 322,
+        "name": "energy_today",
+        "label": "Yield today",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "322. Daily yield. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "daily": true
+      },
+      {
+        "address": 324,
+        "name": "energy_year",
+        "label": "Yield this year",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "324. Yearly yield. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 326,
+        "name": "energy_month",
+        "label": "Yield this month",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "326. Monthly yield. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 1046,
+        "name": "battery_energy_charged_dc",
+        "label": "Battery charged, DC side",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy2",
+        "description": "1046. Total DC charge energy (DC side to battery). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "monotonic": true
+      },
+      {
+        "address": 1048,
+        "name": "battery_energy_discharged_dc",
+        "label": "Battery discharged, DC side",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy2",
+        "description": "1048. Total DC discharge energy (DC side from battery). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "monotonic": true
+      },
+      {
+        "address": 1050,
+        "name": "battery_energy_charged_ac",
+        "label": "Battery charged, AC side",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy2",
+        "description": "1050. Total AC charge energy (AC side to battery). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "monotonic": true
+      },
+      {
+        "address": 1052,
+        "name": "battery_energy_to_grid",
+        "label": "Battery to grid",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy2",
+        "description": "1052. Total AC discharge energy (battery to grid). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "monotonic": true
+      },
+      {
+        "address": 1054,
+        "name": "battery_energy_from_grid",
+        "label": "Grid to battery",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy2",
+        "description": "1054. Total AC charge energy (grid to battery). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "monotonic": true
+      },
+      {
+        "address": 1056,
+        "name": "pv_energy_total",
+        "label": "PV energy, DC",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy2",
+        "description": "1056. Total DC PV energy (sum of all PV inputs). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "monotonic": true
+      },
+      {
+        "address": 1058,
+        "name": "energy_dc_mppt1",
+        "label": "PV1 energy",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy2",
+        "description": "1058. Total DC energy from PV1. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "monotonic": true
+      },
+      {
+        "address": 1060,
+        "name": "energy_dc_mppt2",
+        "label": "PV2 energy",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy2",
+        "description": "1060. Total DC energy from PV2. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "monotonic": true
+      },
+      {
+        "address": 1062,
+        "name": "energy_dc_mppt3",
+        "label": "PV3 energy",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy2",
+        "description": "1062. Total DC energy from PV3. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "monotonic": true
+      },
+      {
+        "address": 1064,
+        "name": "ac_energy_to_grid",
+        "label": "AC side to grid",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy2",
+        "description": "1064. Total energy AC side to grid. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal.",
+        "monotonic": true
+      },
+      {
+        "address": 1066,
+        "name": "power_pv",
+        "label": "PV power",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast2",
+        "description": "1066. Total DC power (sum of all PV inputs). Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      },
+      {
+        "address": 1068,
+        "name": "battery_work_capacity",
+        "label": "Battery work capacity",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "normal2",
+        "description": "1068. Battery work capacity. Source: KOSTAL MODBUS (TCP) & SunSpec interface description, cross-read against HerrHozi/Kostal."
+      }
+    ],
+    "calculated": [
+      {
+        "name": "power_load",
+        "label": "House load",
+        "unit": "W",
+        "expr": "0 - (load_from_battery + load_from_grid + load_from_pv)",
+        "poll_group": "fast",
+        "category": "load"
+      },
+      {
+        "name": "status_text",
+        "label": "Status",
+        "expr": "vendor_state",
+        "poll_group": "normal",
+        "topic": "status/text",
+        "influxdb": false,
+        "category": "status",
+        "enum": {
+          "0": "Off",
+          "1": "Initializing",
+          "2": "Insulation measurement",
+          "3": "Grid check",
+          "4": "Starting",
+          "6": "Feeding in",
+          "7": "Throttled",
+          "8": "External switch-off",
+          "9": "Update",
+          "10": "Standby",
+          "11": "Grid synchronization",
+          "12": "Grid pre-check",
+          "13": "Grid switch-off",
+          "14": "Overheating",
+          "15": "Shutdown",
+          "16": "Improper DC voltage",
+          "17": "Emergency supply (ESB)",
+          "18": "Unknown"
+        }
+      },
+      {
+        "name": "status_active",
+        "label": "Feeding in",
+        "expr": "1 if (vendor_state == 6 or vendor_state == 7) else 0",
+        "poll_group": "normal",
+        "topic": "status/active",
+        "measurement": "status",
+        "category": "status"
+      }
+    ]
+  }
+}

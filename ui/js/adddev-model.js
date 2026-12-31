@@ -281,6 +281,7 @@
     // ── a card ────────────────────────────────────────────────────────────
     function badges(tpl) {
         const out = [];
+        if (tpl.maturity === 'preview') out.push('preview');
         if (tpl.listen_only) out.push('listens');
         if (((tpl.setup || {}).count || 0) > 0) out.push('setup');
         if ((tpl.components || []).length) out.push('parts');

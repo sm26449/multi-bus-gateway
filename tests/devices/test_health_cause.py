@@ -167,7 +167,7 @@ def test_a_rule_lists_the_devices_it_reads(tmp_path):
     _cfg, _app_, client, _clock, _rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)})
     r = client.get("/api/rules").json()['rules'][0]
     assert r['reads'] == ['pv-u1']
-    assert client.get("/api/rules/ov-u1").json()['reads'] == ['pv-u1']
+    assert client.get("/api/rules/ov-inv1").json()['reads'] == ['pv-u1']
 
 
 

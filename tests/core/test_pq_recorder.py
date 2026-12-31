@@ -30,7 +30,7 @@ def test_decode_ll_causes():
 
 
 def test_decode_hi_half_rvc():
-    # Observed live on the UMG512 (2026-08-27): reason_hi=0x200000 is a
+    # Observed live on a UMG512: reason_hi=0x200000 is a
     # rapid voltage change on L2, hi=0x1000000 is RVC on pair L1-L2.
     assert decode_reason(0x200000 << 32) == [("rapid_voltage_change_ln", "L2")]
     assert decode_reason(0x1000000 << 32) == [("rapid_voltage_change_ll", "L1-L2")]
@@ -185,7 +185,7 @@ def test_new_event_fires_alert_with_severity(tmp_path):
 
 
 def test_fetch_waveform_live_rejects_wrong_window_data(monkeypatch):
-    # Observed live (2026-08-27): asked for an old window, a busy meter
+    # Observed live: asked for an old window, a busy meter
     # answered with its NEWEST window's samples — same JSON shape, wrong
     # timestamps. Those must be dropped, not returned/archived.
     import multibus.pq_recorder as pq

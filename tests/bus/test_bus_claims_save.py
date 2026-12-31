@@ -148,14 +148,14 @@ def test_a_char_device_is_known_by_its_major_and_minor(monkeypatch):
     import stat
     from multibus import bus_claims
     real = os.stat
-    nodes = {"/dev/ttySEPLOS": (188, 0), "/dev/ttyUSB0": (188, 0), "/dev/ttyUSB1": (188, 1)}
+    nodes = {"/dev/ttyBANK": (188, 0), "/dev/ttyUSB0": (188, 0), "/dev/ttyUSB1": (188, 1)}
 
     def fake(p, *a, **k):
         if p in nodes:
             return SimpleNamespace(st_mode=stat.S_IFCHR | 0o660, st_rdev=os.makedev(*nodes[p]))
         return real(p, *a, **k)
     monkeypatch.setattr(os, "stat", fake)
-    assert bus_claims.canonical_serial("/dev/ttySEPLOS") == bus_claims.canonical_serial("/dev/ttyUSB0")
+    assert bus_claims.canonical_serial("/dev/ttyBANK") == bus_claims.canonical_serial("/dev/ttyUSB0")
     assert bus_claims.canonical_serial("/dev/ttyUSB0") != bus_claims.canonical_serial("/dev/ttyUSB1")
 
 

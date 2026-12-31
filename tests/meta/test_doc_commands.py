@@ -204,6 +204,9 @@ def test_nobody_is_sent_to_a_menu_that_is_gone():
 def test_the_settings_tabs_have_the_names_of_the_page(lang, head):
     words = set(v for v in json.loads((ROOT / f"ui/languages/{lang}.json").read_text(encoding="utf-8")).values()
                 if isinstance(v, str))
+    # a tab whose name is the same in every language is written in the page itself
+    page = (ROOT / "ui/templates/index.html").read_text(encoding="utf-8")
+    words |= {n.strip() for n in re.findall(r'data-cfgtab="[^"]*"[^>]*><i [^>]*></i>([^<]+)</button>', page)}
     bad, seen = [], 0
     for d, t in TEXT.items():
         for m in re.finditer(re.escape(head) + r"([^*→:;,.()|]+)", re.sub(r"\s+", " ", t)):

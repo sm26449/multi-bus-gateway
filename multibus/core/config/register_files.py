@@ -17,9 +17,15 @@ from multibus.core.config.models import (
     PRIMARY_DEVICE_ID, DeviceConfig,
     PollGroup,
     SelectedRegister,
+    writing_source,
 )
 
 logger = logging.getLogger("multibus.core.config")
+
+
+def row_id(reg) -> tuple:
+    """What makes a row the same register: its name, its table and its address."""
+    return (getattr(reg, 'name', ''), getattr(reg, 'register_type', '') or 'holding', int(reg.address))
 
 
 class RegisterFilesMixin:
@@ -298,6 +304,19 @@ class RegisterFilesMixin:
                 seen.add(key)
                 out.append(r)
         return out
+
+    def writing_rows(self, device: DeviceConfig) -> Dict[tuple, SelectedRegister]:
+        """The rows of the source that writes, by ``(name, table, address)``: the only
+        ones an entity may write (HA-SRC-1)."""
+        src = writing_source(device)
+        if src is None:
+            return {}
+        rows = self.load_device_registers(device, source=src if device.sources else None)[0]
+        return {row_id(r): r for r in rows}
+
+    def is_writing_row(self, device: DeviceConfig, reg) -> bool:
+        """Whether this row is the writing source's. With one source there is no other."""
+        return len(device.sources or []) < 2 or row_id(reg) in self.writing_rows(device)
 
     def load_device_registers(self, device: DeviceConfig, source=None, *, shared: bool = False):
         """Return (selected_registers, poll_groups) for a device, or for ONE of

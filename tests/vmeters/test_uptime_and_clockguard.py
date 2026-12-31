@@ -16,8 +16,8 @@
 #
 """Clock-step immunity + per-device connection uptime.
 
-Born from a live incident (2026-07-28): installing chrony stepped the host
-clock +138s and both virtual meters fail-safe-stopped over perfectly fresh
+Born from a live incident: installing chrony stepped the host clock
+by minutes and the virtual meters fail-safe-stopped over perfectly fresh
 data. As of 3.3.x freshness is judged on the MONOTONIC clock (driver 'mono'
 stamps vs time.monotonic()), so it is immune to any wall-clock step by
 construction; the ClockStepGuard survives only to emit a diagnostic event.

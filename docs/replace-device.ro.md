@@ -12,8 +12,7 @@ autorizat.
 
 ## Înainte să îl conectezi pe cel nou
 
-1. Dacă există reguli care scriu în dispozitiv, trece-le în shadow (**Configurare →
-   Reguli**). Blochează-i și scrierile: ⋯ → **Blochează scrierile**.
+1. Dacă există reguli care scriu în dispozitiv, trece-le de probă (**Automatizări**). Blochează-i și scrierile: ⋯ → **Blochează scrierile**.
 2. Pune pe dispozitivul nou aceleași setări de comunicație: adresa (unit id), viteza,
    paritatea și biții de stop, sau adresa IP. Le găsești în dispozitiv, la ⋯ →
    **Arată setările**. Două unități cu aceeași adresă pe o magistrală se încurcă una pe

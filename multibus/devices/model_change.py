@@ -28,7 +28,7 @@ from multibus.devices.device_seed import seed_row, seeded_rows
 
 # how a value is read, measured and decoded: the map's, never carried over
 MAP_KEYS = frozenset(('name', 'address', 'register_type', 'fc', 'data_type', 'json_path', 'topic', 'scale', 'offset',
-                      'scale_from', 'nan', 'monotonic', 'enum', 'bits', 'mask', 'shift', 'unit', 'device_class',
+                      'scale_from', 'nan', 'monotonic', 'part_of', 'enum', 'bits', 'mask', 'shift', 'format', 'unit', 'device_class',
                       'state_class', 'aggregates') + tuple(CAN_FIELDS))
 # what the map proposes and the operator may have changed: kept when changed
 PROPOSED_KEYS = ('label', 'description', 'category', 'poll_group', 'icon', 'entity_category',

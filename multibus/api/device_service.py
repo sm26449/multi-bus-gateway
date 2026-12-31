@@ -29,6 +29,7 @@ from multibus.payload import flag
 from multibus.transports.driver import DeviceDriver
 from multibus.devices.device_validation import _is_serial_path, _serial_host_error
 from multibus.api.validation import _DEVICE_ID_RE, validate_commands, validate_channels
+from multibus.vbms.vbms_manager import pack_field_map
 from multibus.vbms.vbms_registry import taken_by_vbms, vbms_id_error
 from multibus.api.safe_return import ending
 from multibus.devices import client_start
@@ -744,6 +745,9 @@ class DeviceService:
                 modbus_client.update_config(config.modbus)
                 modbus_client.reconnect()
                 registry.client_rebuilt(prim)          # reconnected onto the new wire (ADR-0042)
+            if _pub.mqtt and 'ha_discovery_enabled' in payload:
+                _pub.mqtt.switch_discovery(config.mqtt.ha_discovery_enabled)     # off takes back what was announced
+                _sync_device_discovery()
             if _pub.mqtt and config.mqtt.ha_discovery_enabled:
                 try:
                     _pub.mqtt.publish_ha_discovery()
@@ -1216,6 +1220,19 @@ class DeviceService:
                 except FileNotFoundError:
                     return []
 
+            def _pack_reads(own, pack):
+                # by what the pack is set to read: true also for one that is switched off now
+                pm = pack_field_map(own, _safe_names(pack))
+                return [*pm.fields, *pm.faults]
+
+            def _safe_names(pack):
+                try:
+                    dev = config.get_device(pack)
+                    return None if dev is None else [r.name for r in config.unit_registers(dev, shared=True)]
+                except Exception as e:  # noqa: BLE001 — unreadable is said by _unreadable, not here
+                    logger.debug("the fields of %s are not known: %s", pack, e)
+                    return None
+
             def _vbms():
                 mgr = getattr(app.state, 'vbms_manager', None)
                 live = getattr(mgr, 'instances', None) or {}
@@ -1224,8 +1241,10 @@ class DeviceService:
                     if not isinstance(v, dict) or not v.get('id'):
                         continue
                     inst = live.get(v['id'])
+                    # the names in each pack, not the bank's own: a pack says pack_voltage, the bank voltage
                     out.append({**v, 'armed': bool(inst is not None and inst.armed),
-                                'fields': list((inst.field_map if inst is not None else v.get('field_map') or {}).values())})
+                                'fields': {p: _pack_reads(v.get('field_map'), p)
+                                           for p in v.get('packs') or [] if isinstance(p, str)}})
                 return out
 
             def _unreadable():
@@ -1238,7 +1257,8 @@ class DeviceService:
                 return out
             return Sources(config=config, rules=_rules, sequences=_sequences,
                            vmeter_sources=_vmeter_sources, vmeter_refs=_vmeter_refs, templates=template_registry.all,
-                           attributes=_attributes, vbms=_vbms, calculated=_calculated, unreadable=_unreadable)
+                           attributes=_attributes, vbms=_vbms, calculated=_calculated, unreadable=_unreadable,
+                           drm=lambda: getattr(getattr(app.state, 'drm', None), 'cfg', None) or {})
 
         def _dependents(kind: str, oid: str) -> Dict:
             """The answer, or 503 when a source of references cannot be read —

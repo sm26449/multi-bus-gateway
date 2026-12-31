@@ -16,7 +16,7 @@
 import { chromium } from 'playwright';
 import { watchDialogs } from './lib/dialogs.mjs';
 import { openPage } from './lib/nav.mjs';
-import { ruleOverride } from './lib/rules.mjs';
+import { openRulesList, ruleAction, ruleOverride, ruleText } from './lib/rules.mjs';
 const BASE = process.env.MBG_URL || 'http://127.0.0.1:18090';
 const results = [];
 const check = (name, cond, extra = '') => { results.push({ name, ok: !!cond }); console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${extra ? ' — ' + JSON.stringify(extra) : ''}`); };
@@ -57,38 +57,40 @@ try {
   await m.locator('[data-rule-save]').click(); await page.waitForTimeout(1500);
   const card = content.locator('[data-rule="week-pump"]');
   check('saved in shadow', await card.count() === 1 && /shadow/i.test(await card.innerText()));
-  check('the card reads the schedule', /Mon-Fri 06:00 → 25/.test(await card.innerText()) && /weekend: Sat-Sun 08:00 → 20/.test(await card.innerText()),
-        (await card.innerText()).slice(0, 400));
+  check('its row reads the schedule', /Mon-Fri 06:00 → 25/.test(await card.innerText()), (await card.innerText()).slice(0, 400));
+  const logic = await ruleText(page, 'week-pump', 'logic');
+  check('its page reads the schedule', /Mon-Fri 06:00\s+25 Hz/.test(logic) && /Sat-Sun 08:00\s+20 Hz \(weekend\)/.test(logic), logic.slice(0, 500));
   const raw = (await (await page.request.get(BASE + '/api/rules/week-pump')).json());
   const sch = (raw.rule || raw).schedule;
   check('the API keeps days as numbers', JSON.stringify(sch[0].days) === '[1,2,3,4,5]' && JSON.stringify(sch[2].days) === '[6,7]', JSON.stringify(sch));
   // force, then end it
   answers.push({ value: 30, minutes: 60 });
-  await ruleOverride(page, 'week-pump', 'force'); await page.waitForTimeout(1500);
-  await page.click('#rulesRefreshBtn'); await page.waitForTimeout(1200);
-  check('a force shows on the card with its value and end', /forced value 30 until/i.test(await content.locator('[data-rule="week-pump"]').innerText()),
-        (await content.locator('[data-rule="week-pump"]').innerText()).slice(0, 500));
-  answers.push({ value: '' });
-  await ruleOverride(page, 'week-pump', 'force'); await page.waitForTimeout(1500);
-  await page.click('#rulesRefreshBtn'); await page.waitForTimeout(1200);
-  check('an empty answer ends the force', !/forced value/i.test(await content.locator('[data-rule="week-pump"]').innerText()));
+  await ruleOverride(page, 'week-pump', 'force'); await page.waitForTimeout(2700);
+  let now = await ruleText(page, 'week-pump', 'now');
+  check('a force shows on its page with its value and end', /forced to 30 Hz until \d/i.test(now), now.slice(0, 500));
+  await openRulesList(page);
+  check('…and on its row', /forced to 30 Hz until \d/i.test(await card.innerText()), (await card.innerText()).slice(0, 300));
+  // an entry of its own since 3.108.0: an empty value ends nothing
+  await ruleAction(page, 'week-pump', 'endRuleForce'); await page.waitForTimeout(2700);
+  now = await ruleText(page, 'week-pump', 'now');
+  check('End the force ends it', !/forced to 30/i.test(now) && !(await page.locator('#rpMenu [data-action="endRuleForce"]').count()), now.slice(0, 300));
   // the Romanian page: translated days on the card, the field keeps Mon-Fri
   await page.evaluate(() => { try { localStorage.setItem('mbg-lang', 'ro'); } catch (e) {} });
   await page.reload(); await page.waitForLoadState('networkidle');
   await openPage(page, 'rules'); await page.waitForTimeout(1200);
-  const ro = await content.locator('[data-rule="week-pump"]').innerText();
-  await content.locator('[data-rule="week-pump"] button[data-action="openRuleModal"]').click(); await page.waitForTimeout(800);
-  check('in Romanian the card says Lu-Vi, the field keeps what the server reads', /Lu-Vi 06:00 → 25/.test(ro)
+  const ro = await ruleText(page, 'week-pump', 'logic', 'now');
+  await ruleAction(page, 'week-pump', 'openRuleModal'); await page.waitForTimeout(800);
+  check('in Romanian the page says Lu-Vi, the field keeps what the server reads', /Lu-Vi 06:00\s+25/.test(ro)
         && await m.locator('#rlSched tbody tr').nth(0).locator('[data-sc="days"]').inputValue() === 'Mon-Fri'
         && await m.locator('#rlSched tbody tr').nth(2).locator('[data-sc="days"]').inputValue() === 'Sat,Sun'
         && await m.locator('#rlSched tbody tr').nth(2).locator('[data-sc="at"]').inputValue() === '08:00',
         `${ro.slice(0, 300)} | ${await m.locator('#rlSched tbody tr').nth(0).locator('[data-sc="days"]').inputValue()} | ${await m.locator('#rlSched tbody tr').nth(2).locator('[data-sc="days"]').inputValue()}`);
-  check('no raw keys', !/rules\.(kindSchedule|sched|force|day)/.test(ro + await m.innerText()));
+  check('no raw keys', !/rules\.(kindSchedule|sched|force|day|p|now)/.test(ro + await m.innerText()));
   await m.locator('.modal-close').click(); await page.waitForTimeout(300);
   await page.evaluate(() => { try { localStorage.setItem('mbg-lang', 'en'); } catch (e) {} });
   answers.push(true);
-  await content.locator('[data-rule="week-pump"] button[data-action="deleteRule"]').click(); await page.waitForTimeout(1500);
-  check('deleted', await content.locator('[data-rule="week-pump"]').count() === 0);
+  await ruleAction(page, 'week-pump', 'deleteRule'); await page.waitForTimeout(1500);
+  check('deleted', await page.locator('[data-rule="week-pump"]').count() === 0);
   check('no page errors', errs.length === 0, errs.slice(0, 2).join(' | '));
 } catch (e) { check('script ran to the end', false, String(e).slice(0, 300)); }
 finally { await browser.close(); const f = results.filter(r => !r.ok).length; console.log(`\n${results.length - f}/${results.length} passed`); process.exit(f ? 1 : 0); }

@@ -391,7 +391,7 @@ Object.assign(JanitzaMonitor.prototype, {
               <label class="checkbox-label"><input type="checkbox" id="adManyHa" ${sh.ha_discovery_enabled ? 'checked' : ''}> ${this._esc(t('am.ha', 'Home Assistant discovery'))}</label>
               <div class="form-group"><label class="form-label" for="adManyBucket">${this._esc(t('am.bucket', 'InfluxDB bucket'))}</label>
                 <input type="text" id="adManyBucket" class="input" value="${this._esc(sh.bucket)}" placeholder="${this._esc(t('am.bucketPh', 'the gateway\'s'))}" spellcheck="false"></div>
-              <p class="field-hint"><i aria-hidden="true" class="bi bi-lock"></i> ${this._esc(t('am.locked', 'Each is created write-locked; an admin unlocks it from its ⋯ → Unlock writes…. Topics follow the gateway\'s pattern.'))}</p>
+              <p class="field-hint"><i aria-hidden="true" class="bi bi-lock"></i> ${this._esc(t('am.locked', 'Each is created write-locked; an admin unlocks it from its ⋯ → Unlock writes. Topics follow the gateway\'s pattern.'))}</p>
             </fieldset>
             <p class="am-state" id="adUnitsState" role="status" aria-live="polite">${this._esc(this._amTallyText())}</p>`;
     },

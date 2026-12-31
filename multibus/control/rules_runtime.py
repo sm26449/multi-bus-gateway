@@ -31,13 +31,14 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import yaml
 
 from multibus.core import clock, expressions
-from multibus.control import input_check
+from multibus.control import input_check, rule_now
+from multibus.control.rule_versions import RuleVersions
 from multibus.core import role as gateway_role
 from multibus.core import write_gate
 from multibus.core.config.models import ConfigSaveBlocked
 from multibus.control.arbiter import COMBINE, Candidate, ChannelState, beats
-from multibus.control.commands import assign_channels, evaluate, normalize_params, turns_on
-from multibus.control.rules import (LAYERS, MANUAL, MAX_FORCE_S, NORMAL, PACE_KEYS, STALE, TUNING_RULE_KEYS, TUNING_TIMING_KEYS, Decision,
+from multibus.control.commands import assign_channels, evaluate, normalize_params, plain_params, take_value, turns_on
+from multibus.control.rules import (HOLD_TAG, LAYERS, MANUAL, MAX_FORCE_S, NORMAL, PACE_KEYS, STALE, TUNING_RULE_KEYS, TUNING_TIMING_KEYS, Decision, _num,
                     RuleDef, RuleState, Unlike, parse_rule_def, same_definition, tuning_errors, tuning_of,
                     validate_rule_def)
 
@@ -46,6 +47,11 @@ logger = logging.getLogger(__name__)
 # the longest a controller may pause a rule for one command (F-09, 3.83.0):
 # an unbounded override_s left a safety rule silenced for years
 MAX_OVERRIDE_S = 24 * 3600.0
+QUICK_TAG = 'quick:'             # a pause a quick action asked for: it ends with its lease (ADR-0080)
+ACTION_TAGS = (QUICK_TAG, HOLD_TAG)
+RUN_TAGS = ('sequence:', *ACTION_TAGS)
+QUICK_MARGIN_S = 60.0            # …so its own time is only a net, and never ends first
+CLOCK_STEP_S = 2.0
 MAX_CLAMP_EXPIRES_S = 7 * 24 * 3600.0   # F-74
 
 MQTT_ROOT = 'mbg/rules'
@@ -78,6 +84,10 @@ def _carries(expect, mine: str) -> bool:
     return isinstance(expect, dict) and mine in (expect.get('then'), expect.get('else'))
 
 
+def _listed(values) -> str:
+    return ', '.join(f'{float(v):g}' for v in values)
+
+
 def _prepare(expr: str) -> str:
     return expressions.prepare_refs(expr)
 
@@ -108,7 +118,7 @@ def _validate_expr(expr: str) -> Optional[str]:
 
 
 # the expressions a rule reads its inputs through
-_INPUT_KEYS = ('signal', 'when', 'release')
+_INPUT_KEYS = ('signal', 'when', 'release', 'keep_on_while')
 
 
 class RulesFileUnreadable(Exception):
@@ -197,6 +207,55 @@ class RuleStore:
 _MISS = object()
 
 
+def _kept_pauses(kept) -> List[Tuple[Optional[float], Optional[str]]]:
+    """The pauses that stand aside under a run's, the nearest first: ``(until, by[, the next one])``."""
+    out = []
+    while isinstance(kept, (list, tuple)) and len(kept) >= 2:
+        out.append((kept[0], kept[1]))
+        kept = kept[2] if len(kept) > 2 else None
+    return out
+
+
+def _keep_pauses(rows: List[Tuple[Optional[float], Optional[str]]]) -> Optional[tuple]:
+    kept = None
+    for until, by in reversed(rows):
+        kept = (until, by, kept) if kept else (until, by)
+    return kept
+
+
+def _put_pauses(st, rows: List[Tuple[Optional[float], Optional[str]]]) -> None:
+    """These pauses, each with its own end: the longest is in force, the others are under it."""
+    rows = sorted((r for r in rows if r[0]), key=lambda r: -r[0])
+    st.paused_until, st.paused_by = rows[0] if rows else (None, None)
+    st.paused_before = _keep_pauses(rows[1:])
+
+
+def _pauses_of(st) -> List[Tuple[Optional[float], Optional[str]]]:
+    return [(st.paused_until, st.paused_by), *_kept_pauses(st.paused_before)] if st.paused_until else []
+
+
+def _pauses_to_store(st) -> Dict[str, Any]:
+    """The pause of a rule as rules_state.json holds it. One a quick action asked for ends with the
+    lease of the action, which a version before the quick actions does not know: it is kept in a key
+    of its own, and ``paused_until`` says what was there without it, so such a version started on this
+    file does not leave the rule paused for the rest of the action's time (QA-L5)."""
+    rows = _pauses_of(st)
+    if not any(str(by or '').startswith(ACTION_TAGS) for _until, by in rows):
+        return {'paused_until': st.paused_until,
+                **({'paused_by': st.paused_by, 'paused_before': st.paused_before} if rows and st.paused_by else {})}
+    others = [p for p in rows if p[0] and not str(p[1] or '').startswith(ACTION_TAGS)]
+    until, by = others[0] if others else (None, None)
+    return {'paused_until': until, **({'paused_by': by, 'paused_before': _keep_pauses(others[1:])} if by else {}),
+            'action_pause': _keep_pauses(rows)}
+
+
+def _stored_pauses(p: Dict[str, Any]) -> tuple:
+    """``_pauses_to_store`` read back: (until, by, what is under it)."""
+    rows = _kept_pauses(p.get('action_pause')) or [(p.get('paused_until'), p.get('paused_by')),
+                                                   *_kept_pauses(p.get('paused_before'))]
+    return float(rows[0][0]), rows[0][1], _keep_pauses(rows[1:])
+
+
 class RulesRuntime:
     # every live runtime, for test teardown: a leaked background thread from
     # one test used to sweep ITS units while a later test ran (the 9162777
@@ -215,6 +274,7 @@ class RulesRuntime:
         self.store = RuleStore(Path(config_dir) / 'rules.yaml')
         self.mqtt_refused = mqtt_refused      # why a control message over MQTT must be ignored, or None
         self._state_path = Path(config_dir) / 'rules_state.json'
+        self.versions = RuleVersions(Path(config_dir) / 'rule_versions.json')
         self._resolver_factory = resolver_factory      # store -> resolve(name)
         self._find_device = find_device                # id -> (idx, cfg, client)
         self._endpoint_devices = endpoint_devices      # endpoint id -> [cfg]
@@ -329,11 +389,8 @@ class RulesRuntime:
                         p = persisted.get(f"{rid}:{cfg.id}") or {}
                         if p.get('clamp') and st.clamp is None:
                             st.clamp = dict(p['clamp'])
-                        if p.get('paused_until') and st.paused_until is None:
-                            st.paused_until = float(p['paused_until'])
-                            st.paused_by = p.get('paused_by')
-                            _pb = p.get('paused_before')
-                            st.paused_before = tuple(_pb) if isinstance(_pb, list) and len(_pb) == 2 else None
+                        if (p.get('paused_until') or p.get('action_pause')) and st.paused_until is None:
+                            st.paused_until, st.paused_by, st.paused_before = _stored_pauses(p)
                         if p.get('forced') and st.forced is None and float(p['forced'].get('until') or 0) > self._clock():
                             st.forced = {'params': dict(p['forced'].get('params') or {}), 'until': float(p['forced']['until'])}
                         if p.get('counters') and not st.on_total_s and not st.on_today_s:
@@ -379,6 +436,8 @@ class RulesRuntime:
             if '_release_retry' not in self.__dict__:         # a reload keeps the ones it holds
                 self._release_retry = {}
                 self._restore_releases(persisted.get('_releases'))
+            if not self.store.load_error:
+                self.versions.seen(self.raw, self._clock())      # what changed, however it came (ADR-0088)
             self._sync_mqtt()
 
     @staticmethod
@@ -433,6 +492,8 @@ class RulesRuntime:
         if rule.param not in cd.params:
             return f"target.param: '{rule.param}' is not a parameter of '{cname}'"
         rule.safe_params = dict(cd.safe or {})
+        rule.takes = lambda given, _cd=cd: plain_params(_cd, given)
+        rule.default = _num(plain_params(cd, {rule.param: cd.params[rule.param].default})[rule.param])
         tol = None
         for v in cd.verify or []:
             if v.get('read') and v.get('tolerance') is not None:
@@ -445,16 +506,37 @@ class RulesRuntime:
         # 6): those rows, the plain one first, are what a read-back is compared through
         mine = '${%s}' % rule.param
         rows = [v for v in (cd.verify or []) if v.get('read') and mine in json.dumps(v.get('expect'))]
+        if not rows and cd.writes and mine in json.dumps(cd.writes[0].get('value')) and cd.writes[0]['value'] != mine:
+            # nothing says how it reads back: as it is written (a limit of 50 % is the code 306, RULE-PAGE-21)
+            rows = [{'read': cd.writes[0]['register'], 'expect': cd.writes[0]['value']}]
         rows.sort(key=lambda v: 0 if v['expect'] == mine else 1 if _carries(v['expect'], mine) else 2)
         rb = next((v['read'] for v in rows or (cd.verify or []) if v.get('read')), None) \
             or (cd.writes[0]['register'] if cd.writes else None)
         rule.target['_readback'] = rb
         rule.target['_readback_plain'] = not rows or rows[0]['expect'] == mine
         rule.target['_verify'] = rows
-        rule.target['_verify_params'] = {**{k: p.default for k, p in cd.params.items() if p.default is not None}, **(rule.params or {})}
+        rule.target['_verify_params'] = {**{k: p.default for k, p in cd.params.items() if p.default is not None}, **plain_params(cd, rule.params or {})}
         rule.target['_allowed'] = list(cd.params[rule.param].allowed or [])
         rule.target['_min'] = cd.params[rule.param].min
         rule.target['_readback_group'] = cd.readback_group
+        return None
+
+    def _command_def(self, rule: RuleDef, cfg) -> Any:
+        ch = self._chan(cfg, rule.target.get('command'))
+        return ch[2] if ch else None
+
+    def _refused(self, rule: RuleDef, cfg, want: Optional[Dict]) -> Optional[Dict[str, Any]]:
+        """A value the command does not take (a clamp or a trim between two listed ones), and what it
+        does take: said on the rule, never sent (RULE-PAGE-25). None: it takes it."""
+        cdef = self._command_def(rule, cfg) if want else None
+        if cdef is None:
+            return None
+        try:
+            normalize_params(cdef, {**(rule.params or {}), **want})
+        except ValueError as e:
+            p = cdef.params.get(rule.param)
+            return {'value': want.get(rule.param), 'why': str(e),
+                    **({k: v for k in ('allowed', 'min', 'max') if (v := getattr(p, k)) not in (None, [])} if p else {})}
         return None
 
     def _targets(self, rule: RuleDef) -> List[Tuple[Any, Any]]:
@@ -497,10 +579,7 @@ class RulesRuntime:
             for (rid, dev), st in list(self.states.items()):
                 rec = {}
                 if st.clamp or st.paused_until:
-                    rec = {'clamp': dict(st.clamp) if st.clamp else st.clamp, 'paused_until': st.paused_until}
-                    if st.paused_until and getattr(st, 'paused_by', None):
-                        rec['paused_by'] = st.paused_by
-                        rec['paused_before'] = list(st.paused_before) if st.paused_before else None
+                    rec = {'clamp': dict(st.clamp) if st.clamp else st.clamp, **_pauses_to_store(st)}
                 if st.forced:
                     rec['forced'] = dict(st.forced)
                 if st.saved_counters():
@@ -576,6 +655,9 @@ class RulesRuntime:
             self._thread = None
         for w in self.__dict__.get('_writers', {}).values():
             w.shutdown(wait=False)
+        kept = self.__dict__.get('versions')
+        if kept is not None and not kept.flush(2.0):
+            logger.warning("rule versions: the last changes may not be in the history")
 
     def _watch(self) -> None:
         """The rules' own failsafe: a rules thread that stopped ticking (stuck
@@ -646,7 +728,7 @@ class RulesRuntime:
         now-age jitters by the walk time between two clock reads, so every
         tick looked like a new sample — the debounce counted ticks, and the
         max_step plausibility guard confirmed a spike against ITSELF on the
-        next tick (the 2026-09-18 273 V incident class; audit 2026-10-01)."""
+        next tick (a one-sample spike; audit 2026-10-01)."""
         if rule.kind == 'schedule' and not rule.when.strip():
             return True, 0.0, self._mono()            # the clock alone: always current
         expr = rule.signal if rule.kind in ('steps', 'trim') else rule.when
@@ -690,6 +772,28 @@ class RulesRuntime:
         if rule.kind == 'schedule':
             return bool(val), age, smono
         return val, age, smono
+
+    def _keep(self, rule: RuleDef) -> Optional[bool]:
+        """Does `keep_on_while` hold now (ADR-0086)? None when it cannot be told: a value missing, or older
+        than the rule's own limit. Apart from the signal: what is not known here only lets the target stop."""
+        expr = rule.keep_on_while
+        if not expr:
+            return None
+        resolve = self._resolver_factory({})
+        _fresh = ((lambda n: resolve.is_stale(_unprepare(n))) if hasattr(resolve, 'is_stale') else None)
+        _age = ((lambda n: resolve.age_of(_unprepare(n))) if hasattr(resolve, 'age_of') else None)
+        try:
+            val = expressions.evaluate_tree(expressions.compile_expression(_prepare(expr)), _wrap_resolver(resolve),
+                                            fresh=_fresh, age=_age, memo=self.__dict__.setdefault('_expr_memo', {})
+                                            .setdefault((rule.id, 'keep_on_while', expr), {}))
+        except (expressions.MissingValue, expressions.ExpressionError) as e:
+            logger.debug("rule %s keep_on_while: %s", rule.id, e)
+            return None
+        if self._reads_values(expr):
+            mono = expressions.oldest_mono(getattr(resolve, 'touched_mono', None))
+            if mono is None or self._mono() - mono > rule.stale_after_s:
+                return None
+        return bool(val)
 
     # ── channels and the referee (rules phase 3) ───────────────────────────
 
@@ -984,9 +1088,12 @@ class RulesRuntime:
     def _seq_of(self, cfg, command: str) -> Optional[int]:
         """The channel's write sequence number now, or None (never stamped,
         or no channel). Read without creating the channel's state."""
-        ch = self._chan(cfg, command)
-        c = (self.__dict__.get('channels') or {}).get((cfg.id, ch[0])) if ch is not None else None
+        c = self._channel_of(cfg, command)
         return c.seq if c is not None else None
+
+    def _channel_of(self, cfg, command: str) -> Optional[ChannelState]:
+        ch = self._chan(cfg, command)
+        return (self.__dict__.get('channels') or {}).get((cfg.id, ch[0])) if ch is not None else None
 
     def _recheck_for(self, rule: RuleDef, cfg, want: Optional[Dict], urgent: bool,
                      seq: Optional[int]) -> Callable[[], Optional[Tuple[str, str]]]:
@@ -1001,6 +1108,7 @@ class RulesRuntime:
         """Under the bus lock, just before a rule's write: (dropped, why) or
         None. Paused since the decision (any rule under safety, urgent
         included: someone took the channel to set it — decided 2026-10-25);
+        over a ceiling set since;
         the referee gave the channel to another rule; the channel was written
         since the decision and holds. Reads rules / states / channels without
         rt._lock (as _candidates and safety_holder do) and never calls
@@ -1016,6 +1124,11 @@ class RulesRuntime:
             left = st.paused_until - self._clock()
             if left > 0:
                 return 'paused', f'paused by an override for {int(left)} s'
+        # over the rule's own ceiling, set since the decision (CLAMP-2): any rule, an urgent want too — the
+        # next evaluation asks for the ceiling, as urgently
+        top = st.ceiling(self._clock()) if st is not None else None
+        if top is not None and st.over(want, top):
+            return 'capped', f'{rule.asked(want):g} is over the ceiling set meanwhile, {top:g}'
         # the yield is asked always, an urgent want's too: an emergency write
         # must not overwrite a stricter want of a rule that won the channel
         # since (ADR-0022, review MED 2); urgency exempts from the hold only
@@ -1042,9 +1155,12 @@ class RulesRuntime:
         safe = [c for c in self._candidates(device_id, ch[0]) if c.prio >= LAYERS['safety']]
         return safe[0].rule if safe else None
 
-    def pause_channel(self, device_id: str, command: str, seconds: float, *, who: str, via: str) -> None:
+    def pause_channel(self, device_id: str, command: str, seconds: float, *, who: str, via: str,
+                      params: Optional[Dict[str, Any]] = None) -> Dict[str, tuple]:
         """An outside command takes the channel for a while: every armed
-        rule on it under the safety layer is paused."""
+        rule on it under the safety layer is paused. An action's pause is on this device only. Gives
+        what ``unhold`` needs, should a switch's write not be done."""
+        undo: Dict[str, tuple] = {}
         cfg = next((c for r in self.rules.values() for c, _ in self._targets(r) if c.id == device_id), None)
         ch = self._chan(cfg, command) if cfg is not None else None
         for rid, rule in list(self.rules.items()):
@@ -1052,7 +1168,44 @@ class RulesRuntime:
                 continue
             mine = next((self._chan(c, rule.target.get('command')) for c, _ in self._targets(rule) if c.id == device_id), None)
             if mine is not None and ch is not None and mine[0] == ch[0]:
-                self.override(rid, seconds, who=who, via=via)
+                st = self.states.get((rid, device_id))
+                was = next((u for u, by in _pauses_of(st) if by == via), None) if st is not None else None
+                switched = st._switched if st is not None else None
+                self.override(rid, seconds, who=who, via=via, device=device_id if str(via).startswith(ACTION_TAGS) else None)
+                if st is not None:
+                    undo[rid] = (was, next((u for u, by in _pauses_of(st) if by == via), None), switched)
+                    if str(via).startswith(HOLD_TAG) and rule.target.get('command') == command:
+                        st.note_switch(params or {}, self._mono())
+        return undo
+
+    def unhold(self, via: str, device_id: str, undo: Dict[str, tuple]) -> None:
+        """The switch's write this pause was for was not done: back to what an earlier press of it had
+        asked for, or none. A pause lifted, or set again, meanwhile is not touched."""
+        now = self._clock()
+        with self._lock:
+            for rid, (was, put, switched) in undo.items():
+                st = self.states.get((rid, device_id))
+                if st is None or put is None or (put, via) not in _pauses_of(st):
+                    continue
+                rows = [p for p in _pauses_of(st) if p[1] != via]
+                _put_pauses(st, rows + ([(was, via)] if was and was > now else []))
+                st._switched = switched
+                st.after_hold = True                  # a write that failed may have reached the device
+            self._save_state()
+
+    def run_pauses(self, prefix: str) -> List[Tuple[str, str]]:
+        """(whose, device) of every pause a run whose tag starts with ``prefix`` put on a rule here."""
+        with self._lock:
+            return sorted({(by, dev) for (_rid, dev), st in self.states.items()
+                           for _until, by in [(None, st.paused_by), *_kept_pauses(st.paused_before)]
+                           if str(by or '').startswith(prefix)})
+
+    def pauses_by(self, via: str) -> List[Tuple[str, str, float]]:
+        """(rule, device, until) of the pauses ``via`` holds now."""
+        now = self._clock()
+        with self._lock:
+            return sorted((rid, dev, until) for (rid, dev), st in self.states.items()
+                          for until, by in _pauses_of(st) if by == via and until is not None and until > now)
 
     def channel_view(self, cfg) -> List[Dict[str, Any]]:
         """Every channel of a device: its commands, settings, the rules on it
@@ -1124,8 +1277,9 @@ class RulesRuntime:
         if stat == 'starts_today':
             return sum(u.starts_today for u in units)
         if stat == 'starts_last_h':
+            # counted, never trimmed: a page may ask too, beside the tick that holds a start on this list
             now = self._mono()
-            return sum(u.starts_last_h(now) for u in units)
+            return sum(sum(1 for t in tuple(u._starts) if now - t < 3600) for u in units)
         return None
 
     def _code_of(self, cfg, name: str, text: str) -> Any:
@@ -1153,6 +1307,11 @@ class RulesRuntime:
 
     def _read_back(self, cfg, name: str) -> Tuple[Any, Optional[float], Optional[float]]:
         """One register of the unit as its number, how old it is, and when that is too old."""
+        val, age, every = self._reading(cfg, name)
+        return (None, None, None) if val is None else (val, age, 3.0 * every if every else 3.0 * 3600)
+
+    def _reading(self, cfg, name: str) -> Tuple[Any, Optional[float], Optional[float]]:
+        """One register of the unit as its number, how old it is, and how often it is read (None: not said)."""
         resolve = self._resolver_factory({})
         try:
             val = resolve(f"{cfg.id}.{name}")
@@ -1165,8 +1324,13 @@ class RulesRuntime:
         mono = [m for m in (getattr(resolve, 'touched_mono', None) or []) if m is not None]
         iv = getattr(resolve, 'touched_interval', None) or []
         age = (self._mono() - max(mono)) if mono else None
-        stale = 3.0 * float(iv[0]) if iv and iv[0] else 3.0 * 3600
-        return val, age, stale
+        return val, age, float(iv[0]) if iv and iv[0] else None
+
+    def read_back(self, cfg, name: str) -> Tuple[Any, Optional[float], Optional[float]]:
+        """The same reading for who shows it (a quick action's switch, ADR-0082), too old as the pages
+        judge it: a rule may lean on a value of an hour ago, a person is not told "on" by it."""
+        val, age, every = self._reading(cfg, name)
+        return val, age, None if val is None else max(3.0 * (every or 5.0), 60.0)
 
     def _actual(self, rule: RuleDef, cfg) -> Tuple[Any, Optional[float], Optional[float]]:
         """What the unit holds, in the words of the rule's parameter."""
@@ -1222,12 +1386,13 @@ class RulesRuntime:
     def tick(self, now: Optional[float] = None) -> List[Dict]:
         now = self._clock() if now is None else now
         # The state machine's INTERVAL math (rate limit, reassert, staleness,
-        # debounce identity) runs on the monotonic clock — a chrony step (the
-        # 2026-07-28 +138 s jump) froze or prematurely expired those windows
+        # debounce identity) runs on the monotonic clock — a chrony step
+        # of minutes froze or prematurely expired those windows
         # on the wall clock, delaying the reassert that restores a Fronius
         # limit after RvrtTms (audit 2026-10-01). `now` stays the wall clock
         # for Decision timestamps and the wall-persisted paused_until/clamp.
         mono_now = self._mono()
+        self._follow_clock()
         out = []
         with self._lock:
             rules = [r for r in self.rules.values() if r.enabled and r.id not in self.errors]
@@ -1259,7 +1424,7 @@ class RulesRuntime:
                 self.tick_errors[rule.id] = why
         # a rule that is not evaluated still says so on the broker — its
         # retained state must not keep the last one it had while it ran
-        # (2026-10-20: disabled mid-curtail, it went on reading "lowering")
+        # (disabled mid-curtail, it went on reading "lowering")
         for rule in idle:
             try:
                 self._publish_state(rule)
@@ -1282,6 +1447,7 @@ class RulesRuntime:
     def _tick_rule(self, rule: RuleDef, now: float, mono_now: float) -> List[Dict]:
         out = []
         signal, age, s_mono = self._signal(rule, now)
+        keep = self._keep(rule)
         lead = None
         for cfg, client in self._targets(rule):
             key = (rule.id, cfg.id)
@@ -1293,8 +1459,10 @@ class RulesRuntime:
             if lead is None:
                 lead = st
             actual, a_age, a_stale = self._actual(rule, cfg)
+            st.keep = keep
             st.gate = self._gate(rule, cfg)
             st.holds = lambda want, _c=cfg: self._holds(rule, _c, want)
+            st.channel = lambda _c=cfg: self._channel_of(_c, rule.target.get('command'))
             # the reassert meets the channel's pace (ADR-0022 D1) — asked only
             # when the channel has one: no gate call, no channel state otherwise
             st.pace_reassert = bool(self._pace_of(cfg, rule.target.get('command'))) \
@@ -1416,6 +1584,12 @@ class RulesRuntime:
                 rec['result'] = 'rejected'
                 rec['reason'] += ' — writes are disabled (security.allow_writes)'
                 st.note_result(False)
+            elif refused := self._refused(rule, cfg, d.want):
+                rec['result'] = 'rejected'
+                rec['result_reason'] = f"{refused['why']} — nothing is sent"
+                st.note_result(False)
+                st.confirmed, st.pending = False, True      # looked at again at the rate limit
+                st.refused(d.actual)
             elif self._inflight_for(cfg.id):
                 # the last command to this device has not answered yet: this
                 # one waits for it (in order, never piled up) — sent the first
@@ -1678,7 +1852,9 @@ class RulesRuntime:
                           'clamp': snap['clamp'], 'paused_until': st.paused_until, 'failures': st.failures,
                           'pending': st.pending, 'last_action': self._last_action.get(key),
                           'ignored': st.ignored, 'guarded': st.guarded, **st.counters(),
-                          'forced': dict(st.forced) if st.forced else None, 'yielding_to': st.yielding_to}
+                          'forced': dict(st.forced) if st.forced else None, 'yielding_to': st.yielding_to,
+                          **({'kept_on': True} if st.kept_on else {}),
+                          **({'refused': no} if dev in cfgs and (no := self._refused(rule, cfgs[dev], st.want)) else {})}
             sev = self._severity(rule, st.state)
             if sev > worst_sev:
                 worst, worst_sev = st.state, sev
@@ -1732,6 +1908,16 @@ class RulesRuntime:
         if not m or not hasattr(m, 'register_command'):
             return
         m.unregister_commands(MQTT_ROOT + '/')
+        # a rule that a restore, or a file edited by hand, no longer has: its last state goes (MQTT-LEFT-1).
+        # Not when the file could not be read: the rule may be there
+        had = self.__dict__.get('_mqtt_rules') or set()
+        if not (self.store.load_error or self.store.missing):
+            for rid in had - set(self.rules):
+                self._last_pub.pop(rid, None)         # the same rule back again is said again
+                if gateway_role.is_active():
+                    self._mqtt_pub(f"{MQTT_ROOT}/{rid}/state", {}, retain=True)
+            had = set()
+        self._mqtt_rules = had | set(self.rules)
         for rid in self.rules:
             m.register_command(f"{MQTT_ROOT}/{rid}/set", lambda payload, r=rid: self._mqtt_set(r, payload))
 
@@ -1829,7 +2015,7 @@ class RulesRuntime:
         return {**r.to_dict(), 'safe_params': dict(r.safe_params or {}), 'live': self.live(rid),
                 'raw': self.raw.get(rid)}
 
-    def _annotate(self, d: Dict) -> Dict:
+    def _annotate(self, d: Dict, armed: Optional[Dict] = None) -> Dict:
         """``inputs`` (what it reads that is missing) and ``reads`` (the
         device ids its formulas reference, as written, sorted — so a page can
         tie a rule to the device it depends on, ADR-0054); the formulas parsed
@@ -1838,12 +2024,92 @@ class RulesRuntime:
         d['inputs'] = [{'in': key, **p} for key, refs in by_input
                        for p in input_check.problems(refs, self._fields_of)]
         d['reads'] = sorted({ref.split('.', 1)[0] for _k, refs in by_input for ref in refs})
-        return d
+        return {**d, **self.drives(d, armed)}
+
+    def drives(self, d: Dict, armed: Optional[Dict] = None) -> Dict:
+        """What the rule ``d`` drives, so a page can name it (ADR-0087):
+        ``asks`` — the command's own words for the value the rule asks for
+        (label, unit, bounds) — and ``rivals`` — the other rules armed on a
+        channel it drives, with the units they meet on. ``d`` may be a draft
+        that is not stored. ``armed``: `_armed_on`, worked out once for a list."""
+        command = (d.get('target') or {}).get('command')
+        try:
+            rule = self.rules.get(d.get('id')) if 'live' in d else None
+            rule = rule or parse_rule_def(d)
+            # a hand-edited file may hold anything: a command that is no name drives nothing
+            cfgs = [c for c, _ in self._targets(rule)] if isinstance(command, str) else []
+        except Exception:  # noqa: BLE001 — a target that does not bind drives nothing
+            cfgs = []
+        asks: Dict = {}
+        rivals: Dict[str, Dict] = {}
+        armed = self._armed_on() if armed is None else armed
+        combine, own = 'priority', rule.prio() if cfgs else None
+        for cfg in cfgs:
+            cdef = next((c['def'] for c in self._commands_for(cfg) or [] if c['def'].name == command), None)
+            if cdef is not None and not asks:
+                p = cdef.params.get(rule.param) or cdef.value_param
+                asks = {'command': cdef.label or cdef.name,
+                        **({'param': p.name} if p is not None else {}),
+                        **({k: v for k in ('label', 'unit', 'min', 'max', 'allowed')
+                            if (v := getattr(p, k)) not in (None, '', [])} if p is not None else {})}
+            ch = self._chan(cfg, command)
+            if ch and ch[1].get('combine') in COMBINE:
+                combine = ch[1]['combine']
+            for rid, label, prio in armed.get((cfg.id, ch[0]), []) if ch else []:
+                if rid != d.get('id'):
+                    rivals.setdefault(rid, {'rule': rid, 'label': label, 'priority': prio, 'units': []})['units'].append(cfg.id)
+        return {'asks': asks, 'rivals': sorted(rivals.values(), key=lambda x: (-x['priority'], x['rule'])),
+                # with what it comes to a meeting there, and how that is settled
+                **({'prio': own} if own is not None else {}), **({'combine': combine} if rivals else {})}
+
+    def _armed_on(self) -> Dict[Tuple[str, str], List[Tuple[str, str, int]]]:
+        """(device, channel) -> the armed, enabled rules without an error on it."""
+        out: Dict[Tuple[str, str], List[Tuple[str, str, int]]] = {}
+        for rid, rule in list(self.rules.items()):
+            if rule.mode != 'armed' or not rule.enabled or rid in self.errors:
+                continue
+            if not isinstance(rule.target.get('command'), str):
+                continue
+            for cfg, _ in self._targets(rule):
+                ch = self._chan(cfg, rule.target.get('command'))
+                if ch is not None:
+                    out.setdefault((cfg.id, ch[0]), []).append((rid, rule.label or rid, rule.prio()))
+        return out
+
+    def explain(self, rid: str) -> Dict:
+        """How the rule reads right now (ADR-0088): ``formulas`` taken apart into
+        their conditions, and ``values`` — every value they read, with its age."""
+        rule = self.rules[rid]
+        memos = self.__dict__.get('_expr_memo') or {}
+        resolve = self._resolver_factory({})       # one for the whole answer: a value and what is made of it agree
+        formulas = []
+        for key in _INPUT_KEYS:
+            expr = str(getattr(rule, key, '') or '')       # as the rule keeps it: its memory is under this text
+            if expr.strip():
+                memo = memos.get((rid, key, expr) if key == 'keep_on_while' else (rid, expr))
+                one = rule_now.formula(key, expr, lambda: resolve, _wrap_resolver, memo)
+                if one:
+                    formulas.append(one)
+        refs = list(dict.fromkeys(ref for f in formulas for p in f['parts'] for ref in p['refs']))
+        return {'formulas': formulas, 'stale_after_s': rule.stale_after_s,
+                'values': [rule_now.reading(ref, lambda: resolve, rule.stale_after_s) for ref in refs if '.' in ref]}
+
+    def places(self, rid: str) -> List[Tuple[str, str, Optional[str]]]:
+        """Where the rule's events are kept: ``[(unit, device tag, bucket)]``."""
+        return [(c.id, getattr(c, 'influxdb_device_tag', '') or c.id, getattr(c, 'influxdb_bucket', None) or None)
+                for c, _client in self._targets(self.rules[rid]) if getattr(c, 'influxdb_enabled', True)]
+
+    def starts_over(self, rid: str, raw: Dict) -> bool:
+        """Whether saving ``raw`` over the rule forgets what it had decided:
+        between its two thresholds it then asks for nothing until one is crossed."""
+        prev = self.rules.get(rid)
+        return prev is not None and self._shape_changed(prev, parse_rule_def(raw))
 
     def list(self) -> List[Dict]:
         with self._lock:
             out = [self._view(rid, r) for rid, r in self.rules.items()]
-        return [self._annotate(d) for d in out]
+            armed = self._armed_on()
+        return [self._annotate(d, armed) for d in out]
 
     def get(self, rid: str) -> Optional[Dict]:
         with self._lock:
@@ -1859,7 +2125,7 @@ class RulesRuntime:
             rule = parse_rule_def(dict(raw))
         except Exception:  # noqa: BLE001 — validate() says what is wrong
             return []
-        out: List[str] = []
+        out: List[str] = self._trim_between(rule)
         t = rule.timing
         if not t.onoff():
             return out
@@ -1882,6 +2148,20 @@ class RulesRuntime:
                                "declare what `on` is, so the channel cannot tell on from off and their timers "
                                "do not see each other's writes")
         return out
+
+    def _trim_between(self, rule: RuleDef) -> List[str]:
+        """A trim moves through values; a command with a list takes only some of them."""
+        targets = self._targets(rule) if rule.kind == 'trim' else []
+        cdef = self._command_def(rule, targets[0][0]) if targets else None
+        p = cdef.params.get(rule.param) if cdef is not None else None
+        if p is None or not p.allowed:
+            return []
+        takes = [float(x) for x in p.allowed]
+        n = int(min((rule.vmax - rule.vmin) / rule.step, 1000)) if rule.step else 0
+        if rule.gain is None and all(any(abs(rule.vmin + i * rule.step - x) < 1e-6 for x in takes) for i in range(n + 1)) \
+                and abs(rule.vmin + n * rule.step - rule.vmax) < 1e-6:
+            return []
+        return [f"step: the command takes only {_listed(takes)}; a value between them is refused and not sent"]
 
     def validate(self, raw: Dict, *, existing: Optional[str] = None) -> List[str]:
         errs = validate_rule_def(raw, validate_expr=_validate_expr)
@@ -2018,13 +2298,18 @@ class RulesRuntime:
                 errs.append(f"{where}: {e}")
         return errs
 
-    def upsert(self, raw: Dict, *, who='?', via='api') -> Tuple[List[str], Optional[Dict]]:
+    def upsert(self, raw: Dict, *, who='?', via='api', base: Optional[Dict] = None) -> Tuple[List[str], Optional[Dict]]:
+        """``base``: the definition ``raw`` was made from; refused when the rule
+        is another by the time it is stored."""
         existing = str(raw.get('id', '') or '') if str(raw.get('id', '') or '') in self.rules else None
         errs = self.validate(raw, existing=existing)
         if errs:
             return errs, None
         rid = str(raw['id'])
+        began = self._clock()
         with self._lock:
+            if base is not None and self.raw.get(rid) != base:
+                return ["the rule was changed meanwhile — look at it again"], None
             prev = self.rules.get(rid)
             if prev is not None and rid in self.raw and rid not in self.errors and \
                     same_definition(self.raw[rid], raw):
@@ -2079,6 +2364,7 @@ class RulesRuntime:
         if same is not None:
             same['inputs'] = self.input_problems(same['raw'])
             return [], same
+        self.versions.signed(rid, who, via, began)
         self._audit(who, via, 'rule ' + ('updated' if prev else 'created'), rid, {'mode': raw.get('mode'), 'kind': raw.get('kind')})
         return [], self.get(rid)
 
@@ -2092,6 +2378,8 @@ class RulesRuntime:
         for d in (da, db):
             for k in TUNING_TIMING_KEYS:
                 (d.get('timing') or {}).pop(k, None)
+            d.pop('keep_on_while', None)          # when a stop waits, not what is wanted (ADR-0086)
+            (d.get('timing') or {}).pop('keep_on_max_s', None)
         return da != db
 
     def delete(self, rid: str, *, who='?', via='api') -> bool:
@@ -2116,7 +2404,6 @@ class RulesRuntime:
             # what was saved for it (an operator clamp, a pause) goes now: a
             # rule recreated with the same id must not get it back (RL-LOAD-R7)
             self._save_state()
-            self._mqtt_pub(f"{MQTT_ROOT}/{rid}/state", {}, retain=True)
         self._audit(who, via, 'rule deleted', rid, {})
         return True
 
@@ -2131,7 +2418,7 @@ class RulesRuntime:
                 return [f"cannot arm: {self.errors[rid]}"]
             if str(raw.get('mode', 'shadow')) == mode:
                 return []                              # already so: nothing to do, nothing to audit
-        errs = self._upsert_leaving({**raw, 'mode': mode}, mode == 'shadow', who=who, via=via)
+        errs = self._upsert_leaving({**raw, 'mode': mode}, mode == 'shadow', who=who, via=via, base=raw)
         if errs and mode == 'shadow':
             errs = self._leave_unchecked(rid, {'mode': 'shadow'}, errs[0], who=who)
         if not errs:
@@ -2145,19 +2432,19 @@ class RulesRuntime:
                 return ["no such rule"]
             if bool(raw.get('enabled', True)) == bool(enabled):
                 return []                              # already so: nothing to do, nothing to audit
-        errs = self._upsert_leaving({**raw, 'enabled': bool(enabled)}, not enabled, who=who, via=via)
+        errs = self._upsert_leaving({**raw, 'enabled': bool(enabled)}, not enabled, who=who, via=via, base=raw)
         if errs and not enabled:
             errs = self._leave_unchecked(rid, {'enabled': False}, errs[0], who=who)
         if not errs:
             self._audit(who, via, 'rule ' + ('enabled' if enabled else 'disabled'), rid, {})
         return errs
 
-    def _upsert_leaving(self, raw: Dict, leaving: bool, *, who: str, via: str) -> List[str]:
+    def _upsert_leaving(self, raw: Dict, leaving: bool, *, who: str, via: str, base: Optional[Dict] = None) -> List[str]:
         """upsert; a restore running refuses the save (409) — unless the rule is
         leaving (to shadow, disabled), which is never refused: the caller then
         leaves in memory through _leave_unchecked (A5-08b)."""
         try:
-            errs, _ = self.upsert(raw, who=who, via=via)
+            errs, _ = self.upsert(raw, who=who, via=via, base=None if leaving else base)
         except ConfigSaveBlocked as e:
             if not leaving:
                 raise
@@ -2216,7 +2503,9 @@ class RulesRuntime:
                                 f"rules.yaml cannot be read ({e}): rule '{rid}' was {how} in memory "
                                 f"only — repair the file, or the next reload follows what it says")
                 return []
+            began = self._clock()
             self.load()
+        self.versions.signed(rid, who, 'api', began)
         logger.warning("rule %s: %s although its checks refuse it (%s)", rid,
                        'put in shadow' if change.get('mode') == 'shadow' else 'disabled', why)
         return []
@@ -2240,6 +2529,9 @@ class RulesRuntime:
         with self._lock:
             if rid not in self.rules:
                 return ["no such rule"]
+            err = self._clamp_error(self.rules[rid], max_value)
+            if err:
+                return [err]
             exp = (self._clock() + float(expires_s)) if expires_s else None
             for key, st in self.states.items():
                 if key[0] == rid:
@@ -2247,6 +2539,30 @@ class RulesRuntime:
             self._save_state()
         self._audit(who, via, 'rule clamp', rid, {'max': max_value, 'expires_s': expires_s})
         return []
+
+    def _clamp_error(self, rule: RuleDef, top: float) -> Optional[str]:
+        """A ceiling is itself asked for when it cuts: it must be a value the command takes
+        (RULE-PAGE-25, CLAMP-9). One above all of them never cuts. Nor may it exclude the value that
+        stops the target: a rest would not be one (CLAMP-6)."""
+        off = rule.must_go_out()
+        if off is not None and top < off:
+            return f"clamp max: {top:g} is under the rule's off value, {off:g}, which must always be able to go out"
+        for cfg, _client in self._targets(rule):
+            cdef = self._command_def(rule, cfg)
+            p = cdef.params.get(rule.param) if cdef is not None else None
+            if p is None:
+                continue
+            takes = [float(x) for x in p.allowed or []]
+            if takes and top < max(takes) and top not in takes:
+                return f"clamp max: {top:g} is not a value the command takes — it takes only {_listed(takes)}"
+            if p.min is not None and top < float(p.min):
+                return f"clamp max: {top:g} is below the lowest value the command takes, {float(p.min):g}"
+            if not takes and (p.max is None or top < float(p.max)):
+                try:
+                    take_value(rule.param, p, top)
+                except ValueError as e:
+                    return f"clamp max: {e}"
+        return None
 
     def clear_clamp(self, rid: str, *, who='?', via='api') -> List[str]:
         with self._lock:
@@ -2259,27 +2575,51 @@ class RulesRuntime:
         self._audit(who, via, 'rule clamp cleared', rid, {})
         return []
 
-    def lift_pauses(self, via: str) -> int:
-        """End the pauses ``via`` (a sequence's run) put on rules, and only those: one an operator set
-        meanwhile stays, and one that was there before comes back for the time it had left (AUD-SEQ-2)."""
+    def lift_pauses(self, via: str, device: Optional[str] = None, unless: Callable[[], bool] = lambda: False) -> int:
+        """End the pauses ``via`` (a run of a sequence or of a quick action) put on rules, on one device
+        or on all, and only those: one an operator set meanwhile stays, and one that was there before
+        comes back for the time it had left (AUD-SEQ-2). ``unless`` is asked under the rules lock: no
+        pause of a run that began meanwhile is lifted."""
         n = 0
         with self._lock:
-            for st in self.states.values():
-                if getattr(st, 'paused_by', None) != via:
-                    if (getattr(st, 'paused_before', None) or (None, None))[1] == via:
-                        st.paused_before = None      # kept aside by a run still going: not given back
-                        n += 1
+            if unless():
+                return 0
+            for (_rid, dev), st in self.states.items():
+                kept = _kept_pauses(st.paused_before)
+                rest = [p for p in kept if p[1] != via]
+                if (device is not None and dev != device) or (st.paused_by != via and len(rest) == len(kept)):
                     continue
-                before, by = getattr(st, 'paused_before', None) or (None, None)
-                st.paused_until = before if before is not None and before > self._clock() else None
-                st.paused_by = by if st.paused_until is not None else None
-                st.paused_before = None
                 n += 1
+                held = [p for p in _pauses_of(st) if str(p[1] or '').startswith(HOLD_TAG)]
+                if st.paused_by == via:
+                    before, by = rest.pop(0) if rest else (None, None)
+                    st.paused_until = before if before is not None and before > self._clock() else None
+                    st.paused_by = by if st.paused_until is not None else None
+                    rest = rest if st.paused_until is not None else []
+                st.paused_before = _keep_pauses(rest)
+                if any(p not in _pauses_of(st) for p in held):               # also one that ran out under this one
+                    st.after_hold = True                                     # the rule asks again, as when its time ends
             if n:
                 self._save_state()
         return n
 
-    def override(self, rid: str, seconds: float, *, who='?', via='api') -> List[str]:
+    def _follow_clock(self) -> None:
+        """A quick action's pause lasts as long as its lease, which counts on the monotonic clock: a
+        step of the wall clock moves the pause's end with it (QA-L4). Other pauses end at an hour of
+        the day a person was told, and stay."""
+        offset = self._clock() - self._mono()
+        step = offset - self.__dict__.get('_clock_offset', offset)
+        self._clock_offset = offset
+        if abs(step) < CLOCK_STEP_S:
+            return
+        with self._lock:
+            moved = [st for st in self.states.values() if any(str(by or '').startswith(ACTION_TAGS) for _u, by in _pauses_of(st))]
+            for st in moved:
+                _put_pauses(st, [(u + step if u and str(by or '').startswith(ACTION_TAGS) else u, by) for u, by in _pauses_of(st)])
+            if moved:
+                self._save_state()
+
+    def override(self, rid: str, seconds: float, *, who='?', via='api', device: Optional[str] = None) -> List[str]:
         try:
             seconds = float(seconds)
         except (TypeError, ValueError):
@@ -2291,18 +2631,24 @@ class RulesRuntime:
                 return ["no such rule"]
             until = self._clock() + max(0.0, float(seconds))
             for key, st in self.states.items():
-                if key[0] == rid:
-                    if seconds > 0 and str(via).startswith('sequence:'):
+                if key[0] == rid and (device is None or key[1] == device):
+                    if seconds > 0 and str(via).startswith(HOLD_TAG):
+                        _put_pauses(st, [p for p in _pauses_of(st) if p[1] != via] + [(until, via)])
+                    elif seconds > 0 and str(via).startswith(RUN_TAGS):
                         # a run's pause ends with the run: what was there before it is kept aside
-                        if getattr(st, 'paused_by', None) != via:
-                            st.paused_before = (st.paused_until, getattr(st, 'paused_by', None))
-                        st.paused_until = max(until, (st.paused_before or (None,))[0] or 0.0)
+                        kept = _kept_pauses(st.paused_before)
+                        if st.paused_by != via:
+                            kept = [(st.paused_until, st.paused_by)] + [p for p in kept if p[1] != via]
+                            st.paused_before = _keep_pauses(kept)
+                        margin = QUICK_MARGIN_S if str(via).startswith(QUICK_TAG) else 0.0
+                        st.paused_until = max(until + margin, kept[0][0] or 0.0 if kept else 0.0)
                         st.paused_by = via
                     else:
+                        st.after_hold = st.after_hold or any(str(by or '').startswith(HOLD_TAG) for _u, by in _pauses_of(st))
                         st.paused_until = until if seconds > 0 else None
                         st.paused_by = st.paused_before = None
             self._save_state()
-        self._audit(who, via, 'rule override', rid, {'seconds': seconds})
+        self._audit(who, via, 'rule override', rid, {'seconds': seconds, **({'device': device} if device else {})})
         return []
 
     def force(self, rid: str, params: Optional[Dict[str, Any]], seconds, *, value=None,
@@ -2334,6 +2680,14 @@ class RulesRuntime:
                        or not math.isfinite(float(v))]
                 if not params or bad:
                     return [f"params: numbers ({', '.join(bad) or 'empty'})"]
+                # a value the command refuses would hold the rule's own decisions for as long and send nothing
+                for cfg, _client in self._targets(rule):
+                    cdef = next((c['def'] for c in self._commands_for(cfg) or [] if c['def'].name == rule.target.get('command')), None)
+                    if cdef is not None:
+                        try:
+                            normalize_params(cdef, {**(rule.params or {}), **params})
+                        except ValueError as e:
+                            return [f"value: {e}"]
             until = (self._clock() + seconds) if seconds > 0 else None
             for key, st in self.states.items():
                 if key[0] == rid:
@@ -2385,8 +2739,8 @@ class RulesRuntime:
         The writes go to each device's writer, in order with whatever that
         device was already sent, and the caller does not wait: on a slow
         device (a Fronius Datamanager answers in ~5 s) four units held the
-        API request — and every other one, behind the rules lock — for 19 s
-        (2026-10-20). Answers the units being released."""
+        API request — and every other one, behind the rules lock — for ~20 s.
+        Answers the units being released."""
         from multibus.control.rules import _num
         self._cancel_queued(rule.id)
         warns = self.__dict__.setdefault('release_warnings', {})

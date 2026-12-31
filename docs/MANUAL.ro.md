@@ -4,11 +4,13 @@
 
 Ghid pas cu pas pentru tehnician/integrator: de la o instalare curată la un
 gateway cu mai multe dispozitive, contoare virtuale, diagnostice și acces
-securizat. Documente însoțitoare (în engleză):
+securizat. Documente însoțitoare (în engleză, afară de ghidul vizual):
 
+- **[GHID-UI.md](GHID-UI.md)** — ghidul vizual, în română: fiecare pagină a interfeței, în imagini.
 - **[architecture.md](architecture.md)** — cum funcționează motorul (diagrame).
 - **[API.md](API.md)** — referința completă a endpoint-urilor REST, cu rolurile necesare.
 - **[api-examples.md](api-examples.md)** — API-ul prin exemple: comenzi, reguli, MQTT, un client Python.
+- **[api-contract.md](api-contract.md)** — pe ce se poate baza un program în API și numărul pe care îl cere.
 - **[virtual-meter-spec.md](virtual-meter-spec.md)** — contractul la nivel de
   fir al unui contor virtual (politicile de prospețime, blocul de calitate la 61440).
 - **[device-catalog.md](device-catalog.md)** — fiecare hartă de registre
@@ -151,9 +153,9 @@ Variabilele de mediu opționale:
 | `API_KEY` | cere `X-API-Key` la cererile care modifică ceva | — |
 | `VMETER_PORT_START` / `VMETER_PORT_END` | plaja de porturi a contoarelor virtuale | `1502` / `1512` |
 
-Punctele de stare din bara de sus a interfeței (Modbus / MQTT / InfluxDB)
-devin verzi pe măsură ce fiecare legătură se conectează — apasă pe unul
-pentru detalii.
+**Status** din meniu poartă un număr roșu sau galben cât timp ceva necesită
+atenție și nimic când totul e bine; fila *Ieșiri* spune dacă MQTT și InfluxDB
+sunt conectate.
 
 ---
 
@@ -161,9 +163,9 @@ pentru detalii.
 
 Deschide `http://<host>:8080`. Navigarea de sus e un singur rând:
 
-**Tablou de bord** · **Analiză ▾** (Energie, Istoric, Alarme) · **Active ▾** (Dispozitive, Contoare
-virtuale, Virtual BMS *Experimental*, Lista de puncte) · **Configurare ▾** (Reguli, Șabloane) · **Sistem ▾**
-(Diagnostic, Setări) · **Status**.
+**Tablou de bord** · **Acțiuni** · **Analiză ▾** (Energie, Istoric, Alarme) · **Active ▾** (Dispozitive, Contoare
+virtuale, Virtual BMS *Experimental*, DRM, Lista de puncte, Verificarea instalării, Șabloane) · **Automatizări** (Reguli, Secvențe) · **Sistem ▾**
+(Diagnostic, Setări) · **Status** · **Ajutor** (semnul **?** de la capătul rândului).
 
 Un grup deschide un mic meniu; butonul lui rămâne aprins cât timp una din
 paginile lui e deschisă. Pe telefon tot rândul se strânge într-un singur
@@ -172,6 +174,12 @@ buton **Navigare** (Esc îl închide). Fiecare pagină are adresa ei
 și un semn de carte duc la aceeași vedere; vederea unui dispozitiv în
 tablou e `#/dashboard/<dispozitiv>`. Paginile:
 
+- **Acțiuni** — o singură apăsare pentru ce i se cere cel mai des instalației (încarcă acum, fără export):
+  un buton rulează o comandă sau o secvență, pe durata aleasă, apoi revine valoarea sigură. Un
+  administrator le adaugă și le aranjează acolo (**Adaugă acțiune**, **Administrează**), un operator le
+  apasă, un cont de vizualizare le vede starea. Deschide `#/actions` pe telefon și adaug-o pe ecranul
+  principal. Pe tabloul de bord apare un rând cu timpul rămas și **Oprește** cât timp una este activă, iar
+  butonul ei numai dacă acțiunea are bifat **Arată și pe tabloul de bord**.
 - **Tablou de bord** — o **bandă a amplasamentului** (câte un card pe
   instalație, cu puterea totală live și unitățile conectate, plus
   dispozitivele fixate pe prezentare cu pioneza din rândul lor — fiecare
@@ -378,11 +386,15 @@ tablou e `#/dashboard/<dispozitiv>`. Paginile:
   și semnat. *OK* în raport înseamnă că punctul se citește, nu că valoarea e corectă: pentru asta e coloana
   *Comparat*. *DE VERIFICAT* arată o valoare neplauzibilă (tip, scară sau ordine a octeților greșite); o valoare
   al cărei dispozitiv nu răspunde acum este *NOK*, cu starea dispozitivului și vechimea valorii.
-- **Configurare → Reguli** — controlerul declarativ: câte un card pe
-  regulă, cu starea, cerut → real, deciziile, Armează / În shadow (vezi
-  §14c).
-- **Configurare → Șabloane** — catalogul din spatele dispozitivelor, în
-  patru file: **Hărți dispozitiv** (cum se citește un echipament real),
+- **Active → DRM** — ce cere fiecare contact al echipamentului distribuitorului de la toată instalația, exportul permis acum
+  și ce s-a cerut până acum (vezi §5.8).
+- **Active → Verificarea instalării** — ce spun valorile despre legături: cleme pe altă fază sau puse invers, scări greșite,
+  contoare care nu urmează puterea, solar + rețea + baterie care nu se adună (vezi §5.7).
+- **Automatizări** — **Reguli**, controlerul declarativ: un rând pe regulă, grupate după ce comandă, cu ce cer și ce are
+  dispozitivul; cele de probă (shadow) stau pliate. Fiecare regulă are pagina ei: Acum, Istoric, Logică, Versiuni
+  (vezi §14c). **Secvențe** e a doua filă.
+- **Active → Șabloane** — catalogul din spatele dispozitivelor, în
+  patru file: **Șabloane de dispozitive** (cum se citește un echipament real),
   **Emulări contor** (șabloanele contoarelor virtuale din §11) — incluse,
   încărcate, importate din CSV/YAML, editate — **Câmpuri canonice** și
   **Tipuri de dispozitive** (§5c). *Câmpuri canonice* e dicționarul de nume
@@ -407,7 +419,14 @@ tablou e `#/dashboard/<dispozitiv>`. Paginile:
   *Module*.
 - **Status** — verdictul gateway-ului, un rezumat pe zone, ce necesită
   atenție și file pentru dispozitive, instalații, ieșiri, automatizări,
-  procesul gateway-ului și evenimente (vezi §17).
+  procesul gateway-ului și evenimente (vezi §17). Intrarea lui din meniu poartă
+  semnul întregului gateway: numărul de probleme, roșu când una e critică; o
+  antenă tăiată când gateway-ul nu răspunde; `?` sau un `+` după număr când o
+  parte din el nu a răspuns.
+- **Ajutor** — manualul acesta, în gateway: merge și fără internet. Cauți după ce vrei să faci sau după mesajul de pe
+  ecran; **Pas cu pas** are ghiduri cu pași pe care îi bifezi, iar *Arată-mi unde* deschide pagina și încercuiește
+  butonul; **Ceva nu merge** adună problemele și alarmele cunoscute. Semnul **?** de lângă titlul unei pagini deschide
+  ajutorul ei alături, iar pagina rămâne pe loc.
 
 Când gateway-ul e actualizat cât timp o pagină e deschisă, o bară anunță
 asta: **Reîncarcă** încarcă versiunea nouă, **Mai târziu** ascunde bara până
@@ -469,7 +488,10 @@ altă cale; **Esc**, ✕ și **Anulează** întreabă înainte să le arunce.
    tip; alege cardul modelului (↑/↓ se mută, Spațiu alege, Enter alege și
    merge mai departe). Un card arată porturile modelului și semnele lui:
    *Doar ascultă*, *Cere scrieri de configurare*, *Are părți*, *Notă*
-   (notele apar sub listă când îl alegi). Hărțile incluse sunt în
+   (notele apar sub listă când îl alegi). *Previzualizare, netestat* înseamnă
+   făcut după hărți de registre publicate, neîncercat încă pe un dispozitiv:
+   doar citește; compară primele valori, întâi semnul puterii, cu afișajul
+   dispozitivului. Hărțile incluse sunt în
    [device-catalog.md](device-catalog.md); ca să scrii una din lista de
    registre a producătorului, urmează **[device-templates.md](device-templates.md)**.
    **Încarcă șablon**, **Șablon nou** și, pentru modelul ales, **Duplică
@@ -954,6 +976,49 @@ devices:
 Ghidul complet — protocolul, harta virtuală de registre, modurile,
 cablarea și ascultarea dintre pachete: [seplos-v2.md](seplos-v2.md) (EN).
 
+### 5.7 E legat corect? — verificarea instalării
+
+**Active → Verificarea instalării** compară între ele valorile pe care gateway-ul le are deja. Nu întreabă niciun dispozitiv și
+nu schimbă nimic. Deschide-o când contorul e nou, **sub sarcină**: o dată la prânz, o dată seara.
+
+| Ce compară | Ce găsește |
+|---|---|
+| tensiunile de fază și tensiunile dintre faze | siguranța unei intrări de tensiune, două intrări pe aceeași fază, un nul slăbit |
+| puterea cu tensiunea × curentul, pe fiecare fază | mai multă putere decât se poate: o scară sau un raport de transformare greșit. Puțină putere la mult curent, de la 5 A în sus: o clemă pe altă fază decât tensiunea ei |
+| semnele celor trei faze (contoare) | o clemă de curent pusă invers |
+| totalul cu fazele lui | un registru greșit sau o scară greșită |
+| contoarele de energie cu puterea, pe ultimele 24 de ore: contoare și invertoare fără baterie (are nevoie de InfluxDB) | import și export inversate, Wh luați drept kWh, un contor care stă pe loc |
+| solar + rețea − baterie (cum sunt puse pe tabloul de bord) | un semn greșit, un contor care lipsește sau e numărat de două ori |
+
+*Ceva e greșit* nu se poate întâmpla la o instalație sănătoasă. *De văzut* poate fi corect: fiecare rând spune când. *Se
+potrivește* e verificat în clipa asta, nu pentru totdeauna. Ce nu poate vedea: o clemă pe altă fază când nu merge nimic și o scară
+greșită la fel pentru tensiune, putere și energie; pentru asta, compară o valoare cu afișajul contorului.
+
+### 5.8 Ordinul distribuitorului — DRM
+
+Echipamentul distribuitorului are câteva ieșiri, de obicei patru, care se închid pe rând. În loc să le legi la fiecare
+invertor, le legi la **o singură** placă cu intrări izolate optic, citită de gateway: o KinCony KC868 (ESP32), programată din pagina de noduri ESP, sau un
+Waveshare Modbus RTU Relay (D) prin RS485. În **Active → DRM** spui ce înseamnă fiecare contact; fără o astfel de placă, pagina arată doar ce să adaugi.
+
+1. Contorul de la branșament are **exportul maxim permis**: pagina contorului, *Atribute*, *Racord la rețea*. Orice procent este din acel număr; pagina arată cât înseamnă în kW și se actualizează când îl schimbi.
+2. **Adaugă intrare** pentru fiecare contact: placa, intrarea și ce cere. Sunt oferite doar plăcile cu intrări digitale și doar acele intrări, nu relee sau valori ale invertoarelor.
+   O placă cu șablon propriu își arată intrările dacă sunt în categoria `inputs` și au două stări, 0 și 1.
+
+| Ce cere | Export permis |
+|---|---|
+| *Redu exportul cu* 25 % | 75 % din limita ta de branșament |
+| *Exportă cel mult* 25 % | 25 % din limita ta de branșament |
+| *Oprește instalația* | invertoarele merg la zero, până închei oprirea pe pagină |
+| *Deconectează de la rețea* | la fel, iar după o jumătate de minut se deschide contactorul |
+
+3. **Creează regula de export**, urmărește-o în probă, apoi armeaz-o. Ține limita de branșament când nu se cere nimic și
+   ordinul când se cere, cu sau fără baterie. Cele două opriri au nevoie de [câte o regulă](rules.md#316-one-order-for-the-whole-plant-drm).
+
+Numărul de intrări nu este fix: două receptoare cu patru contacte dau opt trepte. Dacă sunt active mai multe, rămâne limita
+cea mai mică. Pe o instalație simulată, de la putere maximă la un sfert a durat cam două minute. Dacă placa tace sau gateway-ul repornește, rămâne ultimul ordin, iar după două minute vine o alertă.
+
+**Aceasta nu este o oprire de urgență.** Aceea este un buton cablat, care deschide contactorul fără niciun program între ele.
+
 ---
 
 ## 5b. Instalații — un datalogger, mai multe unități
@@ -1270,7 +1335,7 @@ câmpul InfluxDB e numele canonic plat. Lista completă e în
   completează topicul MQTT, măsurătoarea InfluxDB, **unitatea de măsură** și
   **categoria** când numele e canonic — fiecare doar cât timp e gol sau încă
   e ce a pus dicționarul; ce ai scris tu rămâne.
-- **În editorul de șabloane** (Șabloane → *Hartă nouă* / *Editează*),
+- **În editorul de șabloane** (Șabloane → *Șablon nou* / *Editează*),
   numele fiecărui rând e verificat live, se arată un rezumat „**N/M
   canonice**”, iar **Auto-canonizează** deduce nume canonice pentru o hartă
   importată criptică, din eticheta și unitatea fiecărui rând. E prudent
@@ -1393,6 +1458,7 @@ formulă din valorile live. Exemple:
   - aritmetică — `min max avg abs round sqrt pow floor ceil clamp popcount`,
     `pi e`, comparații, `a if cond else b`;
   - valori care pot lipsi — `first fresh count_fresh age absent`;
+  - stări decodate ca text — `state_is(x, "Stare")`;
   - schimbarea în timp — `prev dt ema hysteresis steps`;
   - locul și ceasul — `sun_elevation sun_azimuth is_day`,
     `hour minute weekday day month between`;
@@ -1557,6 +1623,19 @@ Fila **Istoric** a fiecărui dispozitiv (linii agregate cu banda min/max) și
 **Energie** (totaluri lunare din contoarele cumulative + defalcare pe zile,
 în fusul orar din §18; selecția contoarelor din fila Energie e pe
 dispozitiv) citesc înapoi aceste date.
+
+**CSV** de pe ambele pagini salvează cifrele într-un fișier. La istoric alegi
+zilele (sau le lași goale, pentru perioada de pe grafic), la cât timp să fie un
+rând și dacă vrei media, și minimul și maximul, sau ultima valoare citită. La
+energie alegi luna zi cu zi, sau anul zi cu zi ori lună cu lună. *Foaie de calcul*
+se deschide în Excel sau LibreOffice cu dublu clic; *Pentru programe* are ore ISO.
+În fișier, `source` spune de unde vine rândul: `points`, sau `archive_5m`,
+arhiva la 5 minute: din ea se citesc pașii de 5 minute și mai mari și ce e mai vechi
+decât punctele brute, care are un rând la 5 minute. O celulă goală
+înseamnă necunoscut, niciodată zero; un moment în care nu s-a înregistrat nimic nu
+are rând. Un fișier ține cel mult 1.000.000 de rânduri și 20 de măsurători.
+Unul lung durează minute, pentru că măsurarea are întâietate; **Anulează** îl oprește.
+În fișierul de energie, `note` spune ce se știe doar în parte și ce nu a intrat în nicio zi.
 
 ---
 
@@ -1728,7 +1807,8 @@ folosește.
 ## 11b. Noduri ESP — un serviciu separat
 
 Programarea plăcilor ESP32/ESP8266 și evidența lor nu se mai fac în
-gateway: sunt disponibile în **MBG Pro** (a înlocuit Device Builder). Dintr-un browser de pe calculatorul la care e
+gateway, ci în proiectul separat, open source,
+[multi-bus-gateway-esphome](https://github.com/sm26449/multi-bus-gateway-esphome) (a înlocuit Device Builder). Dintr-un browser de pe calculatorul la care e
 conectată placa, identifică cipul prin USB (Web Serial), scrie o imagine de
 bază, o configurație ESPHome completă sau un firmware propriu, setează
 Wi-Fi-ul prin același cablu și arată nodurile care se anunță prin MQTT.
@@ -1744,6 +1824,12 @@ descriere).
 Un nod care publică prin MQTT se adaugă aici ca orice dispozitiv MQTT;
 **scanarea ESPHome** din Descoperă dispozitive (§5.1) găsește în continuare
 nodurile ESPHome din LAN.
+
+**De la rețea la generator și înapoi.** [Proiectul nodurilor ESP](https://github.com/sm26449/multi-bus-gateway-esphome) pregătește un exemplu, *generator-transfer*: o placă ce deschide
+contactorul de rețea, pornește un generator și mută consumatorii pe el când pică rețeaua, apoi înapoi. Decide singură, fără rețeaua
+de date și fără gateway. Aici o urmărești și ceri un test: **Adaugă dispozitiv**, șablonul *Generator transfer (ESP32)*, topicul
+`generator/transfer/#`. **Versiune preliminară: compilată și simulată, niciodată
+încercată într-un tablou. Cele două contactoare trebuie interblocate mecanic și electric.**
 
 ---
 
@@ -1912,6 +1998,15 @@ autentificare), iar instanța publică ce trimite pe
 poate fi comandat. Fără o temperatură măsurată de la baterii nu se trimite
 nimic ca valoare curentă: una lipsă s-ar citi 0 °C pe invertor
 (`temps_missing` în stare).
+
+Fiecare pachet e citit după numele din șablonul lui, deci într-o bancă pot fi
+pachete de două modele; se citesc și limitele lui de încărcare și descărcare,
+iar un pachet care spune 0 A e ascultat. Un pachet **nu e numărat** când nu i
+se citesc SOC-ul, tensiunea, temperaturile sau curentul, când spune că senzorii
+lui sunt defecți sau când e el însuși o bancă de mai multe module, lângă alte
+pachete. **Arată agregarea** spune de ce și ce altceva nu dă un pachet
+(*Necitit de la …*): alege măsurătoarea aceea la pachet sau, la un șablon cu
+alte nume, scrie un `field_map` (câmp din pachet → câmp din bancă) în instanță.
 
 **Armarea.** **Armează…** (întreabă înainte) cere, în ordinea verificării:
 
@@ -2283,8 +2378,8 @@ commands:
 
 O legare cu propriile `writes` e o rețetă directă, verificată ca una din
 șablon. Expresiile sunt intenționat minuscule — literali, `${param}`, un
-`if`, un operator aritmetic; orice mai mult e treaba unui controler. Design
-și gramatică: [commands-design.md](commands-design.md).
+`if`, un operator aritmetic; orice mai mult e treaba unui controler. Câmpurile
+sunt în [device-templates.md](device-templates.md).
 
 ### 14b.3 Ce face o rulare și ce vezi
 
@@ -2515,7 +2610,7 @@ regula comandă din nou la abatere, nu la un ceas) și **eșuează în siguranț
 
 1. Ținta trebuie să ofere o **comandă activată** (§14b.1); doar astfel de
    ținte apar în listă.
-2. **Configurare → Reguli** → **Adaugă regulă**. Întâi tipul: *Trepte* (praguri →
+2. **Automatizări** → **Regulă nouă**. Întâi tipul: *Trepte* (praguri →
    valoare), *Condiție* (adevărat / fals) sau *Ajustare* (pas cu pas, sus /
    jos, până când semnalul stă într-o bandă). Ținta: o unitate sau un grup
    întreg (comanda se împarte pe unități). Semnalul: o expresie peste valori
@@ -2535,13 +2630,13 @@ regula comandă din nou la abatere, nu la un ceas) și **eșuează în siguranț
    face fiecare și intervalul ei:
    [rules.md §3.1](rules.md#31-over-voltage-protection-on-one-inverter-steps) (EN).
 3. **Salvează.** O regulă nouă e salvată în **shadow** (butonul de mod se
-   numește *În umbră*): evaluează, decide, scrie în jurnal și publică — și
+   numește *În probă*): evaluează, decide, scrie în jurnal și publică — și
    nu scrie nimic în echipament. Urmărește-i cardul: starea în cuvinte,
    semnalul, **cerut → real** pe unitate cu vârsta valorii reale, ultima
    decizie și motivul ei, **Decizii** (jurnalul).
 4. **Armează…** — un buton separat, cu o confirmare care numește ținta.
    Armarea cere `security.allow_writes` și un apelant autentificat și e
-   auditată. *În umbră* o readuce înapoi.
+   auditată. *În probă* o readuce înapoi.
 
 Tot pe card: **Plafon…** (un maxim pentru ce poate cere regula, pentru un
 număr dat de ore), **Pauză…** (o suprascriere, în minute, ca tu sau alt
@@ -2554,7 +2649,7 @@ scrise de interfață și de API, incluse în snapshot-uri și backup-uri (§15)
 
 ```yaml
 rules:
-  - id: ov-u1
+  - id: ov-inv1
     label: Over-voltage protection · inverter 1
     enabled: true
     mode: shadow                                 # shadow | armed
@@ -2597,7 +2692,7 @@ eșantioane), `min_interval_s` 30, `reassert_s` 120 (0 = niciodată),
 `stale_after_s` 60, `on_stale: hold`, `on_disable: safe`, `mode: shadow`.
 `release_below` trebuie să fie la sau sub prima treaptă; `normal` e
 obligatoriu. Toleranța citirii înapoi e toleranța `verify` a comenzii.
-Design: [rules-design.md](rules-design.md).
+Mai mult: [rules.md](rules.md).
 
 ### 14c.3 Cum decurge o evaluare și ce vezi
 
@@ -2628,7 +2723,10 @@ La fiecare `every_s`, motorul calculează semnalul (vârsta lui e a celei mai
    regulilor (`run_today_h("id")`, `starts_today("id")`). Temporizările sunt
    `for_s`, `off_for_s` (aceeași așteptare, înainte de oprire), `min_on_s`, `min_off_s`, `max_on_s` (cu o pauză) și
    `max_starts_per_h`. Țin o pornire sau o oprire, niciodată calea sigură la
-   învechire ([rules.md §1](rules.md#1-before-you-write-one)). `schedule`:
+   învechire ([rules.md §1](rules.md#1-before-you-write-one)). *Nu opri cât
+   timp* (`keep_on_while`) amână oprirea cât timp o condiție e adevărată, cel
+   mult 20 de minute dacă nu spui altfel: pompa de căldură își termină
+   dezghețul. `schedule`:
    ultima intrare `{days, at, value}` deja atinsă (până la o săptămână în
    urmă), sau `off_value` cât timp `when`-ul opțional e fals
    ([rules.md §1](rules.md#1-before-you-write-one)). O **forțare** (`POST
@@ -2660,11 +2758,12 @@ La fiecare `every_s`, motorul calculează semnalul (vârsta lui e a celei mai
    Chiar înainte să plece scrierea unei reguli armate, sub lacătul
    magistralei, gateway-ul întreabă încă o dată dacă mai e valabilă: pusă pe
    **pauză** între timp (un scriitor cu `override_s` sau un operator),
+   **plafonată** (peste un plafon pus între timp),
    **cedată** (altă regulă a câștigat canalul între timp — o forțare, o nouă
    cerere, o limită mai mică) sau **ținută** (canalul a fost scris între timp
    — o reîmprospătare, revenirea unui dead-man, altă regulă — iar ritmul lui
    o ține). O astfel de scriere se termină `cancelled` (`dropped:
-   paused|yielded|held`), e auditată, nu contează ca eșec, iar jurnalul de
+   paused|capped|yielded|held`), e auditată, nu contează ca eșec, iar jurnalul de
    decizii spune *cancelled — held: …*; regula o trimite din nou când are
    voie. Cererile urgente nu sunt niciodată cedate sau ținute; o scriere de
    eliberare nu e întrebată niciodată.
@@ -2748,7 +2847,7 @@ autentificare. **Armarea nu e disponibilă prin MQTT** — doar din interfață
 | Comenzile din Node-RED / HA întorc acum 409 | o regulă armată deține ținta — trimite `override_s`, folosește *Pauză…*, sau pune regula înapoi în shadow |
 | Armarea e refuzată | `security.allow_writes` oprit, fără autentificare / `API_KEY`, sau regula nu poate rula (motivul e pe card) |
 | *reassert* la fiecare câteva minute | dispozitivul nu ține valoarea cerută (ceasul lui propriu de revenire, un al doilea scriitor) — citește `…/cmd/result` și jurnalul Decizii |
-| Deciziile spun *cancelled — held / yielded / paused* | scrierea a fost întrebată din nou la magistrală și nu mai era valabilă (§14c.3 pasul 4); regula o trimite din nou când are voie — nimic de reparat dacă nu se repetă |
+| Deciziile spun *cancelled — held / yielded / capped / paused* | scrierea a fost întrebată din nou la magistrală și nu mai era valabilă (§14c.3 pasul 4); regula o trimite din nou când are voie — nimic de reparat dacă nu se repetă |
 | *drift seen — <canal>: …* și corecția așteaptă | ritmul canalului (`min_interval_s`, `min_off_s`, porniri pe oră) o ține; pagina Status numește o regulă ținută peste 5 minute |
 | Alerta *rule … cannot apply …* | trei eșecuri la rând: scrieri oprite, unitate blocată la scriere, protecție picată (model 123 / factor de scală), fără sursă Modbus — rulează comanda de mână din fila Comenzi a unității ca să vezi motivul |
 
@@ -3044,10 +3143,31 @@ pagina Status (admin), sau exportă CSV prin `GET /api/audit/export.csv`.
     InfluxDB, canalele de alertă cu **Test**, destinația Klopot și ultima
     ei livrare, unde pleacă datele), **Automatizări** (reguli, secvențe,
     benzile de comenzi), **Gateway** (CPU, memorie, thread-uri, descriptori
-    de fișiere, conexiuni, magistrale) și **Evenimente** (jurnalul de
+    de fișiere, conexiuni, magistrale și **ceasul** — vezi mai jos) și **Evenimente** (jurnalul de
     evenimente, cu căutare, pe sursă și severitate).
   Valorile care nu se mai actualizează sunt marcate ca atare; o
   reîmprospătare eșuată e spusă în cuvinte, iar interogarea continuă.
+- **Ceasul.** Dacă scrii un server NTP în *Setări → General*, gateway-ul îl
+  întreabă la fiecare 15 minute, iar *Status → Gateway → Ceas* arată diferența;
+  peste 2 secunde, sau după o oră fără răspuns, Status avertizează. Gateway-ul nu
+  potrivește niciodată ceasul.
+  Ca toate dispozitivele din rețea să aibă aceeași oră, trimite-le pe toate la
+  același server NTP (în setările de timp ale fiecăruia, sau prin opțiunea DHCP
+  42 a routerului). Routerul e adesea el însuși un server NTP. Altfel, vezi întâi
+  dacă portul 123 al gazdei e ocupat: `sudo ss -lunp 'sport = :123'`.
+  *Gazda rulează deja chrony:* adaugă rețeaua ta, de exemplu
+  `allow 192.0.2.0/24`, în `/etc/chrony/conf.d/lan.conf`, plus
+  `allow 172.16.0.0/12` ca să poată întreba și gateway-ul din containerul lui,
+  apoi `sudo systemctl restart chrony`.
+  *Portul e liber:* `docker compose --profile ntp up -d ntp` pornește serviciul
+  opțional (oprit implicit; nu atinge ceasul gazdei); `NTP_SERVERS` și
+  `NTP_ALLOW` din `.env` spun de unde ia ora și cine îl poate întreba. Pașii
+  întregi, în engleză: [install.md](install.md#i-the-same-clock-on-every-device-ntp).
+- **Versiuni noi.** Cu *Anunță când apare o versiune nouă* pornit în *Setări →
+  General* (oprit implicit), gateway-ul întreabă GitHub o dată pe zi care e ultima
+  versiune. Nu trimite nimic despre instalația ta și nu instalează nimic singur.
+  Noutatea apare în Status, deasupra filelor, până actualizezi sau apeși
+  **Nu acum**; *Status → Gateway → Versiuni* arată comanda de actualizare.
 - **`/metrics`** — format text Prometheus, fără autentificare (un colector
   nu se poate autentifica); doar contoare și sănătate, niciodată
   configurație. **Cine îl poate citi:** loopback-ul mereu; un client din
@@ -3064,7 +3184,8 @@ pagina Status (admin), sau exportă CSV prin `GET /api/audit/export.csv`.
   memoria și timpul de procesor ale gateway-ului
   (`process_resident_memory_bytes`, `process_cpu_seconds_total`),
   iar contoarele unei magistrale ascultate, o dată pe magistrală, ca
-  `gateway_bus_*_total`. `gateway_device_up` este 1 cât timp dispozitivul
+  `gateway_bus_*_total`; cu un server NTP setat, `gateway_clock_offset_seconds` și
+  `gateway_clock_answer_age_seconds`. `gateway_device_up` este 1 cât timp dispozitivul
   dă date (sau doarme odată cu soarele) și 0 când tace, chiar dacă
   conexiunea e încă deschisă. Exemplu de colectare:
 

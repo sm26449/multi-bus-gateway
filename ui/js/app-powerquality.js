@@ -77,8 +77,8 @@ Object.assign(JanitzaMonitor.prototype, {
             if (!dev.enabled) {
                 // the switch is one of the device's outputs (⋯ → Outputs…)
                 el.textContent = embedded
-                    ? this._roleHint('pq.disabledHere', 'The PQ event recorder is off — switch it on from ⋯ → Outputs….', 'pq.disabledOther', 'The PQ event recorder is off: an admin switches it on.')
-                    : this._roleHint('pq.disabledThere', "The PQ event recorder is off — switch it on from the device's ⋯ → Outputs….", 'pq.disabledOther', 'The PQ event recorder is off: an admin switches it on.');
+                    ? this._roleHint('pq.disabledHere', 'The PQ event recorder is off — switch it on from ⋯ → Outputs.', 'pq.disabledOther', 'The PQ event recorder is off: an admin switches it on.')
+                    : this._roleHint('pq.disabledThere', "The PQ event recorder is off — switch it on from the device's ⋯ → Outputs.", 'pq.disabledOther', 'The PQ event recorder is off: an admin switches it on.');
                 return;
             }
             const c = dev.counters || {};

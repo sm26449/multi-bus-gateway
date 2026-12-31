@@ -53,14 +53,14 @@ const ADAPTERS = [
     serial_params: params, serial_text: '9600 8N1', rs485: false, bridge_host: 'mbg-serial-bridge' },
 ];
 // a bus the gateway's guard keeps off the wire: its adapter moved to :7005
-const GUARD = [{ host: '192.0.2.50', port: 7001, status: 'moved', allowed: false, adapter: 'B0045K08',
-  now_at: 7005, detail: 'the adapter B0045K08 is now on :7005, and :7001 is OTHER — not read' }];
+const GUARD = [{ host: '192.0.2.50', port: 7001, status: 'moved', allowed: false, adapter: 'B0012345',
+  now_at: 7005, detail: 'the adapter B0012345 is now on :7005, and :7001 is OTHER — not read' }];
 // the bridge's own warning: a device-rule slot a kernel update left stale
 const WARN = [{ slot: 1, rule: '509:*', driver: 'sc16is7xx', fix: FIX,
   message: 'device rule slot BRIDGE_TTY_1=509:* (written for sc16is7xx): no device has that number now' }];
 // what GET /api/bridges/<id>/scan makes of the same answer (multibus/routes/bridges.py)
 const SCAN = {
-  source: 'bridge', hostname: 'pi5-bench', version: '3.93.0',
+  source: 'bridge', hostname: 'pi-cabinet', version: '3.93.0',
   ports: ADAPTERS.map(a => ({ port: a.status === 'ok' ? a.tcp_port : null, key: a.stable_id, label: a.label,
     dev: a.dev, kind: a.kind, status: a.status, reason: a.reason, fix: a.fix, serial_params: params,
     serial_text: '9600 8N1', rs485: false, available: a.status === 'ok', excluded: false,
@@ -85,7 +85,7 @@ async function open(viewport = { width: 1440, height: 950 }) {
     return r.fulfill({ json: { moved: { 7001: 7005 }, devices: ['m1'] } });
   });
   await page.route('**/api/bridge/adapters', r => r.fulfill({ json: { available: true, bridge_host: 'mbg-serial-bridge',
-    version: '3.93.0', hostname: 'pi5-bench', auth: false, adapters: ADAPTERS, warnings: WARN } }));
+    version: '3.93.0', hostname: 'pi-cabinet', auth: false, adapters: ADAPTERS, warnings: WARN } }));
   await page.route('**/api/bridges/e2e-pi/ports/*/enable', r => {
     page.posted.push({ url: r.request().url(), body: JSON.parse(r.request().postData() || '{}') });
     return r.fulfill({ json: { stable_id: '00:05', label: 'serial (00:05)', status: 'ok', enabled: true } });
@@ -182,7 +182,7 @@ try {
   await page.waitForSelector('#guardBanner', { timeout: 10000 }).catch(() => {});
   const gb = page.locator('#guardBanner');
   check('devices: a moved bus is shown, not read, with where its adapter went',
-        (await gb.count()) === 1 && /B0045K08 is now on :7005/.test(await gb.innerText()), await gb.innerText().catch(() => ''));
+        (await gb.count()) === 1 && /B0012345 is now on :7005/.test(await gb.innerText()), await gb.innerText().catch(() => ''));
   await gb.locator('button:has-text("Follow the adapters")').click();
   await page.waitForTimeout(400);
   const pf = page.posted.at(-1) || {};

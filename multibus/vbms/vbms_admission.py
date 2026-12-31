@@ -165,14 +165,14 @@ def _down(a: float) -> float:
 
 
 def derate(control: Dict[str, Any], admitted: List[Dict[str, Any]], n_configured: int,
-           pack_limits: Dict[str, Any], mapped: Iterable[str] = ()) -> Dict[str, Any]:
+           pack_limits: Dict[str, Any]) -> Dict[str, Any]:
     """Cap the resolved CCL/DCL to what the ADMITTED packs can carry (design §4.6, static).
 
     Per pack i and side: ``L_i = min(live reading_i, pack_limits[side])`` (whichever exist).
     When every admitted pack has an ``L_i``: ``cap = min(n × min_i L_i × k, Σ L_i)``.
     Otherwise the per-pack capability is unknown and the configured bank limit is scaled by
     ``n / N`` — the safe reading of a bank limit set for N packs. That holds only where nobody
-    said the packs give a limit: a side in ``mapped`` (its reading is in the ``field_map``)
+    said this pack gives a limit: a side in its ``mapped`` (``PackValues``)
     whose reading is absent or expired counts as 0 — the last thing that pack said may have been
     "none" (CX-CAN-01). The result is
     ``min(resolved, cap)``: never higher than what was resolved. Mutates and returns
@@ -186,7 +186,7 @@ def derate(control: Dict[str, Any], admitted: List[Dict[str, Any]], n_configured
         per: List[Optional[float]] = []
         for p in admitted:
             live = _reading(p.get(key))
-            if live is None and key in mapped:
+            if live is None and key in getattr(p, "mapped", ()):
                 live = 0.0
             vals = [v for v in (live, _reading(pack_limits.get(field))) if v is not None]
             per.append(min(vals) if vals else None)

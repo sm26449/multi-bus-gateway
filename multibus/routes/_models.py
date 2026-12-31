@@ -96,6 +96,7 @@ class SelectedRegisterUpdate(BaseModel):
     bits: Optional[Dict[str, str]] = None
     mask: Optional[int] = None
     shift: Optional[int] = None
+    format: Optional[str] = None         # "hhmm": 555 is shown as "05:55"
     device_class: str = ""               # HA typing overrides
     state_class: str = ""
     entity_category: str = ""

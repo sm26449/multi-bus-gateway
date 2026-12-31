@@ -8,7 +8,7 @@ DataManager or an RS-485-over-TCP bridge — and runs five pollers against it
 with and without the endpoint arbiter. No hardware, no network: the point is
 to show what the CODE does, on a device model taken from a real measurement.
 
-The model comes from a production DataManager serving five units: a
+The model comes from a DataManager serving five units: a
 50-register read costs ~0.4 s when the gateway is its only caller, and the
 device loses roughly another 0.3 s for every extra caller it is juggling.
 

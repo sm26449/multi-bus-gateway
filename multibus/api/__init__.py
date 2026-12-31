@@ -29,11 +29,11 @@ from typing import Any, Callable, Dict, Optional, Set, Tuple
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from multibus import __version__
+from multibus.codec.value_decode import is_textual, with_nums
 from multibus.outputs.holder import PublisherHolder
 from multibus.core.config import (MODBUS_PROTOCOLS, NETWORK_PROTOCOLS,
                      SERIAL_PROTOCOLS,
@@ -46,7 +46,8 @@ from multibus.core.config import CAN_PROTOCOLS  # noqa: E402 — CAN (can_client
 from multibus.devices.device_validation import (  # noqa: F401,E402
     _is_serial_path, _serial_host_error, _vmap_mode, _vmap_mode_missing)
 from multibus.api.ui_assets import (  # noqa: F401,E402
-    _canonical_redirect_script, _render_index_html, ui_build)
+    KEEP, _canonical_redirect_script, _render_index_html, ui_build)
+from multibus.api.kept_static import KeptStatic  # noqa: E402
 from multibus.api.resources import _read_self_resources  # noqa: F401,E402
 from multibus.api.ws import WebSocketManager  # noqa: F401,E402
 from multibus.api.driver_names import _driver_reg_names  # noqa: F401,E402
@@ -156,7 +157,15 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         vsp = getattr(app.state, 'vbms_state_publisher', None)
         if vsp is not None:
             vsp.start()                            # Virtual BMS telemetry loop (ADR-0037)
+        app.state.clock_watch.start()              # how far this clock is from an NTP server's (ADR-0080)
+        app.state.update_watch.start()             # new versions, when switched on (ADR-0081)
+        app.state.quick_mqtt.start()               # what the actions offered over MQTT say (ADR-0082)
+        app.state.drm.start()                      # the grid operator's order (ADR-0099)
         yield
+        app.state.clock_watch.stop()
+        app.state.update_watch.stop()
+        app.state.quick_mqtt.stop()
+        app.state.drm.stop()
         if vsp is not None:
             vsp.stop()
         if opcua_ctl is not None:
@@ -198,8 +207,20 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         lifespan=lifespan
     )
 
+    # Read at every step, so a server changed in the settings or by an import is followed.
+    from multibus.core.sntp import ClockWatch
+    app.state.clock_watch = ClockWatch(lambda: config.ntp.server)
+
+    from multibus.core.updates import UpdateWatch
+    app.state.update_watch = UpdateWatch(
+        lambda: config.updates.check,
+        # the ESP nodes service only where it is used: as a module, or set the old way
+        lambda: ['gateway'] + (['nodes'] if config.ui.nodes_url or any(m.get('id') == 'nodes' for m in config.modules) else []),
+        __version__, config.config_path.parent / 'updates.json')
+
     # Expose the live value cache so the virtual-meter engine can read it.
     app.state.current_values = current_values
+    app.state.kept_words = lambda v: KEEP if v and v == ui_build() else None     # routes/languages
 
     # config.yaml failed to load: every save is refused in words (409), never
     # an Internal Server Error (QA-D-11)
@@ -233,7 +254,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
             allow_methods=["*"],
             allow_headers=["*"],
             # a client of another origin reads the device tag (ADR-0030)
-            expose_headers=["ETag", "MBG-If-Match"],
+            expose_headers=["ETag", "MBG-If-Match", "MBG-API"],
         )
 
     # Compress responses over the LAN: the SPA payload and the 4000+-register
@@ -363,7 +384,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     from multibus.core import expressions as _expressions
     # an installation id reads its totals in a formula: battery-bank.pack_average_soc
     _expressions.set_device_ids_provider(lambda: [d.id for d in config.devices]
-                                         + [str(p.get('id')) for p in (config.endpoints or []) if p.get('id')])
+                                         + [str(p.get('id')) for p in (config.endpoints or []) if p.get('id')] + ['drm'])
     calc_engine = CalcEngine(config, registry.store_for,
                              lambda: (_pub.mqtt, _pub.influx))
     app.state.calc_engine = calc_engine
@@ -615,6 +636,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     # _write_rate_ok, _commands_for, _modbus_template_of) are defined further
     # down in create_api and passed late-bound (the forward-reference the
     # module already relies on, RP-12).
+    from multibus.control.commands import normalize_params, parse_command_def
     from multibus.control.lanes import CommandLanes
     from multibus.control.raw_writes import RawWriteExecutor
     _cmds_gen = [0]
@@ -644,14 +666,38 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     _budget_deadline = _rw.budget_deadline
     _make_lease_revert = _rw.make_lease_revert
 
-    def _make_command_lease_revert(dev, cmd_name):
+    def _make_command_lease_revert(dev, cmd_name, kept=None, regs=None):
         """The dead-man revert for a lease taken by a COMMAND: run the command's
         own `safe` recipe (every register it writes, encoded through its scale
         factors, verified, audited) — never a bare word into the first
         register. Resolved at fire time from the current template, so boot
         recovery and the live path behave identically (3.83.0: recovery used
         to write the raw safe value, which a SunSpec scale factor of -2
-        turned into a 1 % limit)."""
+        turned into a 1 % limit).
+
+        ``kept`` is the lease's record. A safe value taken off the binding, or a
+        command its template no longer has, does not take the end away from a
+        lease that runs: it ends with what the record holds (QA-M6), with
+        ``regs`` for the registers that went with the command."""
+        kept = kept or {}
+
+        def _kept_command(c):
+            """(what it is run as, its safe values): the lease's own, where the device has none now."""
+            safe = kept.get('safe') or ({'value': kept['safe_value']} if kept.get('safe_value') is not None else {})
+            if c is not None:
+                if c['def'].safe:
+                    return None, dict(c['def'].safe)
+                try:
+                    normalize_params(c['def'], dict(safe))
+                    return None, dict(safe)
+                except ValueError:
+                    pass                          # other bounds since: as it was when the lease was taken
+            if not kept.get('recipe'):
+                return None, {}
+            old = parse_command_def(cmd_name, kept['recipe'])
+            return {'regs': dict(regs or {}), 'c': {'def': old, 'enabled': True, 'faces': {}, 'lease_s': 0, 'channels': {},
+                                                    'channel': old.channel or cmd_name}}, dict(safe)
+
         def _revert(is_current):
             if not is_current():
                 return
@@ -659,7 +705,8 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
             if _c is None or cl is None:
                 raise RuntimeError(f"device {dev} not running; cannot run {cmd_name} safe")
             c = _cs._find_command(_c, cmd_name)
-            if c is None or not c['def'].safe:
+            as_was, safe = _kept_command(c)
+            if not safe:
                 raise RuntimeError(f"device {dev} no longer offers command {cmd_name} with a safe recipe")
             rt = getattr(app.state, 'rules_runtime', None)
             holder = rt.safety_holder(dev, cmd_name) if rt is not None else None
@@ -667,12 +714,14 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
                 # a safety rule has the channel: it decides, never an outside dead-man (AUD-CMD-1)
                 logger.warning("WRITE-LEASE on %s %s ended without a write: safety rule %s holds the channel",
                                dev, cmd_name, holder)
-                return
+                return 'held'
             # at the head of its lane, never superseded; is_current() is asked
             # again there, under the bus lock (ADR-0018 D3)
-            st, r = _run_named_command(_c, cl, cmd_name, dict(c['def'].safe),
-                                       who='lease', ip='-', via='lease-revert', is_current=is_current)
-            if r.get('lease_renewed') or r.get('safety_holder'):
+            st, r = _run_named_command(_c, cl, cmd_name, safe, who='lease', ip='-', via='lease-revert',
+                                       is_current=is_current, kept=as_was)
+            if r.get('safety_holder'):
+                return 'held'
+            if r.get('lease_renewed'):
                 return
             if r.get('status') not in ('success', 'mismatch'):
                 raise RuntimeError(f"lease-revert failed: {r.get('reason')}")
@@ -696,7 +745,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     for _m in _persisted_leases:
         try:
             if _m.get('command'):
-                _rv = _make_command_lease_revert(_m['device'], _m['command'])
+                _rv = _make_command_lease_revert(_m['device'], _m['command'], _m)
             else:
                 _rv = _make_lease_revert(_m['device'], _m['register_type'], int(_m['address']),
                                          _m['data_type'], float(_m['scale']), _m['safe_value'],
@@ -765,6 +814,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         current_values=current_values,
         rest_push_manager=rest_push_manager,
         _cmd_dispatch=_cmd_dispatch,
+        _pub=_pub,
         _entry_locks=_entry_locks,
         _entry_locks_guard=_entry_locks_guard,
         _etag_key=_etag_key,
@@ -823,7 +873,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
 
 
     # Seconds AFTER a command's revert_s at which the read-back group is swept
-    # again. Measured 2026-09-14 on a Fronius Symo: the inverter clears
+    # again. Measured on a Fronius Symo: the inverter clears
     # WMaxLim_Ena about 120-127 s after a write with revert_s = 120, but a
     # single read 5 s past the mark still saw it enabled once — its own timer
     # ticks coarsely. A short series catches it without polling the hourly
@@ -832,8 +882,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     # One series per (device, command). A new command restarts the device-side
     # revert timer, so the series armed for the previous command is cancelled
     # and replaced — otherwise a controller that re-sends every minute stacks
-    # its series on the datalogger (1681 extra sweeps in 3.5 h on 2026-09-15,
-    # ~50 Solar API ok→degraded flaps an hour). Each series carries a
+    # its series on the datalogger, hundreds of extra sweeps an hour. Each series carries a
     # generation; a callback from a superseded one sweeps nothing.
     _revert_rereads: Dict[tuple, tuple] = {}        # (device, command) -> (generation, Timer)
     _revert_rereads_lock = threading.Lock()
@@ -910,6 +959,10 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     _agg_mod.set_sun_provider(_discovery.sun_elev_at)
     from multibus.outputs.alerting import sun_sleep as _sun_sleep
     _agg_mod.set_sleeper_provider(lambda dev: _sun_sleep.sleeps_with_sun(dev, template_registry.get))
+    from types import SimpleNamespace as _NS
+    from multibus.devices import multi_source as _ms_mod
+    _ms_mod.set_source_sleeper(lambda did, src, quiet: _sun_sleep.quiet_is_sleep(
+        _NS(id=did, template=getattr(src, 'template', '') or '', sources=[]), template_registry.get, quiet))
     attributes._on_change = _discovery.attributes_changed
     app.state.publish_attribute_meta = _publish_attribute_meta
     _group_cmd_prefix = _cs._group_cmd_prefix
@@ -940,7 +993,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         _modbus_driver_of=_modbus_driver_of, _mqtt_writes_refused=_mqtt_writes_refused,
         _submit_raw=_submit_raw, _publish_raw_result=_publish_raw_result,
         _raw_channel_conflict=_raw_channel_conflict, _words_of=_words_of,
-        _conflict_text=_conflict_text)
+        _conflict_text=_conflict_text, _is_writing_row=lambda d, r: config.is_writing_row(d, r))
     _push_readback_to_store = _cmdexec.push_readback_to_store
     _arm_revert_reread = _cmdexec.arm_revert_reread
     _mqtt_write_command = _cmdexec.mqtt_write_command
@@ -975,6 +1028,9 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     from multibus.core import clock as _clock
     from multibus.control.rules_runtime import RulesRuntime
     _clock.set_timezone(config.ui.timezone or "Europe/Bucharest")   # hour(), between(), "today"
+    # before the first poll: what each day counter had reached when the gateway stopped (ADR-0085)
+    from multibus.devices import day_memory
+    day_memory.recall_all(influxdb_publisher, devices)
 
 
     # what an id reads, for a rule's `inputs` (input_check): the registers its
@@ -1016,6 +1072,10 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         mqtt_refused=_mqtt_writes_refused, fields_of=_rule_fields_of,
         took_channel=_cs._rule_took_channel)
     try:
+        rules_runtime.versions.seed(snapshot_store.texts_of('rules.yaml'))
+    except Exception as e:  # noqa: BLE001 — a history is never on the way of a rule
+        logger.warning("rule versions: %s", e)
+    try:
         rules_runtime.load()
     except Exception as e:  # noqa: BLE001
         logger.error("rules.yaml: %s", e)
@@ -1035,6 +1095,58 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     app.state.sequences.recover()
     app.state.mqtt_writes_refused = _mqtt_writes_refused
 
+    # ── quick actions: a named press of a command or a sequence (ADR-0080)
+    from multibus.control import quick_actions as _qa
+    app.state.quick_action_store = _qa.QuickActionStore(config.config_path.parent / 'quick_actions.yaml')
+    app.state.quick_actions = _qa.QuickActions(_qa.Deps(
+        find_device=_find_device,
+        group_units=lambda ep, g: [d for d in config.endpoint_devices(ep) if (getattr(d, 'group_id', '') or 'units') == g],
+        find_command=_cs._find_command, submit=_cs._submit_named_command, wait=_cs._await_command,
+        leases=_lease_mgr, rules=lambda: rules_runtime,
+        sequence_rows=app.state.sequence_store.load, sequences=app.state.sequences,
+        rows=app.state.quick_action_store.load, read=rules_runtime.read_back), state_path=config.config_path.parent / 'quick_presses.json')
+    _lease_mgr.on_run_over = app.state.quick_actions.run_over
+    app.state.quick_actions.tidy()                       # a pause whose lease a crash or a restart ended
+    from multibus.control.quick_mqtt import QuickMqtt
+    app.state.quick_mqtt = QuickMqtt(app.state.quick_actions, app.state.quick_action_store.load, lambda: _pub.mqtt,
+                                     _mqtt_writes_refused, audit=audit_log)
+    _late_hooks['quick_topics'] = app.state.quick_mqtt.sync      # another publisher, or devices changed
+    try:
+        app.state.quick_mqtt.sync()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("quick actions over MQTT: %s", e)
+
+    # ── the grid operator's order for the whole plant (ADR-0099)
+    from multibus.control import drm as _drm
+    from multibus.devices.endpoint_aggregator import provide_totals
+
+    def _drm_read(dev_id, field):
+        dcfg = _find_device(dev_id)[1]
+        return rules_runtime.read_back(dcfg, field)[:2] if dcfg is not None else (None, None)
+
+    def _drm_board(dev_id):
+        _i, dcfg, client = _find_device(dev_id)
+        if dcfg is None:
+            return "the device does not exist"
+        if not dcfg.enabled:
+            return "the device is switched off"
+        if client is None:
+            return "the device does not run"
+        said = client.data_health() or {}
+        if client.connected and said.get('status') == 'ok':
+            return None
+        return str(said.get('reason') or 'the device does not answer')
+
+    def _drm_points():
+        doc, _rev = attributes._read()
+        points = [(d, (a or {}).get('grid_connection') or {}) for d, a in (doc.get('device') or {}).items() if config.get_device(d) is not None]
+        return [(d, g.get('max_export_kw'), g.get('positive_is')) for d, g in points if g.get('role') == 'connection_point']
+    app.state.drm = _drm.Drm(_drm.Deps(read=_drm_read, board=_drm_board, points=_drm_points, publisher=lambda: _pub.mqtt,
+                                       alerts=alert_mgr, events=event_log,
+                                       taken=lambda: config.get_device(_drm.ID) is not None or config.get_raw_endpoint(_drm.ID) is not None),
+                             _drm.DrmStore(config.config_path.parent / 'drm.yaml'), config.config_path.parent / 'drm_state.json')
+    provide_totals(_drm.ID, app.state.drm.totals)
+
     # ── OPC UA server: the northbound face for SCADA / HMI (docs/opcua.md) ──
     class _OpcUaControl:
         """Starts, stops and restarts the server as the configuration says;
@@ -1051,7 +1163,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
             enum/bit maps, a boolean for coils, a number otherwise. A value that
             turns out otherwise corrects its node in place (server._put)."""
             dt = str(getattr(r, 'data_type', '') or '').lower()
-            if getattr(r, 'enum', None) or getattr(r, 'bits', None) or dt.startswith('string'):
+            if is_textual(r) or dt.startswith('string'):
                 return 'String'
             if str(getattr(r, 'register_type', '') or '').lower() in ('coil', 'coils', 'discrete', 'discrete_input'):
                 return 'Boolean'
@@ -1497,7 +1609,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
                 # walking the live store while pollers insert raises
                 # 'dictionary changed size' and drops the socket — the same
                 # bug values_routes.py already documents and fixes)
-                'values': dict(current_values),
+                'values': with_nums(current_values),
                 'timestamp': last_update['timestamp'],
                 'ts': last_update['ts'],
             })
@@ -1535,7 +1647,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         except RuntimeError as e:
             # send/receive raced a close ("Unexpected ASGI message ... after
             # 'websocket.close'") — normal client churn, not an error. Was
-            # ~3/h of ERROR noise in the production log.
+            # ERROR noise in the log.
             logger.debug(f"WebSocket closed during send: {e}")
         except Exception as e:
             logger.error(f"WebSocket error: {e}")
@@ -1559,7 +1671,9 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
                          commands as commands_routes, components as components_routes,
                          writes as writes_routes, endpoints as endpoints_routes,
                          dependents as dependents_routes, device_tests as device_tests_routes,
-                         overview as overview_routes, points as points_routes)
+                         overview as overview_routes, points as points_routes,
+                         attention as attention_routes, quick_actions as quick_actions_routes,
+                         updates as updates_routes, install_check as install_check_routes, drm as drm_routes)
 
     # restart + role-change / take-over hooks → api/lifecycle.py (Lifecycle, P0.8b squeeze).
     _lifecycle = Lifecycle(
@@ -1724,7 +1838,8 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
                  attributes_routes, snapshots_routes, mqtt_discovery_routes, meters_routes,
                  device_outputs_routes, config_apply_routes, config_bundle_routes,
                  commands_routes, components_routes, writes_routes, endpoints_routes,
-                 dependents_routes, device_tests_routes, overview_routes, points_routes):
+                 dependents_routes, device_tests_routes, overview_routes, points_routes,
+                 attention_routes, quick_actions_routes, updates_routes, install_check_routes, drm_routes):
         app.include_router(_mod.build(ctx))
     app.include_router(auth_routes.build_passkeys(ctx))
     from multibus.routes import device_types as device_types_routes      # ADR-0027
@@ -1747,7 +1862,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     # --- Static files ---
 
     # Mount static files last
-    app.mount("/static", StaticFiles(directory="ui"), name="static")
+    app.mount("/static", KeptStatic(directory="ui"), name="static")
 
     # stored topic prefixes that share topics: said once, never refused (ADR-0026 §4)
     try:

@@ -1,0 +1,811 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "daikin_homehub",
+    "kind": "heat_pump",
+    "name": "Daikin Altherma 3 through HomeHub (EKRHH)",
+    "vendor": "Daikin",
+    "model": "EKRHH HomeHub with an Altherma 3 air-to-water heat pump",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Daikin Altherma 3 air-to-water heat pumps read through a Daikin HomeHub (EKRHH), over Modbus TCP on port 502 or Modbus RTU on its RS-485 terminals (9600 baud, 8 data bits, no parity, 1 stop bit). Unit id 1 unless it was changed.\n\nSet the HomeHub to Modbus for the heat pump in the ONECTA app first. The guide lists which indoor units and software work; multi-split air conditioners behind the same HomeHub have another map and are not covered. An Altherma 4 has Modbus of its own with differences and is not covered either.\n\nThe guide counts register offsets from 1, so the address here is the offset minus one; each row names the guide's offset. Values are input registers (function 4), settings holding registers (function 3). The guide's codes 32765, 32766 and 32767 mean not available and stay empty here. Only the main zone is included.",
+    "source_document": "Daikin EKRHH Installer reference guide, 4PEN744838-1E, 2026.01, chapter 9 (https://www.daikin.eu/content/dam/document-library/Installer-reference-guide/heat/accessories/ekrhh/EKRHH_Installer%20reference%20guide_4PEN744838-1E_English.pdf); cross-read with gerione/daikin-ha-ekrhh-modbus (https://github.com/gerione/daikin-ha-ekrhh-modbus) and evcc daikin-homehub.yaml (https://github.com/evcc-io/evcc/blob/master/templates/definition/charger/daikin-homehub.yaml)",
+    "protocol": {
+      "transports": [
+        "tcp",
+        "rtu"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 1,
+      "max_registers_per_read": 60,
+      "line": {
+        "baudrate": 9600,
+        "parity": "N",
+        "bytesize": 8,
+        "stopbits": 1
+      }
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 10,
+        "description": "state, temperatures, power"
+      },
+      "slow": {
+        "interval": 60,
+        "description": "settings"
+      }
+    },
+    "categories": {
+      "status": {
+        "label": "Status",
+        "order": 1
+      },
+      "temperature": {
+        "label": "Temperatures",
+        "order": 2
+      },
+      "water": {
+        "label": "Water circuit",
+        "order": 3
+      },
+      "dhw": {
+        "label": "Domestic hot water",
+        "order": 4
+      },
+      "compressor": {
+        "label": "Compressor and refrigerant",
+        "order": 5
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 6
+      },
+      "settings": {
+        "label": "Settings",
+        "order": 7
+      }
+    },
+    "canonical": false,
+    "display": {
+      "glance": [
+        "operation_mode_actual",
+        "outdoor_temp",
+        "supply_temp",
+        "dhw_temp",
+        "power_consumption"
+      ],
+      "alarms": [
+        {
+          "field": "unit_error",
+          "severity": "danger"
+        }
+      ]
+    },
+    "registers": [
+      {
+        "address": 20,
+        "name": "unit_error",
+        "label": "Unit error",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "status",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "0": "No error",
+          "1": "Fault",
+          "2": "Warning"
+        },
+        "description": "Input register offset 21",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 21,
+        "name": "unit_error_code",
+        "label": "Error code",
+        "unit": "",
+        "data_type": "string:1",
+        "register_type": "input",
+        "category": "status",
+        "poll_group": "fast",
+        "description": "Input register offset 22, two characters"
+      },
+      {
+        "address": 22,
+        "name": "unit_error_subcode",
+        "label": "Error sub code",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "status",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "description": "Input register offset 23, empty when there is none"
+      },
+      {
+        "address": 37,
+        "name": "operation_mode_actual",
+        "label": "Works in",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "status",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "1": "Heating",
+          "2": "Cooling"
+        },
+        "description": "Input register offset 38",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 52,
+        "name": "space_operation",
+        "label": "Space heating or cooling",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "status",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "0": "Idle or buffering",
+          "1": "Operating"
+        },
+        "description": "Input register offset 53, normal operation"
+      },
+      {
+        "address": 51,
+        "name": "dhw_operation",
+        "label": "Hot water heating",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "status",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "0": "Idle or buffering",
+          "1": "Operating"
+        },
+        "description": "Input register offset 52, normal operation"
+      },
+      {
+        "address": 34,
+        "name": "defrost",
+        "label": "Defrost or start-up",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "status",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "0": "Off",
+          "1": "On"
+        },
+        "description": "Input register offset 35"
+      },
+      {
+        "address": 35,
+        "name": "hot_start",
+        "label": "Hot start",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "status",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "0": "Off",
+          "1": "On"
+        },
+        "description": "Input register offset 36"
+      },
+      {
+        "address": 43,
+        "name": "outdoor_temp",
+        "label": "Outside temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "temperature",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "scale": 100,
+        "description": "Input register offset 44",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 49,
+        "name": "room_temp",
+        "label": "Room temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "temperature",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "scale": 100,
+        "description": "Input register offset 50, from the remote controller, main zone"
+      },
+      {
+        "address": 39,
+        "name": "supply_temp_phe",
+        "label": "Leaving water before the backup heater",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "scale": 100,
+        "description": "Input register offset 40, plate heat exchanger outlet"
+      },
+      {
+        "address": 40,
+        "name": "supply_temp",
+        "label": "Leaving water temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "scale": 100,
+        "description": "Input register offset 41, after the backup heater",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 41,
+        "name": "return_temp",
+        "label": "Return water temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "scale": 100,
+        "description": "Input register offset 42",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 48,
+        "name": "flow",
+        "label": "Water flow",
+        "unit": "l/min",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "scale": 100,
+        "description": "Input register offset 49, in 0.01 l/min"
+      },
+      {
+        "address": 29,
+        "name": "circulation_pump",
+        "label": "Circulation pump",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "0": "Off",
+          "1": "On"
+        },
+        "description": "Input register offset 30"
+      },
+      {
+        "address": 36,
+        "name": "three_way_valve",
+        "label": "Three-way valve",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "0": "Space heating",
+          "1": "Hot water"
+        },
+        "description": "Input register offset 37"
+      },
+      {
+        "address": 42,
+        "name": "dhw_temp",
+        "label": "Hot water temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "dhw",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "scale": 100,
+        "description": "Input register offset 43",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 31,
+        "name": "booster_heater",
+        "label": "Booster heater",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "dhw",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "0": "Off",
+          "1": "On"
+        },
+        "description": "Input register offset 32"
+      },
+      {
+        "address": 32,
+        "name": "disinfection",
+        "label": "Disinfection",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "dhw",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "0": "Off",
+          "1": "On"
+        },
+        "description": "Input register offset 33"
+      },
+      {
+        "address": 30,
+        "name": "compressor",
+        "label": "Compressor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "compressor",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "0": "Off",
+          "1": "On"
+        },
+        "description": "Input register offset 31",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 44,
+        "name": "liquid_line_temp",
+        "label": "Liquid refrigerant temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "compressor",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "scale": 100,
+        "description": "Input register offset 45"
+      },
+      {
+        "address": 50,
+        "name": "power_consumption",
+        "label": "Electric power used",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "fast",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "scale": 0.1,
+        "description": "Input register offset 51, in 0.01 kW, as the heat pump reports it",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 0,
+        "name": "heating_supply_setpoint",
+        "label": "Leaving water heating setpoint",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "description": "Holding register offset 1, main zone"
+      },
+      {
+        "address": 1,
+        "name": "cooling_supply_setpoint",
+        "label": "Leaving water cooling setpoint",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "description": "Holding register offset 2, main zone"
+      },
+      {
+        "address": 2,
+        "name": "operation_mode_set",
+        "label": "Mode set",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "0": "Automatic",
+          "1": "Heating",
+          "2": "Cooling"
+        },
+        "description": "Holding register offset 3, empty on a heating-only unit"
+      },
+      {
+        "address": 3,
+        "name": "space_enabled",
+        "label": "Space heating or cooling enabled",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "0": "Off",
+          "1": "On"
+        },
+        "description": "Holding register offset 4"
+      },
+      {
+        "address": 5,
+        "name": "room_heating_setpoint",
+        "label": "Room heating setpoint",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "description": "Holding register offset 6"
+      },
+      {
+        "address": 6,
+        "name": "room_cooling_setpoint",
+        "label": "Room cooling setpoint",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "description": "Holding register offset 7"
+      },
+      {
+        "address": 9,
+        "name": "dhw_setpoint",
+        "label": "Hot water reheat setpoint",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "description": "Holding register offset 10"
+      },
+      {
+        "address": 11,
+        "name": "dhw_reheat",
+        "label": "Hot water reheat",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "0": "Off",
+          "1": "On"
+        },
+        "description": "Holding register offset 12"
+      },
+      {
+        "address": 12,
+        "name": "dhw_booster",
+        "label": "Hot water booster mode",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "0": "Off",
+          "1": "On"
+        },
+        "description": "Holding register offset 13"
+      },
+      {
+        "address": 52,
+        "name": "weather_mode",
+        "label": "Weather-dependent mode",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "0": "Fixed",
+          "1": "Weather-dependent",
+          "2": "Fixed and scheduled",
+          "3": "Weather-dependent and scheduled"
+        },
+        "description": "Holding register offset 53, main zone"
+      },
+      {
+        "address": 53,
+        "name": "heating_offset",
+        "label": "Weather-dependent heating offset",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "description": "Holding register offset 54, main zone"
+      },
+      {
+        "address": 54,
+        "name": "cooling_offset",
+        "label": "Weather-dependent cooling offset",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "description": "Holding register offset 55, main zone"
+      },
+      {
+        "address": 55,
+        "name": "smart_grid_mode",
+        "label": "Smart grid mode",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "enum": {
+          "0": "Free running",
+          "1": "Forced off",
+          "2": "Recommended on",
+          "3": "Forced on"
+        },
+        "description": "Holding register offset 56",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 56,
+        "name": "power_limit_buffering",
+        "label": "Power limit while buffering",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "scale": 0.1,
+        "description": "Holding register offset 57, in 0.01 kW, for recommended on"
+      },
+      {
+        "address": 57,
+        "name": "power_limit",
+        "label": "General power limit",
+        "unit": "W",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          32765,
+          32766,
+          32767
+        ],
+        "scale": 0.1,
+        "description": "Holding register offset 58, in 0.01 kW"
+      }
+    ],
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the heat pump's own controller or the ONECTA app before you rely on them."
+      }
+    ]
+  }
+}

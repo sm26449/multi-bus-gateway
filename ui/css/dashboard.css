@@ -24,7 +24,6 @@
     --eo-solar: #f2a600; --eo-battery: #00b894; --eo-grid: #257de0; --eo-load: #6a4ce2;
 }
 .energy-overview[hidden] { display: none; }
-.energy-overview.eo-late .eo-tiles, .energy-overview.eo-late .eo-bars { opacity: 0.55; filter: saturate(0.6); }
 .eo-solar { --eo: var(--eo-solar); }
 .eo-battery { --eo: var(--eo-battery); }
 .eo-grid { --eo: var(--eo-grid); }
@@ -81,6 +80,142 @@
     .ovs-head label { flex-basis: 100%; }
 }
 
+/* ==================== QUICK ACTIONS ==================== */
+/* A tile says its state in words; the colour only tells one action from another.
+   Contrast of every named colour is held by tests/ui/test_quick_actions_ui.py. */
+.quick-actions, #quickModal {
+    --qa-teal: #2cc4d2; --qa-green: #5ec488; --qa-blue: #6aaef5; --qa-violet: #b39df5;
+    --qa-amber: #e3b341; --qa-orange: #f59a4a; --qa-red: #f0857f; --qa-slate: #a9b4c2;
+    --qa-ink: #16191c;
+}
+:root[data-theme="light"] :is(.quick-actions, #quickModal) {
+    --qa-teal: #0e7d8a; --qa-green: #1f7d45; --qa-blue: #1f6fcf; --qa-violet: #6a4ce2;
+    --qa-amber: #946200; --qa-orange: #b55407; --qa-red: #c0392b; --qa-slate: #55616f;
+    --qa-ink: #ffffff;
+}
+.qa-c-teal { --qa: var(--qa-teal); }
+.qa-c-green { --qa: var(--qa-green); }
+.qa-c-blue { --qa: var(--qa-blue); }
+.qa-c-violet { --qa: var(--qa-violet); }
+.qa-c-amber { --qa: var(--qa-amber); }
+.qa-c-orange { --qa: var(--qa-orange); }
+.qa-c-red { --qa: var(--qa-red); }
+.qa-c-slate { --qa: var(--qa-slate); }
+.quick-actions { margin-bottom: 20px; }
+.quick-actions[hidden] { display: none; }
+.qa-set + .qa-set { margin-top: 20px; }
+.qa-group { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+#quickActions .qa-go { min-height: 76px; }
+#quickActions > .eo-note { margin: 0 0 14px; }
+/* the dashboard: an action that is active, or whose end is not confirmed */
+.qa-now { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 8px 12px; background: var(--bg-secondary); border: 1px solid var(--qa); border-radius: var(--radius); }
+.qa-now + .qa-now, .qa-now + .qa-set { margin-top: 10px; }
+.qa-now .qa-chip { color: var(--qa-ink); background: var(--qa); }
+.qa-now .qa-name { color: inherit; text-decoration: none; }
+.qa-now .qa-name:is(:hover, :focus-visible) { text-decoration: underline; }
+.qa-now .qa-stop { margin: 0; }
+.qa-now.qa-ending { border-color: var(--warning-text); }
+.qa-ending .qa-line { color: var(--warning-text); }
+.qa-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; }
+.qa-tile {
+    display: flex; align-items: stretch; min-width: 0; overflow: hidden;
+    background: var(--bg-secondary); border: 1px solid var(--border-light); border-radius: var(--radius);
+}
+.qa-tile.qa-active { border-color: var(--qa); }
+.qa-go {
+    flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 64px; padding: 10px 12px;
+    font: inherit; text-align: left; color: var(--text-primary); background: none; border: 0; border-radius: var(--radius); cursor: pointer;
+}
+.qa-go:hover:not(:disabled, [aria-disabled]) { background: var(--bg-hover); }
+.qa-go:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -3px; }
+.qa-go:is(:disabled, [aria-disabled]) { cursor: default; }
+.qa-still { cursor: default; }
+.qa-gone .qa-chip { filter: grayscale(1); opacity: 0.7; }
+.qa-chip {
+    flex: none; display: grid; place-items: center; width: 40px; height: 40px; font-size: 20px;
+    color: var(--qa); background: color-mix(in srgb, var(--qa) 14%, transparent); border-radius: var(--radius);
+}
+.qa-active .qa-chip { color: var(--qa-ink); background: var(--qa); }
+.qa-text { flex: 1; display: block; min-width: 0; }
+.qa-name { display: block; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.qa-line {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: anywhere;
+    font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums;
+}
+.qa-more { display: block; margin-top: 2px; font-size: 13px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.qa-failed .qa-line, .qa-gone .qa-line { color: var(--warning-text); }
+.qa-stop { flex: none; align-self: center; min-height: 40px; margin-right: 10px; }
+/* a switch: the rail and the word say the same; on has the chip filled, as an active action has */
+.qa-ison { border-color: var(--qa); }
+.qa-ison .qa-chip { color: var(--qa-ink); background: var(--qa); }
+.qa-rail { flex: none; position: relative; width: 46px; height: 26px; border: 2px solid var(--text-secondary); border-radius: 13px; }
+.qa-rail::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; background: var(--text-secondary); border-radius: 50%; }
+.qa-rail.on { background: var(--qa); border-color: var(--qa); }
+.qa-rail.on::after { left: 23px; background: var(--qa-ink); }
+.qa-two { flex: none; display: flex; align-items: center; gap: 6px; margin-right: 10px; }
+.qa-two .btn { min-height: 40px; }
+.qa-ask { flex-direction: column; }
+.qa-ask .qa-two { margin: 0 10px 10px 64px; flex-wrap: wrap; }
+#qe-hold-box[hidden] { display: none; }
+#quickBody .checkbox-label input { flex: none; align-self: flex-start; margin-top: 2px; }
+.qa-spin { width: 18px; height: 18px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: qa-spin 0.8s linear infinite; }
+@keyframes qa-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .qa-spin { animation: none; } }
+
+#quickModal .modal-footer { align-items: center; flex-wrap: wrap; }
+#quickFeedback:not(:empty) { flex: 1 1 300px; }
+.qm-list { display: grid; }
+.qm-row { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--border-light); }
+.qm-grip { color: var(--text-tertiary); cursor: grab; }
+.qm-drag { opacity: 0.5; }
+.qm-over { box-shadow: inset 0 0 0 2px var(--accent-text); border-radius: var(--radius-sm); }
+.qm-btns { flex: none; display: flex; gap: 4px; }
+.qe-preview { max-width: 300px; margin: 0 auto 18px; }
+.qe-set { margin: 18px 0 0; padding: 0; border: 0; min-width: 0; }
+.qe-set legend { margin-bottom: 10px; font-size: 14px; font-weight: 600; }
+.qe-sub { display: block; }
+.qe-type { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.qe-type legend { float: none; }
+.qe-type:disabled { opacity: 0.6; }
+.qe-kind { display: flex; gap: 10px; min-height: 44px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; }
+.qe-kind:has(:checked) { border-color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-text); }
+.qe-kind input { flex: none; margin-top: 3px; }
+.qe-way { margin: 14px 0 6px; font-size: 13px; font-weight: 600; }
+#qe-topics { margin: 0 0 12px 26px; overflow-wrap: anywhere; }
+.qe-warn { color: var(--warning-text); }
+.qe-dur { display: flex; gap: 8px; max-width: 320px; }
+.qe-dur > * { flex: 1; min-width: 0; }
+.qe-colors { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.qe-color, .qe-icon { position: relative; display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--radius-sm); cursor: pointer; }
+.qe-color input, .qe-icon input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.qe-color span { display: grid; place-items: center; width: 28px; height: 28px; color: var(--qa-ink); background: var(--qa); border-radius: 50%; }
+.qe-color i { visibility: hidden; }
+.qe-color input:checked + span i { visibility: visible; }
+.qe-color:has(:checked), .qe-icon:has(:checked) { box-shadow: inset 0 0 0 2px var(--accent-text); }
+.qe-color:has(:focus-visible), .qe-icon:has(:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.qe-icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 4px; max-height: 188px; margin-top: 8px; padding: 4px; overflow-y: auto; }
+.qe-icon { font-size: 18px; }
+.qe-icon:hover { background: var(--bg-hover); }
+@media (max-width: 600px) {
+    .qa-grid { grid-template-columns: 1fr 1fr; }
+    .qa-tile { flex-direction: column; align-items: stretch; }
+    .qa-go { flex-direction: column; align-items: flex-start; gap: 10px; min-height: 124px; padding: 14px; }
+    .qa-chip { width: 44px; height: 44px; font-size: 22px; }
+    .qa-text { flex: 0 1 auto; width: 100%; }
+    .qa-rail { position: absolute; top: 23px; right: 14px; }
+    .qa-tile { position: relative; }
+    .qa-ask .qa-two { align-self: stretch; flex-direction: column; align-items: stretch; margin: 0 10px 10px; }
+    .qa-two .btn { min-height: 44px; justify-content: center; }
+    .qe-type { grid-template-columns: 1fr; }
+    .qa-tile .qa-stop { align-self: stretch; justify-content: center; margin: 0 10px 10px; }
+    .qa-stop { min-height: 44px; }
+    #quickActions .qa-go { min-height: 124px; }
+    .qm-row { flex-wrap: wrap; }
+    .qm-row .qa-text { flex-basis: 55%; }
+    .qm-btns { margin-left: auto; }
+    .qm-grip { display: none; }
+}
+
 /* ==================== SITE STRIP ==================== */
 /* The energy story above the fleet: one card per installation (live
    aggregate), plus devices pinned to the overview. Clickable. */
@@ -108,7 +243,7 @@
 }
 .site-card:hover { border-color: var(--accent); }
 
-/* personalize (pinned-device cards only): quiet pencil, top-right on hover */
+/* personalize (pinned-device cards only): quiet pencil, top-right */
 .site-card-edit {
     position: absolute;
     top: 8px;
@@ -124,11 +259,8 @@
     cursor: pointer;
     border-radius: var(--radius-sm);
     color: var(--text-tertiary);
-    opacity: 0;
-    transition: opacity 0.15s;
 }
-.site-card-wrap:hover .site-card-edit,
-.site-card-edit:focus-visible { opacity: 1; }
+.site-card-wrap:has(.site-card-edit) .site-card-label { margin-right: 22px; }
 .site-card-edit:hover { background: var(--bg-tertiary); color: var(--text-primary); }
 
 .site-card-label {
@@ -258,13 +390,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    opacity: 0;
     transition: all 0.2s;
-}
-
-.widget-card:hover .widget-edit-btn,
-.widget-edit-btn:focus-visible {
-    opacity: 1;
 }
 
 .widget-edit-btn:hover {
@@ -514,6 +640,13 @@
     border-radius: 4px;
     color: var(--text-primary);
     cursor: pointer;
+}
+
+@media (max-width: 768px) {      /* the name on its own line, what it can do under it */
+    .customize-item { flex-wrap: wrap; gap: 8px 12px; padding: 10px; }
+    .customize-item-info { flex: 1 1 60%; }
+    .customize-item-controls { flex: 1 1 100%; }
+    .customize-item-controls .customize-select { flex: 1 1 0; min-width: 0; }
 }
 
 .customize-select:focus {
@@ -780,16 +913,22 @@
     text-transform: uppercase; letter-spacing: 0.4px; flex: none;
 }
 
-/* ── disconnect: last values are STALE, say so instead of looking live ── */
+/* ── not live (the gateway does not answer, or the device is off): the words
+   beside say so and every ink goes one step down. Never the group's opacity:
+   an old value must be read more carefully, not less ── */
+.energy-overview.eo-late,
 body.ws-stale #dashboardGrid,
 body.ws-stale #deviceSections,
 body.fleet-stale #fleetView,
 body.fleet-stale #siteStrip,
-body.ws-stale .dashboard-table-container {
-    opacity: 0.55;
-    filter: saturate(0.6);
-    transition: opacity 0.3s;
+body.ws-stale .dashboard-table-container,
+.fleet-row[data-disabled="1"],
+.not-live {
+    --text-primary: var(--text-secondary);
+    color: var(--text-secondary);
 }
+/* colour is for what is live: the marks lose some of it, the text none */
+.eo-late :is(.eo-name i, .eo-bars), body.ws-stale :is(#dashboardGrid, #deviceSections) :is(svg, canvas) { filter: saturate(0.6); }
 
 .stale-badge {
     margin: 8px 0;
@@ -889,7 +1028,6 @@ body.ws-stale .dashboard-table-container {
 /* severity is a quiet left edge, not a painted row */
 .fleet-row.sev-danger { border-left: 3px solid var(--danger-text); padding-left: 12px; }
 .fleet-row.sev-warning { border-left: 3px solid var(--warning-text); padding-left: 12px; }
-.fleet-row[data-disabled="1"] { opacity: 0.55; }
 
 .fleet-dot {
     width: 8px;
@@ -943,7 +1081,8 @@ body.ws-stale .dashboard-table-container {
    as current. Weight + italic + muted colour, never colour alone; a clock-history
    icon precedes them and a visually-hidden "last known" labels each value. */
 .fleet-metrics--last-known .fm-v,
-/* …and the same for every other value of a device that is down, stale or asleep */
+/* …and the same for every other value of a device that is down, stale or asleep, and for all when the gateway is */
+.eo-late .eo-power, body.ws-stale :is(.value-number, .table-value, .gauge-number, .snap-val), body.fleet-stale :is(.fm-v, .site-card-value),
 .held-value, .site-card-value.held-value, .dev-held .value-number, .dev-held .table-value, .dev-held .gauge-number,
 .dev-held .snap-val { font-weight: 400 !important; font-style: italic; color: var(--text-secondary) !important; }
 .dev-held :is(.gauge-value, .chart-svg) { filter: grayscale(1); opacity: .6; }
@@ -998,8 +1137,8 @@ body.ws-stale .dashboard-table-container {
     flex: none;
 }
 
-/* pin-to-overview: faintly present always (its first user couldn't find a
-   hover-only affordance), full strength on hover/active */
+/* pin-to-overview: always in sight (its first user couldn't find a hover-only
+   one); outlined when free, filled and in the accent's ink when pinned */
 .fleet-pin {
     position: absolute;
     right: 39px;
@@ -1015,13 +1154,8 @@ body.ws-stale .dashboard-table-container {
     height: 24px;
     border-radius: var(--radius-sm);
     color: var(--text-tertiary);
-    opacity: 0.35;
     flex: none;
-    transition: opacity 0.15s;
 }
-.fleet-row-wrap:hover .fleet-pin,
-.fleet-pin:focus-visible,
-.fleet-pin.active { opacity: 1; }
 .fleet-pin:hover { background: var(--bg-tertiary); color: var(--text-primary); }
 .fleet-pin.active { color: var(--accent-text, var(--accent)); }
 
@@ -1037,7 +1171,7 @@ body.ws-stale .dashboard-table-container {
     .fleet-pin { top: 6px; }
     .fleet-row { position: relative; padding-right: 30px; }
     .fleet-row > .bi-chevron-right { position: absolute; right: 14px; top: 15px; }
-    .fleet-name { flex: 1 1 calc(100% - 24px); min-width: 0; padding-right: 40px; }      /* the pin is beside it */
+    .fleet-name { flex: 1 1 calc(100% - 24px); min-width: 0; padding-right: 44px; }      /* the pin is beside it */
     .fleet-flags { order: 9; flex: 1 1 100%; margin-left: 0; padding-left: 20px; }          /* its state under the name */
     .fleet-flags:empty { display: none; }
     .fleet-metrics { order: 10; flex: 1 1 100%; gap: 2px 14px; padding-left: 20px; }

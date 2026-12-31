@@ -320,10 +320,10 @@ def test_a_rule_asks_only_for_what_its_command_accepts(tmp_path):
                       (dict(OV, normal={'value': None}), 'normal'),
                       (dict(OV, normal={'value': 100, 'speed': 3}), 'unknown parameter'),
                       (dict(OV, steps=[{'at': 250, 'value': 400}]), 'steps[0]')):
-        r = client.put("/api/rules/ov-u1", json=bad)
+        r = client.put("/api/rules/ov-inv1", json=bad)
         assert r.status_code == 422 and word in r.text, (bad, r.text)
     # no opinion stays legal
-    r = client.put("/api/rules/ov-u1", json=dict(OV, normal=None))
+    r = client.put("/api/rules/ov-inv1", json=dict(OV, normal=None))
     assert r.status_code == 200, r.text
 
 
@@ -331,21 +331,21 @@ def test_a_rule_asks_only_for_what_its_command_accepts(tmp_path):
 def test_an_armed_rule_keeps_its_target_and_can_always_be_disarmed(tmp_path):
     cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2), 'pv-u2': _Inverter(sf=-2)},
                                             mode='armed')
-    r = client.put("/api/rules/ov-u1", json=dict(OV, mode='armed',
+    r = client.put("/api/rules/ov-inv1", json=dict(OV, mode='armed',
                                                  target={'device': 'pv-u2', 'command': 'power_limit'}))
     assert r.status_code == 422 and 'shadow' in r.text
     # a stored rule the command would now refuse can still be put in shadow
-    rt.raw['ov-u1'] = dict(rt.raw['ov-u1'], normal={'value': 400})
-    assert rt.set_mode('ov-u1', 'shadow', who='t') == []
+    rt.raw['ov-inv1'] = dict(rt.raw['ov-inv1'], normal={'value': 400})
+    assert rt.set_mode('ov-inv1', 'shadow', who='t') == []
 
 
 @needs_tc
 def test_an_unchanged_rule_save_keeps_its_state(tmp_path):
     cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)})
-    rt.states[('ov-u1', 'pv-u1')].state = 'Moderate'
-    stored = json.loads(json.dumps(rt.raw['ov-u1']))
-    assert client.put("/api/rules/ov-u1", json=stored).status_code == 200
-    assert rt.states[('ov-u1', 'pv-u1')].state == 'Moderate'
+    rt.states[('ov-inv1', 'pv-u1')].state = 'Moderate'
+    stored = json.loads(json.dumps(rt.raw['ov-inv1']))
+    assert client.put("/api/rules/ov-inv1", json=stored).status_code == 200
+    assert rt.states[('ov-inv1', 'pv-u1')].state == 'Moderate'
 
 
 # ── templates ───────────────────────────────────────────────────────────────
@@ -457,11 +457,11 @@ def test_a_stale_page_is_told_to_reload():
 @needs_tc
 def test_a_rule_in_error_heals_on_an_unchanged_save(tmp_path):
     cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)})
-    rt.errors['ov-u1'] = "target: command 'power_limit' is not enabled on 'pv-u1'"   # as at a boot before the fix
-    stored = json.loads(json.dumps(rt.raw['ov-u1']))
-    assert client.put("/api/rules/ov-u1", json=stored).status_code == 200
-    assert 'ov-u1' not in rt.errors
-    assert rt.set_mode('ov-u1', 'armed', who='t') == []
+    rt.errors['ov-inv1'] = "target: command 'power_limit' is not enabled on 'pv-u1'"   # as at a boot before the fix
+    stored = json.loads(json.dumps(rt.raw['ov-inv1']))
+    assert client.put("/api/rules/ov-inv1", json=stored).status_code == 200
+    assert 'ov-inv1' not in rt.errors
+    assert rt.set_mode('ov-inv1', 'armed', who='t') == []
 
 
 @needs_tc
@@ -469,7 +469,7 @@ def test_asking_for_the_mode_a_rule_has_is_nothing(tmp_path):
     cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)}, mode='armed')
     audits = []
     rt._audit = lambda *a, **k: audits.append(a)
-    assert rt.set_mode('ov-u1', 'armed', who='t') == [] and audits == []
+    assert rt.set_mode('ov-inv1', 'armed', who='t') == [] and audits == []
 
 
 def _record_stops(client):
@@ -482,7 +482,7 @@ def _record_stops(client):
 
 @needs_tc
 def test_a_new_rhythm_on_one_group_restarts_only_its_units(tmp_path, caplog):
-    """In prod a 2 → 5 s change on the site meter's source restarted the four
+    """A 2 → 5 s change on the site meter's source once restarted the
     inverters beside it: the decision was taken for the whole installation."""
     import logging
     cfg, client = make_app(tmp_path, PLANT)
@@ -515,7 +515,7 @@ def test_a_page_that_echoes_names_and_enabled_restarts_nothing(tmp_path):
 
 @needs_tc
 def test_a_rhythm_change_sent_with_echoes_writes_only_the_rhythm(tmp_path):
-    """The prod save of 2026-10-22 21:33, in shape."""
+    """A real save, in shape."""
     cfg, client = make_app(tmp_path, PLANT)
     before = _ep(cfg, "pv")
     ep = _echoed(before)

@@ -29,10 +29,10 @@ TASMOTA = {"ip": "192.168.1.50", "dn": "Boiler plug", "hn": "tasmota-A1B2C3", "m
 
 
 def test_a_configured_esp_node_is_found_and_the_basic_image_is_not():
-    it = md._mbg_node("mbg/nodes/c049ef256068/announce", {"name": "boiler-room", "firmware": "configured", "ip": "10.0.0.5"})
-    assert it["template"] == "esphome_node_c049ef256068" and it["device_id"] == "boiler-room"
-    assert it["connection"] == {"protocol": "mqtt", "broker": "@gateway", "port": 1883, "topic": "mbg/nodes/c049ef256068"}
-    assert md._mbg_node("mbg/nodes/c049ef256068/announce", {"firmware": "bootstrap"}) is None
+    it = md._mbg_node("mbg/nodes/c0ffee00a001/announce", {"name": "boiler-room", "firmware": "configured", "ip": "10.0.0.5"})
+    assert it["template"] == "esphome_node_c0ffee00a001" and it["device_id"] == "boiler-room"
+    assert it["connection"] == {"protocol": "mqtt", "broker": "@gateway", "port": 1883, "topic": "mbg/nodes/c0ffee00a001"}
+    assert md._mbg_node("mbg/nodes/c0ffee00a001/announce", {"firmware": "bootstrap"}) is None
 
 
 def test_a_tasmota_gives_its_topics_as_variables():
@@ -55,15 +55,15 @@ def _found(tmp_path):
 def test_the_list_says_what_each_found_device_is(tmp_path):
     f = _found(tmp_path)
     f.handle("tasmota/discovery/A4CF12A1B2C3/config", json.dumps(TASMOTA).encode(), now=1)
-    f.handle("mbg/nodes/c049ef256068/announce", json.dumps({"name": "boiler", "firmware": "configured"}).encode(), now=1)
+    f.handle("mbg/nodes/c0ffee00a001/announce", json.dumps({"name": "boiler", "firmware": "configured"}).encode(), now=1)
     f.handle("mbg/nodes/aabbccddeeff/announce", json.dumps({"name": "x", "firmware": "configured"}).encode(), now=1)
     f.handle("mbg/nodes/aabbccddeeff/announce", b"", now=2)                    # cleared: forgotten
-    dev = SimpleNamespace(id="boiler", mqtt_in={"topic": "mbg/nodes/c049ef256068"})
+    dev = SimpleNamespace(id="boiler", mqtt_in={"topic": "mbg/nodes/c0ffee00a001"})
     states = {x["key"]: x["state"] for x in f.listing([dev], lambda t: t == "tasmota_generic")}
-    assert states == {"tasmota:a4cf12a1b2c3": "new", "mbg_node:c049ef256068": "in_mbg"}
+    assert states == {"tasmota:a4cf12a1b2c3": "new", "mbg_node:c0ffee00a001": "in_mbg"}
     f.ignore("tasmota:a4cf12a1b2c3")
     assert {x["key"]: x["state"] for x in f.listing([], lambda t: False)} == {
-        "tasmota:a4cf12a1b2c3": "ignored", "mbg_node:c049ef256068": "template_missing"}
+        "tasmota:a4cf12a1b2c3": "ignored", "mbg_node:c0ffee00a001": "template_missing"}
     assert _found(tmp_path).ignored == ["tasmota:a4cf12a1b2c3"]            # kept
 
 
@@ -110,10 +110,10 @@ def test_adopt_makes_the_device_off_with_its_variables(tmp_path):
     assert client.get("/api/mqtt-discovery").json()["items"][0]["state"] == "in_mbg"
     assert client.post("/api/mqtt-discovery/nope:1/adopt", json={}).status_code == 404
     # a template that is not here: refused, with what to do
-    disc.handle("mbg/nodes/c049ef256068/announce", json.dumps({"name": "boiler", "firmware": "configured"}).encode())
-    r = client.post("/api/mqtt-discovery/mbg_node:c049ef256068/adopt", json={})
+    disc.handle("mbg/nodes/c0ffee00a001/announce", json.dumps({"name": "boiler", "firmware": "configured"}).encode())
+    r = client.post("/api/mqtt-discovery/mbg_node:c0ffee00a001/adopt", json={})
     assert r.status_code == 409 and "ESP nodes service" in r.json()["detail"]
-    assert client.post("/api/mqtt-discovery/mbg_node:c049ef256068/ignore", json={}).json()["ignored"] is True
+    assert client.post("/api/mqtt-discovery/mbg_node:c0ffee00a001/ignore", json={}).json()["ignored"] is True
 
 
 @needs_tc

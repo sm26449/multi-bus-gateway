@@ -89,6 +89,7 @@ Object.assign(JanitzaMonitor.prototype, {
         set('fleetBackBtn', fleet || !this._fleetCapable());
         this._paintStale();            // each face has its own feed
         this.renderOverview();
+        this.renderQuick();
     },
 
     async refreshFleet() {
@@ -190,6 +191,7 @@ Object.assign(JanitzaMonitor.prototype, {
         this.updateDashboard();
         this.renderDashDeviceChips();
         this.renderOverview();
+        this.renderQuick();
     },
 
     // live values for pins on a CUSTOM metric (the default metric rides in

@@ -6,7 +6,7 @@ docs/rules-design.md §4 has a test here."""
 from multibus.rules import RuleState, parse_rule_def, validate_rule_def
 
 OV = {
-    'id': 'ov-u1', 'label': 'OV · inverter 1', 'mode': 'shadow',
+    'id': 'ov-inv1', 'label': 'OV · inverter 1', 'mode': 'shadow',
     'target': {'device': 'pv-u1', 'command': 'power_limit'},
     'kind': 'steps',
     'signal': 'max(pv-u1.voltage_l1_n, pv-u1.voltage_l2_n, pv-u1.voltage_l3_n)',
@@ -90,7 +90,7 @@ def test_the_release_threshold_is_a_dead_band():
 
 
 def test_a_restart_in_the_dead_band_resumes_the_step_the_device_holds():
-    """2026-10-20: the gateway restarted while two inverters held 80 %
+    """The gateway restarted while an inverter held 80 %
     (Warning) at 249.6 V — between the release (248) and the first step
     (250). A fresh rule took "normal" and wrote 100 %. It now resumes the
     step whose value the device holds, until the signal is under release."""
@@ -159,7 +159,8 @@ def test_the_clamp_folds_into_the_want_and_never_expires_into_a_step():
     # a clamp under the normal value is a limit of its own
     st.set_clamp(70, expires_at=None)
     d = _run(st, [240.0] * 3, t0=200.0)
-    assert d[2].want['value'] == 70 and d[2].action == 'run'
+    assert d[0].want['value'] == 70 and d[0].action == 'run'     # the next evaluation, not a debounce later (CLAMP-1)
+    assert st.want['value'] == 70 and st.state == 'normal'
 
 
 def test_the_closed_loop_reasserts_on_drift_only():
@@ -287,8 +288,8 @@ def test_a_numeric_on_stale_asks_for_that_value_while_blind():
 # ── the plausibility guard and sample-counted debounce ──────────────────────
 
 def test_a_one_sample_jump_is_held_and_never_reaches_the_fast_step():
-    """2026-09-18: one Solar API reading of 273 V on all phases (grid meter at
-    241 V) put Emergency on. With max_step the reading is held until the next
+    """One Solar API reading of 273 V on all phases, the grid meter far
+    under it, put Emergency on. With max_step the reading is held until the next
     sample; a lone artefact changes nothing."""
     st = RuleState(_rule(mode='armed', signal_valid={'min': 100, 'max': 350, 'max_step': 10}))
     _run(st, [246.0] * 3)
@@ -377,7 +378,7 @@ def test_the_runtime_reads_the_release_with_the_same_inputs():
     assert val == (False, True) and smono == 90.0 and age == 20.0
 
 
-# ── a state register as the read-back (2026-10-09: "On" stopped every rule) ──
+# ── a state register as the read-back ("On" stopped every rule) ──
 
 def _power_rule():
     raw = {'id': 'hp-on', 'mode': 'shadow', 'kind': 'condition', 'target': {'device': 'hp', 'command': 'power'},

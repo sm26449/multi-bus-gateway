@@ -117,6 +117,24 @@ def test_a_chargers_current_is_read_from_the_register_that_carries_it(tmp_path, 
     assert rt._actual(rule, SimpleNamespace(id='vfd1'))[0] == reads
 
 
+@needs_tc
+@pytest.mark.parametrize('held, reads', [(306, 50), (406, 150), (0, 0), (256, 'compressor_limit 256'), (50, 'compressor_limit 50')])
+def test_a_limit_with_no_verify_is_read_as_it_is_written(tmp_path, held, reads):
+    """The heat pump's compressor limit holds 256 + the percentage, and its command says so only where it writes."""
+    from types import SimpleNamespace
+    app, client, rt, drive, ck = _drive_app(tmp_path)
+    path = os.path.join(os.path.dirname(__file__), '../../multibus/device_templates/samsung_mim_b19n.json')
+    with open(path, encoding='utf-8') as f:
+        cd = parse_command_def('compressor_limit', _commands(json.load(f))['compressor_limit'])
+    rule = SimpleNamespace(id='x', param='value', params={}, safe_params=dict(cd.safe or {}),
+                           readback_tolerance=lambda d, a: d, target={'device': 'vfd1', 'command': 'compressor_limit'})
+    rt._commands_for = lambda cfg: [{'def': cd, 'enabled': True}]
+    assert rt._bind(rule) is None and rule.target['_readback'] == 'compressor_limit'
+    rt._read_back = lambda cfg, reg: (held, 0.0, 60.0)
+    assert rt._actual(rule, SimpleNamespace(id='vfd1'))[0] == reads
+    assert not drive.writes
+
+
 def _commands(o):
     if isinstance(o, dict):
         if isinstance(o.get('commands'), dict):

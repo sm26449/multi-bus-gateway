@@ -7,7 +7,7 @@
  *   page wider than the screen · a control off the screen · controls that cover
  *   each other · text squeezed or cut without a title · a row far taller than
  *   its text · buttons of one row with different heights · cards that touch ·
- *   text under 12 px · a frame drawn on a focused heading · the buttons of rule
+ *   text under 12 px · a frame drawn on a focused heading · the buttons of sequence
  *   and template cards in different places.
  * The header is measured apart, every 20 px from 600 to 1500.
  *
@@ -44,6 +44,9 @@ const audit = () => {
   const root = document.querySelector('.window') || document.body, mc = document.getElementById('mainContent');
   const scroller = e => { for (let p = e.parentElement; p; p = p.parentElement) if (/(auto|scroll)/.test(getComputedStyle(p).overflowX) && p.scrollWidth > p.clientWidth + 1 && p !== mc) return p; return null; };
   if (document.documentElement.scrollWidth > W + 1) say('page wider than the screen', document.documentElement, document.documentElement.scrollWidth - W);
+  if (document.documentElement.scrollHeight > innerHeight + 1) say('page taller than the screen: a second scrollbar', document.documentElement, document.documentElement.scrollHeight - innerHeight);
+  const foot = document.querySelector('.statusbar')?.getBoundingClientRect();
+  if (foot && (foot.bottom > innerHeight + 1 || foot.height < 10)) say('status line off the screen', document.querySelector('.statusbar'), Math.round(foot.bottom - innerHeight));
   if (mc.scrollWidth > mc.clientWidth + 1) say('content wider than the screen', mc, mc.scrollWidth - mc.clientWidth);
   const all = [...root.querySelectorAll('*')].filter(e => !e.closest('svg, canvas, .cbx-pop') && vis(e));
   for (const e of all) {
@@ -90,7 +93,7 @@ const audit = () => {
       if (over && !over.matches('.cbx-btn, .fleet-pin, .site-card-edit') && !scroller(e)) { say('controls cover each other', e, name(over)); break; }
     }
   }
-  const spots = new Set([...root.querySelectorAll('.card-head, .tm-card, #rulesContent .settings-card-header, #tmDevMaps .settings-card-body')].filter(vis).map(h => {
+  const spots = new Set([...root.querySelectorAll('.card-head, .tm-card, #tmDevMaps .settings-card-body')].filter(vis).map(h => {
     const a = h.querySelector('.header-actions, .tm-acts') || h.lastElementChild, t = h.firstElementChild; if (!a || a === t) return '';
     const hr = h.getBoundingClientRect(), ar = a.getBoundingClientRect(), tr = t.getBoundingClientRect();
     return ar.top >= tr.bottom - 2 ? 'under' : 'right ' + (hr.right - ar.right < 40); }).filter(Boolean));
@@ -138,9 +141,12 @@ try {
   let cmd = null;
   for (const d of devs) if (!cmd && ((await get('/api/devices/' + encodeURIComponent(d.id) + '/commands')).commands || []).length) cmd = d.id;
   const withTabs = [...new Set([some[0], cmd].filter(Boolean))];
-  let pages = ['dashboard', 'devices', 'vmeters', 'vbms', 'points', 'rules', 'templates', 'energy', 'history', 'alarms', 'diagnostics', 'status',
+  let pages = ['dashboard', 'actions', 'devices', 'vmeters', 'vbms', 'drm', 'points', 'check', 'rules', 'templates', 'energy', 'history', 'alarms', 'diagnostics', 'status',
     ...tabs.map(t => 'config/' + t), ...eps.map(e => 'installations/' + encodeURIComponent(e.id)),
     ...some.map(d => 'devices/' + encodeURIComponent(d)), ...withTabs.flatMap(d => ['measurements', 'commands', 'logs', 'diagnostics'].map(t => 'devices/' + encodeURIComponent(d) + '/' + t))];
+  // a rule's page has its address, one for each of its tabs (ADR-0088)
+  const ruleIds = ((await get('/api/rules')).rules || []).slice(0, 1).map(r => encodeURIComponent(r.id));
+  pages.push('sequences', ...ruleIds.flatMap(id => ['', '/history', '/logic', '/versions'].map(t => 'rules/' + id + t)));
   await c0.close();
   if (ONLY_PAGES) pages = pages.filter(p => ONLY_PAGES.some(o => p === o || (o.endsWith('*') && p.startsWith(o.slice(0, -1)))));
 
@@ -151,8 +157,8 @@ try {
       for (let w = 600; w <= 1500; w += 20) {
         await page.setViewportSize({ width: w, height: 900 }); await page.waitForTimeout(40);
         const h = await page.evaluate(() => {
-          const pill = document.getElementById('statusAlarms'); pill.hidden = false; document.getElementById('alarmsCount').textContent = '12';
-          const parts = [...document.querySelectorAll('.titlebar :is(.logo, .nav-disclosure, #mainNav > .nav-tab, .nav-submenu-btn, .status-item, .lang-select, .theme-toggle, .logout-btn)')]
+          app._signSet({ errors: 120, warnings: 3, alarmsKnown: true }, true);           // the widest it gets: 99+
+          const parts = [...document.querySelectorAll('.titlebar :is(.logo, .nav-disclosure, #mainNav > .nav-tab, .nav-submenu-btn, .status-sign, .lang-select, .theme-toggle, .logout-btn)')]
             .filter(e => e.offsetWidth).map(e => ({ n: e.id || e.className, r: e.getBoundingClientRect() }));
           const hit = [];
           parts.forEach((a, i) => { if (a.r.left < 0 || a.r.right > innerWidth) hit.push(a.n + ' off the screen');
@@ -170,6 +176,7 @@ try {
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.evaluate(h => { location.hash = h; }, '#/' + p);
       await page.waitForTimeout(1300);
+      if (p === 'rules') for (const shut = page.locator('.rl-fold[aria-expanded="false"]'); await shut.count();) await shut.first().click();   // the folded ones too
       for (const w of WIDTHS) {
         await page.setViewportSize({ width: w, height: 900 }); await page.waitForTimeout(120);
         const H = await page.evaluate(() => { const m = document.getElementById('mainContent'); return Math.min(9000, Math.max(900, innerHeight - m.clientHeight + m.scrollHeight)); });

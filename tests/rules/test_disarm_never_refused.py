@@ -236,9 +236,9 @@ def test_one_put_that_disarms_and_retargets_releases_the_old_target(tmp_path, id
     assert rt.rules['h'].mode == 'shadow' and rt.rules['h'].target['device'] == 'pv-u2'
     assert rt.wait_released(10) and inv.writes[-1][1][0] == 10000
     # retargeting while staying armed is still refused
-    r = client.put("/api/rules/ov-u1", json=dict(OV, mode='armed'))
+    r = client.put("/api/rules/ov-inv1", json=dict(OV, mode='armed'))
     assert r.status_code == 200
-    r = client.put("/api/rules/ov-u1", json=dict(OV, mode='armed', target={'device': 'pv-u2', 'command': 'power_limit'}))
+    r = client.put("/api/rules/ov-inv1", json=dict(OV, mode='armed', target={'device': 'pv-u2', 'command': 'power_limit'}))
     assert r.status_code == 422 and 'put it in shadow' in r.text
 
 

@@ -33,9 +33,9 @@ def test_the_state_on_mqtt_says_what_holds_now(tmp_path):
     inv = _Inverter(sf=-2)
     cfg, app, client, clock_, rt = _rule_app(tmp_path, {'pv-u1': inv}, mode='armed')
     rt.tick(clock_())
-    rule = rt.rules['ov-u1']
+    rule = rt.rules['ov-inv1']
     dev_cfg, dev_client = rt._targets(rule)[0]
-    st, sent = rt.states[('ov-u1', 'pv-u1')], []
+    st, sent = rt.states[('ov-inv1', 'pv-u1')], []
     rt._mqtt_pub = lambda topic, body, retain: sent.append(json.loads(json.dumps(body)))
 
     def idle(reason):

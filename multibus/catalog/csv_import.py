@@ -31,7 +31,7 @@ from decimal import Decimal
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from multibus.codec.register_parser import DATA_TYPE_ALIASES
-from multibus.codec.value_decode import apply_corrections
+from multibus.codec.value_decode import FORMATS, apply_corrections
 
 # canonical field -> accepted header aliases (normalized: lowercase, no separators)
 _COLUMNS = {
@@ -109,7 +109,8 @@ def scaling_examples(rows: Iterable[Tuple[Dict, Optional[Dict[str, Any]]]]) -> L
     the decoder that will read it: the first row the factor changes."""
     best: Dict[str, Dict[str, Any]] = {}
     for reg, how in rows:
-        if not how or str(reg.get('data_type', '')).startswith('string') or reg.get('enum') or reg.get('bits'):
+        if not how or str(reg.get('data_type', '')).startswith('string') or reg.get('enum') or reg.get('bits') \
+                or reg.get('format'):
             continue
         seen = best.get(how['column'])
         if seen is None or (seen['factor'] == 1 and how['factor'] != 1):
@@ -152,6 +153,13 @@ def parse_csv(text: str, *, default_data_type: str = 'float',
             if nh in aliases and canon not in colmap:
                 colmap[canon] = idx
                 break
+    # a "format" column is some tables' word for the type; beside a type column
+    # it is the row's display format (hhmm)
+    heads = [_norm(h) for h in header]
+    fmt_col = heads.index('format') if 'format' in heads else None
+    if fmt_col is not None and colmap.get('data_type') == fmt_col:
+        colmap['data_type'] = next((i for i, h in enumerate(heads)
+                                    if h in _COLUMNS['data_type'] and h != 'format'), fmt_col)
 
     errors: List[str] = []
     if 'address' not in colmap and 'json_path' not in colmap:
@@ -206,7 +214,12 @@ def parse_csv(text: str, *, default_data_type: str = 'float',
             continue
         seen.add(key)
 
+        fmt = _norm(row[fmt_col]) if fmt_col is not None and fmt_col < len(row) else ''
+        if fmt in FORMATS:
+            rec['format'] = fmt
         dts = _norm(cell(row, 'data_type'))
+        if dts in FORMATS:                       # the only type column says how it is shown
+            dts = 'uint16'
         if not dts:
             rec['data_type'] = default_data_type
         else:

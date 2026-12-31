@@ -45,7 +45,7 @@ texts are in English in both languages of the interface.
 | Alarm | What it means | What to do |
 |---|---|---|
 | `rule '…' cannot apply … on …: … failures in a row (…)` | the device does not take what the rule sends; the protection may not work | The reason is in brackets: writes off, device locked, no answer. Try the command by hand from the device |
-| `evaluation failed: …`, `rule '…' could not be loaded and is inactive: …` | this rule does not decide anything | Open it in Configuration → Rules, correct it, save |
+| `evaluation failed: …`, `rule '…' could not be loaded and is inactive: …` | this rule does not decide anything | Open it in Automations, correct it, save |
 | `rules.yaml could not be loaded — ALL rules are inactive until it is repaired: …` | **no rule works** | Restore the last restore point, or repair the file |
 | `armed rule(s) … stopped (…) — nothing was released: their targets hold their last values.` | rules disappeared from the file; the devices keep the last value they were given | Bring the rules back, or set the safe value from the device page |
 | `no rule is deciding` | the rules engine has stopped | Restart the gateway and keep the log for a report |

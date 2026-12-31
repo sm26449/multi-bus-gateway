@@ -1,0 +1,674 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "growatt_spa",
+    "name": "Growatt SPA AC-coupled storage",
+    "vendor": "Growatt",
+    "model": "SPA 3000-6000TL BL (single phase)",
+    "kind": "inverter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Growatt SPA single-phase AC-coupled battery inverters without PV inputs, read-only (FC04 input registers 1000-1124 and 2000-2124, identity over FC03): SPA 3000-6000TL BL. Connect to the inverter's RS485 terminals (often in the COM or SYS COM connector) at 9600 8N1 through a serial gateway or adapter; the default unit ID is 1, set on the inverter's display or in the app. The ShineWiFi and ShineLAN sticks are not Modbus servers. The document gives the protocol addresses themselves: no offset. 32-bit values are high word first (word order big). The maker asks for at least 850 ms between two requests, better 1 s, and at most 125 registers in one read: set the endpoint minimum gap of the connection to 1 s. battery_power is charge minus discharge, + charging; power_grid is import minus export, + import; power_load is negative while consuming. The three-phase SPA TL3 is not covered: one owner reports that it does not answer these ranges. The 2000 range has the maker's document and one project that read it on an SPA 3000TL behind it. The SPH inverters with PV have their own template (growatt_sph, growatt_sph_tl3).",
+    "source_document": "Growatt 'Growatt Inverter Modbus RTU Protocol II' V1.24, https://raw.githubusercontent.com/johanmeijer/grott/master/documentatie/Growatt-Inverter-Modbus-RTU-Protocol-II-V1-24-English-new.pdf ; cross-read against 0xAHA/Growatt_ModbusTCP (https://github.com/0xAHA/Growatt_ModbusTCP), wills106/homeassistant-solax-modbus (plugin_growatt, https://github.com/wills106/homeassistant-solax-modbus), WouterTuinstra/Homeassistant-Growatt-Local-Modbus (https://github.com/WouterTuinstra/Homeassistant-Growatt-Local-Modbus) and evcc (https://github.com/evcc-io/evcc). Reference only, no code copied.",
+    "protocol": {
+      "line": {
+        "baudrate": 9600,
+        "parity": "N",
+        "bytesize": 8,
+        "stopbits": 1
+      },
+      "transports": [
+        "tcp",
+        "rtu"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 1,
+      "max_registers_per_read": 100,
+      "connect_settle_s": 1
+    },
+    "poll_groups": {
+      "battery": {
+        "interval": 10,
+        "description": "battery power, voltage, state of charge"
+      },
+      "flow": {
+        "interval": 10,
+        "description": "grid and load power"
+      },
+      "ac": {
+        "interval": 10,
+        "description": "AC side"
+      },
+      "bms_current": {
+        "interval": 10,
+        "description": "battery current from the BMS"
+      },
+      "normal": {
+        "interval": 30,
+        "description": "state"
+      },
+      "battery_info": {
+        "interval": 30,
+        "description": "battery temperature"
+      },
+      "ac_temperature": {
+        "interval": 30,
+        "description": "inverter temperatures"
+      },
+      "storage_energy": {
+        "interval": 60,
+        "description": "grid, battery and load counters"
+      },
+      "ac_energy": {
+        "interval": 60,
+        "description": "AC output counters"
+      },
+      "bms": {
+        "interval": 300,
+        "description": "cycles and state of health"
+      },
+      "static": {
+        "interval": 3600,
+        "description": "serial number, firmware, type"
+      }
+    },
+    "categories": {
+      "ac": {
+        "label": "AC output",
+        "order": 1
+      },
+      "grid": {
+        "label": "Grid and load",
+        "order": 2
+      },
+      "battery": {
+        "label": "Battery",
+        "order": 3
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 4
+      },
+      "temperature": {
+        "label": "Temperatures",
+        "order": 5
+      },
+      "status": {
+        "label": "Status",
+        "order": 6
+      },
+      "identity": {
+        "label": "Device identity",
+        "order": 7
+      }
+    },
+    "canonical": false,
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the inverter's own display before you rely on them."
+      },
+      {
+        "level": "info",
+        "text": "Set the endpoint minimum gap of the connection to 1 s: the maker asks for at least 850 ms between two requests."
+      },
+      {
+        "level": "warning",
+        "text": "Check the battery current on site: its scale and sign come from one project, not from the document. It must agree with battery_power divided by the battery voltage.",
+        "fields": [
+          "battery_current"
+        ]
+      }
+    ],
+    "registers": [
+      {
+        "address": 9,
+        "name": "firmware_version",
+        "label": "Firmware version",
+        "unit": "",
+        "data_type": "string:3",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "Register 9. Firmware version, 3 registers of ASCII.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 12,
+        "name": "firmware_version_control",
+        "label": "Control firmware version",
+        "unit": "",
+        "data_type": "string:3",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "Register 12. Control firmware version, 3 registers of ASCII.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 23,
+        "name": "serial",
+        "label": "Serial number",
+        "unit": "",
+        "data_type": "string:5",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "Register 23. Serial number, 5 registers of ASCII. Newer models with a longer number may leave it empty.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 43,
+        "name": "model_id",
+        "label": "Device type code",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "Register 43. Device type code (DTC), as the maker codes it.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 88,
+        "name": "modbus_version",
+        "label": "Modbus protocol version",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "scale": 100,
+        "description": "Register 88. Modbus protocol version, 207 is 2.07.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 1000,
+        "name": "vendor_state",
+        "label": "System work mode code",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "normal",
+        "description": "Register 1000. System work mode; decoded to words in status_text."
+      },
+      {
+        "address": 1009,
+        "name": "battery_discharge_power",
+        "label": "Battery discharge power",
+        "unit": "W",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "battery",
+        "scale": 10,
+        "description": "Register 1009. Battery discharge power, 0.1 W, 0 while charging."
+      },
+      {
+        "address": 1011,
+        "name": "battery_charge_power",
+        "label": "Battery charge power",
+        "unit": "W",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "battery",
+        "scale": 10,
+        "description": "Register 1011. Battery charge power, 0.1 W, 0 while discharging."
+      },
+      {
+        "address": 1013,
+        "name": "pack_voltage",
+        "label": "Battery voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "battery",
+        "scale": 10,
+        "description": "Register 1013. Battery voltage, 0.1 V."
+      },
+      {
+        "address": 1014,
+        "name": "soc",
+        "label": "Battery state of charge",
+        "unit": "%",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "battery",
+        "description": "Register 1014. Battery state of charge, 1 %."
+      },
+      {
+        "address": 1021,
+        "name": "grid_import_power",
+        "label": "Grid import power",
+        "unit": "W",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "flow",
+        "scale": 10,
+        "description": "Register 1021. Power taken from the grid (to user, total), 0.1 W."
+      },
+      {
+        "address": 1029,
+        "name": "grid_export_power",
+        "label": "Grid export power",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "flow",
+        "scale": 10,
+        "description": "Register 1029. Power fed into the grid (to grid, total), 0.1 W."
+      },
+      {
+        "address": 1037,
+        "name": "power_load",
+        "label": "Load power",
+        "unit": "W",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "flow",
+        "scale": -10,
+        "description": "Register 1037. Local load power, total, 0.1 W. The inverter gives consumption as positive; inverted here so that consuming is negative."
+      },
+      {
+        "address": 1040,
+        "name": "battery_temperature",
+        "label": "Battery temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "temperature",
+        "poll_group": "battery_info",
+        "scale": 10,
+        "description": "Register 1040. Battery temperature, 0.1 °C."
+      },
+      {
+        "address": 1044,
+        "name": "grid_energy_import_today",
+        "label": "Grid import today",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "storage_energy",
+        "scale": 0.01,
+        "description": "Register 1044. Energy from the grid today, 0.1 kWh.",
+        "daily": true
+      },
+      {
+        "address": 1046,
+        "name": "energy_active_import",
+        "label": "Grid import total",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "storage_energy",
+        "scale": 0.01,
+        "description": "Register 1046. Energy from the grid, total, 0.1 kWh.",
+        "monotonic": true
+      },
+      {
+        "address": 1048,
+        "name": "grid_energy_export_today",
+        "label": "Grid export today",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "storage_energy",
+        "scale": 0.01,
+        "description": "Register 1048. Energy to the grid today, 0.1 kWh.",
+        "daily": true
+      },
+      {
+        "address": 1050,
+        "name": "energy_active_export",
+        "label": "Grid export total",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "storage_energy",
+        "scale": 0.01,
+        "description": "Register 1050. Energy to the grid, total, 0.1 kWh.",
+        "monotonic": true
+      },
+      {
+        "address": 1052,
+        "name": "battery_energy_discharged_today",
+        "label": "Battery discharged today",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "storage_energy",
+        "scale": 0.01,
+        "description": "Register 1052. Battery discharge energy of today, 0.1 kWh.",
+        "daily": true
+      },
+      {
+        "address": 1054,
+        "name": "battery_energy_discharged_total",
+        "label": "Battery discharged total",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "storage_energy",
+        "scale": 0.01,
+        "description": "Register 1054. Battery discharge energy total, 0.1 kWh.",
+        "monotonic": true
+      },
+      {
+        "address": 1056,
+        "name": "battery_energy_charged_today",
+        "label": "Battery charged today",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "storage_energy",
+        "scale": 0.01,
+        "description": "Register 1056. Battery charge energy of today, 0.1 kWh.",
+        "daily": true
+      },
+      {
+        "address": 1058,
+        "name": "battery_energy_charged_total",
+        "label": "Battery charged total",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "storage_energy",
+        "scale": 0.01,
+        "description": "Register 1058. Battery charge energy total, 0.1 kWh.",
+        "monotonic": true
+      },
+      {
+        "address": 1060,
+        "name": "load_energy_today",
+        "label": "Load energy today",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "storage_energy",
+        "scale": 0.01,
+        "description": "Register 1060. Local load energy of today, 0.1 kWh.",
+        "daily": true
+      },
+      {
+        "address": 1062,
+        "name": "load_energy_total",
+        "label": "Load energy total",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "storage_energy",
+        "scale": 0.01,
+        "description": "Register 1062. Local load energy total, 0.1 kWh.",
+        "monotonic": true
+      },
+      {
+        "address": 1088,
+        "name": "battery_current",
+        "label": "Battery current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "bms_current",
+        "scale": 100,
+        "description": "Register 1088. Battery current from the BMS, + charging. The document gives neither scale nor sign; 0.01 A and + charging were measured on an SPA 3000TL by the Growatt_ModbusTCP project."
+      },
+      {
+        "address": 1095,
+        "name": "cycles",
+        "label": "Battery cycles",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "bms",
+        "description": "Register 1095. Cycle count from the BMS; 0 when the battery does not send it."
+      },
+      {
+        "address": 1096,
+        "name": "soh",
+        "label": "Battery state of health",
+        "unit": "%",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "bms",
+        "description": "Register 1096. State of health from the BMS, 1 %; 0 when the battery does not send it."
+      },
+      {
+        "address": 2035,
+        "name": "power_active_total",
+        "label": "Active power",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "ac",
+        "scale": 10,
+        "description": "Register 2035. AC output power, 0.1 W: + out of the inverter, - while it charges from AC."
+      },
+      {
+        "address": 2037,
+        "name": "frequency",
+        "label": "Grid frequency",
+        "unit": "Hz",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "ac",
+        "scale": 100,
+        "description": "Register 2037. Grid frequency, 0.01 Hz."
+      },
+      {
+        "address": 2038,
+        "name": "voltage_l1_n",
+        "label": "Voltage L1",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "ac",
+        "scale": 10,
+        "description": "Register 2038. AC voltage, 0.1 V."
+      },
+      {
+        "address": 2039,
+        "name": "current_l1",
+        "label": "Current L1",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "ac",
+        "scale": 10,
+        "description": "Register 2039. AC current, 0.1 A."
+      },
+      {
+        "address": 2040,
+        "name": "power_apparent_total",
+        "label": "Apparent power",
+        "unit": "VA",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "ac",
+        "scale": 10,
+        "description": "Register 2040. AC apparent power, 0.1 VA."
+      },
+      {
+        "address": 2053,
+        "name": "ac_energy_today",
+        "label": "AC output today",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "ac_energy",
+        "scale": 0.01,
+        "description": "Register 2053. AC output energy of today, 0.1 kWh.",
+        "daily": true
+      },
+      {
+        "address": 2055,
+        "name": "energy_active_generated",
+        "label": "AC output total",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "ac_energy",
+        "scale": 0.01,
+        "description": "Register 2055. AC output energy total, 0.1 kWh.",
+        "monotonic": true
+      },
+      {
+        "address": 2093,
+        "name": "temperature",
+        "label": "Inverter temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "temperature",
+        "poll_group": "ac_temperature",
+        "scale": 10,
+        "description": "Register 2093. Inverter temperature, 0.1 °C."
+      },
+      {
+        "address": 2094,
+        "name": "temperature_heatsink",
+        "label": "Power module temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "temperature",
+        "poll_group": "ac_temperature",
+        "scale": 10,
+        "description": "Register 2094. Temperature inside the IPM power module, 0.1 °C."
+      }
+    ],
+    "calculated": [
+      {
+        "name": "status_text",
+        "label": "Running state",
+        "expr": "vendor_state",
+        "poll_group": "normal",
+        "topic": "status/text",
+        "influxdb": false,
+        "category": "status",
+        "enum": {
+          "0": "Waiting",
+          "1": "Self-test",
+          "3": "Fault",
+          "4": "Firmware update",
+          "5": "PV and grid",
+          "6": "Battery and grid",
+          "7": "PV and battery, off-grid",
+          "8": "Battery, off-grid"
+        }
+      },
+      {
+        "name": "status_alarm",
+        "label": "Alarm",
+        "expr": "1 if (vendor_state == 3) else 0",
+        "poll_group": "normal",
+        "topic": "status/alarm",
+        "measurement": "status",
+        "category": "status"
+      },
+      {
+        "name": "status_active",
+        "label": "Running",
+        "expr": "1 if (vendor_state >= 5) else 0",
+        "poll_group": "normal",
+        "topic": "status/active",
+        "measurement": "status",
+        "category": "status"
+      },
+      {
+        "name": "power_grid",
+        "label": "Grid power",
+        "unit": "W",
+        "expr": "grid_import_power - max(grid_export_power, 0)",
+        "poll_group": "flow",
+        "category": "grid",
+        "decimals": 0
+      },
+      {
+        "name": "battery_power",
+        "label": "Battery power",
+        "unit": "W",
+        "expr": "battery_charge_power - battery_discharge_power",
+        "poll_group": "battery",
+        "category": "battery",
+        "decimals": 0
+      },
+      {
+        "name": "battery_status",
+        "label": "Battery state",
+        "expr": "1 if battery_charge_power > battery_discharge_power else (2 if battery_discharge_power > 0 else 0)",
+        "poll_group": "battery",
+        "influxdb": false,
+        "category": "battery",
+        "enum": {
+          "0": "Idle",
+          "1": "Charging",
+          "2": "Discharging"
+        }
+      }
+    ]
+  }
+}

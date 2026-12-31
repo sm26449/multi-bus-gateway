@@ -27,6 +27,7 @@ Object.assign(JanitzaMonitor.prototype, {
         calculated:       ['bi-calculator', 'usedby.sec.calculated', 'Calculated values on other devices'],
         meter_link:       ['bi-speedometer2', 'usedby.sec.meter_link', 'Devices it measures'],
         virtual_bms:      ['bi-battery-charging', 'usedby.sec.virtual_bms', 'Virtual BMS'],
+        drm_input:        ['bi-toggles', 'usedby.sec.drm_input', 'DRM inputs'],
         virtual_meter:    ['bi-hdd-network', 'usedby.sec.virtual_meter', 'Virtual meters'],
         template_formula: ['bi-file-earmark-code', 'usedby.sec.template_formula', 'Template formulas'],
         installation:     ['bi-diagram-3', 'usedby.sec.installation', 'Installations'],
@@ -226,7 +227,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     _ubCanOpen(type) {
-        return ['rule', 'sequence', 'device', 'installation', 'virtual_meter', 'virtual_bms', 'template'].includes(type);
+        return ['rule', 'sequence', 'device', 'installation', 'virtual_meter', 'virtual_bms', 'drm', 'template'].includes(type);
     },
 
     // the "Used by" card into host, with its loading and error states;
@@ -508,11 +509,15 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         if (type === 'template') { this.viewTemplate(id); return; }
         if (type === 'virtual_bms') { this.navigateTo('vbms'); return; }
+        if (type === 'drm') { this.navigateTo('drm'); return; }
         if (type === 'rule' || type === 'sequence') {
             const sel = type === 'rule' ? `[data-rule="${CSS.escape(String(id))}"]` : `[data-sequence="${CSS.escape(String(id))}"]`;
-            this._pendingFocus = { sel, until: Date.now() + 60000, done: false };
-            this.navigateTo('rules');
-            this._applyPendingFocus();
+            if (type === 'rule') await this.openRulePage(String(id));
+            else {
+                this._pendingFocus = { sel, until: Date.now() + 60000, done: false };
+                this.showAutomations('sequences');
+                this._applyPendingFocus();
+            }
             if (!admin) return;
             const modalId = type === 'rule' ? 'ruleModal' : 'seqModal';
             if (type === 'rule' && this._loadRules) { await this._loadRules(true); await this.openRuleModal(id); }

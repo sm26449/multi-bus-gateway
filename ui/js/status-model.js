@@ -4,7 +4,7 @@
  */
 // What needs attention, judged once. Pure: no
 // DOM, no fetch — the Status page, its pills, its tab markers, its attention
-// list and the titlebar count all read this, and Node tests it directly.
+// list and the menu's one sign all read this, and Node tests it directly.
 (function (root) {
     'use strict';
 
@@ -47,6 +47,32 @@
     const onlineCount = (devices, standby) => DS.count(devices, { standby });
 
     const brokerHost = b => String(b || '').replace(/^[a-z]+:\/\//i, '').replace(/^.*@/, '');
+
+    // how far apart two clocks are, in one unit
+    const apart = sec => {
+        const x = Math.abs(sec);
+        return x < 10 ? `${x.toFixed(1)} s` : x < 120 ? `${Math.round(x)} s` : x < 7200 ? `${Math.round(x / 60)} min`
+            : x < 172800 ? `${Math.round(x / 3600)} h` : `${Math.round(x / 86400)} d`;
+    };
+
+    // whether stable version a comes after b, the one that runs (a candidate of a comes before a)
+    function newer(a, b) {
+        const parts = v => /^v?(\d+)\.(\d+)\.(\d+)(.*)$/.exec(String(v || ''));
+        const x = parts(a), y = parts(b);
+        if (!x || !y) return false;
+        for (let i = 1; i < 4; i++) if (Number(x[i]) !== Number(y[i])) return Number(x[i]) > Number(y[i]);
+        return !x[4] && !!y[4];
+    }
+
+    // the new versions to say (ADR-0081). nodesRuns: what the ESP nodes service told the page
+    function newsOf(st, nodesRuns) {
+        const u = (st && st.updates) || {};
+        return !u.on ? [] : Object.entries(u.projects || {}).map(([project, p]) => {
+            const running = p.running || nodesRuns || '';
+            return { ...p, project, running, new: p.new != null ? p.new : newer(p.latest, running),
+                security: p.security != null ? p.security : newer(p.security_in, running) };
+        }).filter(p => p.new && !p.hidden);
+    }
 
     // a counter that grew since the last poll, remembered for GROWTH_HOLD_S
     function grew(memo, key, value, now) {
@@ -119,6 +145,9 @@
         Object.keys(memo.lat).forEach(id => { if (!byId.has(id)) delete memo.lat[id]; });
         const folded = new Set();
         const asleepAll = ids => ids.length > 0 && ids.every(id => (byId.get(id) || {}).word === 'asleep');
+
+        // what a rule reads there is quiet with the sun: the whole device, or one source of it (NIGHT-SRC-1)
+        const nightAll = ids => ids.length > 0 && ids.every(id => { const d = byId.get(id) || {}; return d.word === 'asleep' || (d.sources_asleep || []).length > 0; });
 
         // a bridge offline explains the devices behind it
         const bridges = (snap.bridges || []).map(b => {
@@ -294,7 +323,7 @@
             else if ((r.inputs || []).length) { word = 'inputsUnknown'; sev = 'warn'; }
             else if (armed && live.state === 'stale') {
                 // a rule on sleeping inverters is stale by night, not broken
-                if (!asleepAll(Object.keys(live.units || {}))) sev = 'warn';
+                if (!nightAll((r.reads || []).length ? r.reads : Object.keys(live.units || {}))) sev = 'warn';
             }
             return Object.assign({}, r, { word, sev, armed });
         });
@@ -320,7 +349,7 @@
                 if (now - (last.ended || last.started || 0) > SEQ_RECENT_S) return;
                 add('warn', 'automation', 'seq:' + s.id, s.label || s.id,
                     { k: 'status.why.seqAborted', d: 'aborted', extra: last.reason || '' },
-                    { open: { method: 'navigateTo', args: ['rules'] } });
+                    { open: { method: 'showAutomations', args: ['sequences'] } });
                 mark('automation', 'warn');
             });
         }
@@ -350,6 +379,24 @@
             add(sev, 'gateway', 'storage', 'config/', { k: 'why.' + (code || 'disk_full'), d: st.storage.text || st.storage.state, p },
                 { open: { method: 'statusTab', args: ['gateway'] } });
             mark('gateway', sev);
+        }
+        // the clock against the NTP server's (ADR-0080): only said, never set
+        const clk = st.ntp || {};
+        if (clk.state === 'wrong' || clk.state === 'silent') {
+            add('warn', 'gateway', 'clock', 'NTP', clk.state === 'silent'
+                ? { k: 'status.why.clockSilent', d: 'no answer from {server} for over an hour', p: { server: clk.server } }
+                : clk.offset_s > 0 ? { k: 'status.why.clockBehind', d: "this gateway's clock is {s} behind {server}", p: { s: apart(clk.offset_s), server: clk.server } }
+                    : { k: 'status.why.clockAhead', d: "this gateway's clock is {s} ahead of {server}", p: { s: apart(clk.offset_s), server: clk.server } },
+                { open: { method: 'statusTab', args: ['gateway'] } });
+            mark('gateway', 'warn');
+        }
+        // a new version is no problem, one that closes a security hole is (ADR-0081)
+        const upd = newsOf(st).find(x => x.project === 'gateway' && x.security);
+        if (upd) {
+            add('warn', 'gateway', 'update', upd.latest,
+                { k: 'status.why.securityUpdate', d: 'a new version closes a security problem; {running} runs here', p: { running: upd.running } },
+                { open: { method: 'statusTab', args: ['gateway'] } });
+            mark('gateway', 'warn');
         }
         if (st.event_log && st.event_log.ok === false) {
             add('error', 'gateway', 'event-log', 'events.jsonl',
@@ -462,7 +509,7 @@
         };
     }
 
-    const api = { assess, deviceWord, onlineCount, normLevel, worst, RANK, TABS };
+    const api = { assess, newer, newsOf, deviceWord, onlineCount, normLevel, worst, RANK, TABS };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.StatusModel = api;
 })(typeof window !== 'undefined' ? window : globalThis);

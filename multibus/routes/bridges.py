@@ -26,7 +26,7 @@ from multibus.transports.serial import bridge_diag, bridge_guard
 from multibus.transports.modbus import modbus_client
 from multibus.transports.serial import bridges as bridge_api
 from ..payload import flag, number
-from ._shared import may_use_secrets
+from ._shared import feeds_status, may_use_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +81,8 @@ def build(ctx) -> APIRouter:
                     warn = [f"{warn} warning(s) — see the bridge's log"]
                 st = {"status": "online" if h.get("status") == "ok" and not warn else "degraded",
                       "detail": h.get("reason") or "; ".join(warn or []),
-                      "version": h.get("version", ""), "source": "bridge"}
+                      "version": h.get("version", ""), "source": "bridge",
+                      "update": bridge_api.update_for(b.get("type"), h.get("version"))}
             except Exception as e:  # noqa: BLE001
                 logger.debug("bridge %s: %s", b["id"], e)
                 said = why.said(e, b["host"])
@@ -288,6 +289,7 @@ def build(ctx) -> APIRouter:
     @r.get("/api/bridges")
     def list_bridges():
         return {"bridges": [_view(b) for b in config.bridges]}
+    feeds_status(ctx, "bridges", list_bridges)
 
     # ── moving bridges between gateways ──────────────────────────────────────
     @r.get("/api/bridges/export")
@@ -659,6 +661,13 @@ def build(ctx) -> APIRouter:
                 f"  {img}")
             out["compose"] = "serial-bridge/docker-compose.bridge.yml (set BRIDGE_TOKEN to the value above)"
             out["token"] = b.get("token", "")
+            hit = _health_cache.get(b["id"])
+            old = (hit[1].get("update") if hit else None)
+            if old:
+                out["update"] = {**old,
+                                 "compose": "docker compose -f docker-compose.bridge.yml pull\n"
+                                            "docker compose -f docker-compose.bridge.yml up -d",
+                                 "docker": f"docker pull {img}\ndocker rm -f mbg-serial-bridge"}
         return out
 
     @r.post("/api/bridges/{bridge_id}/probe")

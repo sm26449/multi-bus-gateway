@@ -27,8 +27,8 @@ const sc1 = { stable_id: 'spi0.0:1', dev: '/dev/ttySC1', tcp_port: null, availab
   reason: 'the container may not open device major 509', fix: 'sh scripts/serial-access.sh' };
 const con = { stable_id: '107d001000.serial', dev: '/dev/ttyAMA10', tcp_port: null, available: false,
   kind: 'board', label: 'pl011-axi (107d001000.serial)', status: 'reserved', reason: 'kernel console' };
-const busy = { stable_id: 'B0045K08', dev: '/dev/ttyUSB1', tcp_port: null, available: false, kind: 'usb',
-  status: 'busy', model: 'FT232R', serial: 'B0045K08' };
+const busy = { stable_id: 'B0012345', dev: '/dev/ttyUSB1', tcp_port: null, available: false, kind: 'usb',
+  status: 'busy', model: 'FT232R', serial: 'B0012345' };
 const excl = { stable_id: 'X1', dev: '/dev/ttyUSB2', available: false, excluded: true, status: 'excluded', kind: 'usb' };
 
 check('a served USB adapter is offered', BP.selectable(usb) && BP.status(usb) === 'ok');
@@ -46,16 +46,16 @@ check('an unknown status is not offered', !BP.selectable({ ...usb, status: 'late
 
 const { usable, blocked } = BP.split([usb, sc1, sc0, con, busy, excl]);
 check('split keeps the bridge order, usable first list', usable.map(a => a.stable_id).join() === '1a86:7523@1-1,spi0.0:0');
-check('split lists every port it cannot serve', blocked.map(a => a.stable_id).join() === 'spi0.0:1,107d001000.serial,B0045K08,X1');
+check('split lists every port it cannot serve', blocked.map(a => a.stable_id).join() === 'spi0.0:1,107d001000.serial,B0012345,X1');
 check('split of nothing', BP.split(undefined).usable.length === 0 && BP.split(null).blocked.length === 0);
 
 check('the label is the bridge\'s', BP.label(sc1) === 'SC16IS752 ch1 (spi0.0)');
-check('without a label: model (serial)', BP.label(busy) === 'FT232R (B0045K08)');
+check('without a label: model (serial)', BP.label(busy) === 'FT232R (B0012345)');
 check('without a label or model: vendor id', BP.label({ vendor_id: '0403' }) === '0403');
 
 // a bridge before board UARTs: no status, no kind, no label
-const old = { stable_id: 'B0045K08', dev: '/dev/ttyUSB1', tcp_port: 7002, available: true, excluded: false,
-  model: 'FT232R', serial: 'B0045K08' };
+const old = { stable_id: 'B0012345', dev: '/dev/ttyUSB1', tcp_port: 7002, available: true, excluded: false,
+  model: 'FT232R', serial: 'B0012345' };
 const oldEx = { stable_id: 'X1', dev: '/dev/ttyUSB2', available: false, excluded: true };
 check('older bridge: a served adapter is still offered', BP.selectable(old) && BP.status(old) === 'ok');
 check('older bridge: kind defaults to USB', BP.kind(old) === 'usb');

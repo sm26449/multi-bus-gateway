@@ -26,6 +26,15 @@ const run = (snap, memo = {}) => M.assess({ now: 1000, ...snap }, memo);
   check('night: asleep counts online in the pill', m.pills.devices.n === 3 && m.pills.devices.asleep === 2, m.pills.devices);
   check('night: installation counts as up', m.pills.installations.n === 1);
 }
+// dusk: they still answer over one way and the other is quiet with the sun; the rules that read it are stale by night (NIGHT-SRC-1)
+{
+  const rule = { id: 'ov', mode: 'armed', enabled: true, live: { state: 'stale', units: { 'pv-u1': {} } } };
+  const go = o => run({ status: { devices: [dev('pv-u1', o)] }, rules: [rule] });
+  check('dusk: a rule on a sleeping source is no problem', go({ sources_asleep: ['api_3p'] }).issues.length === 0);
+  check('day: the same rule is said', keys(go({})).includes('rule:ov'));
+  const meter = run({ status: { devices: [dev('pv-u1', { sources_asleep: ['api_3p'] }), dev('grid')] }, rules: [{ ...rule, reads: ['grid'] }] });
+  check('night: a rule that reads a device that does not sleep is said', keys(meter).includes('rule:ov'));
+}
 // night without a location: the installation is offline, said once, with the hint; its units fold into it
 {
   const m = run({ status: { devices: [dev('pv-u1', { endpoint_id: 'pv', health: 'down' }), dev('pv-u2', { endpoint_id: 'pv', health: 'down' })],
@@ -229,13 +238,13 @@ const run = (snap, memo = {}) => M.assess({ now: 1000, ...snap }, memo);
   check('state: the last read age rides along', by['dev:hp'].lastReadAge === 23100);
   check('state: the driver reason is in the detail', String(by['dev:hp'].what.extra).includes('timed out'), by['dev:hp'].what);
 }
-// the evidence of 2026-11-24: two rules blocked by the heat pump are drawn
+// two rules blocked by the heat pump are drawn
 // under it, nothing is hidden, the counts do not move
 {
   const rules = [
-    { id: 'hp-pv-surplus', label: 'HP PV surplus', enabled: true, mode: 'armed', target: { device: 'hp', command: 'water_out_set' },
+    { id: 'heat-on-surplus', label: 'Heat on surplus', enabled: true, mode: 'armed', target: { device: 'hp', command: 'water_out_set' },
       live: { state: 'normal', error: 'the device did not answer the pre-write read' }, reads: ['umg'] },
-    { id: 'hp-floor', label: 'Floor on PV', enabled: true, mode: 'shadow', target: { device: 'relay' },
+    { id: 'floor-heat', label: 'Floor on PV', enabled: true, mode: 'shadow', target: { device: 'relay' },
       live: { state: 'normal', error: 'x' }, reads: ['hp', 'umg'] },
     { id: 'other', label: 'Other', enabled: true, mode: 'armed', target: { device: 'pv-u1' },
       live: { state: 'normal', error: 'bad param' }, reads: [] },
@@ -244,13 +253,13 @@ const run = (snap, memo = {}) => M.assess({ now: 1000, ...snap }, memo);
   const k = keys(m);
   const at = k.indexOf('dev:hp');
   check('causes: the device first, both its rules right after it',
-        [k[at + 1], k[at + 2]].sort().join() === 'rule:hp-floor,rule:hp-pv-surplus', k);
+        [k[at + 1], k[at + 2]].sort().join() === 'rule:floor-heat,rule:heat-on-surplus', k);
   const kids = m.issues.filter(i => i.causedBy === 'dev:hp').map(i => i.key).sort();
-  check('causes: a rule writing it and a rule reading it', kids.join() === 'rule:hp-floor,rule:hp-pv-surplus', kids);
+  check('causes: a rule writing it and a rule reading it', kids.join() === 'rule:floor-heat,rule:heat-on-surplus', kids);
   check('causes: an unrelated rule stands alone', !m.issues.find(i => i.key === 'rule:other').causedBy);
   check('causes: nothing hidden, the counts unchanged', m.issues.length === 4 && m.errors === 3 && m.warnings === 1, { n: m.issues.length, e: m.errors, w: m.warnings });
-  check('causes: a shadow rule under a critical device is grouped with it', m.issues.find(i => i.key === 'rule:hp-floor').group === 'error');
-  check('causes: its own text stays', m.issues.find(i => i.key === 'rule:hp-pv-surplus').what.extra.includes('pre-write read'));
+  check('causes: a shadow rule under a critical device is grouped with it', m.issues.find(i => i.key === 'rule:floor-heat').group === 'error');
+  check('causes: its own text stays', m.issues.find(i => i.key === 'rule:heat-on-surplus').what.extra.includes('pre-write read'));
   check('causes: the automation tab is still marked', m.pills.automation.sev === 'error');
 }
 // a rule on an installation target: its units are what it writes
@@ -296,6 +305,34 @@ const run = (snap, memo = {}) => M.assess({ now: 1000, ...snap }, memo);
   const i = m.issues.find(x => x.key === 'event-log');
   check('event log: not written is an error', i?.sev === 'error' && m.pills.gateway.sev === 'error', keys(m));
   check('event log: written is none', !run({ status: { devices: [], event_log: { ok: true } } }).issues.length);
+}
+
+// the clock against an NTP server's (ADR-0080): over two seconds apart, or no answer for an hour
+{
+  const at = ntp => run({ status: { devices: [], ntp } }), one = m => m.issues.find(i => i.key === 'clock');
+  check('clock: off, waiting or close is no problem', [{ state: 'off', server: '' }, { state: 'waiting', server: 'r' }, { state: 'ok', server: 'r', offset_s: 0.2 }, undefined]
+    .every(x => !at(x).issues.length));
+  const m = at({ state: 'wrong', server: 'r', offset_s: 3.25 });
+  check('clock: apart is a warning of the gateway, with how much', one(m)?.sev === 'warn' && one(m).kind === 'gateway' && m.pills.gateway.sev === 'warn'
+    && one(m).what.k === 'status.why.clockBehind' && /^3\.\d s$/.test(one(m).what.p.s), one(m));
+  check('clock: ahead is not behind', one(at({ state: 'wrong', server: 'r', offset_s: -7200 }))?.what.k === 'status.why.clockAhead'
+    && one(at({ state: 'wrong', server: 'r', offset_s: -7200 })).what.p.s === '2 h');
+  check('clock: silent for an hour', one(at({ state: 'silent', server: 'r', offset_s: 0.1 }))?.what.k === 'status.why.clockSilent');
+}
+
+// a new version is news, one that closes a security hole is a warning (ADR-0081)
+{
+  const at = (p, on = true) => ({ devices: [], updates: { on, projects: { gateway: { running: '3.106.0', latest: '3.107.0', new: true, hidden: false, security: false, ...p } } } });
+  check('version: new is no problem', !run({ status: at({}) }).issues.length && M.newsOf(at({})).length === 1);
+  check('version: off, hidden or not newer is not said', [at({}, false), at({ hidden: true, security: true }), at({ new: false, security: true }), {}, undefined]
+    .every(s => !M.newsOf(s).length) && !run({ status: at({ hidden: true, security: true }) }).issues.length);
+  const m = run({ status: at({ security: true }) });
+  check('version: security is a warning of the gateway', m.issues.length === 1 && m.issues[0].key === 'update' && m.issues[0].sev === 'warn' && m.pills.gateway.sev === 'warn', m.issues);
+  const nodes = { updates: { on: true, projects: { nodes: { latest: '0.2.0', hidden: false } } } };
+  check('version: the ESP service only when the page knows what runs', !M.newsOf(nodes).length && !M.newsOf(nodes, '0.2.0').length && M.newsOf(nodes, '0.1.0')[0]?.running === '0.1.0');
+  const sec = { updates: { on: true, projects: { nodes: { latest: '0.3.0', security_in: '0.2.0', hidden: false } } } };
+  check('version: security of the ESP service, by what runs', M.newsOf(sec, '0.1.0')[0].security === true && M.newsOf(sec, '0.2.0')[0].security === false);
+  check('version: the order', M.newer('3.10.0', '3.9.9') && M.newer('3.107.0', '3.107.0-rc1') && !M.newer('3.107.0', '3.107.0') && !M.newer('3.105.1', '3.106.0') && !M.newer('3.107.0', 'dev'));
 }
 
 console.log(`${n - failed}/${n} passed`);

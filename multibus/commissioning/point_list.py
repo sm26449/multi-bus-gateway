@@ -10,7 +10,9 @@ import io
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
+from multibus.codec.value_decode import is_textual
 from multibus.commissioning.preview import ABSURD, quality_of
+from multibus.core.csv_cells import text
 
 COLUMNS = ('tag', 'device', 'device_name', 'name', 'label', 'unit', 'type', 'source', 'address', 'scale', 'scale_from', 'offset',
            'interval_s', 'access', 'min', 'max', 'mqtt_topic', 'influx_measurement', 'opcua_node', 'value',
@@ -81,7 +83,7 @@ def device_points(dev, regs: Iterable[Any], store: Dict[Any, Dict], *, groups: O
             quality = 'verify'
         access, w = rule(reg) if rule is not None and kind in ('holding', 'coil') else ('R', None)
         bounds = w is not None and access != 'R'
-        text = bool(getattr(reg, 'enum', None) or getattr(reg, 'bits', None))
+        text = is_textual(reg)
         out.append({
             'tag': f'{dev.id}/{reg.name}', 'device': dev.id, 'device_name': dev.name or dev.id, 'name': reg.name,
             'label': reg.label or reg.name, 'unit': reg.unit or '', 'type': 'text' if text else reg.data_type or '',
@@ -113,8 +115,7 @@ def as_csv(points: Iterable[Dict[str, Any]]) -> str:
             return '' if v is None else str(v)
         if isinstance(v, (int, float)):
             return v
-        s = str(v)
-        return "'" + s if s[:1] in ('=', '+', '-', '@', '\t', '\r') else s
+        return text(v)
     from datetime import datetime, timezone
     buf = io.StringIO()
     w = csv.writer(buf)

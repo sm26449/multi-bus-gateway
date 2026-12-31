@@ -9,8 +9,8 @@ devices:
     name: Victron GX
     template: victron_gx_mqtt
     enabled: true
-    connection: {protocol: mqtt, broker: 127.0.0.1, topic: "N/c0619ab00001/#",
-                 vars: {portal: c0619ab00001, vebus: "276"}, keepalive: false}
+    connection: {protocol: mqtt, broker: 127.0.0.1, topic: "N/c0ffee000001/#",
+                 vars: {portal: c0ffee000001, vebus: "276"}, keepalive: false}
     commands:
       - {name: ess_setpoint, enabled: true}
       - {name: max_charge_current, enabled: true}

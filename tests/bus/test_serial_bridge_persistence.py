@@ -89,7 +89,7 @@ class Run:
         return out
 
 
-FTDI = ("ttyUSB0", "1-1", "0403", "6001", "B0045K08", 0)     # has a serial number
+FTDI = ("ttyUSB0", "1-1", "0403", "6001", "B0012345", 0)     # has a serial number
 CH340 = ("ttyUSB1", "1-2", "1a86", "7523", "", 1)              # has none: keyed by socket
 HAT = {"ttySC0": 0, "ttySC1": 1}
 
@@ -104,7 +104,7 @@ def state(tmp_path):
 def test_restart_keeps_every_port(monkeypatch, tmp_path, state):
     root = tree(tmp_path, "t0", usb=[FTDI, CH340], hat=HAT)
     first = Run(monkeypatch, state, root).ports()
-    assert first == {"B0045K08": 7001, "1a86:7523@1-2": 7002, "spi0.0:0": 7003, "spi0.0:1": 7004}
+    assert first == {"B0012345": 7001, "1a86:7523@1-2": 7002, "spi0.0:0": 7003, "spi0.0:1": 7004}
     assert Run(monkeypatch, state, root).ports() == first
 
 
@@ -116,11 +116,11 @@ def test_upgrade_from_a_3_91_state_file(monkeypatch, tmp_path, state):
     old = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(old)
     (state / "portmap.json").write_text(json.dumps(old.dump_state(
-        {"1a86:7523@1-2": 7001, "B0045K08": 7002},
-        {"B0045K08": {"baud": 19200, "parity": "E", "databits": 8, "stopbits": 1}})))
+        {"1a86:7523@1-2": 7001, "B0012345": 7002},
+        {"B0012345": {"baud": 19200, "parity": "E", "databits": 8, "stopbits": 1}})))
     run = Run(monkeypatch, state, tree(tmp_path, "t0", usb=[FTDI, CH340], hat=HAT))
-    assert run.ports() == {"B0045K08": 7002, "1a86:7523@1-2": 7001, "spi0.0:0": 7003, "spi0.0:1": 7004}
-    ftdi = next(a for a in run.m._adapters if a["stable_id"] == "B0045K08")
+    assert run.ports() == {"B0012345": 7002, "1a86:7523@1-2": 7001, "spi0.0:0": 7003, "spi0.0:1": 7004}
+    ftdi = next(a for a in run.m._adapters if a["stable_id"] == "B0012345")
     assert run.m.serial_text(ftdi["serial_params"]) == "19200 8E1"
 
 
@@ -129,9 +129,9 @@ def test_ttyusb_renumbering_keeps_ports_and_follows_the_node(monkeypatch, tmp_pa
     before = run.ports()
     swapped = [("ttyUSB1",) + FTDI[1:5] + (1,), ("ttyUSB0",) + CH340[1:5] + (0,)]
     assert run.at(tree(tmp_path, "t1", usb=swapped)) == before
-    assert run.devs() == {"B0045K08": "/dev/ttyUSB1", "1a86:7523@1-2": "/dev/ttyUSB0"}
+    assert run.devs() == {"B0012345": "/dev/ttyUSB1", "1a86:7523@1-2": "/dev/ttyUSB0"}
     # ser2net is pointed at the NEW node for the SAME port (audit DP-4)
-    assert run.served() == {before["B0045K08"]: "/dev/ttyUSB1", before["1a86:7523@1-2"]: "/dev/ttyUSB0"}
+    assert run.served() == {before["B0012345"]: "/dev/ttyUSB1", before["1a86:7523@1-2"]: "/dev/ttyUSB0"}
 
 
 def test_replug_same_socket_keeps_the_port(monkeypatch, tmp_path, state):
@@ -152,7 +152,7 @@ def test_replug_into_another_socket(monkeypatch, tmp_path, state):
     before = run.ports()
     moved = [("ttyUSB0", "1-4") + FTDI[2:], ("ttyUSB1", "1-3") + CH340[2:]]
     after = run.at(tree(tmp_path, "t1", usb=moved))
-    assert after["B0045K08"] == before["B0045K08"]                       # follows the adapter
+    assert after["B0012345"] == before["B0012345"]                       # follows the adapter
     assert "1a86:7523@1-2" not in after and after["1a86:7523@1-3"] not in before.values()
     assert run.stored()["1a86:7523@1-2"] == before["1a86:7523@1-2"]      # reserved for the socket
     # and back in its own socket, it is the old bus again
@@ -184,12 +184,12 @@ def test_hat_removed_and_put_back(monkeypatch, tmp_path, state):
 def test_narrowed_port_range_drops_loudly_and_never_takes_anothers_port(
         monkeypatch, tmp_path, state, capsys):
     (state / "portmap.json").write_text(json.dumps(
-        {"B0045K08": 7001, "absent-adapter": 7002, "1a86:7523@1-2": 7050}))
+        {"B0012345": 7001, "absent-adapter": 7002, "1a86:7523@1-2": 7050}))
     run = Run(monkeypatch, state, tree(tmp_path, "t0", usb=[FTDI, CH340]),
               BRIDGE_PORT_LOW="7001", BRIDGE_PORT_HIGH="7016")
     assert "portmap entry dropped (invalid): 1a86:7523@1-2=7050" in capsys.readouterr().out
     ports = run.ports()
-    assert ports["B0045K08"] == 7001
+    assert ports["B0012345"] == 7001
     # the CH340 is re-assigned — but not 7002, which an absent adapter still owns
     assert ports["1a86:7523@1-2"] == 7003 and run.stored()["absent-adapter"] == 7002
 

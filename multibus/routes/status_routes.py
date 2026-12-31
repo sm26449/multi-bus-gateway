@@ -27,6 +27,7 @@ from typing import Dict, Optional
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
+from ..codec.value_decode import num_field, numeric_value
 from ..core import storage, why
 from ..core.expressions import newest_by_name
 from ..devices import endpoint_aggregator as _aggregator
@@ -35,7 +36,7 @@ from ..devices.linked_meter import fleet_names
 from ..devices.meter_links import links_of
 from ..outputs.alerting import sun_sleep
 from ..outputs.alerting.threshold_engine import gate_open
-from ._shared import device_asleep
+from ._shared import device_asleep, feeds_status
 
 
 def _drift_held(rt) -> list:
@@ -85,6 +86,13 @@ def build(ctx) -> APIRouter:
             return 0
         return int(now - prev[1])
 
+    @r.get("/api/contract")
+    async def get_contract():
+        """What a program may rely on, and the number it can pin (ADR-0096)."""
+        from .. import __version__
+        from ..core import api_contract as contract
+        return contract.view(__version__)
+
     @r.get("/api/status")
     async def get_status():
         """Get system status. Top-level modbus = device #1 (back-compat);
@@ -92,6 +100,8 @@ def build(ctx) -> APIRouter:
         from .. import __version__
         from ..api import ui_build
         mqtt_publisher, influxdb_publisher = ctx.mqtt_publisher, ctx.influxdb_publisher
+        clock_watch = getattr(ctx.app.state, 'clock_watch', None)
+        update_watch = getattr(ctx.app.state, 'update_watch', None)
         out = {
             "version": __version__,
             # what a page loaded now would run: an older open tab says "reload"
@@ -105,6 +115,10 @@ def build(ctx) -> APIRouter:
             "alarms": ctx.alert_mgr.alarms.counts() if hasattr(ctx.alert_mgr, "alarms") else None,
             "event_log": ctx.event_log.storage() if hasattr(ctx.event_log, "storage") else {"ok": True},
             "storage": storage.look_at(ctx.config),
+            # how far this clock is from the NTP server's; off without one (ADR-0080)
+            "ntp": clock_watch.status() if clock_watch is not None else {"server": "", "state": "off"},
+            # the newest version of our own projects, when somebody asked for it (ADR-0081)
+            "updates": update_watch.status() if update_watch is not None else {"on": False, "projects": {}},
             # rules whose drift the channel's pace has held longer than
             # DRIFT_HELD_WARN_S now (ADR-0022, starvation said)
             "rules_drift_held": _drift_held(getattr(ctx.app.state, 'rules_runtime', None)),
@@ -114,8 +128,8 @@ def build(ctx) -> APIRouter:
             "writes": {"enabled": bool(ctx.config.security.allow_writes),
                        "credential": bool(ctx.auth_state.enabled or ctx.api_key)},
         }
+        out["devices"] = []                      # promised (api_contract): there also when there is none
         if registry:
-            out["devices"] = []
             for dev_cfg, client in registry:
                 entry = dev_cfg.summary()
                 # summary() carries http_url raw; a status view never needs the
@@ -172,6 +186,8 @@ def build(ctx) -> APIRouter:
                     _cs = _can_summary(stats)
                     if _cs:
                         entry["can"] = _cs      # a CAN device: frames, unknown ids, listen-only
+                    if _hv.get("sources_asleep"):
+                        entry["sources_asleep"] = _hv["sources_asleep"]     # quiet with the sun; the rest reads
                     if _alone_asleep(dev_cfg, client):
                         entry["asleep"] = True
                     # the time in the state the page shows (health), not in
@@ -237,7 +253,7 @@ def build(ctx) -> APIRouter:
         if not isinstance(t, dict) or not t.get("enabled"):
             return none
         try:
-            v = float(value)
+            v = float(numeric_value(value))          # a time of day counts as its number (HHMM-5)
         except (TypeError, ValueError):
             return none
         if not gate_open(t, value_of or (lambda _n: None)):
@@ -275,7 +291,7 @@ def build(ctx) -> APIRouter:
                 label, unit = said.get(n, (label or n, unit))
             out.append({"address": e.get("address", addr), "key": addr, "name": n,
                         "label": label, "unit": e.get("unit") or unit,
-                        "value": e.get("value")})
+                        "value": e.get("value"), **num_field(e.get("value"))})
         return out
 
     def _said_labels(dev, regs) -> Dict[str, tuple]:
@@ -332,7 +348,7 @@ def build(ctx) -> APIRouter:
                                                      lambda n: (_now.get(n) or {}).get("value"))
                 if band:
                     active.append({"field": x.name, "label": x.label or item.get("label") or x.name, "severity": band,
-                                   "value": item.get("value"), "unit": item.get("unit") or x.unit or "",
+                                   "value": item.get("value"), **num_field(item.get("value")), "unit": item.get("unit") or x.unit or "",
                                    "side": side, "limit": limit})
                 if band == "danger":
                     danger += 1
@@ -369,7 +385,7 @@ def build(ctx) -> APIRouter:
                         "address": x.address, "key": x.key, "name": x.name,
                         "label": getattr(x, "label", "") or x.name,
                         "unit": getattr(x, "unit", "") or "",
-                        "value": item.get("value"),
+                        "value": item.get("value"), **num_field(item.get("value")),
                     })
             if not hero:
                 # a device measured by meters (a UPS with no connection of
@@ -445,6 +461,7 @@ def build(ctx) -> APIRouter:
             if d["endpoint_id"] and d["id"] in _aggregator.asleep_units(d["endpoint_id"]):
                 d["asleep"] = True
         return {"devices": devices_out, "endpoints": endpoints}
+    feeds_status(ctx, "fleet", get_fleet)
 
     @r.get("/api/status/resources")
     async def get_status_resources():
@@ -452,6 +469,7 @@ def build(ctx) -> APIRouter:
         open FDs, established TCP connections, uptime). Read from /proc/self."""
         from ..api import _read_self_resources
         return _read_self_resources()
+    feeds_status(ctx, "res", get_status_resources)
 
     def _device_counts() -> Dict[str, int]:
         """How the devices are, for ``/health``: those that are switched on and have something to read."""

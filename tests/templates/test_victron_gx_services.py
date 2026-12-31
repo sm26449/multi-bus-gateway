@@ -58,13 +58,13 @@ def test_a_smartshunt_reads_its_state_and_its_history(reg):
     t = reg.get('victron_gx_mqtt:battery')
     assert t is not None and t.kind == 'battery'
     src, store = _source(t, instance='288')
-    for path, v in [("Soc", 85.0), ("Dc/0/Power", -968.24), ("Dc/0/Voltage", 53.2), ("Capacity", 2240.0),
-                    ("ConsumedAmphours", -377.5), ("TimeToGo", 230219.98), ("History/ChargeCycles", 63),
-                    ("History/ChargedEnergy", 17245.59), ("Alarms/LowSoc", 0),
+    for path, v in [("Soc", 85.0), ("Dc/0/Power", -950.5), ("Dc/0/Voltage", 53.2), ("Capacity", 2240.0),
+                    ("ConsumedAmphours", -360.5), ("TimeToGo", 201600.0), ("History/ChargeCycles", 63),
+                    ("History/ChargedEnergy", 15230.5), ("Alarms/LowSoc", 0),
                     ("ProductName", "SmartShunt 1000A/50mV"), ("Dc/0/Temperature", None)]:
         _say(src, f"battery/288/{path}", v)
-    assert store['soc'] == 85.0 and store['battery_power'] == pytest.approx(-968.24)
-    assert store['cycles'] == 63 and store['charged_energy'] == pytest.approx(17245.59)
+    assert store['soc'] == 85.0 and store['battery_power'] == pytest.approx(-950.5)
+    assert store['cycles'] == 63 and store['charged_energy'] == pytest.approx(15230.5)
     assert store['product_name'] == "SmartShunt 1000A/50mV"           # text arrives as text
     assert 'battery_temperature' not in store                         # a null is no value
     # another instance's topic is not this device's

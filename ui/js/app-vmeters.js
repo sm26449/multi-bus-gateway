@@ -342,6 +342,13 @@ Object.assign(JanitzaMonitor.prototype, {
                         { port: (this._vmInsts || {})[mid]?.port ?? '—' }),
                     confirmLabel: this.t('vmeter.disable', 'Disable'),
                 })) { cb.checked = true; return; }
+                // what reads that port starts to act on it at once
+                if (on && !await this.confirmAction({
+                    title: this.t('vmeter.enableTitle', 'Enable virtual meter {id}', { id: mid }), careful: true,
+                    message: this.t('vmeter.enableConfirm', 'It starts answering on port {port}. Anything set to read it (a Victron ESS, a Fronius inverter) begins to use its values at once.',
+                        { port: (this._vmInsts || {})[mid]?.port ?? '—' }),
+                    confirmLabel: this.t('vmeter.enable', 'Enable'),
+                })) { cb.checked = false; return; }
                 cb.disabled = true;
                 this._vmDrawn++;                          // a refresh asked before this one is old
                 try {
@@ -498,6 +505,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const q = document.getElementById(`${px}Quality`);
         if (q) q.checked = !!m.quality_block;
         this._wireHoldToggle(`${px}OnStale`, `${px}HoldWrap`);
+        this._markRequired(['vmAddTemplate', `${px}Device`, `${px}Port`, `${px}Unit`]);
     },
 
     // {values, error}: the shared fields as the API takes them; error names
@@ -524,6 +532,14 @@ Object.assign(JanitzaMonitor.prototype, {
             error = t('vmeter.badInterval', 'Refresh: from 0.1 to 3600 seconds.');
         else if (values.stale_after_s !== undefined && !(values.stale_after_s > 0))
             error = t('vmeter.badStale', 'Stale after: a number of seconds above 0.');
+        // a number that was there and is emptied is not sent, so the old one would stay: said, not "updated"
+        const now = px === 'vmEdit' && (this._vmInsts || {})[document.getElementById('vmEditInstTemplate')?.value];
+        const emptied = now && !error && [['Port', 'port'], ['Stale', 'stale_after_s'], ['Interval', 'update_interval_s'], ['MaxHold', 'max_hold_s']]
+            .find(([id, key]) => now[key] != null && values[key] === undefined && el(id)?.offsetParent);
+        if (emptied) {
+            error = t('vmeter.emptied', '{field}: it cannot be empty (it was {v}).', { field: document.querySelector(`label[for="${px}${emptied[0]}"]`)?.textContent.trim() || emptied[0], v: now[emptied[1]] });
+            el(emptied[0]).focus();
+        }
         return { values, error };
     },
 
@@ -637,6 +653,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const template = document.getElementById('vmEditInstTemplate').value;
         const { values: body, error } = this._vmInstanceRead('vmEdit');
         if (error) { this.showToast('error', this.t('toast.updateFailed', 'Update failed'), error); return; }
+        const mine = this._here('vmEditInstanceModal');
         try {
             const r = await fetch(`/api/virtual-meters/${encodeURIComponent(template)}`, {
                 method: 'PATCH', headers: { 'Content-Type': 'application/json' },
@@ -644,12 +661,12 @@ Object.assign(JanitzaMonitor.prototype, {
             const d = await r.json().catch(() => ({}));
             if (r.ok) {
                 this.showToast('success', this.t('toast.instanceUpdated', 'Instance updated'), `${template}${d.restarted ? ` · ${this.t('vmeter.restartedLc', 'restarted')}` : ''}`);
-                this.closeModal('vmEditInstanceModal');
+                if (mine()) this.closeModal('vmEditInstanceModal');
             } else {
                 this.showToast('error', this.t('toast.updateFailed', 'Update failed'), this._respError(r, d));
                 return;
             }
-        } catch (e) { this.showToast('error', this.t('toast.updateFailed', 'Update failed'), template); return; }
+        } catch (e) { this.showToast('error', this.t('toast.updateFailed', 'Update failed'), this._loadWhy(e)); return; }
         setTimeout(() => this.renderVirtualMeters(), 700);
     },
 
@@ -886,9 +903,9 @@ Object.assign(JanitzaMonitor.prototype, {
         const rows = (d.registers || []).map(r => {
             const words = (r.words || []).join(' ');
             const val = (r.value === null || r.value === undefined) ? '—' : r.value;
-            const scale = (r.scale !== 1) ? ` <span style="opacity:.6">×${r.scale}</span>` : '';
+            const scale = (r.scale !== 1) ? ` <span style="color:var(--text-tertiary)">×${r.scale}</span>` : '';
             return `<tr style="border-bottom:1px solid var(--border-light);">
-              <td style="padding:3px 10px 3px 0;font-variant-numeric:tabular-nums;color:var(--text-secondary);white-space:nowrap;">${r.addr} <span style="opacity:.55;">0x${(r.addr).toString(16)}</span></td>
+              <td style="padding:3px 10px 3px 0;font-variant-numeric:tabular-nums;color:var(--text-secondary);white-space:nowrap;">${r.addr} <span style="color:var(--text-tertiary);">0x${(r.addr).toString(16)}</span></td>
               <td style="padding:3px 10px 3px 0;font-family:monospace;">${this._esc(r.source)}</td>
               <td style="padding:3px 10px 3px 0;color:var(--text-secondary);white-space:nowrap;">${this._esc(r.type)}${scale}</td>
               <td style="padding:3px 10px 3px 0;font-family:monospace;font-size:12px;color:var(--text-secondary);">${this._esc(words)}</td>
@@ -915,6 +932,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     async openTemplateEditor(templateId) {
+        const mine = this._turn('vmTemplateModal');
         if (!this._vmSources) {
             try {
                 const s = await (await fetch('/api/virtual-meters/sources')).json();
@@ -960,6 +978,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 if (tpl.error) { this.showToast('error', this.t('toast.loadFailed', 'Load failed'), tpl.error); return; }
             } catch (e) { this.showToast('error', this.t('toast.loadFailed', 'Load failed'), templateId); return; }
         }
+        if (!mine()) return;
         document.getElementById('vmTplTitle').textContent = isNew ? this.t('vmeter.newTplBtn', 'New template')
             : this.t('vmeter.editTplTitle', 'Edit: {name}', { name: tpl.name });
         this._renderTemplateForm(tpl, isNew);
@@ -1002,9 +1021,9 @@ Object.assign(JanitzaMonitor.prototype, {
               <button data-admin class="btn btn-ghost btn-sm" id="vmAddRowBtn"><i aria-hidden="true" class="bi bi-plus-lg"></i> ${this.t('vmeter.addRow', 'Add measurement')}</button>
             </div>
             <div style="overflow-x:auto;margin-top:8px;">
-              <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
-                <thead><tr style="text-align:left;color:var(--text-secondary);">
-                  <th style="padding:4px 6px;">${this.t('lbl.address', "Address")}</th><th>${this.t('lbl.type', "Type")}</th><th>${this.t('lbl.source', "Source")}</th>
+              <table class="table table-stack vm-regs">
+                <thead><tr>
+                  <th>${this.t('lbl.address', "Address")}</th><th>${this.t('lbl.type', "Type")}</th><th>${this.t('lbl.source', "Source")}</th>
                   <th>${this.t('lbl.valueSource', "Value / Source")}</th><th title="${this.t('vmeter.scaleHint', 'raw = value × scale; the consumer reads raw ÷ scale')}">${this.t('lbl.scale', "Scale")}</th><th>${this.t('vmeter.colLen', 'Len')}</th>
                   <th title="${this.t('vmeter.rowStaleHint', 'Per-row freshness bound (s) for composite policies — empty = auto (source device / instance)')}">${this.t('vmeter.rowStale', "Stale s")}</th>
                   <th>${this.t('lbl.note', "Note")}</th><th></th>
@@ -1017,7 +1036,8 @@ Object.assign(JanitzaMonitor.prototype, {
           </div>`;
         (tpl.registers || []).forEach(r => this._addTemplateRow(r));
         if (!(tpl.registers || []).length) this._addTemplateRow();
-        document.getElementById('vmAddRowBtn').addEventListener('click', () => this._addTemplateRow());
+        this._markRequired(['vmfId', 'vmfName', 'vmfPort', 'vmfUnit']);
+        document.getElementById('vmAddRowBtn').addEventListener('click', () => { this._addTemplateRow(); this._vmRowsChanged(); });
         document.getElementById('vmTplSaveBtn').onclick = () => this.saveTemplate();
     },
 
@@ -1041,7 +1061,8 @@ Object.assign(JanitzaMonitor.prototype, {
                        source_kind: 'const', source: 0, length: 1, note: '' };
         const tbody = document.getElementById('vmRegRows');
         const tr = document.createElement('tr');
-        tr.style.borderTop = '1px solid var(--border, #e5e7eb)';
+        const own = !['', 'inherit', undefined, null].includes(reg.order) ? String(reg.order) : '';     // its own byte order (MF-23)
+        if (own) tr.dataset.order = own;
         const typeOpts = this._vmTypes.map(ty => `<option ${ty === reg.type ? 'selected' : ''}>${ty}</option>`).join('');
         // Grouped source options: bare names = the instance's own device;
         // `device.register` values = explicit cross-device (composite) sources.
@@ -1069,23 +1090,23 @@ Object.assign(JanitzaMonitor.prototype, {
         // (sum = unordered addends, failover = priority order primary→fallback)
         const listPh = k => k === 'sum' ? 'name1, name2, …' : k === 'failover' ? 'primary, fallback, …' : '';
         tr.innerHTML = `
-          <td style="padding:3px 6px;"><input class="input input-sm vm-addr" aria-label="${this._esc(`${this.t('lbl.address', 'Address')} · ${addrHex}`)}" style="width:82px;" value="${addrHex}"></td>
-          <td><select class="input input-sm vm-type" aria-label="${this._esc(`${this.t('lbl.type', 'Type')} · ${addrHex}`)}" style="width:92px;">${typeOpts}</select></td>
-          <td><select class="input input-sm vm-kind" aria-label="${this._esc(`${this.t('lbl.source', 'Source')} · ${addrHex}`)}" style="width:110px;">
+          <td data-l="${this._esc(this.t('lbl.address', 'Address'))}"><input class="input input-sm vm-addr" aria-label="${this._esc(`${this.t('lbl.address', 'Address')} · ${addrHex}`)}" style="width:82px;" value="${addrHex}"></td>
+          <td data-l="${this._esc(this.t('lbl.type', 'Type'))}"><select class="input input-sm vm-type" aria-label="${this._esc(`${this.t('lbl.type', 'Type')} · ${addrHex}`)}" style="width:92px;">${typeOpts}</select>${own ? `<span class="vm-own-order">${this._esc(this.t('vmeter.ownOrder', 'its own byte order: {o}', { o: this._vmOrderName(own) }))}</span>` : ''}</td>
+          <td data-l="${this._esc(this.t('lbl.source', 'Source'))}"><select class="input input-sm vm-kind" aria-label="${this._esc(`${this.t('lbl.source', 'Source')} · ${addrHex}`)}" style="width:110px;">
             <option value="const" ${reg.source_kind === 'const' ? 'selected' : ''}>${this.t('lbl.constNum', "Const num")}</option>
             <option value="const_str" ${reg.source_kind === 'const_str' ? 'selected' : ''}>${this.t('lbl.constText', "Const text")}</option>
             <option value="live" ${isLive ? 'selected' : ''}>${this.t('lbl.liveValue', "Live value")}</option>
             <option value="sum" ${reg.source_kind === 'sum' ? 'selected' : ''}>${this.t('lbl.sumLive', "Sum (live…)")}</option>
             <option value="failover" ${reg.source_kind === 'failover' ? 'selected' : ''}>${this.t('lbl.failoverLive', "Failover (live…)")}</option>
           </select></td>
-          <td>
+          <td class="wide" data-l="${this._esc(this.t('lbl.valueSource', 'Value / Source'))}">
             <select class="input input-sm vm-src-live" aria-label="${this._esc(`${this.t('lbl.valueSource', 'Value / Source')} · ${addrHex}`)}" style="min-width:240px;${isLive ? '' : 'display:none;'}">${(keptOpt + srcOpts) || `<option value="">${this._esc(this.t('vmeter.noLiveValues', '(no live values)'))}</option>`}</select>
             <input class="input input-sm vm-src-val" aria-label="${this._esc(`${this.t('lbl.valueSource', 'Value / Source')} · ${addrHex}`)}" style="width:200px;${isLive ? 'display:none;' : ''}" placeholder="${listPh(reg.source_kind)}" value="${this._esc(srcVal)}">
           </td>
-          <td><input class="input input-sm vm-scale" aria-label="${this._esc(`${this.t('lbl.scale', 'Scale')} · ${addrHex}`)}" style="width:64px;" value="${this._esc(reg.scale ?? 1)}"></td>
-          <td><input class="input input-sm vm-len" aria-label="${this._esc(`${this.t('vmeter.colLen', 'Len')} · ${addrHex}`)}" type="number" style="width:52px;" value="${reg.length ?? 1}"></td>
-          <td><input class="input input-sm vm-stale" aria-label="${this._esc(`${this.t('vmeter.rowStale', 'Stale s')} · ${addrHex}`)}" type="number" style="width:64px;" min="1" placeholder="auto" value="${reg.stale_after_s ?? ''}"></td>
-          <td><input class="input input-sm vm-note" aria-label="${this._esc(`${this.t('lbl.note', 'Note')} · ${addrHex}`)}" style="width:130px;" value="${this._esc(reg.note || '')}"></td>
+          <td data-l="${this._esc(this.t('lbl.scale', 'Scale'))}"><input class="input input-sm vm-scale" aria-label="${this._esc(`${this.t('lbl.scale', 'Scale')} · ${addrHex}`)}" style="width:64px;" value="${this._esc(reg.scale ?? 1)}"></td>
+          <td data-l="${this._esc(this.t('vmeter.colLen', 'Len'))}"><input class="input input-sm vm-len" aria-label="${this._esc(`${this.t('vmeter.colLen', 'Len')} · ${addrHex}`)}" type="number" style="width:52px;" value="${reg.length ?? 1}"></td>
+          <td data-l="${this._esc(this.t('vmeter.rowStale', 'Stale s'))}"><input class="input input-sm vm-stale" aria-label="${this._esc(`${this.t('vmeter.rowStale', 'Stale s')} · ${addrHex}`)}" type="number" style="width:64px;" min="1" placeholder="auto" value="${reg.stale_after_s ?? ''}"></td>
+          <td data-l="${this._esc(this.t('lbl.note', 'Note'))}"><input class="input input-sm vm-note" aria-label="${this._esc(`${this.t('lbl.note', 'Note')} · ${addrHex}`)}" style="width:130px;" value="${this._esc(reg.note || '')}"></td>
           <td style="white-space:nowrap;"><button class="btn btn-ghost btn-sm vm-row-dup" ${this._ib(this.t('vmeter.dupRow', 'Duplicate row'), reg.name || addrHex)}><i aria-hidden="true" class="bi bi-copy"></i></button><button class="btn btn-ghost btn-sm vm-row-del" ${this._ib(this.t('common.remove', 'Remove'), reg.name || addrHex)}><i aria-hidden="true" class="bi bi-x-lg"></i></button></td>`;
         tbody.appendChild(tr);
         const kindSel = tr.querySelector('.vm-kind');
@@ -1097,7 +1118,7 @@ Object.assign(JanitzaMonitor.prototype, {
             valInp.style.display = live ? 'none' : '';
             valInp.placeholder = listPh(kindSel.value);
         });
-        tr.querySelector('.vm-row-del').addEventListener('click', () => tr.remove());
+        tr.querySelector('.vm-row-del').addEventListener('click', () => { tr.remove(); this._vmRowsChanged(); });
         // duplicate: copy every field, give the clone the next free address
         tr.querySelector('.vm-row-dup').addEventListener('click', () => {
             const kind2 = tr.querySelector('.vm-kind').value;
@@ -1111,8 +1132,17 @@ Object.assign(JanitzaMonitor.prototype, {
                 source: kind2 === 'live' ? tr.querySelector('.vm-src-live').value
                     : tr.querySelector('.vm-src-val').value,
                 stale_after_s: tr.querySelector('.vm-stale')?.value || undefined,
+                order: tr.dataset.order,
             });
+            this._vmRowsChanged();
         });
+    },
+
+    // a row the user added or took out types nothing: said here, so closing asks about it (UI-VMTPL-1)
+    _vmRowsChanged() { document.getElementById('vmTemplateModal')._staged = true; },
+
+    _vmOrderName(o) {
+        return { big: 'ABCD', abcd: 'ABCD', little: 'CDAB', cdab: 'CDAB', badc: 'BADC', dcba: 'DCBA' }[o] || o;
     },
 
     // the scale as typed ("0,1" is 0.1); empty is 1; null = not a usable number
@@ -1150,6 +1180,7 @@ Object.assign(JanitzaMonitor.prototype, {
             if (row.scale === null) badScale.push(row.addr);
             const st = tr.querySelector('.vm-stale')?.value;
             if (st) row.stale_after_s = Number(st);
+            if (tr.dataset.order) row.order = tr.dataset.order;
             // soft validation: a dotted source whose prefix is not a known
             // device would resolve as a bare name (or come up missing at runtime).
             // live = one name; sum/failover = a comma-separated list of names.
@@ -1174,7 +1205,7 @@ Object.assign(JanitzaMonitor.prototype, {
         })) {
             return;
         }
-        const btn = document.getElementById('vmTplSaveBtn');
+        const btn = document.getElementById('vmTplSaveBtn'), mine = this._here('vmTemplateModal');
         btn.disabled = true;
         try {
             const r = await fetch(`/api/virtual-meters/template/${encodeURIComponent(id)}`, {
@@ -1189,7 +1220,7 @@ Object.assign(JanitzaMonitor.prototype, {
             if (r.ok) {
                 this.showToast('success', this.t('toast.templateSaved', 'Template saved'),
                     `${id} (${j.registers} ${this.t('vmeter.registersLc', 'registers')})${j.reloaded ? ' — ' + this.t('vmeter.reloadedLive', 'reloaded live') : ''}`);
-                this.closeModal('vmTemplateModal');
+                if (mine()) this.closeModal('vmTemplateModal');
                 this._afterVmTemplateChange();
             } else {
                 this.showToast('error', this.t('toast.saveFailed', 'Save Failed'), j.detail || this.t('toast.validationError', 'validation error'));

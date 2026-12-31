@@ -16,6 +16,7 @@ shift`` before the enum lookup).
 from __future__ import annotations
 
 import math
+import re
 from typing import Any, Dict, Optional
 
 
@@ -69,8 +70,86 @@ def decode_bits(value: Any, bit_map: Dict, *, glue: str = ", ",
     return glue.join(active) if active else none_label
 
 
+# ── format: a number shown the way people write it (DEYE-FMT-1) ─────────────
+
+FORMATS = ('hhmm',)                    # hour * 100 + minute, as a clock time
+_CLOCK = re.compile(r'\s*(\d{1,2}):([0-5]\d)\s*')
+
+
+class FormattedNumber(str):
+    """The text of a formatted register ("05:55") with the number it came from
+    (``.number``, 555). People, MQTT and the API get the text; whoever counts
+    (a formula, a rule, a threshold, InfluxDB) takes ``numeric_value``, so a
+    register that gains a format stays the number it was for them."""
+
+    number: float
+
+    def __new__(cls, text: str, number: float):
+        self = super().__new__(cls, text)
+        self.number = number
+        return self
+
+    def __getnewargs__(self):
+        return str(self), self.number
+
+
+def numeric_value(value: Any) -> Any:
+    """The number behind a formatted text; any other value as it is."""
+    return value.number if isinstance(value, FormattedNumber) else value
+
+
+def num_field(value: Any) -> Dict[str, float]:
+    """``{"num": 555}`` for a formatted "05:55", nothing for any other value: what a
+    payload adds beside ``value``, so the browser counts with the number (HHMM-5)."""
+    return {"num": value.number} if isinstance(value, FormattedNumber) else {}
+
+
+def with_nums(values: Dict) -> Dict:
+    """A copy of a live store (or a part of it) with ``num_field`` in each entry."""
+    return {k: {**e, **num_field(e.get("value"))} for k, e in dict(values).items()}
+
+
+def decode_hhmm(value: Any) -> Optional[FormattedNumber]:
+    """555 → "05:55", 2400 → "24:00". What is no time of day is shown as the
+    number it is, never hidden."""
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(n):
+        return None
+    if not n.is_integer():
+        return FormattedNumber(str(n), n)
+    whole = int(n)
+    h, m = divmod(whole, 100)
+    good = whole == 2400 or (0 <= h <= 23 and m <= 59)
+    return FormattedNumber(f"{h:02d}:{m:02d}" if good else str(whole), whole)
+
+
+def parse_hhmm(value: Any) -> Any:
+    """"05:55" → 555, "24:00" → 2400; anything else unchanged, for the caller
+    to take as a number or refuse."""
+    got = _CLOCK.fullmatch(value) if isinstance(value, str) else None
+    if got is None:
+        return value
+    n = int(got[1]) * 100 + int(got[2])
+    return n if n <= 2400 else value
+
+
+def format_of(reg) -> str:
+    """The register's ``format``, when it is one this gateway knows."""
+    f = reg.get('format') if isinstance(reg, dict) else getattr(reg, 'format', None)
+    return f if isinstance(f, str) and f in FORMATS else ''
+
+
+def written_value(value: Any, reg) -> Any:
+    """What a person or a program writes to a register, as its number: a
+    formatted one takes its own text ("05:55") beside the plain number."""
+    return parse_hhmm(value) if format_of(reg) else value
+
+
 def decode_register(value: Any, reg) -> Any:
-    """Apply whatever decode a register declares (``enum`` wins over ``bits``);
+    """Apply whatever decode a register declares (``enum``, then ``bits``, then ``format``);
     return the value unchanged when neither is set or the value is missing.
     ``reg`` may be a dataclass or a dict-like — attributes are read defensively
     so this is safe on the poll path."""
@@ -88,15 +167,17 @@ def decode_register(value: Any, reg) -> Any:
     bit_map = _f("bits")
     if bit_map:
         return decode_bits(value, bit_map)
+    if format_of(reg):
+        return decode_hhmm(value)
     return value
 
 
 def is_textual(reg) -> bool:
-    """True if the register decodes to text (enum/bits) — used to keep an
+    """True if the register decodes to text (enum/bits/format) — used to keep an
     invalid numeric HA state_class/device_class off a state sensor."""
     if isinstance(reg, dict):
-        return bool(reg.get("enum") or reg.get("bits"))
-    return bool(getattr(reg, "enum", None) or getattr(reg, "bits", None))
+        return bool(reg.get("enum") or reg.get("bits") or format_of(reg))
+    return bool(getattr(reg, "enum", None) or getattr(reg, "bits", None) or format_of(reg))
 
 
 # ── the ONE wire→value correction pipeline ───────────────────────────────────
@@ -124,8 +205,22 @@ def valid_bound(v) -> Optional[float]:
     return float(v)
 
 
+def scale_exponent(raw, reg) -> Optional[int]:
+    """The exponent a scale factor register gives (engineering = raw × 10^SF), or
+    None when it is not available: the register's own sentinel or valid range says
+    so, or it is no whole number of at most 10. The ONE judge, for what is read and
+    for what is written: a factor that does not count drops the value and refuses
+    the command, it is never replaced by a guess (SF-NAN-1). 0 is a factor like any
+    other (×1) unless the register's ``nan`` names it."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw):
+        return None
+    if abs(raw) > 10 or raw != int(raw) or apply_corrections(raw, reg) is None:
+        return None
+    return int(raw)
+
+
 def apply_corrections(value, reg, *, counter_filter=None, info=None,
-                      siblings=None, daily_filter=None):
+                      siblings=None, daily_filter=None, part_guard=None):
     """The wire→value correction pipeline, shared by every transport.
 
     This logic used to exist in six drifted copies (external audit's
@@ -135,13 +230,13 @@ def apply_corrections(value, reg, *, counter_filter=None, info=None,
 
       1. ``nan`` sentinel on the RAW value → None (absence; the caller holds
          last-good). Compared BEFORE scaling, like the parser always did.
-      2. ``enum``/``bits`` → text (scale/offset/monotonic are numeric-only,
-         so they are skipped for status registers).
+      2. ``enum``/``bits``/``format`` → text (scale/offset/monotonic are
+         numeric-only, so they are skipped for such registers).
       3. engineering = raw/scale + offset — or, when the register declares
          ``scale_from`` (SunSpec dynamic scale factor), engineering =
          raw × 10^SF where SF is the referenced sibling's current raw value
          taken from ``siblings`` ({name: value}, supplied by polling callers
-         from the batch's own reads + a last-good bridge). No valid SF
+         from their own reads, judged by ``scale_exponent``). No valid SF
          (missing, non-numeric or |SF| > 10) → the value is MISSING — a
          wrongly-scaled reading is worse than no reading. Negative SF also
          rounds to −SF decimals to kill float noise (parity with the SunSpec
@@ -161,8 +256,12 @@ def apply_corrections(value, reg, *, counter_filter=None, info=None,
     register passes through unchanged — which is why extending a transport
     with this helper cannot change behavior for existing configs.
 
-      3b. ``valid_min``/``valid_max`` plausibility on the engineering value:
-         outside → None (stage ``implausible``). Stateless.
+      3b. ``valid_min``/``valid_max`` plausibility on the engineering value (for a
+         ``format``, on the number behind it): outside → None (stage
+         ``implausible``). Stateless.
+      3c. ``part_of`` (a polling caller's PartGuard): a part that reads the whole
+         total → the last proved value again, or None when there is none yet
+         (stage ``part_repeat``; ``part_wait`` while the total is not read).
 
     ``info`` (optional dict) reports WHY a None was returned
     (``stage``: ``sentinel`` | ``decode_failed`` | ``implausible`` |
@@ -186,7 +285,19 @@ def apply_corrections(value, reg, *, counter_filter=None, info=None,
             info["stage"] = "sentinel"
         return None
 
-    if _f("enum") or _f("bits"):
+    def _implausible(v) -> bool:
+        lo, hi = valid_bound(_f("valid_min")), valid_bound(_f("valid_max"))
+        if (lo is not None and v < lo) or (hi is not None and v > hi):
+            if info is not None:
+                info["stage"] = "implausible"
+            return True
+        return False
+
+    if _f("enum") or _f("bits") or format_of(reg):
+        # a code or a set of flags has no range; a formatted number is a number (HHMM-2)
+        if (not (_f("enum") or _f("bits")) and isinstance(value, (int, float)) and not isinstance(value, bool)
+                and _implausible(value)):
+            return None
         decoded = decode_register(value, reg)
         if decoded is None and info is not None:
             info["stage"] = "decode_failed"
@@ -230,16 +341,28 @@ def apply_corrections(value, reg, *, counter_filter=None, info=None,
         # 3b. plausibility (``valid_min``/``valid_max``, engineering units,
         #     inclusive): a value the quantity cannot take is a decode of
         #     somebody else's bytes — missing, never published (TAP-PLAUS-1)
-        lo, hi = valid_bound(_f("valid_min")), valid_bound(_f("valid_max"))
-        if (lo is not None and value < lo) or (hi is not None and value > hi):
-            if info is not None:
-                info["stage"] = "implausible"
+        if _implausible(value):
             return None
+
+    # before the counter filter: the total must never become this counter's baseline
+    verdict = ""
+    if part_guard is not None and isinstance(value, (int, float)) and not isinstance(value, bool):
+        verdict = part_guard.check(value)
+        if verdict != "wait":
+            if counter_filter is not None and (verdict == "repeat" or (part_guard.unproved and verdict == "ok")):
+                counter_filter.restore(part_guard.good)      # what was let in unproved is no baseline
+            part_guard.unproved = verdict == "unproved"
+        if verdict in ("repeat", "wait"):
+            if info is not None:
+                info["stage"] = "part_" + verdict
+            return part_guard.good
 
     if counter_filter is not None and _f("monotonic"):
         value = counter_filter.feed(value)
         if value is None and info is not None:
             info["stage"] = "filter_drop"
+    if verdict == "ok" and value is not None:
+        part_guard.good = value
     # 5. day counter (``daily: true``): hold the day's maximum through a
     #    source that recomputes the total from whatever is awake; adopt the
     #    midnight reset. STATEFUL like the monotonic filter — polling callers

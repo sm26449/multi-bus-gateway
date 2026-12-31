@@ -17,7 +17,7 @@ point it at a fake tree.
 
 A container sees every host tty in ``/sys/class/tty`` but only the mapped
 ones in ``/dev``, possibly under other names (a udev alias node such as
-``/dev/ttyFRONIUS``, a renamed mapping ``/dev/ttyUSB1:/dev/ttyUSB0``): a port
+``/dev/ttyMETER``, a renamed mapping ``/dev/ttyUSB1:/dev/ttyUSB0``): a port
 is matched to ``/dev`` by its device number (``stat``, never ``open``), and
 ``mapped`` / ``aliases`` say under which paths the container has it.
 

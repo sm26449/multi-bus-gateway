@@ -19,6 +19,7 @@ from typing import Any, Dict, List
 
 import yaml
 
+from multibus.codec.value_decode import FORMATS
 from multibus.core.config import normalize_register_type
 from .csv_import import (_COLUMNS, DATA_TYPE_ALIASES, _norm, _parse_addr, factor_fields, read_factor,
                          scaling_examples)
@@ -26,7 +27,7 @@ from .csv_import import (_COLUMNS, DATA_TYPE_ALIASES, _norm, _parse_addr, factor
 # MBG-native register fields copied through verbatim when present (the value is
 # trusted to validate at save time). These are exactly what makes a YAML import
 # higher-fidelity than CSV.
-_PASSTHROUGH = ('enum', 'bits', 'mask', 'shift', 'offset', 'monotonic', 'nan',
+_PASSTHROUGH = ('enum', 'bits', 'mask', 'shift', 'offset', 'scale_from', 'monotonic', 'part_of', 'nan',
                 'writable', 'write_min', 'write_max', 'write_safe',
                 'topic', 'device_class', 'state_class', 'entity_category',
                 'enabled_by_default', 'icon', 'suggested_display_precision')
@@ -118,6 +119,8 @@ def parse_yaml(text: str, *, default_data_type: str = 'float',
         seen.add(key)
 
         dts = _norm(str(_get(r, 'data_type', '') or ''))
+        if dts in FORMATS:                           # `format: hhmm` with no type of its own
+            dts = 'uint16'
         dt = DATA_TYPE_ALIASES.get(dts)
         if dt is None and dts:
             raw_dt = str(_get(r, 'data_type')).lower()
@@ -160,6 +163,9 @@ def parse_yaml(text: str, *, default_data_type: str = 'float',
             nf = _norm(f)                            # keys in norm_map are normalized
             if nf in norm_map and r[norm_map[nf]] not in (None, ''):
                 reg[f] = r[norm_map[nf]]
+        # `format` is also some tools' word for the type: ours only when it names a format
+        if 'format' in norm_map and _norm(str(r[norm_map['format']])) in FORMATS:
+            reg['format'] = _norm(str(r[norm_map['format']]))
         registers.append(reg)
         understood.append((reg, how))
 

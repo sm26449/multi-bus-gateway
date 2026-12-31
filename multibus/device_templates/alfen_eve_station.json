@@ -1,0 +1,175 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "alfen_eve_station",
+    "kind": "charger",
+    "name": "Alfen Eve charging station (station data)",
+    "vendor": "Alfen",
+    "model": "Eve Single, Eve Double and other NG9xx platform stations",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "The station part of an Alfen Eve (NG9xx platform) over Modbus TCP: board temperature, station current limit, OCPP link, firmware. Port 502, unit id 200, function 3, big-endian, the register numbers of the maker's document used as they are. The sockets, with power and energy, are units 1 and 2: template alfen_eve.\n\nModbus needs the Active Load Balancing licence and is switched on with the ACE Service Installer. The station takes at most two Modbus masters at a time.",
+    "source_document": "Alfen, Implementation of Modbus Slave TCP/IP for Alfen NG9xx platform, v2.3, 2020-10-30 (https://taphome.com/compatibility/devices/alfen-socket/manufacturer/modbus-register-mapping.pdf); cross-read with tabnul/alfen-eve-modbus-ha (https://github.com/tabnul/alfen-eve-modbus-ha)",
+    "protocol": {
+      "transports": [
+        "tcp"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 200,
+      "max_registers_per_read": 60
+    },
+    "poll_groups": {
+      "energy": {
+        "interval": 60,
+        "description": "temperature, limit, OCPP"
+      },
+      "identity": {
+        "interval": 3600,
+        "description": "texts"
+      }
+    },
+    "categories": {
+      "status": {
+        "label": "Status",
+        "order": 1
+      },
+      "measure": {
+        "label": "Measurements",
+        "order": 2
+      },
+      "settings": {
+        "label": "Settings",
+        "order": 3
+      },
+      "identity": {
+        "label": "Identity",
+        "order": 4
+      }
+    },
+    "canonical": false,
+    "registers": [
+      {
+        "address": 1100,
+        "name": "current_max_active",
+        "label": "Highest current of the station",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "energy",
+        "nan": true,
+        "description": "Registers 1100 and 1101, active maximum current of the station",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1102,
+        "name": "temperature",
+        "label": "Board temperature",
+        "unit": "°C",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "energy",
+        "nan": true,
+        "description": "Registers 1102 and 1103",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1104,
+        "name": "ocpp_connected",
+        "label": "OCPP back office",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "status",
+        "poll_group": "energy",
+        "enum": {
+          "0": "Not connected",
+          "1": "Connected"
+        },
+        "description": "Register 1104",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        },
+        "nan": true
+      },
+      {
+        "address": 1105,
+        "name": "socket_count",
+        "label": "Sockets",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "identity",
+        "poll_group": "identity",
+        "description": "Register 1105",
+        "nan": true
+      },
+      {
+        "address": 117,
+        "name": "manufacturer",
+        "label": "Manufacturer",
+        "unit": "",
+        "data_type": "string:5",
+        "register_type": "holding",
+        "category": "identity",
+        "poll_group": "identity",
+        "entity_category": "diagnostic",
+        "description": "Registers 117 to 121"
+      },
+      {
+        "address": 123,
+        "name": "firmware_rev",
+        "label": "Firmware",
+        "unit": "",
+        "data_type": "string:17",
+        "register_type": "holding",
+        "category": "identity",
+        "poll_group": "identity",
+        "entity_category": "diagnostic",
+        "description": "Registers 123 to 139"
+      },
+      {
+        "address": 140,
+        "name": "platform_type",
+        "label": "Platform",
+        "unit": "",
+        "data_type": "string:17",
+        "register_type": "holding",
+        "category": "identity",
+        "poll_group": "identity",
+        "entity_category": "diagnostic",
+        "description": "Registers 140 to 156"
+      },
+      {
+        "address": 157,
+        "name": "serial",
+        "label": "Serial number",
+        "unit": "",
+        "data_type": "string:11",
+        "register_type": "holding",
+        "category": "identity",
+        "poll_group": "identity",
+        "entity_category": "diagnostic",
+        "description": "Registers 157 to 167"
+      }
+    ],
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the charger's own app or display before you rely on them."
+      }
+    ]
+  }
+}

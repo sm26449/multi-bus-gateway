@@ -68,6 +68,7 @@ dashboard like any register.
 | Rates | `prev(x)` is x's previous value; `dt` is the seconds since the last computation |
 | Fallback | `first(a, b, …)` is the first that has a value: `first(power_electric, power_electric_estimated)` takes a linked meter when there is one, else an estimate |
 | Freshness | `fresh(x)`, `count_fresh(a, b, …)`, `age(x)`, `absent()`; see below |
+| States | `state_is(x, "A", "B")` is 1 when a field decoded to text says one of these states, else 0 |
 | Steps | `steps(x, below, t1, v1, t2, v2, …)`; see below |
 | Smoothing and thresholds | `ema(x, seconds)`, `hysteresis(x, low, high)`; see below |
 | Installations | `battery-bank.pack_average_soc`: an installation's totals read like a device's values |
@@ -104,8 +105,10 @@ what a formula knows about its inputs, and one is a step function:
   interval, at least 60 s.
 - A field decoded to text (an `enum` or `bits` register, a string) is not a
   number: a formula never gets a value from one. A new formula or rule that
-  reads it is refused at save; ask only about it with `fresh()`,
-  `count_fresh()` or `age()`.
+  reads it is refused at save; ask for its state with
+  `state_is(heat-pump.outdoor_operation, "De-ice")`, or about it with
+  `fresh()`, `count_fresh()` or `age()`. A rule or a calculated
+  field that asks for a state the field never says is refused at save. A `bits` word that says several states counts for each.
 - A stale value that `first()`, `fresh()` or `count_fresh()` skips does not
   mark the result as old. A formula that leaves a dead input aside stays as
   fresh as the inputs it used.
@@ -194,6 +197,7 @@ something is set. Everything here is optional.
 | **Access** | *read-only* or *read / write* (informative) | — writing is allowed by **Wr** on the row |
 | **Scale factor from** | another register holds a power of ten; value × 10^SF | SunSpec devices: `W` with `W_SF` |
 | **Means "not available"** | a raw value that means "no reading": `true` for the type's standard marker (0x8000, 0xFFFF, 0x80000000…), or the value(s) | SunSpec, BMS that report 0xFFFF for an absent sensor |
+| **Shown as** | *a time of day*: a register that holds hour × 100 + minute reads `05:55` instead of 555 (`format: hhmm`). Formulas, rules and InfluxDB keep the number | the start time of a tariff slot |
 | **Counter that only grows** | ignores a reading that goes backwards | energy counters (Wh, kWh, varh) |
 | **Day counter** | keeps the day's maximum and adopts only the midnight reset | "energy today" computed by the device |
 | **Only these values may be written** | a writable row accepts only these | a mode register: 0, 1, 2 |
@@ -209,6 +213,30 @@ A real reset is adopted only when several coherent readings confirm it.
 **Why "not available" matters.** SunSpec reports a missing value as 0x8000
 (int16) or 0xFFFF (uint16). Without the marker, the gateway would publish
 -32768 W or 65535 V. With it, the value is missing instead.
+
+### A scale that the device keeps in another register
+
+Three cases, by what the maker's table says about the other register:
+
+| The other register holds | Example | Do this |
+|---|---|---|
+| **a power of ten,** −3 to 3 | SunSpec `W` with `W_SF` | **Scale factor from** on the row. Nothing else |
+| **the factor itself** | a transformer ratio, 40 for 200/5 A | a calculated field, below |
+| **a code for a factor** | 0 = ×1, 1 = ×10, 2 = ×100 | a calculated field, below |
+
+Read both registers as rows, with names of their own, and give the usual name to the calculated field:
+
+```text
+power_active_total    power_raw * ct_ratio                         W
+current_l1            current_l1_raw * steps(range_code, 1, 1, 10, 2, 100)     A
+```
+
+- **Switch off MQTT and InfluxDB on the raw rows,** or two powers appear everywhere, one of them wrong.
+- **The result is as old as its oldest input.** A factor read once an hour makes a power that a rule takes for an hour old, and refuses. Give the factor
+  the poll group of the value; one more register beside it costs nothing.
+- **The factor is missing:** so is the result. Never a wrong number.
+- **A factor that never changes on your installation** (a transformer nobody will replace) can simply go into **Scale** on the row: *raw ÷ scale*, so a ratio of 40 is `0.025`.
+- A command cannot write through a calculated field. For a set point with such a factor, write the raw register, in raw units.
 
 ---
 
@@ -376,8 +404,7 @@ ess_setpoint   "Grid setpoint"            (victron_gx_mqtt)
 
 On save, an MQTT template's command must write rows that have a write topic.
 
-The full design is in [commands-design.md](commands-design.md). How
-commands are enabled per device, and who may run them, is in
+How commands are enabled per device, and who may run them, is in
 [MANUAL §14b](MANUAL.md#14b-commands--named-writes-from-the-template).
 
 ---

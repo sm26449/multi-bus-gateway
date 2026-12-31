@@ -1,0 +1,769 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "sma_sunny_boy_storage",
+    "name": "SMA Sunny Boy Storage",
+    "vendor": "SMA",
+    "model": "SBS3.7-10, SBS5.0-10, SBS6.0-10",
+    "kind": "battery",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "SMA Sunny Boy Storage battery inverter with the SMA Modbus profile, read-only: condition, AC power, voltage, current and frequency, battery (state of charge, power, current, voltage, temperature, energy, cell voltages) and power and energy at the grid connection. Addresses are the numbers printed by SMA, used unchanged as the protocol address (the minus-one rule applies only to SMA's separate SunSpec map). Function code 3 (4 works as well), big-endian. Connection: Modbus TCP on port 502, unit ID 3; turn it on as installer: Device Parameters, External Communication, Modbus, TCP Server, Yes. SMA asks for at least ten seconds between reads. A value that does not exist on a model answers SMA's 'not available' number and stays empty, so one map can cover many models. Charging and discharging power, and grid import and export, are two positive numbers each; battery_power (+ charging) and power_grid (+ import) are calculated from them. power_active_total is the AC side: + when the battery supplies the house. The grid values need an SMA Energy Meter or Sunny Home Manager. Total reactive power is left out: SMA moved it between device generations.",
+    "source_document": "SMA 'Modbus parameters and measured values SBS3.7-10 / SBS5.0-10 / SBS6.0-10', V13, both device generations (https://files.sma.de/downloads/MODBUS-HTML_SBS3.7-6.0-10-V13.zip and MODBUS-HTML_SBS3.7-6.0-10_GG10-V13.zip); cross-read against evcc template sma-sbs-modbus (https://github.com/evcc-io/evcc). Connection: Technical information 'SMA and SunSpec Modbus interface' version 1.0 (https://files.sma.de/downloads/SMA-Modbus-general-TI-en-10.pdf). Not yet tried on a device.",
+    "protocol": {
+      "transports": [
+        "tcp"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 3,
+      "max_registers_per_read": 64
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 10,
+        "description": "AC power, voltages, DC input 1, grid and battery power"
+      },
+      "fast2": {
+        "interval": 10,
+        "description": "phase currents and DC input 2"
+      },
+      "normal": {
+        "interval": 30,
+        "description": "condition, temperature, battery details"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy counters"
+      },
+      "energy2": {
+        "interval": 60,
+        "description": "battery energy counters"
+      },
+      "static": {
+        "interval": 3600,
+        "description": "identity"
+      },
+      "cells": {
+        "interval": 60,
+        "description": "cell voltages"
+      }
+    },
+    "categories": {
+      "ac": {
+        "label": "AC measurements",
+        "order": 1
+      },
+      "grid": {
+        "label": "Grid connection",
+        "order": 2
+      },
+      "battery": {
+        "label": "Battery",
+        "order": 3
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 4
+      },
+      "temperature": {
+        "label": "Temperatures",
+        "order": 5
+      },
+      "status": {
+        "label": "Status",
+        "order": 6
+      },
+      "identity": {
+        "label": "Device identity",
+        "order": 7
+      }
+    },
+    "canonical": false,
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the inverter's own display before you rely on them."
+      },
+      {
+        "level": "info",
+        "text": "Setup, as installer: Device Parameters, External Communication, Modbus, TCP Server, Yes. Port 502, unit ID 3. SMA asks for ten seconds or more between reads; do not poll faster. The same document advises at most five values per inverter; this template reads more, so if the inverter becomes slow or drops the connection, lengthen the intervals or switch off rows you do not need."
+      },
+      {
+        "level": "info",
+        "text": "battery_power must be positive while the battery charges and power_grid positive while the site draws from the grid. Both are calculated from two registers each.",
+        "fields": [
+          "battery_power",
+          "power_grid"
+        ]
+      },
+      {
+        "level": "info",
+        "text": "If a read answers 'illegal data address' (a register this model or firmware does not have), set the device's max gap to 0 or list the address in its illegal registers: the other values keep reading."
+      }
+    ],
+    "registers": [
+      {
+        "address": 30051,
+        "name": "device_class",
+        "label": "Device class",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "30051. Device class. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "enum": {
+          "8001": "Solar inverter",
+          "8007": "Battery inverter"
+        },
+        "nan": [
+          16777213,
+          4294967295
+        ],
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 30053,
+        "name": "device_type",
+        "label": "Device type code",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "30053. Device type, SMA tag number. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "entity_category": "diagnostic",
+        "nan": true
+      },
+      {
+        "address": 30057,
+        "name": "serial",
+        "label": "Serial number",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "30057. Serial number. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "entity_category": "diagnostic",
+        "nan": true
+      },
+      {
+        "address": 30201,
+        "name": "condition",
+        "label": "Condition",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "normal",
+        "description": "30201. Condition (text in status_text). Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": [
+          16777213,
+          4294967295
+        ]
+      },
+      {
+        "address": 30217,
+        "name": "grid_relay",
+        "label": "Grid relay",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "normal",
+        "description": "30217. Grid relay/contactor. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "enum": {
+          "51": "Closed",
+          "311": "Open"
+        },
+        "nan": [
+          16777213,
+          4294967295
+        ]
+      },
+      {
+        "address": 30775,
+        "name": "power_active_total",
+        "label": "Active power",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30775. Power, + when the battery supplies the AC side. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30777,
+        "name": "power_active_l1",
+        "label": "L1 active power",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30777. Power L1. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30779,
+        "name": "power_active_l2",
+        "label": "L2 active power",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30779. Power L2. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30781,
+        "name": "power_active_l3",
+        "label": "L3 active power",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30781. Power L3. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30783,
+        "name": "voltage_l1_n",
+        "label": "L1-N voltage",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "30783. Grid voltage phase L1, 0.01 V. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30785,
+        "name": "voltage_l2_n",
+        "label": "L2-N voltage",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "30785. Grid voltage phase L2, 0.01 V. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30787,
+        "name": "voltage_l3_n",
+        "label": "L3-N voltage",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "30787. Grid voltage phase L3, 0.01 V. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30789,
+        "name": "voltage_l1_l2",
+        "label": "L1-L2 voltage",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "30789. Grid voltage L1-L2, 0.01 V. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30791,
+        "name": "voltage_l2_l3",
+        "label": "L2-L3 voltage",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "30791. Grid voltage L2-L3, 0.01 V. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30793,
+        "name": "voltage_l3_l1",
+        "label": "L3-L1 voltage",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "30793. Grid voltage L3-L1, 0.01 V. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30795,
+        "name": "current_total",
+        "label": "Grid current",
+        "unit": "A",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 1000,
+        "description": "30795. Grid current, 0.001 A. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30803,
+        "name": "frequency",
+        "label": "Grid frequency",
+        "unit": "Hz",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "30803. Grid frequency, 0.01 Hz. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30807,
+        "name": "power_reactive_l1",
+        "label": "L1 reactive power",
+        "unit": "var",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30807. Reactive power L1. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30809,
+        "name": "power_reactive_l2",
+        "label": "L2 reactive power",
+        "unit": "var",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30809. Reactive power L2. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30811,
+        "name": "power_reactive_l3",
+        "label": "L3 reactive power",
+        "unit": "var",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30811. Reactive power L3. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30813,
+        "name": "power_apparent_total",
+        "label": "Apparent power",
+        "unit": "VA",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30813. Apparent power. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30949,
+        "name": "power_factor_total",
+        "label": "Displacement power factor",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "normal",
+        "scale": 1000,
+        "description": "30949. Displacement power factor, 0.001. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30953,
+        "name": "temperature",
+        "label": "Internal temperature",
+        "unit": "°C",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "temperature",
+        "poll_group": "normal",
+        "scale": 10,
+        "description": "30953. Internal temperature, 0.1 C. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30977,
+        "name": "current_l1",
+        "label": "L1 current",
+        "unit": "A",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast2",
+        "scale": 1000,
+        "description": "30977. Grid current phase L1, 0.001 A. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30979,
+        "name": "current_l2",
+        "label": "L2 current",
+        "unit": "A",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast2",
+        "scale": 1000,
+        "description": "30979. Grid current phase L2, 0.001 A. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30981,
+        "name": "current_l3",
+        "label": "L3 current",
+        "unit": "A",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast2",
+        "scale": 1000,
+        "description": "30981. Grid current phase L3, 0.001 A. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30843,
+        "name": "battery_current",
+        "label": "Battery current",
+        "unit": "A",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "scale": -1000,
+        "description": "30843. Battery current, 0.001 A. SMA counts + for discharging; inverted here: + charging. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30845,
+        "name": "soc",
+        "label": "State of charge",
+        "unit": "%",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "description": "30845. Current battery state of charge. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30847,
+        "name": "soh",
+        "label": "Current battery capacity",
+        "unit": "%",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "normal",
+        "description": "30847. Current battery capacity in % of the nominal capacity, which is the health of the battery. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30849,
+        "name": "battery_temperature",
+        "label": "Battery temperature",
+        "unit": "°C",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "normal",
+        "scale": 10,
+        "description": "30849. Battery temperature, 0.1 C. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30851,
+        "name": "pack_voltage",
+        "label": "Battery voltage",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "30851. Battery voltage, 0.01 V. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 31391,
+        "name": "battery_health_state",
+        "label": "Battery condition",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "normal",
+        "description": "31391. Battery condition. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "enum": {
+          "35": "Fault",
+          "303": "Off",
+          "307": "Ok",
+          "455": "Warning"
+        },
+        "nan": [
+          16777213,
+          4294967295
+        ]
+      },
+      {
+        "address": 31393,
+        "name": "battery_charge_power",
+        "label": "Battery charging power",
+        "unit": "W",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "description": "31393. Present battery charging power. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 31395,
+        "name": "battery_discharge_power",
+        "label": "Battery discharging power",
+        "unit": "W",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "fast",
+        "description": "31395. Present battery discharging power. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 31397,
+        "name": "battery_energy_charged_total",
+        "label": "Charged (total)",
+        "unit": "Wh",
+        "data_type": "uint64",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy2",
+        "description": "31397. Battery charge energy. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "monotonic": true,
+        "nan": true
+      },
+      {
+        "address": 31401,
+        "name": "battery_energy_discharged_total",
+        "label": "Discharged (total)",
+        "unit": "Wh",
+        "data_type": "uint64",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy2",
+        "description": "31401. Battery discharge energy. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "monotonic": true,
+        "nan": true
+      },
+      {
+        "address": 30865,
+        "name": "grid_import_power",
+        "label": "Power drawn from the grid",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "description": "30865. Power drawn at the grid connection. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30867,
+        "name": "grid_export_power",
+        "label": "Power fed into the grid",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "fast",
+        "description": "30867. Power fed in at the grid connection. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "nan": true
+      },
+      {
+        "address": 30581,
+        "name": "energy_active_import",
+        "label": "Energy drawn from the grid",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "30581. Grid reference counter reading. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "monotonic": true,
+        "nan": true
+      },
+      {
+        "address": 30583,
+        "name": "energy_active_export",
+        "label": "Energy fed into the grid",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "30583. Grid feed-in counter reading. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "monotonic": true,
+        "nan": true
+      },
+      {
+        "address": 30955,
+        "name": "battery_status",
+        "label": "Battery status",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "normal",
+        "description": "30955. Battery operating status. Source: SMA Modbus list SBS3.7/5.0/6.0-10, cross-read against SMA's Tripower Smart Energy list or SMA_Modbus-TI-en-14.",
+        "enum": {
+          "303": "Off",
+          "2291": "Standby",
+          "2292": "Charging",
+          "2293": "Discharging"
+        },
+        "nan": [
+          16777213,
+          4294967295
+        ]
+      },
+      {
+        "address": 32269,
+        "name": "min_cell_voltage",
+        "label": "Lowest cell voltage",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "cells",
+        "scale": 1000,
+        "description": "32269. Lowest measured cell voltage, 0.001 V. Source: SMA's own lists only (both device generations).",
+        "nan": true
+      },
+      {
+        "address": 32275,
+        "name": "max_cell_voltage",
+        "label": "Highest cell voltage",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "battery",
+        "poll_group": "cells",
+        "scale": 1000,
+        "description": "32275. Highest measured cell voltage, 0.001 V. Source: SMA's own lists only (both device generations).",
+        "nan": true
+      }
+    ],
+    "calculated": [
+      {
+        "name": "battery_power",
+        "label": "Battery power",
+        "unit": "W",
+        "expr": "battery_charge_power - battery_discharge_power",
+        "poll_group": "fast",
+        "category": "battery"
+      },
+      {
+        "name": "power_grid",
+        "label": "Grid power",
+        "unit": "W",
+        "expr": "grid_import_power - grid_export_power",
+        "poll_group": "fast",
+        "category": "grid"
+      },
+      {
+        "name": "status_text",
+        "label": "Status",
+        "expr": "condition",
+        "poll_group": "normal",
+        "topic": "status/text",
+        "influxdb": false,
+        "category": "status",
+        "enum": {
+          "35": "Fault",
+          "303": "Off",
+          "307": "Ok",
+          "455": "Warning"
+        }
+      },
+      {
+        "name": "status_alarm",
+        "label": "Alarm",
+        "expr": "1 if (condition == 35 or condition == 455) else 0",
+        "poll_group": "normal",
+        "topic": "status/alarm",
+        "measurement": "status",
+        "category": "status"
+      }
+    ]
+  }
+}

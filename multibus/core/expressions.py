@@ -83,6 +83,8 @@ _ATTR_NAME_ARG = re.compile(r'^[a-z][a-z_]{0,63}$')
 SUN_FUNCS = ('sun_elevation', 'sun_azimuth', 'is_day')
 _TEXT_FUNCS = {'between': _TIME_ARG, **{f: _RULE_ARG for f in RULE_STATS},
                **{f: _PLACE_ARG for f in SUN_FUNCS}, 'attr': _PLACE_ARG}
+# a state's words, as its register decodes them: state_is(pump.operation, "De-ice")
+_STATE_ARG = re.compile(r'^[^\x00-\x1f"\'\\]{1,80}$')
 _rule_stats = None          # (rule_id, stat) -> number or None; set by the rules runtime
 _place_location = None      # place id ('site', installation, device) -> (lat, lon) or None
 _place_ids = None           # () -> the place ids that exist (save-time check)
@@ -282,6 +284,14 @@ def prepare_refs(expr: str, extra=()) -> str:
     name (a template check that names a device the gateway does not have yet)."""
     # a formula pasted over several lines (or with tabs) is one formula
     expr = ' '.join((expr or '').split()) if any(c in (expr or '') for c in '\t\n\r') else expr
+    if 'state_is' in (expr or '') and any(q in expr for q in '"\''):
+        # a state's words are text, whatever they look like: only what is outside the quotes names a device
+        return ''.join(p if i % 2 else _prepare_outside(p, extra)
+                       for i, p in enumerate(re.split(r'("[^"]*"|\'[^\']*\')', expr)))
+    return _prepare_outside(expr, extra)
+
+
+def _prepare_outside(expr: str, extra=()) -> str:
     known = _known() | set(extra)
     if not known:
         return _DEV_REF.sub(lambda m: m.group(1).replace('-', DEV_DASH), expr or '')
@@ -325,7 +335,9 @@ def validate_expression(expr, check_places: bool = True, assume_ids=()):
     # what a copy/paste brings and nobody sees: a typographic minus, a
     # no-break space, a look-alike letter — named, with what to type instead
     from .text_check import formula_issue
-    issue = formula_issue(expr)
+    # (the words of a state are the device's own, "Dezgheț": only what is outside their quotes is checked)
+    issue = formula_issue(re.sub(r'"[^"]*"|\'[^\']*\'', lambda m: '"' + '_' * (len(m.group()) - 2) + '"', expr)
+                          if 'state_is' in expr else expr)
     if issue:
         return False, issue, []
     try:
@@ -343,6 +355,13 @@ def validate_expression(expr, check_places: bool = True, assume_ids=()):
                 _places_cache.append(None)
         return _places_cache[0]
     for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == 'state_is':
+            if len(node.args) < 2 or _ref_name(node.args[0]) is None:
+                return False, 'state_is() takes a field and its state in quotes: state_is(pump.operation, "De-ice")', []
+            for a in node.args[1:]:
+                if not (isinstance(a, ast.Constant) and isinstance(a.value, str) and _STATE_ARG.match(a.value)):
+                    return False, 'state_is(): a state is a text in quotes, at most 80 characters', []
+                texts.add(id(a))
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _TEXT_FUNCS:
             pat = _TEXT_FUNCS[node.func.id]
             fname = node.func.id
@@ -396,6 +415,8 @@ def validate_expression(expr, check_places: bool = True, assume_ids=()):
             if fn in _SPECIAL_FUNCS:                 # prev(<measurement ref>)
                 if len(node.args) != 1 or _ref_name(node.args[0]) is None:
                     return False, "prev() takes a single measurement reference", []
+                continue
+            if fn == 'state_is':                     # state_is(x, "A", "B"): checked above
                 continue
             if fn == 'first':                        # first(a, b, …): the first one that has a value
                 if len(node.args) < 2:
@@ -477,7 +498,7 @@ def validate_expression(expr, check_places: bool = True, assume_ids=()):
 
 
 # they ask about a value (is it there, how old), they do not compute with it
-_ABOUT_FUNCS = ('fresh', 'age', 'count_fresh')
+_ABOUT_FUNCS = ('fresh', 'age', 'count_fresh', 'state_is')
 
 
 def value_refs(expr) -> list:
@@ -500,6 +521,15 @@ def value_refs(expr) -> list:
     walk(ast.parse(prepare_refs(expr).strip(), mode='eval').body)
     names = {unprepare_ref(r) for r in asked}
     return [r for r in refs if r in names]
+
+
+def state_reads(expr) -> list:
+    """``[(reference, [states])]`` of every state_is() in a valid formula."""
+    if 'state_is' not in (expr or '') or not validate_expression(expr, check_places=False)[0]:
+        return []
+    return [(unprepare_ref(_ref_name(n.args[0])), [a.value for a in n.args[1:]])
+            for n in ast.walk(ast.parse(prepare_refs(expr).strip(), mode='eval'))
+            if isinstance(n, ast.Call) and getattr(n.func, 'id', None) == 'state_is']
 
 
 def evaluate(expr, resolve, *, prev_resolve=None, dt=0.0, stale=None, fresh=None, age=None, memo=None):
@@ -680,6 +710,17 @@ def _eval(node, ctx):
             if val is None:
                 raise MissingValue(f"prev({ref})")   # first run / no history yet
             return val
+        if fn == 'state_is':
+            # 1 when a field decoded to text says one of these states now; a
+            # status word says several, "a, b": any of them counts
+            ref = _ref_name(node.args[0]) if node.args else None
+            said = ctx['resolve'](ref) if ref else None
+            if said is None:
+                raise MissingValue(ref or 'state_is()')
+            if not isinstance(said, str):
+                raise ExpressionError(f"state_is(): {ref} is a number, not a state")
+            asked = [a.value for a in node.args[1:] if isinstance(a, ast.Constant)]
+            return 1 if said in asked or any(w in asked for w in said.split(', ')) else 0
         if fn == 'first':
             # the first argument that has a FRESH value: a linked meter when it
             # answers, the estimate when the meter is gone or frozen; a math
@@ -843,6 +884,7 @@ FUNCTIONS = [
     {"name": "fresh", "sig": "fresh(x)", "desc": "1 when every value x reads is present and fresh, else 0"},
     {"name": "absent", "sig": "absent()", "desc": "no value this round: x if fresh(a) else absent()"},
     {"name": "count_fresh", "sig": "count_fresh(a, b, …)", "desc": "how many of its arguments are present and fresh"},
+    {"name": "state_is", "sig": 'state_is(x, "State")', "desc": "1 when a field decoded to text says that state (or one of several), else 0"},
     {"name": "age", "sig": "age(x)", "desc": "seconds since the oldest value x reads was measured"},
     {"name": "steps", "sig": "steps(x, below, t1, v1, t2, v2, …)", "desc": "a step function: below under t1, v1 from t1, v2 from t2…"},
     {"name": "ema", "sig": "ema(x, 300)", "desc": "x smoothed, with a time constant in seconds (63 % of a step after it)"},

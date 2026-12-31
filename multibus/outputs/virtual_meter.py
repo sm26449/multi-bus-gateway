@@ -918,9 +918,8 @@ class VirtualMeter:
 
         Companion to keepalive, which only catches DEAD peers: a LIVE host
         whose application abandoned the socket answers kernel probes forever.
-        Observed in production (2026-09-11): the Venus/Ekrano network scan
-        opens connections to the :502 vmeter and never closes them — 4
-        accumulated over 9 days, one per host-side incident. TCP_INFO's
+        The network scan of a Victron GX opens connections to the :502
+        vmeter and never closes them, so they pile up over the days. TCP_INFO's
         tcpi_last_data_recv gives per-socket idle time kernel-side, so no
         request attribution is needed. Active consumers poll every 1-2 s and
         never approach the threshold. transport.idle_timeout_s per vmeter
@@ -1073,9 +1072,9 @@ class VirtualMeter:
         """Detects wall-clock steps (NTP/chrony) — now DIAGNOSTIC ONLY.
 
         History: this once rebased freshness so a wall-clock jump couldn't
-        fail-safe-stop a meter over fresh data (seen live 2026-07-28: a chrony
-        install stepped the clock +138s and both meters briefly dropped their
-        consumers). As of 3.3.0 freshness is judged on the MONOTONIC clock
+        fail-safe-stop a meter over fresh data (a chrony
+        install that steps the clock by minutes made the meters briefly drop
+        their consumers). As of 3.3.0 freshness is judged on the MONOTONIC clock
         (driver 'mono' stamps vs time.monotonic()), so it is immune to steps by
         construction and no longer depends on this guard. The guard is kept only
         to emit a `clock_step` event so operators can see "system clock adjusted"

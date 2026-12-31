@@ -4,8 +4,8 @@
 and the dispatcher as every face meets it (ADR-0018): two GX on one
 template at 5 s and 60 s, the dead-man's `safe`, renewals that change
 nothing, every MQTT refusal on cmd/result with its id, lanes that do not
-wait for each other. The EMS acceptance of pv-stack-ems' request
-mbg-command-binding-2026-10-25 is a test here."""
+wait for each other. The acceptance test of an energy manager
+that drives the gateway is here too."""
 import copy
 import json
 import threading
@@ -131,7 +131,7 @@ def test_faces_opcua_toggle_saves(tmp_path, gx):          # CMD-8 (§2 L1)
     assert h.listing()['ess_setpoint']['faces'].get('opcua') is False
 
 
-# ── the EMS acceptance (pv-stack-ems mbg-command-binding-2026-10-25) ─────────
+# ── the acceptance of an energy manager ─────────
 
 def test_the_ems_acceptance(tmp_path, gx):
     h = _Gx(tmp_path, gx)
@@ -418,7 +418,7 @@ def test_pause_and_the_rate_token_are_spent_only_at_execution(tmp_path, gx):
     paused = []
     h.rt.owner_of = lambda dev, cmd, now=None: 'trim'
     h.rt.safety_holder = lambda dev, cmd: None
-    h.rt.pause_channel = lambda dev, cmd, secs, who, via: paused.append((dev, cmd, secs))
+    h.rt.pause_channel = lambda dev, cmd, secs, who, via, params=None: paused.append((dev, cmd, secs))
     release = h.block_lane()
     h.mqtt('gx', 'ess_setpoint', -500, id='p1', override_s=60)
     h.mqtt('gx', 'ess_setpoint', -600, id='p2', override_s=60)
@@ -473,7 +473,7 @@ def test_a_modbus_command_is_skipped_only_by_skip_if_set_and_a_fresh_reading(tmp
     reg = next(r for r in tpl.registers if r.name == 'power_limit_pct')
     store = app.state.registry.ensure_store('pv-u1')
     store[store_key(reg.address, 'holding')] = {'value': 60.0, 'name': reg.name, 'ts': time.time(),
-                                                'mono': time.monotonic(), 'interval': 10}
+                                                'mono': time.monotonic(), 'interval': 10, 'source': 'sunspec'}
     r = client.post("/api/devices/pv-u1/commands/limit_word", json={'value': 60})
     assert r.status_code == 200 and r.json()['already_set'] is True and inv.writes == []
     # a reading older than two poll periods is not trusted: written
@@ -806,7 +806,7 @@ def test_a_rules_write_never_arms_the_bindings_lease(tmp_path):
     cfg, app, client, inv = _leased_plant(tmp_path)
     dev = cfg.get_device('pv-u1')
     code, res = app.state.run_command(dev, app.state.registry.find('pv-u1')[2], 'power_limit',
-                                      {'value': 60}, who='rule', via='rule:ov-u1')
+                                      {'value': 60}, who='rule', via='rule:ov-inv1')
     assert code == 200 and inv.writes[-1][1][0] == 6000
     assert _leases(app) == [] and not res.get('lease_armed')
     # an outside controller's write still arms it, as it always did
@@ -825,7 +825,7 @@ def test_a_rules_write_ends_an_outside_controllers_lease(tmp_path):
     key = ('pv-u1', 'command', 40232)
     assert key in mgr._leases
     app.state.run_command(cfg.get_device('pv-u1'), app.state.registry.find('pv-u1')[2], 'power_limit',
-                          {'value': 60}, who='rule', via='rule:ov-u1')
+                          {'value': 60}, who='rule', via='rule:ov-inv1')
     assert key not in mgr._leases and _leases(app) == []
     n = len(inv.writes)
     mgr._sweep()                                              # nothing left to fire
@@ -848,7 +848,7 @@ def test_a_rules_write_ends_every_lease_on_its_channel(tmp_path, monkeypatch):
     mgr.arm('pv-u1', 'command', int(other.address), 60_000, lambda is_current: None,
             meta={'device': 'pv-u1', 'command': 'limit_window'})
     app.state.run_command(cfg.get_device('pv-u1'), app.state.registry.find('pv-u1')[2], 'power_limit',
-                          {'value': 60}, who='rule', via='rule:ov-u1')
+                          {'value': 60}, who='rule', via='rule:ov-inv1')
     assert ('pv-u1', 'command', int(other.address)) not in mgr._leases
 
 

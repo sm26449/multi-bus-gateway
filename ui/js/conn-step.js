@@ -834,9 +834,9 @@ Object.assign(JanitzaMonitor.prototype, {
             }
             const opt = b => {
                 const v = `${b.bridge.id}::${b.port}`;
-                const n = (b.devices || []).filter(x => x.id !== form.opts.deviceId).length;
+                const n = (b.devices || []).length;         // as the Devices page counts them, this one too
                 const load = b.load && b.load.pct != null ? ` · ${b.load.pct} %` : '';
-                return `<option value="${this._esc(v)}" ${v === cur ? 'selected' : ''}>${this._esc(`${b.bridge.name || b.bridge.id} · ${b.host || ''}:${b.port}`)}${n ? ' · ' + this._esc(t('bridges.nDevices', '{n} device(s)', { n })) : ''}${this._esc(load)}</option>`;
+                return `<option value="${this._esc(v)}" ${v === cur ? 'selected' : ''}>${this._esc(`${b.bridge.name || b.bridge.id} · ${b.host || ''}:${b.port}`)}${n ? ' · ' + this._esc(this.tn('bridges.nDevices', n, '{n} devices')) : ''}${this._esc(load)}</option>`;
             };
             return `<div class="cs-bus" id="${px}BusQ"><div class="form-row"><div class="form-group flex-2">
                 <label class="form-label" for="${px}Bus">${this._esc(t('devices.wizard.bus', 'Bus'))}</label>
@@ -866,7 +866,7 @@ Object.assign(JanitzaMonitor.prototype, {
         // always drawn (empty for a bus not known yet): drawn again in place
         if (!b) return `<div class="cs-busfacts-box" id="${form.px}BusFacts"></div>`;
         const self = form.opts.deviceId;
-        const devs = (b.devices || []).filter(x => x.id !== self);
+        const devs = (b.devices || []).filter(x => x.id !== self), here = devs.length < (b.devices || []).length;
         const roleWord = r => (r === 'listen-only' ? t('cs.role.listenShort', 'Listen-only') : t('cs.role.masterShort', 'Master'));
         const items = devs.map(x => `${x.name || x.id}${x.unit != null ? ` (${t('cs.bus.unit', 'unit {n}', { n: x.unit })}, ${roleWord(x.role)})` : ''}`);
         const load = b.load && b.load.pct != null ? t('cs.bus.load', 'about {pct} % busy', { pct: b.load.pct })
@@ -874,8 +874,8 @@ Object.assign(JanitzaMonitor.prototype, {
         const client = b.bridge && b.bridge.client ? `<p class="field-hint cs-warn"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(t('cs.bus.client',
             'The bridge reports a client at {addr} on this bus: if that is not this gateway, another master may be connected.', { addr: b.bridge.client }))}</p>` : '';
         return `<div class="cs-busfacts-box" id="${form.px}BusFacts"><p class="field-hint cs-busfacts">${items.length
-            ? this._esc(t('cs.bus.has', 'On this bus: {list}', { list: items.join(', ') }))
-            : this._esc(t('cs.bus.empty', 'No device of this gateway is on this bus yet.'))}${load ? ' · ' + this._esc(load) : ''}</p>${client}</div>`;
+            ? this._esc(here ? t('cs.bus.also', 'Also on this bus: {list}', { list: items.join(', ') }) : t('cs.bus.has', 'On this bus: {list}', { list: items.join(', ') }))
+            : this._esc(here ? t('cs.bus.alone', 'No other device of this gateway is on this bus.') : t('cs.bus.empty', 'No device of this gateway is on this bus yet.'))}${load ? ' · ' + this._esc(load) : ''}</p>${client}</div>`;
     },
 
     // 2d the protocol on a serial bus (from the matrix)

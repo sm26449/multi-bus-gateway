@@ -7,13 +7,16 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Dict
+import threading
+from typing import Dict, Set
 
 import yaml
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from multibus.control.sequences import parse_sequence, validate_sequence
 from multibus.core import write_gate
+from multibus.devices import text_inputs
+from ._shared import feeds_status
 
 logger = logging.getLogger(__name__)
 
@@ -53,10 +56,22 @@ def build(ctx) -> APIRouter:
             return data
         return payload
 
+    def _state_errs(raw: Dict, old: Dict) -> list:
+        """What a rule's save refuses too: a text field in a formula, and a state its field never says (KEEP-8).
+        A step stored before as it is now is not judged: an old sequence can always be edited."""
+        def asked(seq):
+            return [(i, k, str(s[k])) for i, s in enumerate(seq.get('steps') or []) if isinstance(s, dict)
+                    for k in ('check', 'wait_until') if s.get(k)]
+        had = {e for _i, _k, e in asked(old)}
+        return [f"steps[{i}].{k}: {p}" for i, k, e in asked(raw) if e not in had
+                for p in [*map(text_inputs.sentence, text_inputs.text_reads(ctx.config, e)), *text_inputs.state_problems(ctx.config, e)]]
+
     def _validate(raw: Dict, existing: str = ''):
         from multibus.control.rules_runtime import _validate_expr
         errs = validate_sequence(raw, devices=_offered, validate_expr=_validate_expr)
         items = _store().load()
+        if not errs:
+            errs = _state_errs(raw, next((x for x in items if str(x.get('id')) == existing), {}) if existing else {})
         if not errs and not existing and any(str(x.get('id')) == raw.get('id') for x in items):
             errs.append(f"id: '{raw.get('id')}' already exists")
         if errs:
@@ -82,6 +97,7 @@ def build(ctx) -> APIRouter:
     @r.get("/api/sequences")
     def list_sequences():
         return {"sequences": [_one(x) for x in _store().load()]}
+    feeds_status(ctx, "sequences", list_sequences)
 
     @r.get("/api/sequences/{sid}")
     def get_sequence(sid: str):
@@ -152,11 +168,14 @@ def build(ctx) -> APIRouter:
             logger.warning("sequence %s: MQTT run ignored: %s", sid, refused)
             return
         try:
-            body = json.loads(payload) if str(payload).strip() else {}
+            body = json.loads(payload)
         except ValueError:
-            body = {}
+            body = None
+        if not isinstance(body, dict):                # {} starts it as it is; what cannot be read starts nothing
+            logger.warning("sequence %s: MQTT run ignored: the payload is not a JSON object", sid)
+            return
         raw = next((x for x in _store().load() if str(x.get('id')) == sid), None)
-        if raw is None or not isinstance(body, dict):
+        if raw is None:
             return
         if body.get('cancel'):
             _runner().cancel(sid, who=str(body.get('source') or 'mqtt'))
@@ -166,14 +185,26 @@ def build(ctx) -> APIRouter:
         if code >= 400:
             logger.warning("sequence %s over MQTT: %s", sid, res.get('reason'))
 
+    _known: Set[str] = set()                               # the sequences the broker may have a state of
+
+    _syncing = threading.Lock()
+
     def _sync_mqtt() -> None:
         m = getattr(ctx, 'mqtt_publisher', None) or getattr(ctx.app.state, 'mqtt_publisher', None)
         if not m or not hasattr(m, 'register_command'):
             return
-        m.unregister_commands('mbg/sequences/')
-        for x in _store().load():
-            sid = str(x.get('id'))
-            m.register_command(f"mbg/sequences/{sid}/run", lambda payload, s=sid: _mqtt_run(s, payload))
+        with _syncing:
+            m.unregister_commands('mbg/sequences/')
+            store = _store()
+            ids = [str(x.get('id')) for x in store.load()]
+            if not store.load_error:                       # a file that cannot be read deletes nothing
+                gone = _known - set(ids)                   # deleted, or not in what a restore brought (MQTT-LEFT-1)
+                if gone and hasattr(m, 'clear_topics'):
+                    m.clear_topics({f"mbg/sequences/{sid}/state" for sid in gone})
+                _known.clear()
+            _known.update(ids)
+            for sid in ids:
+                m.register_command(f"mbg/sequences/{sid}/run", lambda payload, s=sid: _mqtt_run(s, payload))
 
     try:
         _sync_mqtt()

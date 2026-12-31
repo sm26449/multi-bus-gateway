@@ -1,0 +1,490 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "chint_dtsu666",
+    "name": "Chint DTSU666 (3-phase, stand-alone)",
+    "vendor": "Chint",
+    "model": "DTSU666 with RS485 (also DSSU666, 3-wire)",
+    "kind": "meter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Chint DTSU666 three-phase energy meter with RS485, bought as a stand-alone meter. HOLDING registers (FC03), 32-bit floats, high word first; the maker gives the addresses in hexadecimal as sent on the bus, so nothing is converted. The measured values are scaled by the meter (voltage x10, current x1000, power x10, power factor x1000, frequency x100) and divided back here; energy is kept in kWh and given in Wh. Active power is + while the site consumes. Reads are at most 16 registers, so that they do not cross the reserved registers after the reactive power. Connection: RS485, terminals 24 (A) and 25 (B), factory settings address 1, 9600 baud, no parity, 1 stop bit. The protocol on the meter must be Modbus, not DL/T 645 (menu of the meter). Current and voltage transformers: see the notes. NOT for the meters that inverter makers deliver under the same name with their own firmware (Huawei DTSU666-H, Growatt, FoxESS, SolaX and others): their registers differ; for the Huawei one use huawei_dtsu666_via_sun2000. The 3-wire DSSU666 has no phase to neutral values. Read-only.",
+    "source_document": "Chint, DTSU666/DSSU666 User Manual ZTW0.464.0104, October 2023 (https://www.chintglobal.com/content/dam/chint/global/product-center/instruments-meters/electricity-meter/din-rail-meter/dtsu666/manual/DTSU666%20DSSU666%20User%20Manual.pdf); cross-read, every register except the line voltages, against volkszaehler/mbmd meters/rs485/dtsu666.go (https://github.com/volkszaehler/mbmd/blob/master/meters/rs485/dtsu666.go); all rows also against the register list at https://episensor.com/devices/chint-dtsu666.",
+    "protocol": {
+      "line": {
+        "baudrate": 9600,
+        "parity": "N",
+        "bytesize": 8,
+        "stopbits": 1
+      },
+      "transports": [
+        "rtu",
+        "tcp"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 1,
+      "max_registers_per_read": 16,
+      "master_hint": "Often the grid meter of an inverter or a battery system, which then polls it: if one does, add this meter Listen-only."
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 5,
+        "description": "voltage, current, active power, frequency"
+      },
+      "normal": {
+        "interval": 10,
+        "description": "the other measured values"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy counters"
+      }
+    },
+    "categories": {
+      "voltage": {
+        "label": "Voltage",
+        "order": 1
+      },
+      "current": {
+        "label": "Current",
+        "order": 2
+      },
+      "power": {
+        "label": "Power",
+        "order": 3
+      },
+      "power_factor": {
+        "label": "Power factor",
+        "order": 4
+      },
+      "frequency": {
+        "label": "Frequency",
+        "order": 5
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 6
+      }
+    },
+    "canonical": true,
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the meter's own display before you rely on them."
+      },
+      {
+        "level": "warning",
+        "text": "Meter with current or voltage transformers: Chint's manuals disagree on whether these registers already include the ratios set in the meter (the 2023 manual says they do not, older ones say they do). With ratio 1 it makes no difference. Otherwise compare current, power and energy with the display and, if they are too small, correct the scale of the rows on the device."
+      },
+      {
+        "level": "info",
+        "text": "A DTSU666 delivered with an inverter usually has other firmware and other registers. If values look absurd or every read is refused, this is the wrong template for it."
+      },
+      {
+        "level": "info",
+        "text": "No answer: check in the menu of the meter that the protocol is Modbus and not DL/T 645, then the address and the baud rate."
+      }
+    ],
+    "registers": [
+      {
+        "address": 4126,
+        "name": "energy_active_import",
+        "label": "Active energy import",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 0x101E. Total imported (forward) active energy, kWh on the meter.",
+        "monotonic": true
+      },
+      {
+        "address": 4128,
+        "name": "energy_active_import_l1",
+        "label": "Active energy import L1",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 0x1020. Imported active energy of the phase, kWh on the meter.",
+        "monotonic": true
+      },
+      {
+        "address": 4130,
+        "name": "energy_active_import_l2",
+        "label": "Active energy import L2",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 0x1022. Imported active energy of the phase, kWh on the meter.",
+        "monotonic": true
+      },
+      {
+        "address": 4132,
+        "name": "energy_active_import_l3",
+        "label": "Active energy import L3",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 0x1024. Imported active energy of the phase, kWh on the meter.",
+        "monotonic": true
+      },
+      {
+        "address": 4136,
+        "name": "energy_active_export",
+        "label": "Active energy export",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 0x1028. Total exported (reverse) active energy, kWh on the meter.",
+        "monotonic": true
+      },
+      {
+        "address": 4138,
+        "name": "energy_active_export_l1",
+        "label": "Active energy export L1",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 0x102A. Exported active energy of the phase, kWh on the meter.",
+        "monotonic": true
+      },
+      {
+        "address": 4140,
+        "name": "energy_active_export_l2",
+        "label": "Active energy export L2",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 0x102C. Exported active energy of the phase, kWh on the meter.",
+        "monotonic": true
+      },
+      {
+        "address": 4142,
+        "name": "energy_active_export_l3",
+        "label": "Active energy export L3",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 0x102E. Exported active energy of the phase, kWh on the meter.",
+        "monotonic": true
+      },
+      {
+        "address": 8192,
+        "name": "voltage_l1_l2",
+        "label": "Voltage L1-L2",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Register 0x2000. Line voltage, 0.1 V."
+      },
+      {
+        "address": 8194,
+        "name": "voltage_l2_l3",
+        "label": "Voltage L2-L3",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Register 0x2002. Line voltage, 0.1 V."
+      },
+      {
+        "address": 8196,
+        "name": "voltage_l3_l1",
+        "label": "Voltage L3-L1",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Register 0x2004. Line voltage, 0.1 V."
+      },
+      {
+        "address": 8198,
+        "name": "voltage_l1_n",
+        "label": "Voltage L1-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 0x2006. Phase to neutral voltage, 0.1 V."
+      },
+      {
+        "address": 8200,
+        "name": "voltage_l2_n",
+        "label": "Voltage L2-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 0x2008. Phase to neutral voltage, 0.1 V."
+      },
+      {
+        "address": 8202,
+        "name": "voltage_l3_n",
+        "label": "Voltage L3-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 0x200A. Phase to neutral voltage, 0.1 V."
+      },
+      {
+        "address": 8204,
+        "name": "current_l1",
+        "label": "Current L1",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 0x200C. Phase current, 0.001 A."
+      },
+      {
+        "address": 8206,
+        "name": "current_l2",
+        "label": "Current L2",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 0x200E. Phase current, 0.001 A."
+      },
+      {
+        "address": 8208,
+        "name": "current_l3",
+        "label": "Current L3",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 0x2010. Phase current, 0.001 A."
+      },
+      {
+        "address": 8210,
+        "name": "power_active_total",
+        "label": "Active power total",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 0x2012. Total active power, 0.1 W, + = imported, - = exported."
+      },
+      {
+        "address": 8212,
+        "name": "power_active_l1",
+        "label": "Active power L1",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 0x2014. Phase active power, 0.1 W, + = imported, - = exported."
+      },
+      {
+        "address": 8214,
+        "name": "power_active_l2",
+        "label": "Active power L2",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 0x2016. Phase active power, 0.1 W, + = imported, - = exported."
+      },
+      {
+        "address": 8216,
+        "name": "power_active_l3",
+        "label": "Active power L3",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 0x2018. Phase active power, 0.1 W, + = imported, - = exported."
+      },
+      {
+        "address": 8218,
+        "name": "power_reactive_total",
+        "label": "Reactive power total",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 0x201A. Total reactive power, 0.1 var."
+      },
+      {
+        "address": 8220,
+        "name": "power_reactive_l1",
+        "label": "Reactive power L1",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 0x201C. Phase reactive power, 0.1 var."
+      },
+      {
+        "address": 8222,
+        "name": "power_reactive_l2",
+        "label": "Reactive power L2",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 0x201E. Phase reactive power, 0.1 var."
+      },
+      {
+        "address": 8224,
+        "name": "power_reactive_l3",
+        "label": "Reactive power L3",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 10,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 0x2020. Phase reactive power, 0.1 var."
+      },
+      {
+        "address": 8234,
+        "name": "power_factor_total",
+        "label": "Power factor total",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 0x202A. Total power factor, 0.001."
+      },
+      {
+        "address": 8236,
+        "name": "power_factor_l1",
+        "label": "Power factor L1",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 0x202C. Phase power factor, 0.001."
+      },
+      {
+        "address": 8238,
+        "name": "power_factor_l2",
+        "label": "Power factor L2",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 0x202E. Phase power factor, 0.001."
+      },
+      {
+        "address": 8240,
+        "name": "power_factor_l3",
+        "label": "Power factor L3",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 0x2030. Phase power factor, 0.001."
+      },
+      {
+        "address": 8260,
+        "name": "frequency",
+        "label": "Frequency",
+        "unit": "Hz",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 100,
+        "category": "frequency",
+        "poll_group": "fast",
+        "description": "Register 0x2044. Frequency, 0.01 Hz."
+      }
+    ]
+  }
+}

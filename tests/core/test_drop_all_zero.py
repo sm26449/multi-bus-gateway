@@ -51,6 +51,28 @@ def test_single_register_zero_is_not_dropped():
     assert set(p._poll_registers()) == {0}
 
 
+def test_a_sleeping_devices_zeros_never_reach_the_scale_factors():
+    """SF-SLEEP-1: the cache is the whole device's: a group that wakes first read 7500 for 75."""
+    for sentinel in (None, [0]):
+        regs = _regs(2) + [SelectedRegister(address=2, name="sf", label="", unit="", data_type="int16", poll_group="slow",
+                                            nan=sentinel)]
+        fast = SelectedRegister(address=9, name="w", label="", unit="W", data_type="uint16", poll_group="fast", scale_from="sf")
+        slow_p, fast_p = _poller(regs, drop_all_zero=True), _poller([fast], drop_all_zero=True)
+        slow_p._sf_refs = fast_p._sf_refs = {"sf"}
+        slow_p._sf_last_good = fast_p._sf_last_good
+        slow_p.connection.read_registers.return_value = [230, 1, 0xFFFE]
+        slow_p._poll_registers()
+        fast_p.connection.read_registers.return_value = [7500]
+        assert fast_p._poll_registers()[9]["value"] == 75
+        slow_p.connection.read_registers.return_value = [0, 0, 0]         # asleep
+        slow_p._poll_registers()
+        assert fast_p._poll_registers()[9]["value"] == 75, sentinel
+        slow_p.connection.read_registers.return_value = [230, 1, 0]       # awake, and it says 0
+        slow_p._poll_registers()
+        got = fast_p._poll_registers()
+        assert (got[9]["value"] == 7500) if sentinel is None else (got == {})
+
+
 def test_config_round_trip(tmp_path):
     import yaml
     from multibus.config import Config

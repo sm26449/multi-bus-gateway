@@ -27,9 +27,11 @@ from __future__ import annotations
 import time
 from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, runtime_checkable
 
+from multibus.codec.value_decode import numeric_value
 from multibus.control.commands import evaluate as _cmd_eval, run_command, run_mqtt_command
 from multibus.core.protocols import store_key
 from multibus.core.config import NETWORK_PROTOCOLS, SERIAL_PROTOCOLS
+from multibus.core.config.models import device_wire_identity, writing_source
 from multibus.transports.driver import RegisterReadable
 
 # every Modbus way but listening (mirrors control/raw_writes.py and
@@ -42,16 +44,26 @@ _POLLED_MODBUS = NETWORK_PROTOCOLS + SERIAL_PROTOCOLS
 # control/lanes.py, raw_writes.py, rules_seq.py, command_exec.py, routes/components.py)
 # and `transport_of` below uses the same functions — no more byte-duplicated copies.
 def modbus_driver_of(client: Any) -> Any:
-    """The Modbus driver behind a client: the client itself, or the first Modbus
-    source of a unit read several ways. None when nothing can write."""
+    """The Modbus driver behind a client: the first Modbus source of a unit built
+    from sources (every configured device is), or the client itself. None when
+    nothing can write. The sources are asked first: the client that fronts them has
+    a ``connection`` too, but neither their byte order, read size and FC16 rule nor
+    a ``poll_now`` (WRITE-SRC-1, FC16-WRAP-1, HHMM-1)."""
     if client is None:
         return None
+    got = _writing_part(client, _POLLED_MODBUS, 'connection')
+    if got is not None:
+        return got[1]
     if hasattr(client, 'connection') and hasattr(client.connection, 'read_registers'):
         return client
-    for src, drv in getattr(client, 'parts', []) or []:
-        if str(getattr(src, 'protocol', 'tcp')).lower() in _POLLED_MODBUS \
-                and hasattr(drv, 'connection'):
-            return drv
+    return None
+
+
+def _writing_part(client: Any, protocols: Sequence[str], has: str) -> Optional[tuple]:
+    parts = getattr(client, 'parts', None)
+    for src, drv in parts if isinstance(parts, (list, tuple)) else ():
+        if str(getattr(src, 'protocol', 'tcp') or 'tcp').lower() in protocols and hasattr(drv, has):
+            return src, drv
     return None
 
 
@@ -62,9 +74,44 @@ def mqtt_driver_of(client: Any) -> Any:
         return None
     if hasattr(client, 'publish') and hasattr(client, 'wait_for'):
         return client
-    for src, drv in getattr(client, 'parts', []) or []:
-        if str(getattr(src, 'protocol', '')).lower() == 'mqtt' and hasattr(drv, 'wait_for'):
-            return drv
+    got = _writing_part(client, ('mqtt',), 'wait_for')
+    return got[1] if got is not None else None
+
+
+def writes_elsewhere(dev_cfg: Any, client: Any, applied_wire: Optional[Dict[str, tuple]] = None,
+                     is_revert: bool = False, own_address: bool = False) -> Optional[str]:
+    """Why a write must not go out: the source that runs and would take it is not
+    the one whose map the write was read from (``writing_source``) — that one did
+    not start, or the configuration changed under a client that was kept. None when
+    they are one (WRITE-SRC-1).
+
+    A return to a safe value through a client kept over a change still goes to the
+    wire it was taken on (ADR-0042); it is refused only when the running client was
+    built from this very configuration and yet another source would take it, or when
+    the map it would be read from is not the one that client runs with (WRITE-SRC-2).
+    ``own_address``: a raw write's return holds its own address and needs no map."""
+    if not getattr(dev_cfg, 'sources', None) or not isinstance(getattr(client, 'parts', None), (list, tuple)):
+        return None                                  # one client, one map: nothing to choose
+    runs = _writing_part(client, _POLLED_MODBUS, 'connection') or _writing_part(client, ('mqtt',), 'wait_for')
+    if runs is None:
+        return None                                  # nothing can write: the write itself says so
+    want, src = writing_source(dev_cfg), runs[0]
+    mine = getattr(src, 'template', '') or ''
+    if want is not None and mine and not (is_revert and own_address) and mine != (want.template or dev_cfg.template or ''):
+        return f"source '{getattr(src, 'id', '?')}' of '{dev_cfg.id}' still runs with its earlier template — restart the device"
+    if is_revert:
+        applied = (applied_wire or {}).get(dev_cfg.id)
+        if applied is not None and applied != device_wire_identity(dev_cfg):
+            return None
+    if want is None:
+        return f"no enabled source of '{dev_cfg.id}' can write"
+    # one that can write configured and one running: no other to confuse it with, whatever it was called at the start
+    def writers(srcs) -> int:
+        return sum(str(getattr(s, 'protocol', '') or 'tcp').lower() in (*_POLLED_MODBUS, 'mqtt') for s in srcs)
+
+    if max(writers(dev_cfg.sources), writers(s for s, _d in client.parts)) > 1 and getattr(src, 'id', None) != want.id:
+        return (f"source '{want.id}' of '{dev_cfg.id}' is the one that writes and it is not running "
+                f"('{getattr(src, 'id', '?')}' is)")
     return None
 
 
@@ -160,6 +207,10 @@ class ModbusCommandTransport:
         cmd, norm = ctx['cmd'], ctx['norm']
         if not cmd.skip_if_set or cmd.refresh_s or 'revert_s' in cmd.params or not cmd.writes:
             return None
+        # the store keeps one value per address: with several sources only the writer's own reading of
+        # this very register says what the device holds (SKIP-SRC-1)
+        parts = getattr(ctx.get('client'), 'parts', None) or ()
+        writer = next((getattr(s, 'id', None) for s, d in parts if d is self._drv), None) if len(parts) > 1 else None
         store = self._deps.registry.store_for(ctx['dev'].id) or {}
         now = time.monotonic()
         held: Dict[str, Any] = {}
@@ -171,11 +222,13 @@ class ModbusCommandTransport:
             # polled, and fresher than two of its poll periods — else a write
             if not e or e.get('value') is None or e.get('mono') is None:
                 return None
+            if len(parts) > 1 and (writer is None or e.get('source') != writer or e.get('name') != r.name):
+                return None
             every = float(e.get('interval') or 0)
             if every <= 0 or now - float(e['mono']) > 2 * every:
                 return None
             try:
-                want, got = float(_cmd_eval(w.get('value'), norm)), float(e['value'])
+                want, got = float(_cmd_eval(w.get('value'), norm)), float(numeric_value(e['value']))
             except (TypeError, ValueError, ArithmeticError):
                 return None
             tol = next((float(v.get('tolerance', 0) or 0) for v in cmd.verify if v.get('read') == r.name), 0.0)
@@ -188,7 +241,7 @@ class ModbusCommandTransport:
     def run(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
         return run_command(ctx['cmd'], ctx['norm'], self._drv.connection, ctx['regs'],
                            byte_order=getattr(self._drv, 'byte_order', 'big'), dry_run=ctx['dry_run'],
-                           max_read=int(getattr(self._drv, 'max_read', 0) or 0))
+                           max_read=int(getattr(self._drv, 'max_read', 0) or 0), before_send=ctx.get('before_send'))
 
     def record_event(self, level: str, kind: str, summary: str) -> None:
         self._drv.connection.record_event(level, kind, summary)
@@ -272,7 +325,7 @@ class MqttCommandTransport:
 
     def run(self, ctx: Dict[str, Any]) -> Dict[str, Any]:
         return run_mqtt_command(ctx['cmd'], ctx['norm'], self._mq, ctx['regs'], dry_run=ctx['dry_run'],
-                                forbidden_topics=self._deps.forbidden_topics(ctx['dev']))
+                                forbidden_topics=self._deps.forbidden_topics(ctx['dev']), before_send=ctx.get('before_send'))
 
     def record_event(self, level: str, kind: str, summary: str) -> None:
         self._mq.record_event(level, kind, summary)

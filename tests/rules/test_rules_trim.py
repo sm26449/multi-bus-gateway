@@ -142,7 +142,7 @@ def test_validation_says_what_is_wrong():
 
 
 def test_in_shadow_each_would_be_step_starts_from_what_the_device_holds():
-    """2026-10-20 on the plant: in shadow nothing lowers the export, so a trim
+    """In shadow nothing lowers the export, so a trim
     that stepped from its own last would-be value walked down to min unseen —
     and arming sent that. A would-be step starts from the read-back."""
     c = _Clock(RuleState(_rule(mode='shadow')), actual=30)

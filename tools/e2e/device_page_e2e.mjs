@@ -75,6 +75,12 @@ async function open(role, opts = {}) {
   if (await later.count()) await later.first().click().catch(() => {});
   return page;
 }
+// a save's own tick: the one before it may still be on the page
+const saveMeters = async page => {
+  await page.evaluate(() => { document.getElementById('mtrFeedback').textContent = ''; });
+  await page.click('#mtrSave');
+  await page.waitForFunction(() => /✓/.test(document.getElementById('mtrFeedback')?.textContent || ''));
+};
 const go = async (page, hash) => { await page.evaluate(h => { location.hash = h; }, hash); await page.waitForTimeout(1200); };
 const active = page => page.evaluate(() => document.querySelector('#deviceWsTabs .config-main-tab.active')?.dataset.dtab);
 const activeGroup = page => page.evaluate(() => document.querySelector('#deviceWsGroups .active')?.dataset.dgroup);
@@ -226,20 +232,17 @@ try {
   await page.evaluate(() => window.app._loadDeviceUsedBy('dp-ups'));
   await page.waitForTimeout(800);
   check('an unsaved threshold survives a Used-by repaint', (await page.inputValue('#mtrOpt-min_load_w')) === '250');
-  await page.click('#mtrSave');
-  await page.waitForFunction(() => /✓/.test(document.getElementById('mtrFeedback')?.textContent || ''));
+  await saveMeters(page);
   const body = sent[sent.length - 1] || {};
   check('Save sends the device\'s own thresholds and the changed one — never a default, never null',
         same(body.options, { tolerance_pct: 3, min_load_w: 250 }), JSON.stringify(body.options));
   check('…stored as the device\'s own', same((await row('dp-ups')).meter_options_own, { tolerance_pct: 3, min_load_w: 250 }));
   await page.waitForSelector('#mtrSave');
-  await page.click('#mtrSave');
-  await page.waitForFunction(() => /✓/.test(document.getElementById('mtrFeedback')?.textContent || ''));
+  await saveMeters(page);
   check('Save with the thresholds untouched sends none (absent keeps them)', !('options' in (sent[sent.length - 1] || {})), JSON.stringify(sent[sent.length - 1]));
   await page.evaluate(() => { document.getElementById('mtrOpts').open = true; });
   await page.click('#mtrOptReset');
-  await page.click('#mtrSave');
-  await page.waitForFunction(() => /✓/.test(document.getElementById('mtrFeedback')?.textContent || ''));
+  await saveMeters(page);
   check('Reset to defaults sends {}', JSON.stringify((sent[sent.length - 1] || {}).options) === '{}', JSON.stringify(sent[sent.length - 1]));
   check('…and the device keeps none of its own', JSON.stringify((await row('dp-ups')).meter_options_own) === '{}');
   await page.unroute('**/api/devices/dp-ups/meters');

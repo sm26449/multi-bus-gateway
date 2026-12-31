@@ -21,16 +21,15 @@ from typing import Any, Dict, Optional
 from fastapi import HTTPException
 
 from multibus import write_guard as _etag_guard
-from multibus.core.config import NETWORK_PROTOCOLS, SERIAL_PROTOCOLS
+from multibus.core.config.models import writing_source, writing_template
 
 logger = logging.getLogger("multibus.api")  # preserve caplog logger name
-_POLLED_MODBUS = NETWORK_PROTOCOLS + SERIAL_PROTOCOLS      # every Modbus way but listening
 
 
 class DeviceReadModel:
     """The device read-model + write-decorator seam (ADR-0038)."""
 
-    def __init__(self, *, app, config, registry, template_registry, calc_engine, calc_runners, current_values, rest_push_manager, _cmd_dispatch, _entry_locks, _entry_locks_guard, _etag_key, _REST_HDR_MASK, _raw_channel_conflict, _words_of, make_data_callback, _device_entry):
+    def __init__(self, *, app, config, registry, template_registry, calc_engine, calc_runners, current_values, rest_push_manager, _cmd_dispatch, _pub, _entry_locks, _entry_locks_guard, _etag_key, _REST_HDR_MASK, _raw_channel_conflict, _words_of, make_data_callback, _device_entry):
         def _rest_provider(device_id, primary):
             def provider():
                 return current_values if primary else (registry.store_for(device_id) or {})
@@ -66,29 +65,27 @@ class DeviceReadModel:
             return registry.find(device_id)
 
         def _writes_by_mqtt(dev_cfg) -> bool:
-            """A unit whose writes go out over MQTT: it has an MQTT source and no
-            Modbus one. Such a unit takes only commands — there is no raw
+            """A unit whose writes go out over MQTT: an MQTT source is the one that
+            writes (``writing_source``). Such a unit takes only commands — there is no raw
             register write to publish."""
-            protos = {str(s.protocol or 'tcp').lower() for s in (dev_cfg.sources or [])} or {str(dev_cfg.protocol or 'tcp').lower()}
-            return 'mqtt' in protos and not (protos & set(_POLLED_MODBUS))
+            s = writing_source(dev_cfg, off=True)
+            return s is not None and str(s.protocol or 'tcp').lower() == 'mqtt'
 
         def _write_rule(dev_cfg, address: int, rtype: str):
             """The TemplateRegister governing writes to (address, register_type) on
             this device, or None. Carries writable + bounds + safe value. A register
             absent here (or not writable) cannot be written — the safety allowlist.
-            A unit read through sources carries its maps on the Modbus SOURCE, so
-            those templates are consulted too."""
-            tids = [dev_cfg.template] if dev_cfg.template else []
-            tids += [s.template for s in (dev_cfg.sources or [])
-                     if s.template and str(s.protocol or 'tcp').lower() in _POLLED_MODBUS + ('mqtt',)]
-            for tid in tids:
-                tpl = template_registry.get(tid)
-                if tpl is None:
-                    continue
-                for r in tpl.registers:
-                    if r.address == address and (r.register_type or 'holding') == rtype:
-                        return r
+            Only the map of the source that writes is asked: what another source, or
+            a disabled one, calls this address is another device's register (WRITE-SRC-1)."""
+            for r in _writing_rows(dev_cfg):
+                if r.address == address and (r.register_type or 'holding') == rtype:
+                    return r
             return None
+
+        def _writing_rows(dev_cfg) -> list:
+            tid = writing_template(dev_cfg)
+            tpl = template_registry.get(tid) if tid and template_registry else None
+            return getattr(tpl, 'registers', None) or []
 
         def _write_access(dev_cfg, address: int, rtype: str, rule=None) -> str:
             """``RW``: /write takes it. ``command``: written only by a command (ADR-0022 D4), or by
@@ -106,25 +103,19 @@ class DeviceReadModel:
 
         def _declared_writes(dev_cfg) -> int:
             """How many registers an operator may write through /write: declared
-            writable holdings and coils, as _write_rule finds them (the first
-            template wins an address), less what /write refuses even so — a
+            writable holdings and coils, as _write_rule finds them, less what /write refuses even so — a
             register a command writes (ADR-0022 D4) or one scaled by a live
             factor — and nothing for a device written over MQTT (commands only)."""
             if _writes_by_mqtt(dev_cfg):
                 return 0
-            tids = [dev_cfg.template] if dev_cfg.template else []
-            tids += [s.template for s in (dev_cfg.sources or [])
-                     if s.template and str(s.protocol or 'tcp').lower() in _POLLED_MODBUS + ('mqtt',)]
             seen = set()
-            for tid in dict.fromkeys(tids):
-                tpl = template_registry.get(tid) if template_registry else None
-                for r in (getattr(tpl, 'registers', None) or []):
-                    rtype = r.register_type or 'holding'
-                    if not getattr(r, 'writable', False) or rtype not in ('holding', 'coil'):
-                        continue
-                    if _write_rule(dev_cfg, r.address, rtype) is not r or _write_access(dev_cfg, r.address, rtype, r) != 'RW':
-                        continue
-                    seen.add((rtype, r.address))
+            for r in _writing_rows(dev_cfg):
+                rtype = r.register_type or 'holding'
+                if not getattr(r, 'writable', False) or rtype not in ('holding', 'coil'):
+                    continue
+                if _write_rule(dev_cfg, r.address, rtype) is not r or _write_access(dev_cfg, r.address, rtype, r) != 'RW':
+                    continue
+                seen.add((rtype, r.address))
             return len(seen)
 
         def _start_device_client(dev_cfg):
@@ -137,9 +128,13 @@ class DeviceReadModel:
             brought a device back decoding differently."""
             from multibus.devices import client_start
             from multibus.devices.device_runtime import build_device_client
+            from multibus.devices import day_memory
+            back = day_memory.stale(dev_cfg.id)          # switched off since yesterday: its day is in the history
             client = build_device_client(
                 config, template_registry, dev_cfg,
                 allow_nonlan=config.security.allow_nonlan_http_devices)
+            if back and client is not None:
+                day_memory.recall_all(_pub.influx, [(dev_cfg, client)])
             if client is None:
                 # nothing runs for it (disabled, nothing to read): what its meters
                 # gave it stops too, until it runs again (review N1); nor is what

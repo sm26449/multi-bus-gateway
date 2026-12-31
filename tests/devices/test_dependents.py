@@ -61,12 +61,12 @@ def test_a_rule_blocks_deleting_the_installation_it_commands_and_reads(tmp_path)
     cfg, app, client = _plant(tmp_path)
     assert client.delete("/api/devices/pv-u1").status_code == 422      # a unit: as before
     got = _blocking(client.delete("/api/endpoints/pv"))
-    assert ('rule_target', 'ov-u1', 'target') in got and ('rule_input', 'ov-u1', 'signal') in got
+    assert ('rule_target', 'ov-inv1', 'target') in got and ('rule_input', 'ov-inv1', 'signal') in got
     assert cfg.get_raw_endpoint("pv") is not None
     # the way the UI asks first: the same answer, nothing removed
     assert client.delete("/api/endpoints/pv?dry_run=true").status_code == 409
     # the rule gone, the installation goes
-    assert client.delete("/api/rules/ov-u1").status_code == 200
+    assert client.delete("/api/rules/ov-inv1").status_code == 200
     r = client.delete("/api/endpoints/pv?dry_run=true")
     assert r.status_code == 200 and r.json()["would"] == "delete"
     assert {d["id"] for d in r.json()["dependents"]["follows"]} >= {"pv-u1", "pv-u2"}
@@ -226,9 +226,9 @@ def test_no_safety_action_goes_through_the_check(tmp_path, monkeypatch):
         raise AssertionError("a safety action asked what depends on it")
     monkeypatch.setattr(deps_mod, "dependents_of", _boom)
     monkeypatch.setattr(deps_mod, "units_dependents", _boom)
-    for path, body in (("/api/rules/ov-u1/mode", {"mode": "shadow"}),
-                       ("/api/rules/ov-u1/enable", {"enabled": False}),
-                       ("/api/rules/ov-u1/enable", {"enabled": True})):
+    for path, body in (("/api/rules/ov-inv1/mode", {"mode": "shadow"}),
+                       ("/api/rules/ov-inv1/enable", {"enabled": False}),
+                       ("/api/rules/ov-inv1/enable", {"enabled": True})):
         r = client.post(path, json=body)
         assert r.status_code == 200, (path, r.text)
     r = client.put("/api/devices/em-hall", json=dict(EM, enabled=True))
@@ -238,7 +238,7 @@ def test_no_safety_action_goes_through_the_check(tmp_path, monkeypatch):
     ep = client.get("/api/endpoints/pv").json()
     g = dict(json.loads(json.dumps(ep["groups"][0])), enabled=False)
     assert client.put("/api/endpoints/pv", json={"groups": [g]}).status_code == 200
-    assert client.delete("/api/rules/ov-u1").status_code == 200
+    assert client.delete("/api/rules/ov-inv1").status_code == 200
 
 
 def test_only_the_guarded_routes_remove_a_device_an_installation_or_a_template():
@@ -327,7 +327,7 @@ def test_the_used_by_answer_is_readable_and_names_how_to_open_each(tmp_path):
     assert r.status_code == 200
     b = r.json()["blocking"]
     assert {(d["type"], d["of"]) for d in b} >= {("rule_target", "pv-u1"), ("rule_input", "pv-u1")}
-    assert all(d["ref"] == {"type": "rule", "id": "ov-u1"} for d in b)
+    assert all(d["ref"] == {"type": "rule", "id": "ov-inv1"} for d in b)
     assert client.get("/api/devices/nope/dependents").status_code == 404
     assert client.get("/api/device-templates/nope/dependents").status_code == 404
     t = client.get("/api/device-templates/fronius_sunspec_inverter/dependents").json()
@@ -339,7 +339,7 @@ def test_one_pass_counts_what_uses_every_device_and_installation(tmp_path):
     from multibus.dependents import dependents_index
     cfg, app, client = _plant(tmp_path)
     assert client.post("/api/devices", json=EM).status_code == 200
-    rules = {'ov-u1': dict(OV), 'em': dict(OV, id='em', signal='em-hall.voltage_l1_n')}
+    rules = {'ov-inv1': dict(OV), 'em': dict(OV, id='em', signal='em-hall.voltage_l1_n')}
     got = dependents_index(Sources(config=cfg, rules=lambda: rules))
     assert got.get('pv-u1') == 2 and got.get('em-hall') == 1 and 'pv-u2' not in got
 

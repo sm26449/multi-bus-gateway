@@ -1,7 +1,7 @@
 # Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
-"""The Schneider iEM3000 map as a real iEM3150 answers it (one
-behind an RS485-TCP gateway, 2026-12-08, TPL-IEM3155-1): a read of 12 registers
+"""The Schneider iEM3000 map as a real iEM3150 answers it (behind
+an RS485-TCP gateway, TPL-IEM3155-1): a read of 12 registers
 fails while 11 pass, and a counter the model does not keep (export on the
 import-only iEM3150) answers FFC0 0000 FFC0 0000 — never a reading."""
 import pytest
@@ -45,7 +45,7 @@ def test_a_counter_the_model_does_not_keep_is_missing_not_a_number(iem, name):
     r = regs[name]
     assert RegisterParser("big").parse_value(NOT_AVAILABLE, r.data_type, nan=r.nan) is None
     # a real counter still reads
-    assert RegisterParser("big").parse_value([0, 0, 1350, 39136], r.data_type, nan=r.nan) == 88512736
+    assert RegisterParser("big").parse_value([0, 0, 1200, 12345], r.data_type, nan=r.nan) == 78655545
 
 
 def test_the_model_list_names_the_import_only_meter(iem):

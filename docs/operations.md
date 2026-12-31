@@ -14,7 +14,7 @@ touches your configuration (the loader is additive-forward across 3.x — see
 
 ```bash
 # published image: pin the release in .env, pull it, restart on it
-sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.102.1' >> .env
+sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.120.0' >> .env
 docker compose pull multi-bus-gateway
 docker compose up -d multi-bus-gateway
 
@@ -22,7 +22,7 @@ docker compose up -d multi-bus-gateway
 git pull && docker compose build multi-bus-gateway && docker compose up -d multi-bus-gateway
 ```
 
-`MBG_VERSION` accepts a version (`3.102.1`), a minor line (`3.102`) or
+`MBG_VERSION` accepts a version (`3.120.0`), a minor line (`3.120`) or
 `latest`; `docker compose build` ignores it. Naming the service keeps the
 bundled broker/InfluxDB untouched. Running the RTU bridge? It carries the
 same tag, so pull and restart it in the same breath:
@@ -48,10 +48,12 @@ only the keys it knows). So:
    docker compose pull multi-bus-gateway
    docker compose up -d multi-bus-gateway
    ```
-   The older version logs `config.yaml was written by gateway 3.102.1 but
+   The older version logs `config.yaml was written by gateway 3.120.0 but
    3.101.0 is running — settings introduced after 3.101.0 are preserved on
    load but will be DROPPED by the next save from this version`, raises a
    `config-downgrade` alert and flags `/api/status → config.written_by_newer`.
+   Actions that are active end at the restart, with their safe values, also under
+   a version that has no Actions page; a rule they had paused drives again.
 3. If a later save on the old version dropped something, go back to the
    newer tag and **restore the snapshot** from the same page.
 
@@ -74,6 +76,8 @@ itself:
 | `templates/` | your own virtual-meter templates (the three shipped ones are in the image) | yes | yes |
 | `virtual_meters.yaml` | virtual meters | yes | yes |
 | `rules.yaml`, `sequences.yaml` | rules and command sequences | yes; every rule **in shadow** | yes, as they are |
+| `quick_actions.yaml` | the actions of the Actions page | yes; an import presses none, and one that is active ends first, with its safe value | yes |
+| `drm.yaml` | what each input of the grid operator's equipment means | yes; an import takes it only where none is set up | yes |
 | `calculated_templates.json`, `canonical_fields_user.json` | saved formulas, your standard names | yes | yes |
 | `attributes.yaml` | facts about the equipment: site, installations, devices | yes; coordinates only with the network identity | yes |
 | `mqtt_discovery.json` | what the MQTT finder looks for and ignores | yes | yes |
@@ -131,14 +135,17 @@ Putting it back **replaces** what the volumes hold:
 ```bash
 docker compose stop influxdb
 docker compose run --rm --no-deps --user 0 -v "$PWD":/backup --entrypoint sh influxdb \
-  -c 'find /var/lib/influxdb2 /etc/influxdb2 -mindepth 1 -delete && tar xzf "$(ls /backup/influxdb-*.tgz | tail -n 1)" -C /'
+  -c 'a=$(ls /backup/influxdb-*.tgz | tail -n 1); tar tzf "$a" > /tmp/list && grep -q influxd.bolt /tmp/list \
+      && find /var/lib/influxdb2 /etc/influxdb2 -mindepth 1 -delete && tar xzf "$a" -C / && echo "restored from $a" \
+      || echo "NOT restored: look at the lines above"'
 docker compose up -d influxdb
 ```
 
-It takes the newest archive of the directory. The users and the token come
+It takes the newest archive of the directory, and reads it to its end before it deletes anything: a missing, broken or empty
+archive leaves the volumes as they are. The users and the token come
 back with it: they are those of the backup, not the ones in a new `.env`.
 
-Grafana the same way, with `grafana` and `var/lib/grafana`.
+Grafana the same way, with `grafana`, `var/lib/grafana` and, for the check, `grafana.db`.
 
 **How long the history is kept.** A bucket the gateway makes keeps every point for `influxdb.raw_days` (365 days; Settings →
 InfluxDB; 0 = for ever). Older history stays as one row every 5 minutes, with the mean over time, the lowest, the highest
@@ -272,7 +279,8 @@ reads_total / errors_total / read_latency_ms / staleness_seconds / health`,
 `gateway_mqtt_connected / published_total`, `gateway_influx_connected /
 written_total / buffer_points / dropped_total`, `gateway_vmeter_up /
 requests_total / request_rate / errors_total / connections / quality`,
-`process_resident_memory_bytes`, `process_cpu_seconds_total` (the gateway's own),
+`gateway_clock_offset_seconds` and `gateway_clock_answer_age_seconds` (only with an NTP server set; the offset only
+while it is known), `process_resident_memory_bytes`, `process_cpu_seconds_total` (the gateway's own),
 and per listen-only (rtu_tap) bus `gateway_bus_frames_total / crc_errors_total /
 orphan_frames_total / exception_responses_total / resync_dropped_bytes_total /
 inferred_windows_total / writes_seen_total / paired_across_junk_total /
@@ -345,7 +353,7 @@ also drops every virtual-meter connection — schedule upgrades when the
 consumers can tolerate the blink.
 
 See also: [install.md](install.md) · [troubleshooting.md](troubleshooting.md) ·
-[upgrade-guide.md](upgrade-guide.md) · [releasing.md](releasing.md) ·
+[upgrade-guide.md](upgrade-guide.md) ·
 [reliability.md](reliability.md)
 
 The commands on this page are checked by `tests/meta/test_doc_commands.py`.

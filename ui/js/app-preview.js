@@ -148,7 +148,7 @@ Object.assign(JanitzaMonitor.prototype, {
             ? t('pv.load.with', 'This bus would be about {total} busy at this model\'s poll rate ({now} now).', { total: this._pvPct(total), now: this._pvPct(l.share_now) })
             : t('pv.load.added', 'This model\'s poll rate takes about {added} of the bus.', { added: this._pvPct(l.share_added) });
         return `<p class="pv-load ${high ? 'is-warn' : 'field-hint'}">${high ? '<i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ' : ''}${this._esc(words)}${high
-            ? ' ' + this._esc(this._roleHint('pv.load.lower', 'Lower its poll rate later, from its ⋯ → Polling….', 'pv.load.lowerOther', 'An admin can lower its poll rate later.')) : ''}${l.basis ? `<span class="field-hint"> (${this._esc(l.basis)})</span>` : ''}</p>`;
+            ? ' ' + this._esc(this._roleHint('pv.load.lower', 'Lower its poll rate later, from its ⋯ → Polling.', 'pv.load.lowerOther', 'An admin can lower its poll rate later.')) : ''}${l.basis ? `<span class="field-hint"> (${this._esc(l.basis)})</span>` : ''}</p>`;
     },
 
     _pvStatusHtml(view) {

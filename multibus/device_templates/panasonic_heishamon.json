@@ -1,0 +1,818 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "panasonic_heishamon",
+    "kind": "heat_pump",
+    "name": "Panasonic Aquarea with HeishaMon (MQTT)",
+    "vendor": "Panasonic",
+    "model": "Aquarea H, J, K and L series air-to-water heat pumps with a HeishaMon board",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Panasonic Aquarea air-to-water heat pumps read from the MQTT topics of a HeishaMon board on the heat pump's CN-CNT connector. HeishaMon is a community project, not a Panasonic product, and its topics are what this template follows.\n\nSet the broker in HeishaMon's web page, then give this device the base topic set there: panasonic_heat_pump unless it was changed. The rows are main/... and extra/... under it; LWT tells whether the board is online. The board sends a value when it changes and everything again at its full resend interval; values are retained.\n\nK and L series give their powers in the extra topics, older series in the main ones: remove the six rows that stay empty. Topic groups can be switched off in HeishaMon's settings; a group that is off sends nothing. Read only: no command topic is used.\n\nThe addresses are only row numbers; what is read is the topic.",
+    "source_document": "HeishaMon MQTT topics (https://github.com/heishamon/HeishaMon/blob/main/MQTT-Topics.md) and decoding source (https://github.com/heishamon/HeishaMon/tree/main/HeishaMon), read 2026-12-31; cross-read with kamaradclimber/heishamon-homeassistant (https://github.com/kamaradclimber/heishamon-homeassistant)",
+    "protocol": {
+      "transports": [
+        "mqtt"
+      ],
+      "availability": {
+        "topic": "~/LWT",
+        "online": "Online",
+        "offline": "Offline"
+      }
+    },
+    "poll_groups": {
+      "push": {
+        "interval": 60,
+        "description": "sent by the board on change; the interval is only informative"
+      }
+    },
+    "categories": {
+      "status": {
+        "label": "Status",
+        "order": 1
+      },
+      "temperature": {
+        "label": "Temperatures",
+        "order": 2
+      },
+      "water": {
+        "label": "Water circuit",
+        "order": 3
+      },
+      "dhw": {
+        "label": "Domestic hot water",
+        "order": 4
+      },
+      "outdoor": {
+        "label": "Outdoor unit",
+        "order": 5
+      },
+      "compressor": {
+        "label": "Compressor and refrigerant",
+        "order": 6
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 7
+      },
+      "hours": {
+        "label": "Running hours",
+        "order": 8
+      }
+    },
+    "canonical": false,
+    "display": {
+      "glance": [
+        "operating_mode",
+        "outdoor_temp",
+        "supply_temp",
+        "dhw_temp"
+      ]
+    },
+    "registers": [
+      {
+        "address": 1,
+        "name": "heatpump_state",
+        "label": "Heat pump",
+        "unit": "",
+        "data_type": "int16",
+        "category": "status",
+        "poll_group": "push",
+        "topic": "~/main/Heatpump_State",
+        "nan": -1,
+        "enum": {
+          "0": "Off",
+          "1": "On"
+        },
+        "description": "TOP0",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 2,
+        "name": "operating_mode",
+        "label": "Operating mode",
+        "unit": "",
+        "data_type": "int16",
+        "category": "status",
+        "poll_group": "push",
+        "topic": "~/main/Operating_Mode_State",
+        "nan": -1,
+        "enum": {
+          "0": "Heat only",
+          "1": "Cool only",
+          "2": "Auto (heating)",
+          "3": "Hot water only",
+          "4": "Heat and hot water",
+          "5": "Cool and hot water",
+          "6": "Auto (heating) and hot water",
+          "7": "Auto (cooling)",
+          "8": "Auto (cooling) and hot water"
+        },
+        "description": "TOP4",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 3,
+        "name": "error",
+        "label": "Error",
+        "unit": "",
+        "data_type": "string:8",
+        "category": "status",
+        "poll_group": "push",
+        "topic": "~/main/Error",
+        "description": "TOP44, text: No error, or the error code",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 4,
+        "name": "defrost",
+        "label": "Defrost",
+        "unit": "",
+        "data_type": "int16",
+        "category": "status",
+        "poll_group": "push",
+        "topic": "~/main/Defrosting_State",
+        "nan": -1,
+        "enum": {
+          "0": "Off",
+          "1": "On"
+        },
+        "description": "TOP26",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 5,
+        "name": "three_way_valve",
+        "label": "Three-way valve",
+        "unit": "",
+        "data_type": "int16",
+        "category": "status",
+        "poll_group": "push",
+        "topic": "~/main/ThreeWay_Valve_State",
+        "nan": -1,
+        "enum": {
+          "0": "Room",
+          "1": "Hot water"
+        },
+        "description": "TOP20"
+      },
+      {
+        "address": 6,
+        "name": "quiet_level",
+        "label": "Quiet mode level",
+        "unit": "",
+        "data_type": "int16",
+        "category": "status",
+        "poll_group": "push",
+        "topic": "~/main/Quiet_Mode_Level",
+        "nan": -1,
+        "enum": {
+          "0": "Off",
+          "1": "Level 1",
+          "2": "Level 2",
+          "3": "Level 3"
+        },
+        "description": "TOP18"
+      },
+      {
+        "address": 7,
+        "name": "outdoor_temp",
+        "label": "Outside temperature",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "temperature",
+        "poll_group": "push",
+        "topic": "~/main/Outside_Temp",
+        "nan": -128,
+        "description": "TOP14",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 8,
+        "name": "room_temp",
+        "label": "Room temperature",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "temperature",
+        "poll_group": "push",
+        "topic": "~/main/Room_Thermostat_Temp",
+        "nan": -128,
+        "description": "TOP33, from the remote controller"
+      },
+      {
+        "address": 9,
+        "name": "zone1_temp",
+        "label": "Zone 1 temperature",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "temperature",
+        "poll_group": "push",
+        "topic": "~/main/Z1_Temp",
+        "nan": -128,
+        "description": "TOP56"
+      },
+      {
+        "address": 10,
+        "name": "zone2_temp",
+        "label": "Zone 2 temperature",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "temperature",
+        "poll_group": "push",
+        "topic": "~/main/Z2_Temp",
+        "nan": -128,
+        "description": "TOP57, only with two zones"
+      },
+      {
+        "address": 11,
+        "name": "supply_temp",
+        "label": "Water outlet",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "water",
+        "poll_group": "push",
+        "topic": "~/main/Main_Outlet_Temp",
+        "nan": -128,
+        "description": "TOP6",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 12,
+        "name": "return_temp",
+        "label": "Water inlet",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "water",
+        "poll_group": "push",
+        "topic": "~/main/Main_Inlet_Temp",
+        "nan": -128,
+        "description": "TOP5",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 13,
+        "name": "supply_target_temp",
+        "label": "Water outlet target",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "water",
+        "poll_group": "push",
+        "topic": "~/main/Main_Target_Temp",
+        "nan": -128,
+        "description": "TOP7",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 14,
+        "name": "flow",
+        "label": "Water flow",
+        "unit": "l/min",
+        "data_type": "float",
+        "category": "water",
+        "poll_group": "push",
+        "topic": "~/main/Pump_Flow",
+        "description": "TOP1",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 15,
+        "name": "pump_speed",
+        "label": "Pump speed",
+        "unit": "rpm",
+        "data_type": "float",
+        "category": "water",
+        "poll_group": "push",
+        "topic": "~/main/Pump_Speed",
+        "nan": -50,
+        "description": "TOP65"
+      },
+      {
+        "address": 16,
+        "name": "zone1_water_temp",
+        "label": "Zone 1 water",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "water",
+        "poll_group": "push",
+        "topic": "~/main/Z1_Water_Temp",
+        "nan": -128,
+        "description": "TOP36"
+      },
+      {
+        "address": 17,
+        "name": "zone1_water_target_temp",
+        "label": "Zone 1 water target",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "water",
+        "poll_group": "push",
+        "topic": "~/main/Z1_Water_Target_Temp",
+        "nan": -128,
+        "description": "TOP42"
+      },
+      {
+        "address": 18,
+        "name": "zone2_water_temp",
+        "label": "Zone 2 water",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "water",
+        "poll_group": "push",
+        "topic": "~/main/Z2_Water_Temp",
+        "nan": -128,
+        "description": "TOP37, only with two zones"
+      },
+      {
+        "address": 19,
+        "name": "zone2_water_target_temp",
+        "label": "Zone 2 water target",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "water",
+        "poll_group": "push",
+        "topic": "~/main/Z2_Water_Target_Temp",
+        "nan": -128,
+        "description": "TOP43, only with two zones"
+      },
+      {
+        "address": 20,
+        "name": "buffer_temp",
+        "label": "Buffer temperature",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "water",
+        "poll_group": "push",
+        "topic": "~/main/Buffer_Temp",
+        "nan": -128,
+        "description": "TOP46, only with a buffer sensor"
+      },
+      {
+        "address": 21,
+        "name": "dhw_temp",
+        "label": "Hot water temperature",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "dhw",
+        "poll_group": "push",
+        "topic": "~/main/DHW_Temp",
+        "nan": -128,
+        "description": "TOP10",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 22,
+        "name": "dhw_target_temp",
+        "label": "Hot water target",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "dhw",
+        "poll_group": "push",
+        "topic": "~/main/DHW_Target_Temp",
+        "nan": -128,
+        "description": "TOP9"
+      },
+      {
+        "address": 23,
+        "name": "force_dhw",
+        "label": "Forced hot water",
+        "unit": "",
+        "data_type": "int16",
+        "category": "dhw",
+        "poll_group": "push",
+        "topic": "~/main/Force_DHW_State",
+        "nan": -1,
+        "enum": {
+          "0": "Off",
+          "1": "On"
+        },
+        "description": "TOP2"
+      },
+      {
+        "address": 24,
+        "name": "sterilization",
+        "label": "Sterilization",
+        "unit": "",
+        "data_type": "int16",
+        "category": "dhw",
+        "poll_group": "push",
+        "topic": "~/main/Sterilization_State",
+        "nan": -1,
+        "enum": {
+          "0": "Inactive",
+          "1": "Active"
+        },
+        "description": "TOP69"
+      },
+      {
+        "address": 25,
+        "name": "outdoor_pipe_temp",
+        "label": "Outside pipe",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "outdoor",
+        "poll_group": "push",
+        "topic": "~/main/Outside_Pipe_Temp",
+        "nan": -128,
+        "description": "TOP21"
+      },
+      {
+        "address": 26,
+        "name": "fan1_speed",
+        "label": "Fan 1 speed",
+        "unit": "rpm",
+        "data_type": "float",
+        "category": "outdoor",
+        "poll_group": "push",
+        "topic": "~/main/Fan1_Motor_Speed",
+        "nan": -10,
+        "description": "TOP62"
+      },
+      {
+        "address": 27,
+        "name": "fan2_speed",
+        "label": "Fan 2 speed",
+        "unit": "rpm",
+        "data_type": "float",
+        "category": "outdoor",
+        "poll_group": "push",
+        "topic": "~/main/Fan2_Motor_Speed",
+        "nan": -10,
+        "description": "TOP63, only with two fans"
+      },
+      {
+        "address": 28,
+        "name": "compressor_frequency",
+        "label": "Compressor frequency",
+        "unit": "Hz",
+        "data_type": "float",
+        "category": "compressor",
+        "poll_group": "push",
+        "topic": "~/main/Compressor_Freq",
+        "nan": -1,
+        "description": "TOP8",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 29,
+        "name": "compressor_current",
+        "label": "Outdoor unit current",
+        "unit": "A",
+        "data_type": "float",
+        "category": "compressor",
+        "poll_group": "push",
+        "topic": "~/main/Compressor_Current",
+        "valid_min": 0,
+        "description": "TOP67"
+      },
+      {
+        "address": 30,
+        "name": "discharge_temp",
+        "label": "Discharge gas",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "compressor",
+        "poll_group": "push",
+        "topic": "~/main/Discharge_Temp",
+        "nan": -128,
+        "description": "TOP50"
+      },
+      {
+        "address": 31,
+        "name": "indoor_pipe_temp",
+        "label": "Inside pipe",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "compressor",
+        "poll_group": "push",
+        "topic": "~/main/Inside_Pipe_Temp",
+        "nan": -128,
+        "description": "TOP51"
+      },
+      {
+        "address": 32,
+        "name": "inverter_module_temp",
+        "label": "Inverter module",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "compressor",
+        "poll_group": "push",
+        "topic": "~/main/Ipm_Temp",
+        "nan": -128,
+        "description": "TOP55"
+      },
+      {
+        "address": 33,
+        "name": "high_pressure",
+        "label": "High pressure",
+        "unit": "kgf/cm2",
+        "data_type": "float",
+        "category": "compressor",
+        "poll_group": "push",
+        "topic": "~/main/High_Pressure",
+        "valid_min": 0,
+        "description": "TOP64"
+      },
+      {
+        "address": 34,
+        "name": "internal_heater",
+        "label": "Internal backup heater",
+        "unit": "",
+        "data_type": "int16",
+        "category": "status",
+        "poll_group": "push",
+        "topic": "~/main/Internal_Heater_State",
+        "nan": -1,
+        "enum": {
+          "0": "Inactive",
+          "1": "Active"
+        },
+        "description": "TOP60"
+      },
+      {
+        "address": 35,
+        "name": "external_heater",
+        "label": "External heater",
+        "unit": "",
+        "data_type": "int16",
+        "category": "status",
+        "poll_group": "push",
+        "topic": "~/main/External_Heater_State",
+        "nan": -1,
+        "enum": {
+          "0": "Inactive",
+          "1": "Active"
+        },
+        "description": "TOP61"
+      },
+      {
+        "address": 36,
+        "name": "power_consumption_heating",
+        "label": "Electric power, heating",
+        "unit": "W",
+        "data_type": "float",
+        "category": "energy",
+        "poll_group": "push",
+        "topic": "~/main/Heat_Power_Consumption",
+        "nan": -200,
+        "description": "TOP16, in steps of 200 W; empty or not true on K and L series, which use the extra rows",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 37,
+        "name": "power_consumption_cooling",
+        "label": "Electric power, cooling",
+        "unit": "W",
+        "data_type": "float",
+        "category": "energy",
+        "poll_group": "push",
+        "topic": "~/main/Cool_Power_Consumption",
+        "nan": -200,
+        "description": "TOP39, in steps of 200 W; empty or not true on K and L series, which use the extra rows"
+      },
+      {
+        "address": 38,
+        "name": "power_consumption_dhw",
+        "label": "Electric power, hot water",
+        "unit": "W",
+        "data_type": "float",
+        "category": "energy",
+        "poll_group": "push",
+        "topic": "~/main/DHW_Power_Consumption",
+        "nan": -200,
+        "description": "TOP41, in steps of 200 W; empty or not true on K and L series, which use the extra rows"
+      },
+      {
+        "address": 39,
+        "name": "heat_power_heating",
+        "label": "Heat power, heating",
+        "unit": "W",
+        "data_type": "float",
+        "category": "energy",
+        "poll_group": "push",
+        "topic": "~/main/Heat_Power_Production",
+        "nan": -200,
+        "description": "TOP15, in steps of 200 W; empty or not true on K and L series, which use the extra rows",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 40,
+        "name": "heat_power_cooling",
+        "label": "Cooling power",
+        "unit": "W",
+        "data_type": "float",
+        "category": "energy",
+        "poll_group": "push",
+        "topic": "~/main/Cool_Power_Production",
+        "nan": -200,
+        "description": "TOP38, in steps of 200 W; empty or not true on K and L series, which use the extra rows"
+      },
+      {
+        "address": 41,
+        "name": "heat_power_dhw",
+        "label": "Heat power, hot water",
+        "unit": "W",
+        "data_type": "float",
+        "category": "energy",
+        "poll_group": "push",
+        "topic": "~/main/DHW_Power_Production",
+        "nan": -200,
+        "description": "TOP40, in steps of 200 W; empty or not true on K and L series, which use the extra rows"
+      },
+      {
+        "address": 42,
+        "name": "power_consumption_heating_extra",
+        "label": "Electric power, heating (K and L series)",
+        "unit": "W",
+        "data_type": "float",
+        "category": "energy",
+        "poll_group": "push",
+        "topic": "~/extra/Heat_Power_Consumption_Extra",
+        "nan": -1,
+        "description": "XTOP0, topic name of HeishaMon 3.2.3 and newer"
+      },
+      {
+        "address": 43,
+        "name": "power_consumption_cooling_extra",
+        "label": "Electric power, cooling (K and L series)",
+        "unit": "W",
+        "data_type": "float",
+        "category": "energy",
+        "poll_group": "push",
+        "topic": "~/extra/Cool_Power_Consumption_Extra",
+        "nan": -1,
+        "description": "XTOP1, topic name of HeishaMon 3.2.3 and newer"
+      },
+      {
+        "address": 44,
+        "name": "power_consumption_dhw_extra",
+        "label": "Electric power, hot water (K and L series)",
+        "unit": "W",
+        "data_type": "float",
+        "category": "energy",
+        "poll_group": "push",
+        "topic": "~/extra/DHW_Power_Consumption_Extra",
+        "nan": -1,
+        "description": "XTOP2, topic name of HeishaMon 3.2.3 and newer"
+      },
+      {
+        "address": 45,
+        "name": "heat_power_heating_extra",
+        "label": "Heat power, heating (K and L series)",
+        "unit": "W",
+        "data_type": "float",
+        "category": "energy",
+        "poll_group": "push",
+        "topic": "~/extra/Heat_Power_Production_Extra",
+        "nan": -1,
+        "description": "XTOP3, topic name of HeishaMon 3.2.3 and newer"
+      },
+      {
+        "address": 46,
+        "name": "heat_power_cooling_extra",
+        "label": "Cooling power (K and L series)",
+        "unit": "W",
+        "data_type": "float",
+        "category": "energy",
+        "poll_group": "push",
+        "topic": "~/extra/Cool_Power_Production_Extra",
+        "nan": -1,
+        "description": "XTOP4, topic name of HeishaMon 3.2.3 and newer"
+      },
+      {
+        "address": 47,
+        "name": "heat_power_dhw_extra",
+        "label": "Heat power, hot water (K and L series)",
+        "unit": "W",
+        "data_type": "float",
+        "category": "energy",
+        "poll_group": "push",
+        "topic": "~/extra/DHW_Power_Production_Extra",
+        "nan": -1,
+        "description": "XTOP5, topic name of HeishaMon 3.2.3 and newer"
+      },
+      {
+        "address": 48,
+        "name": "operating_hours",
+        "label": "Operating hours",
+        "unit": "h",
+        "data_type": "float",
+        "category": "hours",
+        "poll_group": "push",
+        "topic": "~/main/Operations_Hours",
+        "monotonic": true,
+        "description": "TOP11",
+        "nan": -1
+      },
+      {
+        "address": 49,
+        "name": "compressor_starts",
+        "label": "Starts",
+        "unit": "",
+        "data_type": "float",
+        "category": "hours",
+        "poll_group": "push",
+        "topic": "~/main/Operations_Counter",
+        "monotonic": true,
+        "description": "TOP12",
+        "nan": -1
+      },
+      {
+        "address": 50,
+        "name": "room_heater_hours",
+        "label": "Electric heater hours, room",
+        "unit": "h",
+        "data_type": "float",
+        "category": "hours",
+        "poll_group": "push",
+        "topic": "~/main/Room_Heater_Operations_Hours",
+        "monotonic": true,
+        "description": "TOP90",
+        "nan": -1
+      },
+      {
+        "address": 51,
+        "name": "dhw_heater_hours",
+        "label": "Electric heater hours, hot water",
+        "unit": "h",
+        "data_type": "float",
+        "category": "hours",
+        "poll_group": "push",
+        "topic": "~/main/DHW_Heater_Operations_Hours",
+        "monotonic": true,
+        "description": "TOP91",
+        "nan": -1
+      }
+    ],
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the HeishaMon project's published topics and not yet tried on a device. Compare the first values with the heat pump's own display before you rely on them."
+      },
+      {
+        "level": "info",
+        "text": "Left out because its unit is not certain: low pressure (TOP66)."
+      },
+      {
+        "level": "info",
+        "text": "The heat pump reports these powers itself, in steps of 200 W on the older series: good for a trend, not a meter.",
+        "fields": [
+          "power_consumption_heating",
+          "heat_power_heating"
+        ]
+      }
+    ]
+  }
+}

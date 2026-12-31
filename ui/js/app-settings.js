@@ -87,8 +87,15 @@ Object.assign(JanitzaMonitor.prototype, {
             f.fb = document.getElementById(fb);
             f.root = f.btn && (f.btn.closest('.settings-card') || f.btn.closest('.cfg-panel'));
             if (f.fb && !f.fb.hasAttribute('role')) f.fb.setAttribute('role', 'status');
+            // Save and what it came to, in one bar that follows the reader while there is something to save (MF-10)
+            f.bar = name === 'security' ? null : f.btn && f.btn.parentElement;
+            if (f.bar && !f.bar.querySelector('.sec-dirty')) {
+                f.bar.classList.add('cfg-savebar');
+                f.bar.insertAdjacentHTML('afterbegin', `<span class="sec-dirty" role="status" hidden><span aria-hidden="true">●</span> <span data-i18n="security.unsaved">${this._esc(this.t('security.unsaved', 'Unsaved changes'))}</span></span>`);
+            }
             const edited = ev => {
                 f.dirty = true; f.edits = (f.edits || 0) + 1;
+                this._cfgMark(f);
                 if (ev.target.getAttribute && ev.target.getAttribute('aria-invalid') === 'true') ev.target.removeAttribute('aria-invalid');
             };
             f.root?.addEventListener('input', edited);
@@ -97,7 +104,15 @@ Object.assign(JanitzaMonitor.prototype, {
         return f;
     },
 
+    _cfgMark(f) {
+        if (!f.bar) return;
+        const on = f.dirty && f.state === 'ready' && (!this._isAdminView || this._isAdminView());
+        f.bar.classList.toggle('sec-is-dirty', on);
+        f.bar.querySelector('.sec-dirty').hidden = !on;
+    },
+
     _cfgPaint(f) {
+        this._cfgMark(f);
         if (f.btn) f.btn.disabled = f.busy || f.state !== 'ready';
         if (!f.root) return;
         // what is shown while it is read again is not to be edited: the answer replaces it
@@ -246,6 +261,7 @@ Object.assign(JanitzaMonitor.prototype, {
             if (n === 'security') { this._secDiscard(); continue; }
             if (n === 'site') { this.attrCancel(); continue; }
             this._cfgForm(n).dirty = false;
+            this._cfgMark(this._cfgForm(n));
             if (reload) this.cfgReload(n);
         }
     },
@@ -427,6 +443,8 @@ Object.assign(JanitzaMonitor.prototype, {
 
             this._cfgLoad('general', read('/api/config/general'), ([g]) => {
                 setVal('cfgTimezone', g.timezone || 'Europe/Bucharest');
+                setVal('cfgNtpServer', g.ntp_server || '');
+                setChk('cfgUpdatesCheck', g.updates_check === true);
                 const dl = document.getElementById('tzList');
                 if (dl && !dl.children.length && Array.isArray(g.timezones)) {
                     dl.innerHTML = g.timezones.map(z => `<option value="${this._esc(z)}">`).join('');
@@ -626,7 +644,7 @@ Object.assign(JanitzaMonitor.prototype, {
         this._morph(document.getElementById('secHead'), `<div class="st-head ${cls}">
             <div class="st-head-state">
                 <div class="st-head-title" role="heading" aria-level="3"><i aria-hidden="true" class="bi ${P.warnings ? 'bi-exclamation-triangle-fill st-warn-t' : 'bi-shield-check'}"></i>
-                    ${P.warnings ? this.tn('status.nWarnings', P.warnings, '{n} warnings') : t('security.allGood', 'Security settings in order')}</div>
+                    ${P.warnings ? this.tn('status.nWarnings', P.warnings, '{n} warnings') : t('security.allGood', 'Security settings in order')} ${this._helpBtn('config/security')}</div>
                 <div class="st-head-sub">${t('security.sub', 'Who may reach the gateway, who may sign in, and what it may write.')}</div>
             </div></div>`);
         const pill = (key, icon, label, value, sub) => {
@@ -957,7 +975,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (rb && !rb._wired) { rb._wired = true; rb.addEventListener('click', () => this.loadCanInterfaces()); }
         let data;
         try { data = await this._getJson('/api/can-interfaces'); }
-        catch (e) { el.innerHTML = `<p style="color:var(--danger,#c0392b);">${this._esc(this._errMsg(e))}</p>`; return; }
+        catch (e) { el.innerHTML = `<p style="color:var(--danger-text);">${this._esc(this._errMsg(e))}</p>`; return; }
         const itfs = data.interfaces || [];
         if (!itfs.length) {
             el.innerHTML = this._emptyState({ icon: 'bi-diagram-2', title: this.t('can.none', 'No CAN interfaces on this host'),
@@ -1249,6 +1267,8 @@ Object.assign(JanitzaMonitor.prototype, {
             const val = id => document.getElementById(id)?.value;
             const saved = await this._cfgPost('/api/config/general', {
                 timezone: (val('cfgTimezone') || '').trim(),
+                ntp_server: (val('cfgNtpServer') || '').trim(),
+                updates_check: !!document.getElementById('cfgUpdatesCheck')?.checked,
                 default_colors: {
                     phase_convention: val('cfgPhaseConv') || 'distinct',
                     phase_custom: [val('cfgPhaseC1'), val('cfgPhaseC2'), val('cfgPhaseC3')].filter(Boolean),
@@ -1436,17 +1456,19 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // what a backup does to the rules and the sequences (ADR-0077), a sentence a line
     _backupControlText(res) {
-        const r = res?.rules, s = res?.sequences, out = [];
+        const r = res?.rules, s = res?.sequences, q = res?.quick_actions, out = [];
         if (!r || !s) return '';
         if (!r.in_backup && !s.in_backup) return this.t('backup.noRules', 'This backup holds no rules and no sequences (an older version made it, or it could not read them). Yours stay as they are.');
         const names = l => l.map(x => x.id || x).join(', ');
         const came = [...r.added, ...r.replaced], armed = came.filter(id => r.were_armed.includes(id));
-        const seqs = s.added, refused = [...r.refused, ...s.refused];
+        const seqs = s.added, refused = [...r.refused, ...s.refused, ...(q?.refused || [])];
         if (came.length) out.push(this.t('backup.rulesShadow', 'Rules that arrive in shadow, to be checked and armed by you: {list}.', { list: names(came) }));
         if (armed.length) out.push(this.t('backup.wereArmed', 'Armed when the backup was made: {list}.', { list: names(armed) }));
         if (r.kept_armed.length) out.push(this.t('backup.keptArmed', 'Armed here, so not replaced: {list}.', { list: names(r.kept_armed) }));
         if (seqs.length) out.push(this.t('backup.seqs', 'Sequences added: {list}.', { list: names(seqs) }));
         if (s.kept?.length) out.push(this.t('backup.seqsKept', 'Sequences that are here with other steps, so not replaced: {list}.', { list: names(s.kept) }));
+        if (q?.added.length) out.push(this.t('backup.quick', 'Actions added: {list}.', { list: names(q.added) }));
+        if (q?.kept?.length) out.push(this.t('backup.quickKept', 'Actions that are here with another definition, so not replaced: {list}.', { list: names(q.kept) }));
         if (refused.length) out.push(this.t('backup.refused', 'Left out, because they are not valid: {list}.', { list: names(refused) }));
         return out.join('\n');
     },
@@ -1670,10 +1692,10 @@ Object.assign(JanitzaMonitor.prototype, {
                     message: this.t('snap.restartMsg', 'The configuration is rolled back, but the devices running now still read with the settings from before. Restart the gateway (its container or service): they start with the restored ones.'),
                     confirmLabel: this.t('snap.restartOk', 'Understood, reload the page'),
                 });
-                window.location.reload();
+                this._reload();
                 return;
             }
-            setTimeout(() => window.location.reload(), kept.length ? 8000 : 1200);
+            setTimeout(() => this._reload(), kept.length ? 8000 : 1200);
         } catch (e) {
             if (fb) fb.textContent = '';
             this.showToast('error', this.t('snap.title', 'Snapshots & Rollback'), String(e.message || e));
@@ -1820,13 +1842,14 @@ Object.assign(JanitzaMonitor.prototype, {
         // semantics, focus trap, Escape and focus restore (a11y audit: this
         // was the one modal bypassing the shared machinery)
         this.openModal('snapDiffModal');
+        const mine = this._turn('snapDiffModal');
         try {
             const r = await fetch(`/api/config/snapshots/${encodeURIComponent(id)}/diff`);
             const d = await r.json();
             if (!r.ok) throw new Error(d.detail || r.statusText);
-            body.innerHTML = this._snapDiffHtml(d);
+            if (mine()) body.innerHTML = this._snapDiffHtml(d);
         } catch (e) {
-            body.innerHTML = `<div class="err">${this._esc(String(e.message || e))}</div>`;
+            if (mine()) body.innerHTML = `<div class="err">${this._esc(String(e.message || e))}</div>`;
         }
     },
 

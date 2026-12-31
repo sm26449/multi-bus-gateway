@@ -38,3 +38,17 @@ def test_a_stale_template_save_is_refused(tmp_path):
     assert client.delete("/api/device-templates/rev-tpl").status_code == 200
     # deleted meanwhile: the save does not bring it back unsaid
     assert client.post("/api/device-templates", json=_named("two"), headers={"If-Match": d["etag"]}).status_code == 412
+
+
+@needs_tc
+def test_what_is_inside_every_template_can_be_searched(tmp_path):
+    _cfg, client = make_app(tmp_path)
+    assert client.post("/api/device-templates", json=TPL).status_code == 200
+    got = client.get("/api/device-templates-contents").json()["contents"]
+    assert got["rev-tpl"] == [["voltage", "Voltage", 0]]
+    assert set(got) == {t["id"] for t in client.get("/api/device-templates").json()["templates"]}
+    gx = got["victron_gx_mqtt"]
+    assert any(isinstance(where, str) and where for _n, _l, where in gx)       # a topic, not a made-up address
+    dvm = client.get("/api/device-templates/samsung_dvm_s").json()["device_template"] if "samsung_dvm_s" in got else None
+    if dvm:
+        assert set(dvm["commands"]) <= {row[0] for row in got["samsung_dvm_s"]}

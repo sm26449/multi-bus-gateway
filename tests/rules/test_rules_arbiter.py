@@ -189,7 +189,7 @@ def test_the_channel_protection_holds_an_outside_start_too(tmp_path):
 def test_two_limits_on_a_min_channel_send_the_lowest(tmp_path):
     inv = _Inverter(sf=-2)
     cfg, app, client, clock_, rt = _rule_app(tmp_path, {'pv-u1': inv})
-    client.delete("/api/rules/ov-u1")
+    client.delete("/api/rules/ov-inv1")
     base = {'mode': 'armed', 'target': {'device': 'pv-u1', 'command': 'power_limit'}, 'kind': 'condition',
             'when': ALWAYS, 'else': None, 'params': {'revert_s': 0},
             'timing': {'every_s': 2, 'debounce': 1, 'min_interval_s': 0, 'reassert_s': 0}}
@@ -218,7 +218,7 @@ def test_a_device_that_does_not_answer_does_not_hold_the_rules_or_other_devices(
         return real(*a, **k)
     inv_slow.write = stuck
     cfg, app, client, clock_, rt = _rule_app(tmp_path, {'pv-u1': inv_ok, 'pv-u2': inv_slow})
-    client.delete("/api/rules/ov-u1")
+    client.delete("/api/rules/ov-inv1")
     base = {'mode': 'armed', 'kind': 'condition', 'when': ALWAYS, 'else': None, 'params': {'revert_s': 0},
             'then': {'params': {'value': 60}},
             'timing': {'every_s': 2, 'debounce': 1, 'min_interval_s': 0, 'reassert_s': 0}}

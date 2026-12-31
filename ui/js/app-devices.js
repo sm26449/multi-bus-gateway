@@ -444,9 +444,9 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async runDiscover(btn) {
         const method = document.getElementById('discoverMethod')?.value || 'modbus';
-        const box = document.getElementById('discoverResult');
+        const box = document.getElementById('discoverResult'), mine = this._turn('discoverModal');
         const busy = () => { if (box) box.innerHTML = `<div class="settings-card" style="padding:12px;color:var(--text-secondary);"><i aria-hidden="true" class="bi bi-arrow-repeat spin"></i> ${this.t('devices.scanning', 'Scanning…')}</div>`; };
-        const err = (m) => { if (box) box.innerHTML = `<div class="settings-card" style="padding:12px;color:var(--danger-text,#c0392b);">${this._esc(m)}</div>`; };
+        const err = (m) => { if (box && mine()) box.innerHTML = `<div class="settings-card" style="padding:12px;color:var(--danger-text,#c0392b);">${this._esc(m)}</div>`; };
         const orig = btn ? btn.innerHTML : '';
         if (btn) { btn.disabled = true; btn.innerHTML = '<i aria-hidden="true" class="bi bi-arrow-repeat spin"></i>'; }
         try {
@@ -463,7 +463,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     }) });
                 const d = await r.json().catch(() => ({}));
                 if (!r.ok) { err(this._respError(r, d)); return; }
-                this._renderModbusScan(d);
+                if (mine()) this._renderModbusScan(d);
             } else if (method === 'esphome') {
                 const cidr = (document.getElementById('discoverEspCidr')?.value || '').trim();
                 if (!cidr) { err(this.t('devices.discoverNoCidr', 'Enter a network range (CIDR) to scan.')); return; }
@@ -476,7 +476,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     }) });
                 const d = await r.json().catch(() => ({}));
                 if (!r.ok) { err(this._respError(r, d)); return; }
-                this._renderEsphomeScan(d);
+                if (mine()) this._renderEsphomeScan(d);
             } else {
                 const host = (document.getElementById('discoverHost')?.value || '').trim();
                 if (!host) { err(this.t('devices.discoverNoHost', 'Enter a host / IP to scan.')); return; }
@@ -484,7 +484,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 const r = await fetch('/api/fronius/discover?host=' + encodeURIComponent(host));
                 const d = await r.json().catch(() => ({}));
                 if (!r.ok) { err(this._respError(r, d)); return; }
-                this._renderDiscoverResult(d, host);
+                if (mine()) this._renderDiscoverResult(d, host);
             }
         } catch (e) { err(this._errMsg(e)); }
         finally { if (btn) { btn.disabled = false; btn.innerHTML = orig; } }
@@ -1001,7 +1001,7 @@ Object.assign(JanitzaMonitor.prototype, {
         // (Data), what it is told — read-only (Setup), what to look at when it
         // misbehaves (Diagnose). Editing is not a tab: ⋯ or E (ADR-0031 §3)
         const offMon = d.enabled ? '' : t('ddv.offMonitor', 'Polling is off for this device: enable it to view live values.');
-        const offInf = d.influxdb_enabled ? '' : this._roleHint('ddv.offInflux', 'The InfluxDB output is off for this device: switch it on from ⋯ → Outputs….', 'ddv.offInfluxOther', 'The InfluxDB output is off for this device: an admin switches it on.');
+        const offInf = d.influxdb_enabled ? '' : this._roleHint('ddv.offInflux', 'The InfluxDB output is off for this device: switch it on from ⋯ → Outputs.', 'ddv.offInfluxOther', 'The InfluxDB output is off for this device: an admin switches it on.');
         const tabs = [
             ['overview', 'bi-grid-1x2', t('devices.tab.overview', 'Overview')],
             ['history', 'bi-clock-history', t('nav.history', 'History'), offInf],
@@ -1035,7 +1035,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     <span class="ddv-name" title="${this._esc(d.name)}">${this._kindIconHtml ? this._kindIconHtml(e.type || e.kind) : ''}${this._esc(d.name)}</span>
                     <span class="dev-chip">${this._esc(s.id)}</span></nav>`
                 : `<span class="ddv-name" title="${this._esc(d.name)}">${this._kindIconHtml ? this._kindIconHtml(e.type || e.kind) : ''}${this._esc(d.name)}</span>
-                <span class="dev-chip">${this._esc(s.id)}</span>`}</h2>
+                <span class="dev-chip">${this._esc(s.id)}</span>`}${this._helpBtn('device')}</h2>
             <div class="header-actions">
                 <button type="button" class="btn btn-ghost btn-sm ddv-usedby" id="ddvUsedByBadge" hidden ${this._act('usedByOpen', ['device', s.id, 'usedby'])}><i aria-hidden="true" class="bi bi-diagram-2"></i> <span></span></button>
                 <span class="ddv-head-actions" id="ddvHeadActions">${this._ddvHeadHtml(e)}</span>
@@ -1307,7 +1307,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 ${window.CmdBindingModel.channels(cmds).map(ch => `
                 <section class="cb-group" data-channel-group="${this._esc(ch.cid)}">
                 ${ch.cmds.map((c, _, all) => `
-                <div class="cmd-card" data-cmd="${this._esc(c.name)}" style="border:1px solid var(--border,#e5e7eb);border-radius:8px;padding:12px;margin-bottom:12px;${c.enabled ? '' : 'opacity:.75;'}">
+                <div class="cmd-card${c.enabled ? '' : ' not-live'}" data-cmd="${this._esc(c.name)}" style="border:1px solid var(--border,#e5e7eb);border-radius:8px;padding:12px;margin-bottom:12px;">
                     <div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin-bottom:8px;">
                         <b>${this._esc(this._labelWord(c.label || c.name, c.name))}</b> <span class="dev-chip">${this._esc(c.name)}</span>
                         ${c.alias ? `<span class="field-hint">= ${this._esc(c.alias.command)} ${this._esc(this._cmdSaid(cmds.find(x => x.name === c.alias.command) || {}, c.alias.params))}</span>` : ''}
@@ -1320,7 +1320,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     ${c.enabled ? '' : `<div class="field-hint" style="margin-bottom:8px;">${!standalone
                         ? t('commands.enableHint', 'Tick it under Commands in the group editor of the installation.')
                         : editing ? t('commands.enableHintDevice', 'Test shows what it would write without writing. Tick “Enabled on this device” to allow Run, the API and MQTT.')
-                        : this._roleHint('commands.enableHintView', 'Test shows what it would write without writing. It is enabled from ⋯ → Commands & bindings….', 'commands.enableHintOther', 'Test shows what it would write without writing. An admin enables it.')}</div>`}
+                        : this._roleHint('commands.enableHintView', 'Test shows what it would write without writing. It is enabled from ⋯ → Commands & bindings.', 'commands.enableHintOther', 'Test shows what it would write without writing. An admin enables it.')}</div>`}
                     ${this._cbSettingsHtml(c, c === (all.find(x => !x.alias) || all[0]) ? ch : null, cbCtx)}
                     ${c.writes && c.writes.length ? `<div class="field-hint" style="margin-bottom:8px;">${t('commands.writes', 'Writes')}: ${c.writes.map(w => `<code>${this._esc(w.register)}</code>`).join(', ')}${c.guard && c.guard.length ? ` · ${t('commands.guarded', 'only if')} ${c.guard.map(g => `<code>${this._cmdGuardText(g)}</code>`).join(', ')}` : ''}${c.verify && c.verify.length ? ` · ${t('commands.verifies', 'verifies')} ${c.verify.map(g => `<code>${this._esc(g.read)}</code>`).join(', ')}` : ''}</div>` : ''}
                     ${this._cmdFormHtml(c, `dcmd_${c.name}`)}
@@ -1485,6 +1485,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const said = this._cmdSaid(cmd, read.params);
         // who holds the channel now (asked again: it changes on its own)
         const chans = dryRun ? (this._devChans || []) : await this._refreshDeviceChannels(id);
+        if (this._devDetail?.id !== id) return;             // another device's page meanwhile: nothing to confirm there
         const ch = (chans || []).find(x => (x.commands || []).includes(name));
         let pause = '';
         if (!dryRun && ch?.safety_holder) {
@@ -1515,6 +1516,7 @@ Object.assign(JanitzaMonitor.prototype, {
         out.innerHTML = t('common.loading', 'Loading…');
         const r = await this._postCommand(`/api/devices/${encodeURIComponent(id)}/commands/${encodeURIComponent(name)}${dryRun ? '/dry-run' : ''}`, read.params, id);
         out.innerHTML = r._gate ? `<span class="text-danger">${this._esc(r._gate)}</span>` : this._cmdResultHtml(r, false);
+        if (this._devDetail?.id !== id) return;
         if (!dryRun && !r._gate) {
             if (r.status === 'success') this._cmdUnchoose(cmd, `dcmd_${name}`);
             await this._initDeviceCommands(id);
@@ -1610,7 +1612,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 return `<tr style="font-variant-numeric:tabular-nums;">
                   <td style="padding-right:14px;"><b>${this._esc(g.name || '')}</b></td>
                   <td style="padding-right:14px;">${g.interval ?? '—'}s</td>
-                  <td style="padding-right:14px;${over ? 'color:var(--danger,#ef4444);font-weight:600;' : ''}">${g.cycle_s != null ? g.cycle_s + 's' : '—'}</td>
+                  <td style="padding-right:14px;${over ? 'color:var(--danger-text);font-weight:600;' : ''}">${g.cycle_s != null ? g.cycle_s + 's' : '—'}</td>
                   <td style="padding-right:14px;">${g.reads ?? '—'}</td>
                   <td style="padding-right:14px;${g.overruns ? 'color:var(--warning-text,#8a5a00);font-weight:600;' : ''}">${g.overruns ?? 0}</td>
                   <td>${g.age_s != null ? this._span(g.age_s) : '—'}</td></tr>`;
@@ -2022,7 +2024,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 r.protocol === 'rtu_tap' ? t('endpoints.listening', 'listening')
                     : r.interval_s != null ? `${t('endpoints.every', 'every')} ${r.interval_s} s` : null,
                 r.latency_ms != null ? `~${Math.round(r.latency_ms)} ms` : null,
-                r.fail_pct_5m != null && !asleep ? `${r.fail_pct_5m} % ${t('endpoints.failed5m', 'failed (5 min)')}` : null,
+                r.fail_pct_5m != null && !asleep && r.status !== 'asleep' ? `${r.fail_pct_5m} % ${t('endpoints.failed5m', 'failed (5 min)')}` : null,
                 `${t('devices.provides', 'provides')} ${r.provides} ${t('endpoints.srcFields', 'fields')}`,
             ].filter(Boolean);
             return `<div class="read-via" data-read-via="${this._esc(r.id)}">
@@ -2048,7 +2050,7 @@ Object.assign(JanitzaMonitor.prototype, {
             <td style="padding:8px 10px 8px 0;white-space:nowrap;">${r.interval_s != null ? `${r.interval_s} s` : '—'}</td>
             <td style="padding:8px 10px 8px 0;white-space:nowrap;">${r.stale_after_s ? `${r.stale_after_s} s` : t('endpoints.never', 'never')}</td>
             <td style="padding:8px 10px 8px 0;white-space:nowrap;font-variant-numeric:tabular-nums;">${r.provides} / ${r.registers}</td>
-            <td style="padding:8px 0;white-space:nowrap;font-variant-numeric:tabular-nums;">${this._esc(DeviceState.word(this._srcState(r.status, (s.entry || {}).asleep), t))}${r.latency_ms != null ? ` · ${Math.round(r.latency_ms)} ms` : ''}${r.fail_pct_5m && !(s.entry || {}).asleep ? ` · <span style="color:var(--danger-text,#c0392b);">${r.fail_pct_5m} % ${t('endpoints.failed5m', 'failed (5 min)')}</span>` : ''}</td>
+            <td style="padding:8px 0;white-space:nowrap;font-variant-numeric:tabular-nums;">${this._esc(DeviceState.word(this._srcState(r.status, (s.entry || {}).asleep), t))}${r.latency_ms != null ? ` · ${Math.round(r.latency_ms)} ms` : ''}${r.fail_pct_5m && !(s.entry || {}).asleep && r.status !== 'asleep' ? ` · <span style="color:var(--danger-text,#c0392b);">${r.fail_pct_5m} % ${t('endpoints.failed5m', 'failed (5 min)')}</span>` : ''}</td>
         </tr>`).join('');
         return `
         <div class="settings-card">

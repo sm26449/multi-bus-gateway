@@ -12,7 +12,7 @@
     display: grid;
     grid-template-columns: 300px minmax(0, 1fr);
     gap: 16px;
-    height: calc(100vh - 200px);
+    height: calc(100vh - 133px);      /* to the page's edge: header, status line and the page's padding off */
 }
 
 .monitor-sidebar {
@@ -309,7 +309,7 @@
     .monitor-content { order: -1; }
 
     .monitor-sidebar {
-        max-height: 300px;
+        max-height: max(420px, 62vh);      /* its own head takes 180: at 300 the list showed four values */
         order: 1;
     }
 
@@ -334,7 +334,6 @@
 .graph-controls .cbx.view-device-sel { flex: 0 1 320px; min-width: 0; }
 .graph-controls > select.input-sm { flex: 0 1 140px; width: auto; min-width: 100px; }
 .graph-toolbar :is(.btn, .input) { min-height: 36px; }
-@media (max-width: 768px) { .graph-toolbar :is(.btn, .input) { min-height: 40px; } }
 
 /* ==================== HISTORY REGISTER PICKER ==================== */
 .hist-item {

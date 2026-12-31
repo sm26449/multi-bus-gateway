@@ -64,7 +64,7 @@ def test_a_rule_says_what_it_reads_that_is_not_here_and_only_an_armed_one_is_ref
     assert r.status_code == 200, r.text
     listed = {x['id']: x for x in client.get("/api/rules").json()['rules']}
     assert listed['gone']['inputs'][0]['problem'] == 'no_device'
-    assert listed['ov-u1']['inputs'] == []
+    assert listed['ov-inv1']['inputs'] == []
     # … but it cannot be armed: it could only ever be stale
     r = client.post("/api/rules/gone/mode", json={'mode': 'armed'})
     assert r.status_code == 422 and "no device or installation 'nosuch'" in r.text and 'shadow' in r.text
@@ -123,7 +123,7 @@ def test_the_names_are_never_looked_up_under_the_rules_lock(tmp_path):
         return None
     rt._fields_of = fields_of
     client.get("/api/rules")
-    client.put("/api/rules/ov-u1", json=dict(OV, label='x', stale_after_s=61))
+    client.put("/api/rules/ov-inv1", json=dict(OV, label='x', stale_after_s=61))
     client.post("/api/rules/validate", json=OV)
     assert held and not any(held)
 
@@ -163,6 +163,6 @@ def test_a_hyphenated_device_that_went_away_reads_as_before_with_the_reason_name
     try:
         rt.load()
         assert "'pv-u2' is not a device or installation" in rt.errors['h']
-        assert 'ov-u1' not in rt.errors
+        assert 'ov-inv1' not in rt.errors
     finally:
         expressions.set_device_ids_provider(before)

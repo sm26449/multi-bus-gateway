@@ -448,7 +448,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     <div class="tooltip-row">
                         <span class="tooltip-color" style="background:${info.color}"></span>
                         <span class="tooltip-name">${this._esc(this._labelWord(info.name, info.field))}</span>
-                        <span class="tooltip-value">${closest.value.toFixed(2)} ${this._esc(info.unit)}</span>
+                        <span class="tooltip-value">${this._esc(closest.text ?? closest.value.toFixed(2))} ${this._esc(info.unit)}</span>
                     </div>
                 `);
             }
@@ -621,6 +621,12 @@ Object.assign(JanitzaMonitor.prototype, {
         }
     },
 
+    // a cell of the table: a time as it is written, a number with its decimals
+    _monText(v, text = typeof v?.value === 'string' ? v.value : undefined) {
+        const num = this._liveNum(v);
+        return num === null ? '--' : text ?? num.toFixed(3);
+    },
+
     updateMonitorTable() {
         const tbody = document.getElementById('monitorTableBody');
         if (!tbody) return;
@@ -633,10 +639,9 @@ Object.assign(JanitzaMonitor.prototype, {
         let html = '';
         const vals = this._monValMap(), held = this._heldDev(this._viewDeviceId());
         for (const [address, info] of Object.entries(this.monitorData)) {
-            const current = vals[address]?.value;
-            const currentDisplay = typeof current === 'number' ? current.toFixed(3) : '--';
-            const minDisplay = info.min !== null ? info.min.toFixed(3) : '--';
-            const maxDisplay = info.max !== null ? info.max.toFixed(3) : '--';
+            const currentDisplay = this._monText(vals[address]);
+            const minDisplay = this._monText(info.min, info.minText);
+            const maxDisplay = this._monText(info.max, info.maxText);
 
             html += `
                 <tr data-address="${address}">
@@ -644,9 +649,9 @@ Object.assign(JanitzaMonitor.prototype, {
                         <div class="color-dot" style="background: ${info.color}"></div>
                     </td>
                     <td>${this._esc(this._labelWord(info.name, info.field))}</td>
-                    <td class="value-cell ${held ? 'held-value' : ''}">${currentDisplay}</td>
-                    <td class="min-cell">${minDisplay}</td>
-                    <td class="max-cell">${maxDisplay}</td>
+                    <td class="value-cell ${held ? 'held-value' : ''}">${this._esc(currentDisplay)}</td>
+                    <td class="min-cell">${this._esc(minDisplay)}</td>
+                    <td class="max-cell">${this._esc(maxDisplay)}</td>
                     <td class="unit-cell">${this._esc(info.unit)}</td>
                     <td class="actions-cell">
                         <button type="button" class="btn-action btn-remove" data-address="${address}" ${this._ib(this.t('common.remove', 'Remove'), this._labelWord(info.name, info.field))}><i aria-hidden="true" class="bi bi-x-lg"></i></button>
@@ -689,14 +694,15 @@ Object.assign(JanitzaMonitor.prototype, {
         const vals = this._monValMap();
 
         for (const [address, info] of Object.entries(this.monitorData)) {
-            const value = vals[address]?.value;
+            const value = this._liveNum(vals[address]), raw = vals[address]?.value;
+            const text = typeof raw === 'string' ? raw : undefined;
             const ts = vals[address]?.ts;
 
             // a reading once: a device that went silent draws no more line (AUD-UI-6)
-            if (typeof value === 'number' && (ts == null || ts !== info.lastTs)) {
+            if (value !== null && (ts == null || ts !== info.lastTs)) {
                 info.lastTs = ts;
                 // Add data point
-                info.data.push({ time: now, value: value });
+                info.data.push({ time: now, value, text });
 
                 // the last 120 readings, or two minutes when it is read
                 // faster than once a second (REL-1)
@@ -707,10 +713,10 @@ Object.assign(JanitzaMonitor.prototype, {
 
                 // Update min/max
                 if (info.min === null || value < info.min) {
-                    info.min = value;
+                    info.min = value; info.minText = text;
                 }
                 if (info.max === null || value > info.max) {
-                    info.max = value;
+                    info.max = value; info.maxText = text;
                 }
             }
         }
@@ -1025,20 +1031,19 @@ Object.assign(JanitzaMonitor.prototype, {
             const tr = tbody.querySelector(`tr[data-address="${address}"]`);
             if (!tr) continue;
 
-            const current = vals[address]?.value;
             const currentCell = tr.querySelector('.value-cell');
             const minCell = tr.querySelector('.min-cell');
             const maxCell = tr.querySelector('.max-cell');
 
             currentCell?.classList.toggle('held-value', !!held);
-            if (currentCell && typeof current === 'number') {
-                currentCell.textContent = current.toFixed(3);
+            if (currentCell && this._liveNum(vals[address]) !== null) {
+                currentCell.textContent = this._monText(vals[address]);
             }
             if (minCell && info.min !== null) {
-                minCell.textContent = info.min.toFixed(3);
+                minCell.textContent = this._monText(info.min, info.minText);
             }
             if (maxCell && info.max !== null) {
-                maxCell.textContent = info.max.toFixed(3);
+                maxCell.textContent = this._monText(info.max, info.maxText);
             }
         }
     },

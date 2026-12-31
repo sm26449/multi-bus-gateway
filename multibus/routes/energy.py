@@ -22,7 +22,9 @@ REQUEST time (never captured in build) — /api/config/apply may rebind it.
 from __future__ import annotations
 
 import asyncio
-from typing import Dict
+import threading
+from functools import partial
+from typing import Dict, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import Response
@@ -30,7 +32,10 @@ from fastapi.responses import Response
 from .. import write_guard
 
 from ..devices.energy_overview import is_daily
-from ._shared import device_influx, influx_failed
+from multibus.core import clock
+from multibus.core.csv_cells import STYLES, attachment
+from multibus.outputs import history_csv, history_export
+from ._shared import device_influx, history_db, influx_failed
 
 # Energy fields are cumulative counters (Wh/varh/VAh). Different meters expose
 # different ones, so the Energy tab reads the DEVICE's own selection instead of
@@ -132,9 +137,14 @@ def build(ctx) -> APIRouter:
                              device: str = Query(default="")):
         """Energy for a calendar month: monthly totals (deltas of the device's
         cumulative counters) + a per-day breakdown, from InfluxDB."""
-        influxdb_publisher = ctx.influxdb_publisher          # request-time (rebindable)
-        if influxdb_publisher is None or not influxdb_publisher.config.enabled:
-            raise HTTPException(status_code=503, detail="InfluxDB not enabled")
+        res = await asyncio.to_thread(_question(device), year, month)
+        if "error" in res:
+            raise influx_failed(res)
+        return res
+
+    def _question(device: str):
+        """(year, month) → the report of this device's counters."""
+        influxdb_publisher = history_db(ctx)
         regs = _energy_regs(device)
         try:
             bucket, device_tag = device_influx(config, device)
@@ -146,10 +156,29 @@ def build(ctx) -> APIRouter:
         raw = config.get_raw_device(dev.id) if dev is not None else None
         marks = [m['ts'] for m in ((raw or {}).get('energy_counter_resets') or [])
                  if isinstance(m, dict) and isinstance(m.get('ts'), (int, float))]
-        res = await asyncio.to_thread(influxdb_publisher.energy_report, year, month, regs,
-                                      tz, bucket, device_tag, marks)
-        if "error" in res:
-            raise influx_failed(res)
-        return res
+        return lambda year, month: influxdb_publisher.energy_report(year, month, regs, tz, bucket, device_tag, marks)
+
+    @r.get("/api/energy.csv")
+    async def energy_csv(year: int = Query(..., ge=1970, le=2200), month: Optional[int] = Query(None, ge=1, le=12),
+                         by: str = Query("day"), device: str = Query(default=""), format: str = Query("csv")):  # noqa: A002
+        """The Energy page's figures as a file (ADR-0091): a month, or a whole year without ``month``, a row per
+        day or per month (``by``). ``format`` as for ``/api/history.csv``. An unknown figure is an empty cell."""
+        wrong = [f"{k} must be one of {', '.join(of)}" for k, v, of in (("by", by, ("day", "month")), ("format", format, STYLES)) if v not in of]
+        now = clock.local()
+        months = [m for m in ([month] if month else range(1, 13)) if (year, m) <= (now.year, now.month)]
+        if not months:
+            wrong.append("that month has not begun yet")
+        if wrong:
+            raise HTTPException(status_code=422, detail={"errors": wrong})
+        ask, got, gentle = _question(device), [], history_export.Gentle(threading.Event())
+        for m in months:                                 # in the one line all exports stand in
+            res = await asyncio.get_running_loop().run_in_executor(history_export.WORKER, gentle, partial(ask, year, m))
+            if "error" in res:
+                raise influx_failed(res)
+            got.append(res)
+        if not got[0]["totals"]:
+            raise HTTPException(status_code=422, detail={"errors": ["no energy counter is totalled for this device"], "code": "no_counters"})
+        return Response(history_csv.energy(STYLES[format], by, got), media_type="text/csv; charset=utf-8",
+                        headers=attachment("energy", _energy_device(device), f"{year}-{month:02d}" if month else year, f"by-{by}"))
 
     return r

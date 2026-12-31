@@ -1,0 +1,397 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "shelly_em1",
+    "kind": "meter",
+    "name": "Shelly Pro EM / EM Gen3 single-phase meters (HTTP)",
+    "vendor": "Shelly",
+    "model": "Pro EM-50, EM Gen3, Pro 3EM in the monophase profile",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Shelly current-transformer meters whose channels are independent single-phase meters (components em1:N and em1data:N), read over their local HTTP RPC: one GET of /rpc/Shelly.GetStatus on port 80 gives all channels, so the device costs one request per interval. No cloud account is needed.\n\nPro EM-50 and EM Gen3 have channels 1 and 2; a Pro 3EM in the monophase profile has 1 to 3. Channel 1 here is em1:0 in the device. Rows of a channel the device does not have stay empty: remove them. A Pro 3EM in its factory (triphase) profile needs shelly_pro_3em instead.\n\nLocal access must be without a password: this source does not do the digest authentication of these devices.\n\nThe addresses are only row numbers; what is read is the JSON path. Power is plus for import when the current transformer points the right way.",
+    "source_document": "Shelly Gen2+ device API documentation, version 1.0, read 2026-12-31, EM1 (https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/EM1), EM1Data (https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/EM1Data); cross-read with the Home Assistant shelly integration (https://github.com/home-assistant/core/blob/dev/homeassistant/components/shelly/sensor.py) and evcc (https://github.com/evcc-io/evcc/blob/master/meter/shelly/gen2.go)",
+    "protocol": {
+      "transports": [
+        "http"
+      ],
+      "http": {
+        "path": "/rpc/Shelly.GetStatus"
+      }
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 5,
+        "description": "everything, in one request"
+      }
+    },
+    "categories": {
+      "power_active": {
+        "label": "Active power",
+        "order": 1
+      },
+      "current": {
+        "label": "Current",
+        "order": 2
+      },
+      "voltage": {
+        "label": "Voltage",
+        "order": 3
+      },
+      "energy_active": {
+        "label": "Active energy",
+        "order": 4
+      },
+      "power_factor": {
+        "label": "Power factor",
+        "order": 5
+      },
+      "power_apparent": {
+        "label": "Apparent power",
+        "order": 6
+      },
+      "frequency": {
+        "label": "Frequency",
+        "order": 7
+      },
+      "diagnostic": {
+        "label": "Diagnostics",
+        "order": 8
+      }
+    },
+    "canonical": false,
+    "display": {
+      "glance": [
+        "power_active_ch1",
+        "power_active_ch2"
+      ],
+      "hero": [
+        "power_active_ch1"
+      ]
+    },
+    "registers": [
+      {
+        "address": 1,
+        "name": "power_active_ch1",
+        "label": "Channel 1: active power",
+        "unit": "W",
+        "data_type": "float",
+        "category": "power_active",
+        "poll_group": "fast",
+        "json_path": "em1:0.act_power",
+        "description": "em1:0 act_power",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 2,
+        "name": "voltage_ch1",
+        "label": "Channel 1: voltage",
+        "unit": "V",
+        "data_type": "float",
+        "category": "voltage",
+        "poll_group": "fast",
+        "json_path": "em1:0.voltage",
+        "description": "em1:0 voltage"
+      },
+      {
+        "address": 3,
+        "name": "current_ch1",
+        "label": "Channel 1: current",
+        "unit": "A",
+        "data_type": "float",
+        "category": "current",
+        "poll_group": "fast",
+        "json_path": "em1:0.current",
+        "description": "em1:0 current"
+      },
+      {
+        "address": 4,
+        "name": "power_apparent_ch1",
+        "label": "Channel 1: apparent power",
+        "unit": "VA",
+        "data_type": "float",
+        "category": "power_apparent",
+        "poll_group": "fast",
+        "json_path": "em1:0.aprt_power",
+        "description": "em1:0 aprt_power"
+      },
+      {
+        "address": 5,
+        "name": "power_factor_ch1",
+        "label": "Channel 1: power factor",
+        "unit": "",
+        "data_type": "float",
+        "category": "power_factor",
+        "poll_group": "fast",
+        "json_path": "em1:0.pf",
+        "description": "em1:0 pf"
+      },
+      {
+        "address": 6,
+        "name": "frequency_ch1",
+        "label": "Channel 1: frequency",
+        "unit": "Hz",
+        "data_type": "float",
+        "category": "frequency",
+        "poll_group": "fast",
+        "json_path": "em1:0.freq",
+        "description": "em1:0 freq"
+      },
+      {
+        "address": 7,
+        "name": "energy_active_import_ch1",
+        "label": "Channel 1: active energy import",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "em1data:0.total_act_energy",
+        "monotonic": true,
+        "description": "em1data:0 total_act_energy",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 8,
+        "name": "energy_active_export_ch1",
+        "label": "Channel 1: active energy export",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "em1data:0.total_act_ret_energy",
+        "monotonic": true,
+        "description": "em1data:0 total_act_ret_energy"
+      },
+      {
+        "address": 9,
+        "name": "power_active_ch2",
+        "label": "Channel 2: active power",
+        "unit": "W",
+        "data_type": "float",
+        "category": "power_active",
+        "poll_group": "fast",
+        "json_path": "em1:1.act_power",
+        "description": "em1:1 act_power",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 10,
+        "name": "voltage_ch2",
+        "label": "Channel 2: voltage",
+        "unit": "V",
+        "data_type": "float",
+        "category": "voltage",
+        "poll_group": "fast",
+        "json_path": "em1:1.voltage",
+        "description": "em1:1 voltage"
+      },
+      {
+        "address": 11,
+        "name": "current_ch2",
+        "label": "Channel 2: current",
+        "unit": "A",
+        "data_type": "float",
+        "category": "current",
+        "poll_group": "fast",
+        "json_path": "em1:1.current",
+        "description": "em1:1 current"
+      },
+      {
+        "address": 12,
+        "name": "power_apparent_ch2",
+        "label": "Channel 2: apparent power",
+        "unit": "VA",
+        "data_type": "float",
+        "category": "power_apparent",
+        "poll_group": "fast",
+        "json_path": "em1:1.aprt_power",
+        "description": "em1:1 aprt_power"
+      },
+      {
+        "address": 13,
+        "name": "power_factor_ch2",
+        "label": "Channel 2: power factor",
+        "unit": "",
+        "data_type": "float",
+        "category": "power_factor",
+        "poll_group": "fast",
+        "json_path": "em1:1.pf",
+        "description": "em1:1 pf"
+      },
+      {
+        "address": 14,
+        "name": "frequency_ch2",
+        "label": "Channel 2: frequency",
+        "unit": "Hz",
+        "data_type": "float",
+        "category": "frequency",
+        "poll_group": "fast",
+        "json_path": "em1:1.freq",
+        "description": "em1:1 freq"
+      },
+      {
+        "address": 15,
+        "name": "energy_active_import_ch2",
+        "label": "Channel 2: active energy import",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "em1data:1.total_act_energy",
+        "monotonic": true,
+        "description": "em1data:1 total_act_energy",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 16,
+        "name": "energy_active_export_ch2",
+        "label": "Channel 2: active energy export",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "em1data:1.total_act_ret_energy",
+        "monotonic": true,
+        "description": "em1data:1 total_act_ret_energy"
+      },
+      {
+        "address": 17,
+        "name": "power_active_ch3",
+        "label": "Channel 3: active power",
+        "unit": "W",
+        "data_type": "float",
+        "category": "power_active",
+        "poll_group": "fast",
+        "json_path": "em1:2.act_power",
+        "description": "em1:2 act_power",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 18,
+        "name": "voltage_ch3",
+        "label": "Channel 3: voltage",
+        "unit": "V",
+        "data_type": "float",
+        "category": "voltage",
+        "poll_group": "fast",
+        "json_path": "em1:2.voltage",
+        "description": "em1:2 voltage"
+      },
+      {
+        "address": 19,
+        "name": "current_ch3",
+        "label": "Channel 3: current",
+        "unit": "A",
+        "data_type": "float",
+        "category": "current",
+        "poll_group": "fast",
+        "json_path": "em1:2.current",
+        "description": "em1:2 current"
+      },
+      {
+        "address": 20,
+        "name": "power_apparent_ch3",
+        "label": "Channel 3: apparent power",
+        "unit": "VA",
+        "data_type": "float",
+        "category": "power_apparent",
+        "poll_group": "fast",
+        "json_path": "em1:2.aprt_power",
+        "description": "em1:2 aprt_power"
+      },
+      {
+        "address": 21,
+        "name": "power_factor_ch3",
+        "label": "Channel 3: power factor",
+        "unit": "",
+        "data_type": "float",
+        "category": "power_factor",
+        "poll_group": "fast",
+        "json_path": "em1:2.pf",
+        "description": "em1:2 pf"
+      },
+      {
+        "address": 22,
+        "name": "frequency_ch3",
+        "label": "Channel 3: frequency",
+        "unit": "Hz",
+        "data_type": "float",
+        "category": "frequency",
+        "poll_group": "fast",
+        "json_path": "em1:2.freq",
+        "description": "em1:2 freq"
+      },
+      {
+        "address": 23,
+        "name": "energy_active_import_ch3",
+        "label": "Channel 3: active energy import",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "em1data:2.total_act_energy",
+        "monotonic": true,
+        "description": "em1data:2 total_act_energy",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 24,
+        "name": "energy_active_export_ch3",
+        "label": "Channel 3: active energy export",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "em1data:2.total_act_ret_energy",
+        "monotonic": true,
+        "description": "em1data:2 total_act_ret_energy"
+      },
+      {
+        "address": 25,
+        "name": "uptime",
+        "label": "Uptime",
+        "unit": "s",
+        "data_type": "float",
+        "category": "diagnostic",
+        "poll_group": "fast",
+        "json_path": "sys.uptime",
+        "entity_category": "diagnostic",
+        "description": "sys uptime, seconds since the last restart"
+      }
+    ],
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published API and not yet tried on a device. Compare the first values with the meter's own web page or app before you rely on them."
+      },
+      {
+        "level": "warning",
+        "text": "The device must answer without a password: Gen2 and newer devices use digest authentication, which this HTTP source does not send. With a password set, nothing is read."
+      }
+    ]
+  }
+}

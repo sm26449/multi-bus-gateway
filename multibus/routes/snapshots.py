@@ -137,8 +137,8 @@ def build(ctx) -> APIRouter:
         rules) WITHOUT applying. On a real restore ``lock_writes`` (default true)
         forces every write path locked the instant the reload lands — binding the
         running devices at once, so an armed rule cannot fire until the operator
-        unlocks (locking also suspends the safety/OV rules; the Ekrano failsafe
-        backstops). Send ``lock_writes=false`` to keep the snapshot's own lock states."""
+        unlocks (locking also suspends the safety/OV rules; the inverter's own
+        failsafe remains). Send ``lock_writes=false`` to keep the snapshot's own lock states."""
         p = snapshot_store.get_path(sid)
         if p is None:
             raise HTTPException(status_code=404, detail=f"unknown snapshot {sid!r}")

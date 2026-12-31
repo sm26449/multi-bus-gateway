@@ -1,0 +1,423 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "alfen_eve",
+    "kind": "charger",
+    "name": "Alfen Eve charging station (one socket)",
+    "vendor": "Alfen",
+    "model": "Eve Single, Eve Double and other NG9xx platform stations",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "One socket of an Alfen Eve charging station (NG9xx platform) over Modbus TCP: port 502, function 3, big-endian, the register numbers of the maker's document used as they are.\n\nThe unit id is the socket: 1 for the first, 2 for the second socket of an Eve Double (add a second device). The station's own data (unit 200) is in the template alfen_eve_station.\n\nModbus needs the Active Load Balancing licence and is switched on with the ACE Service Installer: Active balancing, data source Energy Management System, protocol TCP/IP. The station takes at most two Modbus masters at a time.\n\nThis template only reads. A station that expects an energy manager goes back to its safe current when nobody writes a setpoint within the validity time: that is how it works, not a fault of the reading.",
+    "source_document": "Alfen, Implementation of Modbus Slave TCP/IP for Alfen NG9xx platform, v2.3, 2020-10-30 (https://taphome.com/compatibility/devices/alfen-socket/manufacturer/modbus-register-mapping.pdf); cross-read with tabnul/alfen-eve-modbus-ha (https://github.com/tabnul/alfen-eve-modbus-ha) and evcc charger/alfen.go (https://github.com/evcc-io/evcc/blob/master/charger/alfen.go)",
+    "protocol": {
+      "transports": [
+        "tcp"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 1,
+      "max_registers_per_read": 60
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 5,
+        "description": "state, power, currents, voltages"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy, power factor, settings"
+      }
+    },
+    "categories": {
+      "status": {
+        "label": "Status",
+        "order": 1
+      },
+      "measure": {
+        "label": "Measurements",
+        "order": 2
+      },
+      "settings": {
+        "label": "Settings",
+        "order": 3
+      }
+    },
+    "canonical": false,
+    "display": {
+      "icon": "ev-station",
+      "glance": [
+        "mode3_state",
+        "ev_power",
+        "ev_energy_total"
+      ],
+      "hero": [
+        "ev_power"
+      ]
+    },
+    "registers": [
+      {
+        "address": 1201,
+        "name": "mode3_state",
+        "label": "Mode 3 state",
+        "unit": "",
+        "data_type": "string:5",
+        "register_type": "holding",
+        "category": "status",
+        "poll_group": "fast",
+        "description": "Registers 1201 to 1205, text of IEC 61851: A no car; B1, B2 car connected; C1, D1 car asks, charger does not offer; C2, D2 charging; E, F fault",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1200,
+        "name": "available",
+        "label": "Socket available",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "status",
+        "poll_group": "fast",
+        "nan": true,
+        "enum": {
+          "0": "Not in operation",
+          "1": "In operation"
+        },
+        "description": "Register 1200"
+      },
+      {
+        "address": 344,
+        "name": "ev_power",
+        "label": "Charging power",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "nan": true,
+        "description": "Registers 344 and 345, real power sum",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 338,
+        "name": "power_active_l1",
+        "label": "Power L1",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "nan": true,
+        "description": "Registers 338 and 339"
+      },
+      {
+        "address": 340,
+        "name": "power_active_l2",
+        "label": "Power L2",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "nan": true,
+        "description": "Registers 340 and 341"
+      },
+      {
+        "address": 342,
+        "name": "power_active_l3",
+        "label": "Power L3",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "nan": true,
+        "description": "Registers 342 and 343"
+      },
+      {
+        "address": 320,
+        "name": "current_l1",
+        "label": "Current L1",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "nan": true,
+        "description": "Registers 320 and 321"
+      },
+      {
+        "address": 322,
+        "name": "current_l2",
+        "label": "Current L2",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "nan": true,
+        "description": "Registers 322 and 323"
+      },
+      {
+        "address": 324,
+        "name": "current_l3",
+        "label": "Current L3",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "nan": true,
+        "description": "Registers 324 and 325"
+      },
+      {
+        "address": 318,
+        "name": "current_n",
+        "label": "Neutral current",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "nan": true,
+        "description": "Registers 318 and 319"
+      },
+      {
+        "address": 306,
+        "name": "voltage_l1_n",
+        "label": "Voltage L1-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "nan": true,
+        "description": "Registers 306 and 307"
+      },
+      {
+        "address": 308,
+        "name": "voltage_l2_n",
+        "label": "Voltage L2-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "nan": true,
+        "description": "Registers 308 and 309"
+      },
+      {
+        "address": 310,
+        "name": "voltage_l3_n",
+        "label": "Voltage L3-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "nan": true,
+        "description": "Registers 310 and 311"
+      },
+      {
+        "address": 328,
+        "name": "power_factor_l1",
+        "label": "Power factor L1",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "energy",
+        "nan": true,
+        "description": "Registers 328 and 329"
+      },
+      {
+        "address": 330,
+        "name": "power_factor_l2",
+        "label": "Power factor L2",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "energy",
+        "nan": true,
+        "description": "Registers 330 and 331"
+      },
+      {
+        "address": 332,
+        "name": "power_factor_l3",
+        "label": "Power factor L3",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "energy",
+        "nan": true,
+        "description": "Registers 332 and 333"
+      },
+      {
+        "address": 334,
+        "name": "power_factor_total",
+        "label": "Power factor",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "energy",
+        "nan": true,
+        "description": "Registers 334 and 335"
+      },
+      {
+        "address": 336,
+        "name": "frequency",
+        "label": "Frequency",
+        "unit": "Hz",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "energy",
+        "nan": true,
+        "description": "Registers 336 and 337"
+      },
+      {
+        "address": 352,
+        "name": "power_apparent_total",
+        "label": "Apparent power",
+        "unit": "VA",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "energy",
+        "nan": true,
+        "description": "Registers 352 and 353, sum"
+      },
+      {
+        "address": 360,
+        "name": "power_reactive_total",
+        "label": "Reactive power",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "energy",
+        "nan": true,
+        "description": "Registers 360 and 361, sum"
+      },
+      {
+        "address": 374,
+        "name": "ev_energy_total",
+        "label": "Total energy charged",
+        "unit": "Wh",
+        "data_type": "double",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "energy",
+        "nan": true,
+        "monotonic": true,
+        "description": "Registers 374 to 377, real energy delivered, sum. The other direction (390) stays empty on some meters",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1206,
+        "name": "ev_current_limit",
+        "label": "Current limit in force",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "fast",
+        "nan": true,
+        "description": "Registers 1206 and 1207, the largest current the socket applies now",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1210,
+        "name": "current_setpoint",
+        "label": "Current asked over Modbus",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "energy",
+        "nan": true,
+        "description": "Registers 1210 and 1211"
+      },
+      {
+        "address": 1208,
+        "name": "setpoint_valid_time",
+        "label": "Setpoint still valid for",
+        "unit": "s",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "energy",
+        "description": "Registers 1208 and 1209: after this the socket goes back to its safe current",
+        "nan": true
+      },
+      {
+        "address": 1212,
+        "name": "current_safe",
+        "label": "Safe current",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "energy",
+        "nan": true,
+        "description": "Registers 1212 and 1213: the current used when no energy manager writes"
+      },
+      {
+        "address": 1214,
+        "name": "setpoint_used",
+        "label": "Modbus setpoint in use",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "energy",
+        "enum": {
+          "0": "No",
+          "1": "Yes"
+        },
+        "description": "Register 1214",
+        "nan": true
+      },
+      {
+        "address": 1215,
+        "name": "charging_phases",
+        "label": "Phases used",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "energy",
+        "description": "Register 1215: 1 or 3",
+        "nan": true
+      }
+    ],
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the charger's own app or display before you rely on them."
+      },
+      {
+        "level": "info",
+        "text": "A value the built-in meter does not have comes as not-a-number and stays empty here."
+      }
+    ]
+  }
+}

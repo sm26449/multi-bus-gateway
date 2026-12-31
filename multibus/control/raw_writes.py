@@ -23,9 +23,11 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from multibus.control.command_dispatch import DEFAULT_MAX_AGE_S, Job as _CmdJob
+from multibus.control.command_transport import writes_elsewhere
 from multibus.control.lanes import BusBusy as _BusBusy
 from multibus.control.write_lease import revert_budget_s as write_lease_budget_s
 from multibus.core.config import NETWORK_PROTOCOLS, SERIAL_PROTOCOLS
+from multibus.core.config.models import writing_source
 
 _POLLED_MODBUS = NETWORK_PROTOCOLS + SERIAL_PROTOCOLS      # every Modbus way but listening
 
@@ -70,19 +72,15 @@ class RawWriteExecutor:
             return max(1, int(_RP.REGISTER_COUNTS.get(str(data_type or 'uint16').lower(), 1)))
 
         def _slave_of(dev_cfg) -> Tuple[str, Any]:
-            """The physical slave a device entry reads: its Modbus bus and unit id.
+            """The physical slave a device entry writes: its Modbus bus and unit id.
             Two entries on one inverter (a twin, another template) are one slave.
             A unit read only over HTTP/MQTT is no Modbus slave: its `protocol`
             stays 'tcp' and its connection the empty default, which made twins
             across installations one slave (':502', unit) — RP-7."""
-            srcs = list(dev_cfg.sources or [])
-            for s in srcs:
-                if str(s.protocol or 'tcp').lower() in _POLLED_MODBUS and getattr(s, 'connection', None) is not None:
-                    return (s.connection.bus, int(s.connection.unit_id))
-            if srcs:
-                return ('device', dev_cfg.id)
-            if str(dev_cfg.protocol or 'tcp').lower() in _POLLED_MODBUS and getattr(dev_cfg, 'connection', None) is not None:
-                return (dev_cfg.connection.bus, int(dev_cfg.connection.unit_id))
+            s = writing_source(dev_cfg, off=True)
+            if (s is not None and str(s.protocol or 'tcp').lower() in _POLLED_MODBUS
+                    and getattr(s, 'connection', None) is not None):
+                return (s.connection.bus, int(s.connection.unit_id))
             return ('device', dev_cfg.id)
 
         def _command_registers(dev_cfg) -> List[Tuple[str, int, int, str, str, str]]:
@@ -234,6 +232,10 @@ class RawWriteExecutor:
                             return 403, {**base, 'status': 'rejected', 'ts': round(time.time(), 3),
                                          'reason': f"device '{dev_id}' was retargeted — a restart is "
                                                    "required before it can be written"}
+                    _why = writes_elsewhere(cur_cfg, c, _aw, is_revert, own_address=True)
+                    if _why is not None:
+                        return 409, {**base, 'status': 'rejected', 'ts': round(time.time(), 3),
+                                     'reason': f"{_why} — nothing written"}
                     k = _raw_channel_conflict(cur_cfg, rtype, address, _words_of(data_type, rtype))
                     if k is not None and not is_revert:
                         return 422, {**base, 'status': 'rejected', 'ts': round(time.time(), 3),
@@ -249,8 +251,11 @@ class RawWriteExecutor:
                     if not is_revert and ctx.get('rate_key') and not _write_rate_ok(ctx['rate_key']):
                         return 429, {**base, 'status': 'rejected', 'reason': 'write rate limit exceeded',
                                      'ts': round(time.time(), 3)}
-                    ok, err, words = c.write_value(address, rtype, data_type, value, scale=scale, offset=offset,
-                                                   prefer_fc6=bool(ctx.get('prefer_fc6')))
+                    # the driver a command writes through, not the first one that has the method (WRITE-SRC-3)
+                    drv = _modbus_driver_of(c)
+                    drv = drv if callable(getattr(drv, 'write_value', None)) else c
+                    ok, err, words = drv.write_value(address, rtype, data_type, value, scale=scale, offset=offset,
+                                                     prefer_fc6=bool(ctx.get('prefer_fc6')))
                     # a unit read by several ways writes through its Modbus source, not its first one
                     unanswered = not ok and getattr(getattr(_modbus_driver_of(c) or c, 'connection', None),
                                                     'last_write_unsure', False) is True
@@ -259,7 +264,7 @@ class RawWriteExecutor:
                     # shutdown) is read back too: "written" is not yet "holds it"
                     if ok and (not is_revert or ctx.get('deadline') is not None):
                         try:
-                            raw_back = c.read_register(address, data_type, rtype)
+                            raw_back = drv.read_register(address, data_type, rtype)
                             if raw_back is None:
                                 # the read-back's own word: why it says nothing (RP-11)
                                 rb_why = _read_back_failure(c)

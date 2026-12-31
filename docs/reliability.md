@@ -24,8 +24,7 @@ Five principles run through everything:
    `.good`/`.bad` self-heal pair.
 
 These claims are load-tested, not just designed: the capacity campaign
-([`loadtest/CAPACITY-REPORT.md`](../loadtest/CAPACITY-REPORT.md), re-validated
-on v3.35.3) drives the fail-safe end-to-end — source killed under load,
+(last re-validated on v3.35.3) drives the fail-safe end-to-end — source killed under load,
 virtual meters go stale exactly at the freshness bound, their sockets refuse
 connections rather than serve stale data, and recovery takes 2–3 s — plus
 soak/leak and swarm phases with zero errors.
@@ -70,7 +69,7 @@ point into `multibus/` unless noted.
 | Monotonic-clock staleness everywhere; cold-start grace | An NTP step faking freshness; a false `down` right after boot | `modbus_client.py`, `http_client.py` |
 | Startup jitter; 50 ms interval floor | Lock-step hammering of a shared bridge at boot; a zero interval spinning the loop | `modbus_client.py` |
 | **Per-device acquisition log** — a 500-entry ring on every connection (unreachable, recovered, forced reopen, bus busy, failed batch with its address and size, poll-group overrun episodes), read through `/api/devices/{id}/events` and the device page's Logs tab | Facts the process already had but nobody could ask for: diagnosing a struggling endpoint meant grepping container logs by hand. The ring was also 50 entries, which a datalogger stalling in bursts buried before anyone opened the page | `modbus_client.py`, `api.py` |
-| **Endpoint arbiter** — a FIFO turnstile per `host:port`, so devices sharing one gateway queue instead of racing (`serialize_endpoint`, on by default; a missed turn skips the cycle and is never counted against the link) | A cheap gateway that serializes internally being hit by N of its own devices at once: measured on a production DataManager, five racing pollers turned a 0.4 s read into 3 s and dropped the aggregate below 1 read/s, with fresh connections timing out | `modbus_client.py` |
+| **Endpoint arbiter** — a FIFO turnstile per `host:port`, so devices sharing one gateway queue instead of racing (`serialize_endpoint`, on by default; a missed turn skips the cycle and is never counted against the link) | A cheap gateway that serializes internally being hit by N of its own devices at once: measured on a DataManager, five racing pollers turned a 0.4 s read into 3 s and dropped the aggregate below 1 read/s, with fresh connections timing out | `modbus_client.py` |
 | **Fixed-rate polling** — the wait is `interval − sweep`, with a 10 % floor and an `overruns` counter | The configured interval silently becoming `interval + bus time`: on a slow endpoint the data drifted ever further from the freshness the config promised | `modbus_client.py` |
 | **One socket per access point** (`share_transport`), with per-unit counters, health and reachability kept separate; the last unit to let go closes it | A master device running out of client slots (measured: it began refusing connections at ~10); a unit going away taking its siblings off the master with it | `modbus_client.py` |
 | **Connection lanes** (`max_connections`, default 1) — K sockets per access point with units sticky-assigned across them, each keeping its own FIFO turnstile; plus per-endpoint bus telemetry (seconds per transaction p50/p95, reads per sweep, achievable floor) on the endpoint page | Guessing a master's concurrency instead of measuring it — in both directions: racing a serializing datalogger, and leaving a multi-engine bridge on one socket. `scripts/calibrate_endpoint.py` probes 1..N against the real device and names the number | `modbus_client.py`, `scripts/calibrate_endpoint.py` |

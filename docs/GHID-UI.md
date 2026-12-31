@@ -1,71 +1,89 @@
 # Ghid vizual al interfeței — Multi-Bus Gateway
 
-> Ghid în română, pentru versiunea 3.101.0-rc1 (noiembrie 2026). Referința
-> completă, la zi, este [MANUAL.ro.md](MANUAL.ro.md) (română) /
+> Ghid în română, pentru versiunea 3.120.0 (decembrie 2026). Același ghid în
+> engleză: [UI-GUIDE.md](UI-GUIDE.md). Referința completă este [MANUAL.ro.md](MANUAL.ro.md) (română) /
 > [MANUAL.md](MANUAL.md) (engleză).
 
-Un tur ilustrat al fiecărei pagini, sub-pagini și tab din interfața web, cu note
-explicative pentru operator/integrator. Capturile sunt făcute pe un **gateway
-demo** cu dispozitive simulate, pe o rețea proprie de documentație
-(`192.0.2.0/24`), fără nicio adresă, nume sau loc real (amplasamentul demo este
-Paris):
+Un tur cu imagini al paginilor din interfața web. Capturile sunt făcute pe un
+**gateway demo** cu dispozitive simulate, pe o rețea de documentație
+(`192.0.2.0/24`), fără nicio adresă, nume sau instalație reală. Amplasamentul
+demo este pus la New York, ca invertoarele să aibă soare când se fac capturile. Demo-ul are:
 
 - un contor de rețea **Janitza UMG 512-PRO** (Modbus TCP);
 - o **Instalație** pe acoperiș („Roof PV”) cu trei invertoare Fronius și
-  totalurile de site, citite prin Solar API (HTTP);
-- un banc de baterii („Battery bank”) cu două pachete Seplos, ascultate
-  **listen-only** (`rtu_tap`);
-- un UPS („Server room UPS”) măsurat de două **Eastron SDM630** (intrare /
-  ieșire) — un Dispozitiv fără conexiune proprie (*Doar contoare*);
-- o pompă de piscină pe un convertizor **Delta VFD-EL**, cu comenzi;
+  totalurile lor, citite prin Solar API (HTTP);
+- încă un invertor („Inverter barn”, SunSpec prin Modbus TCP), care primește o
+  limită de putere;
+- un banc de baterii („Battery bank”) cu două pachete Seplos, doar ascultate
+  (**listen-only**, `rtu_tap`);
+- un UPS („Server room UPS”) fără conexiune proprie, măsurat de două contoare
+  **Eastron SDM630**, unul pe intrare și unul pe ieșire;
+- o pompă de piscină („Pool pump”) pe un variator **Delta VFD-EL**, cu comenzi,
+  și două acțiuni rapide pentru ea;
+- un bridge RS-485 („Workshop RS-485”) cu două contoare pe magistrala lui;
+- un **Victron GX** citit prin MQTT, cu bateria și un senzor ca și componente;
+- o placă cu patru intrări digitale („Operator contacts”), adică contactele unui
+  distribuitor simulat, și **DRM** configurat pe ele;
 - un **Contor virtual** EM24 servit din contorul de rețea;
-- o regulă pentru pompă, în mod **shadow**;
-- InfluxDB pentru Istoric și un invertor SunSpec fictiv („Demo Solar
+- o regulă pentru pompă, în **probă**, și regula de export, **armată** pe
+  invertorul simulat;
+- un **Virtual BMS** peste cele două pachete Seplos, dezarmat;
+- InfluxDB pentru istoric și un invertor SunSpec fictiv („Demo Solar
   DS-8000-3P”) pentru scanarea SunSpec.
 
-Interfața din capturi este în engleză; mai jos, butoanele și tab-urile poartă
-numele din interfața în română, cu cel englezesc în paranteză acolo unde ajută.
-Bara de sus e identică peste tot: navigarea între pagini, pe un singur rând —
-**Tablou de bord** · **Analiză ▾** (Energie, Istoric, Alarme) · **Active ▾**
-(Dispozitive, Contoare virtuale, Virtual BMS *Experimental*, Lista de puncte) ·
-**Configurare ▾** (Reguli, Șabloane) · **Sistem ▾** (Diagnostic, Setări) ·
-**Status**; un grup deschide un mic meniu, iar pe
-telefon tot rândul se strânge într-un buton **Navigare** —, indicatorii de stare
-(Dev / MQTT / DB / VM — verde = ok), selectorul de limbă și comutatorul de temă
-(clar/întunecat). Bara de jos arată conexiunea, cadențele de poll (Realtime /
-Normal / Slow), ora ultimului update și versiunea.
+Interfața din capturi este în română. Numele dispozitivelor demo și ale unor
+măsurători din șabloane sunt în engleză.
+
+Bara de sus e aceeași peste tot: **Tablou de bord** · **Acțiuni** ·
+**Analiză ▾** (Energie, Istoric, Alarme) · **Active ▾** (Dispozitive, Contoare
+virtuale, Virtual BMS *Experimental*, DRM, Lista de puncte, Verificarea instalării,
+Șabloane) · **Automatizări** · **Sistem ▾** (Diagnostic, Setări) · **Status** ·
+**?** (Ajutor). Un grup deschide un mic meniu. În dreapta sunt limba și tema
+(clar / întunecat). Pe telefon rândul se strânge într-un singur buton, **Meniu de navigare**.
+Bara de jos arată dacă pagina e conectată la gateway, ritmurile de citire (Timp
+real / Normal / Lent), ora ultimei actualizări și versiunea.
+
+Intrarea **Status** poartă singurul semn de stare: nimic când totul e bine, un
+număr galben sau roșu când ceva necesită atenție (același număr ca pe pagina
+Status), o antenă tăiată când gateway-ul nu răspunde. Pe telefon semnul rămâne
+lângă acel buton.
+
+Semnul **?** de lângă titlul unei pagini deschide ajutorul ei alături (§28).
 
 Adresa din browser spune ce este pe ecran: Dispozitivul din Tabloul de bord,
-tab-ul din Setări sau din Status. Înapoi, reîncărcarea și un link trimis altcuiva
+fila din Setări sau din Status. Înapoi, reîncărcarea și un link trimis altcuiva
 deschid aceeași vedere. **Ctrl+K** deschide căutarea din orice pagină.
 
 **Analiză → Alarme** arată ce nu e în regulă acum și ce a trecut fără să fie
-văzut; numele sursei duce la pagina ei (Dispozitiv, Bridge, Regulă, Contor
-virtual, Setări), iar **Confirmă** spune că ai văzut. **Analiză → Istoric** și
-**Analiză → Energie** sunt aceleași pagini ca tab-urile unității, cu alegerea
-Dispozitivului sus. **Active → Lista de puncte** pune într-un singur tabel toate
-valorile tuturor Dispozitivelor, cu adresa și calitatea fiecăreia, și le exportă
-CSV sau ca raport de recepție.
+văzut. Numele sursei duce la pagina ei (Dispozitiv, Bridge, Regulă, Contor
+virtual, Setări), iar **Confirmă** spune că ai văzut. **Active → Lista de
+puncte** pune într-un singur tabel valorile tuturor Dispozitivelor, cu adresa și
+calitatea fiecăreia, și le exportă CSV sau ca raport de recepție.
 
 ---
 
 ## 1. Tablou de bord (Dashboard)
 
-![Dashboard](img/guide/01-dashboard.png)
+![Tablou de bord](img/guide/01-dashboard.png)
 
-Sus, **banda de site** — povestea energiei, nu a gateway-ului: câte un card pe
-**Instalație** (aici „Roof PV” cu puterea de acum și „Battery bank”, fiecare cu
-unitățile online) plus Dispozitivele **prinse** cu pioneza de pe rândul lor.
-Pe un card prins alegi ce metrică arată, o etichetă proprie și ordinea. Click
-pe card te duce la Instalație sau la Dispozitiv.
+Sus, **panoul de energie**: Solar, Rețea, Baterie și Consum acum, energia de azi
+unde există contoare pentru ea, apoi două benzi, **Vine din** și **Merge în**.
+Butonul din colțul panoului alege din ce măsurători se calculează.
 
-Dedesubt, **Valori live** (Live Values) — vederea de flotă: un rând per
-Dispozitiv, cu punctul de sănătate, primele valori ca metrici-erou și, la
-nevoie, numărul alarmelor (insigna de pe „Battery bank unit 3”). Dispozitivele
-de sine stătătoare stau sus, unitățile Instalațiilor grupate sub numele ei.
-Căutarea și filtrul **Doar probleme** îngustează lista; în dreapta, câte
-Dispozitive sunt și câte cer atenție. Click pe un rând deschide spațiul de lucru
-al Dispozitivului (§20).
+Sub el stau acțiunile rapide care au bifat **Arată și pe tabloul de bord** (§25).
+Cât timp o acțiune este activă apare aici cu timpul rămas și **Oprește**, chiar
+dacă nu are bifa.
+
+Urmează câte un card pe **Instalație** (aici „Roof PV” și „Battery bank”, cu
+puterea de acum și câte unități sunt online) și Dispozitivele **prinse** cu
+pioneza de pe rândul lor. La un card prins alegi ce valoare arată, eticheta și
+ordinea. Un clic pe card duce la Instalație sau la Dispozitiv.
+
+Dedesubt, **Valori live**: un rând pe Dispozitiv, cu starea și primele lui
+valori. Cele cu probleme stau sus, sub **Necesită atenție** (aici „Battery bank
+unit 3”, cu o avertizare). Căutarea și filtrul **Doar probleme** scurtează lista;
+în dreapta scrie câte Dispozitive sunt și câte cer atenție. Un clic pe rând
+deschide valorile Dispozitivului.
 
 ---
 
@@ -73,88 +91,95 @@ al Dispozitivului (§20).
 
 ![Monitor](img/guide/02-monitor.png)
 
-Pagina unui Dispozitiv observă și operează; nu editează. Antetul îl spune
-într-o linie tehnică (protocol · port · linie · unitate · rol · cadență), cu
-lacătul de scriere, ieșirile pornite/oprite și legături *prin* (bridge,
-dispozitiv părinte, instalație). Are patru grupuri de tab-uri: **Live**
-(Prezentare, Istoric, Energie, Calitatea energiei), **Date** (Măsurători,
-Calculate, Comenzi), **Configurare** (ce i se spune, doar în citire, pentru
-orice rol) și **Diagnostic** (Monitor, Jurnal) — fiecare Dispozitiv arată doar
-tab-urile care i se potrivesc. Editarea se deschide din meniul **⋯** (sau tasta
-**E**): Editează…, Editează conexiunea…, Interogare…, Tip… și Ieșiri… deschid
-**dialogul de editare** la secțiunea lor — o bară cu *Model · Conexiune ·
-Interogare · Identitate · Ieșiri* (pe telefon, o listă din care alegi), un
-singur **Salvează** jos, cu un rând care spune dinainte ce face (*N modificări ·
-se aplică din mers* sau *· repornește achiziția*, iar atunci butonul devine
-**Salvează și repornește achiziția**), **Arată modificările** pentru lista
-salvat → după salvare și o întrebare înainte de o schimbare de rol, de
-magistrală, de șablon sau de oprirea unei ieșiri. Măsurători…, Contoare…,
-Despre (atribute)… și celelalte își păstrează editorul lor.
-Monitorul desenează în timp real valorile alese din lista din stânga (căutare,
-grupate pe Categorie) — aici puterile active L1/L2/L3 ale contorului Janitza —
-cu zoom, **Șterge** (Clear) și **Pauză** (Pause); sub grafic, tabelul
-monitoarelor active. Butonul **Test** din antet face o citire de probă, iar
-**folosit de 1** arată ce depinde de acest Dispozitiv (aici Contorul virtual).
+Monitorul desenează în timp real valorile alese din lista din stânga (cu
+căutare, grupate pe Categorie). Aici sunt puterile active L1, L2 și L3 ale
+contorului de la intrarea UPS-ului. Graficul are zoom, **Șterge** și **Pauză**;
+sub el e tabelul valorilor urmărite.
+
+Pagina unui Dispozitiv arată și operează; nu editează. Antetul îl spune într-o
+linie tehnică (protocol · adresă · unitate · rol · ritm de citire), cu lacătul de
+scriere și ieșirile pornite sau oprite. **Test** face o citire de probă, iar
+**folosit de 1** arată ce depinde de el (aici UPS-ul pe care îl măsoară).
+
+Filele sunt în patru grupuri: **Live** (Prezentare, Istoric, Energie, Calitatea
+energiei), **Date** (Măsurători, Calculate, Comenzi), **Configurare** (ce i se
+spune, doar în citire, pentru orice rol) și **Diagnostic** (Monitor, Jurnal).
+Fiecare Dispozitiv arată doar filele care i se potrivesc.
+
+Editarea se deschide din meniul **⋯** sau cu tasta **E**; vezi §20.
 
 ---
 
 ## 3. Istoric (Active → Dispozitive → unitate → Live → Istoric)
 
-![History](img/guide/03-history.png)
+![Istoric](img/guide/03-history.png)
 
-Grafice din datele stocate în InfluxDB: alegi măsurătorile din lista din stânga
-(grupate pe Categorie, cu unitatea de măsură), fereastra de timp (aici ultimele
-6 h) și pasul de agregare (5 min). Util pentru a vedea evoluția (tensiuni,
-putere) fără a deschide Grafana.
+Grafice din datele păstrate în InfluxDB. Alegi măsurătorile din lista din stânga
+(grupate pe Categorie, cu unitatea lor), intervalul (de la o oră la 3 ani) și
+pasul. **CSV** salvează ce e pe grafic, **Șterge** golește selecția,
+**Reîmprospătează** citește din nou. În captură istoricul e scurt, pentru că
+demo-ul abia a fost pornit.
+
+Aceeași pagină este în **Analiză → Istoric**, cu alegerea Dispozitivului sus.
 
 ---
 
 ## 4. Active → Dispozitive (Assets → Devices)
 
-![Devices](img/guide/04-devices.png)
+![Dispozitive](img/guide/04-devices.png)
 
-Toate sursele, cu sănătatea live a fiecăreia. Sus, căutarea, filtrele pe **Tip**
-(contor, invertor, baterie/BMS, sistem/GX, convertizor, UPS și tipurile tale),
-**Etichetă**, **Stare** și **Protocol** (HTTP, Modbus TCP, Modbus RTU tap, *Măsurat de contoarele lui*) și
-comutatorul **Arbore / Listă**. Fiecare rând arată protocolul, adresa, unitatea,
-Șablonul, numărul de măsurători, rata de poll și vârsta ultimei citiri; insigna
-**folosit de N** spune ce depinde de el (un Contor virtual, o regulă, UPS-ul).
-Instalațiile („Roof PV”) își grupează unitățile dedesubt, cu puterea de acum și
-câte unități răspund.
+Toate sursele, cu starea fiecăreia. Sus sunt căutarea și filtrele: **Tip**
+(Contor, Invertor, Baterie / BMS, Sistem / GX, Variator (VFD), UPS, Senzor și
+tipurile tale), **Etichetă**, **Stare** și **Protocol**. **Arbore / Listă**
+schimbă felul în care sunt așezate. Fiecare rând arată protocolul, adresa,
+unitatea, rolul, ritmul de citire, Șablonul și numărul de măsurători. Insigna
+**folosit de N** spune câte lucruri depind de el (un Contor virtual, o regulă,
+UPS-ul). Instalațiile („Roof PV”) își grupează unitățile dedesubt.
 
 Butoanele de sus: **Descoperă dispozitive**, **Adaugă bridge**, **Adaugă
 instalație** și **Adaugă dispozitiv** (dialogul din §18). Pe fiecare rând:
-măsurătorile, monitorul, deschiderea spațiului de lucru (§19, §20) și meniul
-**⋯** — același meniu ca în pagina dispozitivului (§20), cu grupurile lui fixe
-și cu motivul scris sub un element care nu poate rula acum. Ultimul lui rând,
-**Dispozitive șterse: restaurează…**, deschide lista dispozitivelor șterse.
-După o ștergere, un mesaj oferă **Anulează** timp de 10 s.
+**Test**, **Deschide** (§19, §20) și meniul **⋯**, același ca în pagina
+Dispozitivului. Ultimul lui rând, **Dispozitive șterse: restaurează…**, deschide
+lista celor șterse. După o ștergere, un mesaj oferă **Anulează** timp de 10 s.
 
-Bridge-urile seriale au și ele câte un card aici, reîmprospătat la fiecare 5 s
-pe loc: starea, fiecare magistrală cu gradul de ocupare și eticheta **Sănătatea
-liniei**. Eticheta deschide diagnosticul magistralei: un verdict cu un sfat
-(*linie sănătoasă*, *cablaj RS-485, terminație sau baud*, *un slave nu
-răspunde*…), contoarele kernelului pe bridge, conexiunea și activitatea, ce a
-văzut gateway-ul în ultimele 5 minute (inclusiv erorile unei magistrale Seplos
-V2) și, pentru o magistrală doar ascultată, secțiunea **Magistrala ascultată**:
-contoarele ei numărate o dată, nu pe fiecare dispozitiv care ascultă.
+**Bridge-uri** sunt cutiile prin care se ajunge la o magistrală serială. Fiecare
+are un card cu starea lui și cu magistralele: linia (aici `9600 8N1`), cât e
+**ocupată** și Dispozitivele de pe ea. Pe magistrală sunt **Scanează**,
+**+ Dispozitiv**, **Verifică modul** și **Monitor**. Deasupra: **Export**,
+**Import** și **Caută în LAN**.
+
+Un bridge care își numără erorile (bridge-ul serial al gateway-ului) are pe
+fiecare magistrală și eticheta **Sănătatea liniei**. Ea deschide un verdict cu un
+sfat (*linie sănătoasă*, *cablaj RS-485, terminație sau baud*, *un slave nu
+răspunde*…), contoarele liniei și ce a văzut gateway-ul în ultimele 5 minute. La
+o magistrală doar ascultată, secțiunea **Magistrala ascultată** are contoarele ei,
+numărate o dată pentru toate Dispozitivele care ascultă. Bridge-ul din captură e
+un convertor simplu și nu le are.
 
 ---
 
-## 5. Configurare → Șabloane (Configuration → Templates)
+## 5. Active → Șabloane (Assets → Templates)
 
-![Templates](img/guide/05-templates.png)
+![Șabloane](img/guide/05-templates.png)
 
-Catalogul din spatele Dispozitivelor, în patru tab-uri: **Hărți dispozitiv**
-(Device maps — cum se citește un echipament real: adrese, cod de funcție, ordinea
-octeților), **Emulări contor** (Meter emulations — ce poate servi un Contor
-virtual), **Câmpuri canonice** (dicționarul de nume standard, cu unitatea,
-categoria și topicul fiecăruia; un admin adaugă câmpuri proprii) și **Tipuri de
-dispozitive** (tipurile incluse și cele proprii, cu **Adaugă tip**). Filtre pe tip, producător, protocol și
-origine; fiecare card arată id-ul, protocolul, numărul de registre, versiunea și
-**Folosit de** (aici Șabloanele Fronius folosite de „Roof PV”). Pe un Șablon:
-**Vezi**, **Duplică** și descărcare. Sus: **Importă CSV**, **Importă YAML**,
-**Încarcă JSON** și **Hartă nouă**.
+Un Șablon îi spune gateway-ului cum se citește și se comandă un model de aparat.
+Patru file:
+
+- **Șabloane de dispozitive**: cum se citește un echipament real (adrese, cod de
+  funcție, ordinea octeților);
+- **Emulări contor**: ce poate servi un Contor virtual;
+- **Câmpuri canonice**: numele standard, cu unitatea, categoria și topicul
+  fiecăruia; un administrator poate adăuga câmpuri proprii;
+- **Tipuri de dispozitive**: tipurile incluse și cele proprii, cu **Adaugă tip**.
+
+Căutarea merge după nume, producător, măsurătoare și adresă. Filtrele sunt Tip,
+Producător, Protocol și **Încercat pe un dispozitiv**: *previzualizare, netestat*
+înseamnă că șablonul e făcut după documentație și nu a fost încă probat pe un
+aparat. **Carduri / Listă** schimbă felul în care sunt arătate.
+
+Fiecare card arată id-ul, producătorul, protocolul, câte măsurători are, versiunea
+și **Folosit de** (aici „Roof PV”), cu **Vezi**, **Duplică** și descărcare. Sus
+sunt **Șablon nou** și **Importă**, cu trei feluri: CSV, YAML și JSON.
 
 ---
 
@@ -162,328 +187,391 @@ origine; fiecare card arată id-ul, protocolul, numărul de registre, versiunea 
 
 ![Status](img/guide/06-status.png)
 
-Sănătatea sistemului la un loc. Sus, verdictul (aici „All systems operational”)
-cu versiunea și uptime-ul, apoi cardurile de rezumat: Dispozitive, Instalații,
-Ieșiri, Automatizări (aici 0 armate, 1 shadow) și Gateway. Când ceva nu e în
-regulă, **Necesită atenție** apare sub verdict și listează fiecare problemă cu
-un buton de deschidere. Dedesubt, tab-urile Dispozitive,
-Instalații, Ieșiri, Automatizări, Gateway și Evenimente; tabelul de Dispozitive
-arată protocolul, rata de citire, latența, ultima citire și **citirile eșuate**
-(pentru `rtu_tap`: erori CRC, cadre orfane, răspunsuri de excepție). E prima
-pagină la care te uiți când ceva nu merge — îți spune *care strat* e bolnav.
+Starea sistemului la un loc. Sus e verdictul (aici un avertisment; când nu e
+nimic, *Toate sistemele funcționează*), versiunea și de cât timp merge
+gateway-ul. Cardurile rezumă Dispozitivele, Instalațiile, Ieșirile, Automatizările
+(aici 1 armată, 1 în probă) și Gateway-ul. **Necesită atenție** listează fiecare
+problemă, cu un buton **Deschide**.
+
+Dedesubt sunt filele Dispozitive, Instalații, Ieșiri, Automatizări, Gateway și
+Evenimente. Tabelul de Dispozitive arată starea, protocolul, citirile, latența,
+ultima citire și erorile de citire (la `rtu_tap`: erori CRC, cadre fără pereche,
+răspunsuri de excepție). Filtrul are **Toate**, **Probleme** și **Dezactivate**.
+Când ceva nu merge, începe de aici: vezi care parte e de vină.
 
 ---
 
 ## 7. Active → Contoare virtuale (Assets → Virtual Meters)
 
-![Virtual Meters](img/guide/07-vmeters.png)
+![Contoare virtuale](img/guide/07-vmeters.png)
 
-Valorile live ale unui Dispozitiv servite mai departe ca un contor Modbus
-standard, ca alt sistem să le citească nativ — aici un EM24 („Victron grid
-meter”) alimentat din contorul Janitza, pe portul 1502, care ascultă
-(**LISTENING**), cu conexiunile, cererile și rata lui. Comutatorul de pe rând îl
-pornește/oprește; **Adaugă instanță** creează unul nou în intervalul de porturi
-publicat. Pagina o spune explicit: activează-l doar ca să-l validezi în paralel
-cu contorul real — alimentează o referință critică pentru control. Rândul se
-desface pentru politica de staleness (absența nu e servită niciodată ca 0),
-previzualizarea valorilor și statisticile de comunicație.
+Valorile unui Dispozitiv date mai departe ca un contor Modbus standard, ca alt
+sistem să le citească direct. Aici e un EM24 alimentat din contorul Janitza, pe
+portul 1502. Insigna **SERVEȘTE** spune că răspunde, iar rândul arată conexiunile,
+cererile și rata lui. Comutatorul îl pornește sau îl oprește. **Adaugă instanță**
+creează unul nou, iar fila **Șabloane** are contoarele care pot fi imitate.
+
+Un sistem de reglaj se bazează pe aceste valori. Pornește întâi contorul virtual
+în paralel cu cel real și compară-le.
+
+Rândul se desface: **Prezentare** (de unde vin valorile și ce face când sursa
+tace; o valoare lipsă nu e trimisă niciodată ca 0), **Valori live**, **Loguri**
+și **Statistici și Debug**, plus **Editează** și **Șterge**.
 
 ---
 
 ## 8. Sistem → Diagnostic — Monitor magistrală
 
-![Bus Monitor](img/guide/08-diagnostics-busmonitor.png)
+![Monitor magistrală](img/guide/08-diagnostics-busmonitor.png)
 
-Trace Modbus **la nivel de cadru** — un rând per tranzacție (fiecare retry
-inclus): ora, Dispozitivul, unitatea, FC, adresa × numărul de registre,
-rezultatul (OK / excepție / timeout / CRC), latența și protocolul. **Oprește
-captura**, **Pauză afișare**, **Golește** și filtrele pe Dispozitiv și pe
-magistrală. Un click pe rând deschide octeții bruți. Doar la runtime — bufferul
-e în memorie, captura se oprește la restart. Instrumentul #1 la comisionarea
-unei magistrale noi.
+Ce trece pe fir, un rând pe tranzacție, cu fiecare reîncercare: ora,
+Dispozitivul, unitatea, codul de funcție, adresa × numărul de registre, rezultatul
+(OK, excepție, fără răspuns, CRC), latența și protocolul. **Pornește captura** /
+**Oprește captura**, **Pauză afișare** și **Golește** sunt sus, cu filtre pe
+Dispozitiv și pe magistrală. Un clic pe rând arată octeții.
+
+Captura stă doar în memorie și se oprește la repornirea gateway-ului. E primul
+lucru de deschis când pui în funcțiune o magistrală nouă.
 
 ---
 
 ## 9. Sistem → Diagnostic — Sondă registru (endianness)
 
-![Register Probe](img/guide/09-diagnostics-probe.png)
+![Sondă registru](img/guide/09-diagnostics-probe.png)
 
-Citire one-shot pe **orice** Dispozitiv Modbus (aici Janitza, registrul 19000,
-Holding FC3, 2 cuvinte), cu **toate interpretările una lângă alta** — tip de date
-× ordinea cuvintelor (ABCD / CDAB / BADC / DCBA) — plus hex-ul brut și ASCII.
-Coloana care dă o valoare plauzibilă (aici `float` ABCD = 230,66 V) e ordinea
-corectă; butoanele de dedesubt o aplică pe Șablonul Dispozitivului. Doar citire;
-cu captura pornită, cadrele sondei apar în monitorul de deasupra.
+O singură citire de pe un Dispozitiv Modbus (aici Janitza, registrul 19000, FC3,
+2 cuvinte), cu **toate interpretările una lângă alta**: tipul de date × ordinea
+octeților (ABCD / CDAB / BADC / DCBA), plus hex și ASCII. Coloana care dă o
+valoare firească e cea bună: aici `float` ABCD arată o tensiune în jur de 230 V.
+Butoanele de dedesubt pun ordinea aleasă în Șablonul Dispozitivului. Sonda doar
+citește; cu captura pornită, cadrele ei apar în monitorul de deasupra.
 
 ---
 
 ## 10. Sistem → Diagnostic — Scanare SunSpec
 
-![SunSpec Scan](img/guide/10-diagnostics-sunspec.png)
+![Scanare SunSpec](img/guide/10-diagnostics-sunspec.png)
 
-Parcurge lanțul de modele SunSpec (markerul SunS la 40000/50000/0, apoi fiecare
-model declarat) — aici host `192.0.2.10`, port 502, unitatea 20: invertorul
-fictiv „Demo Solar DS-8000-3P”, cu firmware și serie, și modelele 1 (identitate),
-103 (invertor trifazat), 120 (date nominale) și 123 (comenzi imediate), fiecare
-cu adresa și lungimea. Doar citire; adresele vin live de la dispozitiv și se
-folosesc la construirea unui Șablon.
+Caută modelele SunSpec ale unui aparat: întâi marcajul SunS (la 40000, 50000 sau
+0), apoi fiecare model declarat. Aici, la `192.0.2.10`, portul 1502, unitatea 20,
+răspunde invertorul fictiv „Demo Solar DS-8000-3P”, cu firmware, serie și modelele
+1 (identitate), 103 (invertor trifazat), 120 (date nominale) și 123 (comenzi
+imediate), fiecare cu adresa și lungimea lui. Doar citește. Adresele găsite se
+folosesc la un Șablon nou.
 
 ---
 
 ## 11. Sistem → Setări — MQTT
 
-![Settings MQTT](img/guide/11-settings-mqtt.png)
+![Setări MQTT](img/guide/11-settings-mqtt.png)
 
-Tab-urile Setărilor: MQTT, InfluxDB, OPC UA, Modbus (bugetul
-previzualizării), CAN (§23), Backup și restaurare, Securitate, Alerte, General,
-Amplasament și Module. Aici: brokerul (adresă, port, utilizator/parolă), **prefixul
-implicit de topic** pentru Dispozitivele noi (gol = cel al identității
-gateway-ului, `mbg/<gateway>/devices/{device}` sau `mbg/devices/{device}`, vezi
-§17 — fiecare Dispozitiv își păstrează prefixul propriu),
-modul de publicare (*On Change*), QoS, retain, prefixul pentru **Home Assistant
-discovery** (activat per Dispozitiv, din ⋯ → Ieșiri…) și TLS. **Salvează și
-aplică** reconectează live.
+Filele Setărilor: MQTT, InfluxDB, OPC UA, Modbus, CAN (§23), Backup și restaurare,
+Securitate, Alerte, General și Amplasament (§29). Fila Module apare numai când e
+configurat un serviciu alături.
+
+Aici se setează brokerul (adresă, port, utilizator, parolă), **Prefix topic
+implicit pentru dispozitive noi** (gol = cel dat de identitatea gateway-ului,
+`mbg/<gateway>/devices/{device}` sau `mbg/devices/{device}`, vezi §17; un
+Dispozitiv existent își păstrează prefixul), **Mod publicare** (*La schimbare* sau
+la fiecare citire), QoS, **Reține mesajele**, **Descoperire Home Assistant** (se
+pornește pe fiecare Dispozitiv, din ⋯ → Ieșiri…) și TLS. **Salvează și aplică**
+reconectează pe loc, fără repornire.
 
 ---
 
 ## 12. Sistem → Setări — InfluxDB
 
-![Settings InfluxDB](img/guide/12-settings-influxdb.png)
+![Setări InfluxDB](img/guide/12-settings-influxdb.png)
 
-Conexiunea la InfluxDB (URL, token, organizație), **bucket-ul implicit** pentru
-Dispozitivele noi (`{device}` — fiecare Dispozitiv își are bucket-ul lui),
-intervalul de scriere, modul de publicare și **Rescrie o valoare neschimbată
-la fiecare (s)** (heartbeat-ul, implicit 600 s: o valoare constantă e scrisă
-din nou, ca panourile să nu rămână goale). Dacă InfluxDB pică, punctele se țin
-într-un buffer și se rejoacă cu timestamp-ul original la reconectare (reglajele
-sunt în configurație — vezi MANUAL.ro.md).
+Conexiunea la InfluxDB (URL, token, organizație), **Bucket implicit pentru
+dispozitive noi**, intervalul de scriere, modul de publicare și **Rescrie o valoare
+neschimbată la fiecare (s)**: o valoare constantă e scrisă din nou, ca graficele să
+nu rămână goale.
+
+**Păstrează toate punctele (zile)** spune cât se țin toate citirile (implicit 365
+de zile), iar **Păstrează istoricul mai vechi la 5 minute** ține apoi câte un rând
+la 5 minute, fără expirare. Cardul **Cât se păstrează istoricul** arată fiecare
+bucket existent.
+
+Dacă InfluxDB nu răspunde, punctele așteaptă în gateway și se scriu cu ora lor când
+revine.
 
 ---
 
 ## 13. Sistem → Setări — Backup și restaurare + Snapshot-uri
 
-![Backup & Snapshots](img/guide/13-settings-backup-snapshots.png)
+![Backup și restaurare](img/guide/13-settings-backup-snapshots.png)
 
-Sus: **Exportă backup** / **Restaurează backup** — un ZIP cu Dispozitive,
-măsurători, Șabloane și Contoare virtuale; secretele și setările de rețea sunt
-excluse implicit (bifa **Include secretele** le adaugă). Dedesubt,
-**Snapshot-uri și revenire**: un snapshot al configurației se face automat după
-fiecare schimbare (coloana *Trigger* spune care), plus **Snapshot acum**. Pe
-fiecare: diff, revenire, descărcare, ștergere. Revenirea salvează întâi starea
-curentă, deci e reversibilă. Înainte de o restaurare sau de un import, dialogul
-spune ce ar reactiva backup-ul (dispozitive cu scrierile deblocate, comenzi
-activate, reguli armate) și propune implicit **Blochează toate scrierile
-(recomandat)**; blocarea suspendă și regulile care scriu până deblochezi. **LKG** („last known good”) se actualizează doar
-după un boot sănătos și se restaurează automat dacă configurația nu se mai
-încarcă.
+Sus: **Exportă backup** / **Restaurează backup**. Fișierul ZIP are Dispozitivele,
+măsurătorile, Șabloanele, Contoarele virtuale, regulile, secvențele și setările.
+Nu are niciodată adresa și portul gateway-ului, coordonatele, certificatele,
+tokenurile altor programe și jurnalele. Parola MQTT și tokenul InfluxDB intră doar
+cu bifa **Include secretele**.
+
+Dedesubt, **Snapshot-uri și revenire**: o copie a configurației se face singură la
+fiecare schimbare (coloana **Declanșator** spune care), iar **Snapshot acum** face
+una la cerere. Pe fiecare rând: ce s-a schimbat de atunci, **Restaurează**,
+descărcare și ștergere. Revenirea salvează întâi starea de acum, deci te poți
+întoarce.
+
+Înainte de o restaurare, dialogul spune ce ar porni din nou (scrieri deblocate,
+comenzi activate, reguli) și propune **Blochează toate scrierile (recomandat)**.
+Regulile din fișier intră în probă, iar una armată nu e înlocuită niciodată.
+
+**LKG** este ultima configurație cu care gateway-ul a pornit bine. E pusă la loc
+singură dacă cea curentă nu se mai poate încărca.
 
 ---
 
 ## 14. Sistem → Setări — Securitate
 
-![Settings Security](img/guide/14-settings-security.png)
+![Setări Securitate](img/guide/14-settings-security.png)
 
-Sus, verdictul și cinci carduri: **Login**, **HTTPS**, **Rețea**, **Scrieri** și
-**Passkeys și tokenuri** — pe demo totul e deschis (login oprit, HTTP simplu,
-orice IP, scrieri doar-citire), deci **Necesită atenție** semnalează că oricine
-ajunge la gateway îi poate schimba configurația. Tab-urile: **Rețea** (IP
-allowlist, HTTPS pentru UI, adresa canonică cu portița `?local`), **Conturi**
-(login + roluri admin / operator / viewer), **Passkeys și tokenuri**, **Scrieri**
-(comutatorul general pentru scrierile Modbus) și **Jurnal de audit**. Totul e
-opțional: aparatul e gândit pentru un LAN de încredere și pornești securitatea
-când iese din el.
+Sus, verdictul și cinci carduri: **Autentificare**, **HTTPS**, **Rețea**,
+**Scrieri** și **Passkeys și tokenuri**. Pe demo autentificarea e oprită, HTTPS la
+fel și orice IP are acces, deci pagina avertizează că oricine ajunge la gateway îi
+poate schimba configurația. Scrierile Modbus sunt pornite
+(**armat**), pentru că o regulă comandă invertorul simulat; la un gateway nou sunt
+oprite.
+
+Filele:
+
+- **Rețea**: **Listă IP permise**, cine poate citi `/metrics`, HTTPS și **Adresă
+  canonică** (cu `?local` rămâi pe adresa locală);
+- **Conturi**: autentificarea și rolurile *admin*, *operator* și *viewer*;
+- **Passkeys și tokenuri**;
+- **Scrieri**: **Permite scrieri Modbus**, comutatorul general, și **Permite
+  scrieri prin MQTT**;
+- **Jurnal de audit** (§15).
+
+Pornește autentificarea înainte ca gateway-ul să fie accesibil din afara unei
+rețele de încredere.
 
 ---
 
 ## 15. Sistem → Setări — Securitate: Jurnal de audit
 
-![Audit Trail](img/guide/15-settings-security-audit.png)
+![Jurnal de audit](img/guide/15-settings-security-audit.png)
 
-Fiecare schimbare de configurație, login, scriere pe dispozitiv și export de
-secrete — cine, de la ce IP, când, cu payload-ul redactat. Filtru text, filtru
-pe utilizator, pe rezultat (OK / Failed / Denied), export CSV. În captură:
-crearea regulii pompei, activarea comenzii, Contorul virtual și atributele
-(punctul de conectare, puterea UPS-ului, locația). Cu login-ul pornit, doar
-rolul admin poate citi jurnalul.
+Fiecare schimbare de configurație, autentificare, scriere pe un dispozitiv și
+export de secrete: cine, de la ce IP, când și ce, cu secretele ascunse. Filtrele
+sunt un text, utilizatorul, sursa (**Oameni și configurație**, **Comenzi și
+scrieri** sau tot) și rezultatul (Toate / OK / Eșuate / Refuzate; în captură e
+ales **OK**). Lista se poate salva ca CSV. Cu autentificarea pornită, doar un administrator citește jurnalul.
 
 ---
 
 ## 16. Sistem → Setări — Alerte
 
-![Settings Alerts](img/guide/16-settings-alerts.png)
+![Setări Alerte](img/guide/16-settings-alerts.png)
 
-Gateway-ul produce evenimente de alertă; pentru notificări pe SMS, Telegram,
-e-mail sau orice alt canal le trimite la **[Klopot](https://klopot.dev)**, un
-serviciu de notificări care le rutează după tip și severitate.
-**Semnale**: Dispozitiv căzut/revenit, sink deconectat/reconectat, latență mare,
-buffer InfluxDB în urmă, alarmele declarate de Șablonul Dispozitivului,
-opțional pragurile per valoare și **Sănătatea magistralelor seriale** (erori pe
-linie, magistrală tăcută, reconectări — cu limitele pe magistrală); plus
-intervalul minim și pragurile de latență și de buffer. **Canale**: MQTT
-(`<prefix>/alert`) și un webhook (URL, antete JSON, corp JSON cu placeholdere
-`{severity} {source} {message}` …) pentru automatizările tale, apoi **Trimite
-către serviciul de notificări Klopot**: URL-ul (de ex.
-`http://klopot:5090/v1/fire`), cheia API, sursa și **Descarcă pachetul de
-configurare Klopot**, de importat o dată în Klopot. **Test** trimite o alertă de
-probă pe fiecare canal activ; **Activează alertele** e bifa generală.
+Ce anunță gateway-ul singur și unde ajunge anunțul. **Activează alertele** e bifa
+generală.
+
+**Semnale**: un Dispozitiv pică sau revine, o ieșire se deconectează sau revine,
+latență mare de citire, puncte care se adună pentru InfluxDB, alarmele
+Dispozitivelor (cele din Șablon), pragurile de valori și **Sănătatea magistralelor
+seriale**. Tot aici sunt intervalul minim între mesaje și limitele.
+
+**Canale**:
+
+- **Publică pe MQTT** (`<prefix>/alert`);
+- un webhook, cu URL, headere și corpul mesajului, unde pui câmpuri ca
+  `{severity}`, `{source}` și `{message}`;
+- **[Klopot](https://klopot.dev)**, un serviciu separat care trimite mai departe pe
+  SMS, Telegram sau e-mail: URL-ul, cheia API, sursa și **Descarcă pachetul de
+  configurare Klopot**, care se importă o dată în Klopot. Latența, bufferul
+  InfluxDB și pragurile de valori nu ajung la Klopot.
+
+**Test** trimite o alertă de probă pe fiecare canal activ.
 
 ---
 
 ## 17. Sistem → Setări — General
 
-![Settings General](img/guide/17-settings-general.png)
+![Setări General](img/guide/17-settings-general.png)
 
-**Fus orar rapoarte** (nume IANA, aici `Europe/Paris`) — stabilește granițele
-lunilor în raportul de Energie, fără restart. **Culori default pentru
-widget-uri**: culorile fazelor L1/L2/L3 (implicit *Distinct*) și pe Categorie
-(temperatură, umiditate, putere, energie) — se aplică doar widget-urilor noi.
-**Identitatea gateway-ului**: **Id-ul gateway-ului** și **Cum se denumesc
-dispozitivele noi** — *Per gateway* (`mbg/<gateway>/devices/<dispozitiv>`,
-bucket `<gateway>-<dispozitiv>`) sau *Ca până acum* (`mbg/devices/<dispozitiv>`).
-Schimbarea atinge doar dispozitivele create după ea.
+**Fus orar rapoarte** (aici `America/New_York`) hotărăște când începe o zi și o
+lună în pagina Energie. Se aplică fără repornire. Alături sunt serverul NTP cu care
+se verifică ceasul și **Anunță când apare o versiune nouă**.
+
+**Culori implicite pentru widgeturi**: culorile fazelor L1, L2, L3 și ale
+categoriilor (temperatură, umiditate, putere, energie). Se aplică doar widgeturilor
+noi.
+
+**Identitatea gateway-ului**: id-ul lui și cum se denumesc dispozitivele noi. *Per
+gateway* înseamnă `mbg/<gateway>/devices/<dispozitiv>`, *Ca până acum* înseamnă
+`mbg/devices/<dispozitiv>`. O schimbare atinge doar dispozitivele create după ea.
 
 ---
 
 ## 18. Adaugă dispozitiv — Ce este? · Conexiune · Verificare · Nume și salvare
 
-![Adaugă dispozitiv — Ce este?](img/guide/18-wizard-step1-connection.png)
+![Adaugă dispozitiv: Ce este?](img/guide/18-wizard-step1-connection.png)
 
-Un singur dialog, la care duce orice cale: butonul **Adaugă dispozitiv**, **+
+Un singur dialog, la care duc toate căile: butonul **Adaugă dispozitiv**, **+
 Dispozitiv** pe magistrala unui bridge, **Folosește** din descoperire și din
-**Găsite (n)**, editorul Contoare al unui contor, ⋯ → **Duplică**.
-**Ce este?** — cauți modelul (marcă, model, tip, în engleză sau română) și îl
-alegi; deasupra cardurilor, trei alte căi: *pornesc de la conexiune*, *nu
-comunică — îl măsoară alte contoare*, *mai multe la fel pe aceeași magistrală*
-(scanezi magistrala sau asculți adresele, bifezi unitățile, apoi pasul
-**Unități** le creează pe toate, fiecare cu scrierile blocate).
-**Conexiune** — portul, unde e magistrala (un port serial se alege dintr-o
-listă, cu tipul și starea lui), **rolul: Master / Listen-only**, protocolul,
-linia (moștenită și blocată pe o magistrală care are deja dispozitive; o
-schimbi pentru toate cu **Linia magistralei…**), adresa (următoarea liberă);
-o opțiune care nu se poate lua rămâne, cu motivul alături. **Verificare** — o citire de probă, doar citiri:
-valorile cu calitatea lor, identitatea raportată de dispozitiv, ce conține,
-încărcarea magistralei; nu blochează niciodată (*Înainte — fără
-verificare*). **Nume și salvare** — numele și id-ul (fix după creare),
-tipul, plăcuța, ieșirile ca cipuri (OPC UA oprit), cardul **Scrieri** (creat
-cu scrierile blocate) și banda **Ce se va crea**, din simularea gateway-ului.
-După **Creează**: *Creat · citește · scrieri blocate*, cu **Deschide-l**,
-**Adaugă încă unul la fel (unitatea N)** și **Gata**.
+**Găsite (n)**, ⋯ → **Duplică**.
 
-![Conexiune: portul serial, protocolul, rolul, linia](img/guide/23-add-device-connection.png)
+**Ce este?** Cauți modelul (marcă, model sau tip) și îl alegi. Un model marcat
+*previzualizare, netestat* nu a fost încă probat pe un aparat. Sunt și alte trei
+căi: *Nu știu modelul — pornesc de la conexiune*, *Nu comunică — îl măsoară alte
+contoare* și *Mai multe la fel pe aceeași magistrală* (scanezi magistrala, bifezi
+unitățile și le adaugi deodată).
 
-![Verificare: citirea de probă prin conexiunea magistralei](img/guide/24-add-device-check.png)
+![Conexiune: portul, protocolul, rolul, linia](img/guide/23-add-device-connection.png)
+
+**Conexiune.** Portul sau adresa, **rolul: Master / Listen-only**, protocolul,
+linia și unitatea (e propusă următoarea liberă). Pe o magistrală care are deja
+dispozitive linia e moștenită și blocată; o schimbi pentru toate cu **Linia
+magistralei…**. O opțiune care nu se poate alege rămâne pe ecran, cu motivul.
+
+![Verificare: citirea de probă](img/guide/24-add-device-check.png)
+
+**Verificare.** O citire de probă: valorile cu calitatea lor, ce spune aparatul
+despre el și cât încarcă magistrala. Nu scrie nimic și nu te oprește: poți merge
+mai departe cu *Înainte — fără verificare*.
 
 ![Nume și salvare: identitatea, ieșirile, scrierile blocate](img/guide/25-add-device-save.png)
+
+**Nume și salvare.** Numele, id-ul (nu se mai schimbă după creare), tipul, plăcuța,
+ieșirile și **Scrieri**: dispozitivul nou e creat cu scrierile blocate. **Ce se va
+crea** arată dinainte topicul și bucket-ul. După **Creează dispozitivul** ai
+**Deschide-l** și **Adaugă încă unul la fel (unitatea N)**.
 
 ---
 
 ## 19. Pagina Instalației
 
-![Installation](img/guide/19-installation.png)
+![Pagina Instalației](img/guide/19-installation.png)
 
-O **Instalație** este o sursă cu grupurile ei — aici „Roof PV”: trei invertoare
-și totalurile de site. Cardul de sus: online, câte unități răspund, producția de
-acum, energia de azi, autonomia și autoconsumul; **Citită prin** listează
-fiecare cale (aici `solar_api`, HTTP la 5 s, latența, procentul de citiri eșuate
-în ultimele 5 minute) și **Publică pe** spune unde ajung datele. Sub **Ce
-conține**, fiecare grup are tabelul unităților (putere, tensiuni AC/DC, limită,
-sănătate, ultima citire, sursa), totalul grupului publicat pe
-`mbg/endpoints/roof/…` și **Cum e citit**. Sus: **Testează unitățile**,
-**Editează**, **Dezactivează în schimb** (în loc de ștergere, când ceva o
-folosește) și **Șterge**; **Adaugă grup** pentru un grup nou.
+O **Instalație** este o sursă cu mai multe unități. Aici „Roof PV”: trei
+invertoare și totalurile lor. Cardul de sus arată câte unități răspund, producția
+de acum, energia de azi, autonomia și autoconsumul. **Citită prin** listează
+fiecare cale (aici `solar_api`, prin HTTP), cu ritmul, latența și citirile eșuate
+din ultimele 5 minute. **Publică pe** spune unde ajung datele.
+
+Sub **Ce conține**, fiecare grup are tabelul unităților, **Totalul grupului**
+(publicat pe `mbg/endpoints/roof/…`) și **Cum e citit**. Sus sunt **Testează
+unitățile**, **Editează** și **Șterge**. Când ceva o folosește apare și
+**Dezactivează în schimb**. **Adaugă grup** face un grup nou.
 
 ---
 
 ## 20. Spațiul de lucru al unei unități
 
-![Unit overview](img/guide/20-unit-overview.png)
+![Pagina unei unități](img/guide/20-unit-overview.png)
 
-Fiecare unitate are pagina ei (aici `roof-u1`, „Inverter east”), cu firul de
-navigare Dispozitive › Roof PV › unitate. Tab-ul **Prezentare** din grupul Live:
-starea, valorile-cheie, **Citită prin** (sursa, cadența, latența, câte câmpuri
-aduce), unde publică (topicul MQTT și bucket-ul InfluxDB), apoi **Valori live**
-grupate pe Categorie, fiecare cu numele canonic alături. Grupurile Date,
-Configurare și Diagnostic sunt cele din §2.
+Fiecare unitate are pagina ei (aici „Inverter east”, `roof-u1`). Fila
+**Prezentare** arată starea, valorile principale, **Citită prin** (sursa, ritmul,
+latența), unde publică (topicul MQTT și bucket-ul InfluxDB), apoi **Valori live**
+pe categorii, fiecare cu numele ei canonic. Filele sunt cele din §2.
 
-Pagina unui dispozitiv **observă și operează**: în antet, **Test**,
-**Previzualizare** și, unde există, **Rulează comanda…** și **Scrie…**. Tot ce
-schimbă dispozitivul e în meniul **⋯**, cu grupuri fixe — Operare, Editare,
-Date, Dispozitiv, Siguranță, Pericol — și rândul de încheiere **Dispozitive
-șterse: restaurează…**; un element care nu poate rula acum e inactiv și spune
-de ce. Tasta **E** deschide editorul a ce e pe ecran. **Editează
-dispozitivul…** deschide un singur dialog (Model, Conexiune, Interogare,
-Identitate, Ieșiri) cu un singur **Salvează**; **Măsurători…** și **Comenzi și
-legări…** se deschid pe tot ecranul și întreabă înainte să pierzi ce n-ai
-salvat. Detaliile: MANUAL.ro.md §4.
+În antet sunt doar butoane de operare: **Test**, **Previzualizare** și, unde
+există, **Rulează comanda…** și **Scrie…**. Tot ce schimbă dispozitivul e în meniul
+**⋯**, pe grupuri care nu își schimbă locul: Operare, Editare, Date, Dispozitiv,
+Siguranță, Pericol. Un element care nu poate rula acum rămâne în meniu și spune de
+ce. Tasta **E** deschide editorul a ce e pe ecran.
 
 ![Meniul ⋯: elementele care nu pot rula spun de ce](img/guide/26-device-menu.png)
 
-![Editează dispozitivul — Conexiune, cu „Fixat, și de ce”](img/guide/27-device-edit.png)
+**Editează dispozitivul…** deschide un singur dialog, cu secțiunile *Model*,
+*Conexiune*, *Interogare*, *Identitate* și *Ieșiri*. Jos, un rând spune dinainte ce
+face salvarea: *se aplică din mers* sau *repornește achiziția*; atunci butonul
+devine **Salvează și repornește achiziția**. **Arată modificările** listează ce
+era și ce va fi. O schimbare de rol, de magistrală sau de șablon și o ieșire oprită
+cer confirmare.
+
+![Editează dispozitivul: Conexiune](img/guide/27-device-edit.png)
+
+**Măsurători…** și **Comenzi și legări…** se deschid pe tot ecranul și întreabă
+înainte să pierzi ce n-ai salvat.
 
 ![Măsurători pe tot ecranul, cu un singur Salvează](img/guide/28-measurements-editor.png)
 
-![Dispozitive șterse (restaurabile)](img/guide/29-restore-dialog.png)
+**Dispozitive șterse: restaurează…** aduce înapoi un dispozitiv șters.
+Detaliile sunt în MANUAL.ro.md §4.
+
+![Dispozitive șterse, care pot fi restaurate](img/guide/29-restore-dialog.png)
 
 ---
 
 ## 21. Comenzi (Date → Comenzi)
 
-![Commands](img/guide/21-unit-outputs-commands.png)
+![Comenzi](img/guide/21-unit-outputs-commands.png)
 
-Pe pompa de piscină (Delta VFD-EL). Banda de sus deschide notele Șablonului.
-**Protecție la scriere** (eticheta din antetul dispozitivului): aici
-scrierile sunt permise; un dispozitiv nou începe cu scrierile blocate; ⋯ → **Blochează scrierile**
-refuză orice scriere Modbus pe acest Dispozitiv, ⋯ → **Deblochează scrierile…**
-întreabă întâi (comutatorul general din Securitate → Scrieri trebuie și el
-pornit). **Cine o comandă** arată pe fiecare canal (motorul: run,
-stop, frecvență; `reset_fault`) cine are controlul acum — o regulă sau comenzile
-de aici, din API ori MQTT. Fiecare comandă are cardul ei: ce scrie, ce verifică
-la citirea înapoi, parametrii și topicul MQTT (`mbg/devices/pool-pump/cmd/run`).
-O comandă e **neactivată pe această unitate** până bifezi **Activată pe acest
-dispozitiv** în ⋯ → **Comenzi și legări…** și salvezi; până atunci **Test** arată doar ce ar scrie. Aceleași comenzi
-merg pe MQTT și din Home Assistant; fiecare rulare e auditată.
+Comenzile pompei de piscină (Delta VFD-EL). Rândul de sus deschide notele
+Șablonului; citește-le înainte de prima comandă.
+
+**Scrierile** pot fi blocate pe fiecare dispozitiv: aici sunt blocate, ca la orice
+dispozitiv nou. ⋯ → **Deblochează scrierile…** întreabă întâi, ⋯ → **Blochează
+scrierile** le oprește imediat. Mai trebuie pornit și comutatorul general din
+Setări → Securitate → Scrieri.
+
+**Cine o comandă** arată, pentru fiecare lucru care se poate comanda, cine îl are
+acum: o regulă sau comenzile de aici, din API ori din MQTT. Fiecare comandă are
+cardul ei: ce scrie, ce verifică după aceea, parametrii și topicul MQTT. Una
+**neactivată pe această unitate** nu poate fi rulată până nu bifezi **Activată pe
+acest dispozitiv** în ⋯ → **Comenzi și legări…**; până atunci **Test** arată doar
+ce ar scrie.
+
+Aceleași comenzi merg și din MQTT și din Home Assistant. Fiecare rulare intră în
+jurnalul de audit.
 
 ---
 
-## 22. Configurare → Reguli
+## 22. Automatizări
 
-![Rules](img/guide/22-rules.png)
+![Automatizări: Reguli](img/guide/22-rules.png)
 
-O regulă decide când rulează o comandă: urmărește valori live, așteaptă să se
-stabilizeze și cere unui Dispozitiv ce vrea. Aici „Pool pump on the solar
-surplus” ar trimite pompei `run_at` cu valoarea 42 când puterea la rețea scade
-sub −1500 W (export) și 0 altfel. O regulă nouă rulează în **shadow** — decide și
-spune ce ar face, dar nu scrie nimic — până o **Armezi** (Arm…). Semnalul
-(`umg512.power_active_total < -1500`) e adevărat, regula vrea valoarea 42, iar
-ultima decizie spune că nu are ce trimite: pompa deja merge la 42 Hz. Dacă o
-regulă cere un câmp pe care Dispozitivul nu-l are, cardul o marchează **intrări
-necunoscute** și propune numele corect. Tabelul: unitatea,
-starea, ce vrea, timpul de azi și ce a citit înapoi. Intervențiile operatorului:
-**Dezactivează**, **Plafon…**, **Pauză…**, **Forțează…**; **Decizii** deschide
-istoricul. O regulă *Trepte* are în editor și secțiunea **Avansat / reglaj**
-(`resume_on_boot`, `step_down_margin`, timpii de pornire, de reîncercare urgentă
-și de menținere la coborâre). Sus: **Adaugă regulă**, **Export**, **Import**. Dedesubt,
-**Secvențe**: comenzi în ordine, cu așteptări și verificări, anulate în ordine
-inversă dacă un pas eșuează.
+O regulă urmărește valori live și cere unui Dispozitiv ce vrea. Aici „Pool pump on
+the solar surplus” ar porni pompa la 42 Hz când se exportă în rețea mai mult de
+1500 W și ar opri-o altfel. O regulă nouă pornește în **probă**: decide și spune ce
+ar face, dar nu scrie nimic până nu o **armezi**. Cealaltă regulă, „Export limit, with the grid operator's order”, este
+armată: ține limita din pagina DRM (§30).
+
+Lista are un rând pe regulă, grupate după dispozitiv și comandă: **Mod**, **Cere**,
+**Dispozitivul are** și **De ce**. Regulile de probă și cele oprite stau pliate sub
+grupul lor; în captură grupul e deschis. Deasupra sunt căutarea și filtrele
+(Toate, Armate, În probă, De verificat). O regulă care citește un câmp pe care
+Dispozitivul nu îl are e marcată, iar pagina ei propune numele corect. **Regulă
+nouă** e sus; importul și exportul sunt în **⋯**.
+
+![Pagina unei reguli](img/guide/37-rule-page.png)
+
+Un clic deschide pagina regulii:
+
+- **Acum**: ce cere, ce are dispozitivul, valoarea urmărită față de prag, fiecare
+  condiție cu valoarea ei, ultimele decizii și cine mai comandă același lucru;
+- **Istoric**: graficul valorilor și deciziile, pe 6 ore, 24 de ore sau 7 zile;
+- **Logică**: regula în cuvinte și în YAML;
+- **Versiuni**: ce s-a schimbat, când și de către cine; **Revino la asta** arată
+  diferențele și cere confirmare.
+
+Sus sunt **Editează** și, după starea regulii, **Armează…** (în probă) sau
+**Pauză…** (armată). **Forțează…**, **Plafon…**, dezactivarea, copierea, exportul și
+ștergerea sunt în **⋯**. O regulă în trepte are în editor și secțiunea **Avansat /
+reglaj**, cu timpii de pornire și de coborâre.
+
+A doua filă, **Secvențe**: comenzi în ordine, cu așteptări și verificări, anulate în
+ordine inversă dacă un pas eșuează.
 
 ---
 
 ## 23. Sistem → Setări — CAN
 
-![Settings CAN](img/guide/30-settings-can.png)
+![Setări CAN](img/guide/30-settings-can.png)
 
-Fiecare interfață CAN a gazdei: punctul de stare (pornită / oprită), modul
-**Transmite** sau **doar ascultare**, bitrate-ul și **Citește aici** (dispozitivele
-care citesc magistrala). **Comută pe Listen-only** / **Comută pe Transmite** se
-face dintr-un clic, cu confirmare, și e auditată; comutarea pe Transmite cere
-scrierile permise, un port cu un Virtual BMS armat e refuzat, iar un bitrate nou
-pe o magistrală citită de dispozitive cere confirmare. Comutarea are nevoie de
-capabilitatea `CAP_NET_ADMIN` dată containerului (`--cap-add NET_ADMIN` și
-`MBG_CAN_NET_ADMIN=1`, vezi MANUAL.ro.md §5.5); fără ea, interfața se setează pe
-gazdă. Când o
-acțiune are nevoie de o setare oprită (de exemplu armarea unui Virtual BMS cere
-scrieri permise și portul în Transmit), gateway-ul spune ce lipsește și se
-oferă s-o activeze.
+Fiecare interfață CAN a gazdei: dacă e pornită, modul (**Transmite** sau doar
+ascultare), bitrate-ul și **Citește aici**, adică dispozitivele care citesc
+magistrala. **Comută pe Listen-only** și **Comută pe Transmite** cer confirmare și
+intră în jurnalul de audit. Trecerea pe Transmite cere scrierile permise. Un port cu
+un Virtual BMS armat nu poate fi schimbat, iar un bitrate nou pe o magistrală citită
+cere confirmare.
+
+Comutarea are nevoie de dreptul `CAP_NET_ADMIN` dat containerului (`--cap-add
+NET_ADMIN` și `MBG_CAN_NET_ADMIN=1`, vezi MANUAL.ro.md §5.5). Fără el, interfața se
+setează pe gazdă.
 
 ---
 
@@ -491,33 +579,181 @@ oferă s-o activeze.
 
 ![Virtual BMS](img/guide/31-vbms.png)
 
-Un Virtual BMS agregă unul sau mai multe pachete de baterii într-un BMS logic și
-îl servește unui invertor prin CAN. **Experimental:** nu e încă validat pe
-hardware — nu-l arma pe un invertor în funcțiune; o limită greșită poate opri
-sau afecta o baterie. Sus, **Adaugă Virtual BMS** și **Reîmprospătează**. Cardul
-arată starea (**Dezarmat** = tăcut, invertorul nu vede niciun BMS), interfața
-CAN, pachetele sursă și, cu **Arată agregarea**, tabelul: fiecare câmp, valoarea
-din fiecare pachet și ce se trimite (`soc` ponderat, `capacity_total` însumat,
-limitele de curent). Pe card: **Armează…**, **Editează** și **Șterge** (ultimele
-două doar dezarmat). **Armează…** verifică întâi condițiile (scrieri permise,
-portul în Transmite, bitrate-ul) și explică ce lipsește, cu **Activează acum**.
-Cu pachete lipsă limitele scad la ce pot duce pachetele rămase, un pachet
-revine abia după 60 s, iar după fiecare pornire limitele cresc treptat de la 0
-(detalii: MANUAL.ro.md §11e).
+Un Virtual BMS adună unul sau mai multe pachete de baterii într-un singur BMS și îl
+arată unui invertor prin CAN. **Experimental:** nu e încă validat pe echipament
+real. Nu îl arma pe un invertor în funcțiune: o limită greșită poate opri sau afecta
+o baterie.
+
+Cardul arată starea (**Dezarmat** = nu transmite, invertorul nu vede niciun BMS),
+interfața CAN și pachetele sursă. **Arată agregarea** deschide tabelul: fiecare
+câmp, valoarea din fiecare pachet și, în coloana **Ar transmite**, ce ar ajunge la
+invertor (capacitatea și curentul se adună, limitele de curent sunt cele setate în el, sau mai mici dacă un pachet cere mai puțin). Un
+pachet care nu dă o valoare de care invertorul are nevoie, de exemplu temperatura,
+este lăsat deoparte, iar pagina spune de ce.
+
+**Armează…** verifică întâi condițiile (scrieri permise, portul pe Transmite,
+bitrate-ul) și spune ce lipsește, cu **Activează acum**. **Editează** și **Șterge**
+merg doar când e dezarmat. Când lipsesc pachete, limitele scad la ce pot duce cele
+rămase. Un pachet revine abia după 60 s, iar după fiecare pornire limitele cresc
+treptat de la 0 (detalii: MANUAL.ro.md §11e).
+
+---
+
+## 25. Acțiuni
+
+![Acțiuni](img/guide/32-actions.png)
+
+Ce îi ceri cel mai des instalației, la o singură apăsare. Sunt două feluri:
+
+- un **buton**: rulează o comandă sau o secvență. Cu o durată, se încheie singur cu
+  valoarea sigură a comenzii. Aici „Run the pool filter” pornește pompa la 35 Hz
+  timp de 2 ore;
+- un **comutator pornit / oprit**: arată starea citită din dispozitiv și o schimbă.
+  Aici „Pool pump”.
+
+La apăsare, un mesaj spune ce se scrie, unde, cât timp și ce urmează; **Trimite
+acum** confirmă. Cât timp e activă, acțiunea arată timpul rămas și **Oprește**. Dacă
+scrierile sunt oprite sau o regulă ține deja dispozitivul, apăsarea e refuzată și
+spune de ce.
+
+Un administrator le creează cu **Adaugă acțiune** (doar din comenzi activate, vezi
+§21) și le schimbă ordinea, le editează sau le șterge din **Administrează**. **Arată
+și pe tabloul de bord** pune acțiunea și acolo. Un operator le poate apăsa, un
+viewer doar le vede. Pe telefon poți pune pagina `#/actions` pe ecranul
+principal.
+
+---
+
+## 26. Analiză → Energie
+
+![Energie](img/guide/33-energy.png)
+
+Energia unui Dispozitiv pe o lună. Sus alegi Dispozitivul și luna. Cardurile arată
+totalul lunii pentru fiecare contor de energie, graficul arată fiecare zi, iar sub
+el e tabelul **Zi cu zi, în cifre**. **Câmpuri** alege contoarele, **CSV** salvează
+cifrele.
+
+Totalurile se calculează din InfluxDB, după fusul orar din Setări → General. Când
+istoricul începe la mijlocul lunii, cardul spune de când: *înregistrat din…*. Totalul
+este atunci doar pentru zilele înregistrate. Aceeași pagină e în fila **Energie** a
+unui Dispozitiv.
+
+---
+
+## 27. Active → Verificarea instalării
+
+![Verificarea instalării](img/guide/34-check.png)
+
+Spune dacă valorile citite se potrivesc între ele. Găsește cleme de curent puse pe
+altă fază sau invers, tensiuni legate greșit, scări și semne greșite și contoare de
+energie care nu urmează puterea. Folosește valorile pe care gateway-ul le are deja:
+nu întreabă niciun dispozitiv și nu schimbă nimic.
+
+**Instalația în ansamblu** compară solarul, rețeaua și bateria. Dedesubt e câte un
+rând pe Dispozitiv, care se desface:
+
+- **ceva e greșit**: nu se poate întâmpla la o legătură corectă;
+- **de văzut**: poate fi corect, iar rândul spune când;
+- **se potrivește**: în ordine acum, nu pentru totdeauna;
+- **nejudecat**: nu sunt destule valori de comparat.
+
+Deschide-o după montarea unui contor, cu consum pornit, o dată la prânz și o dată
+seara. **Verifică din nou** reia calculul. Contoarele de energie au nevoie de trei
+ore de istoric. Ce nu poate găsi e scris în MANUAL.ro.md §5.7.
+
+---
+
+## 28. Ajutor
+
+![Ajutor](img/guide/35-help.png)
+
+Manualul, în gateway. Merge și fără internet. Scrii ce vrei să faci sau mesajul de pe
+ecran. **Pas cu pas** are ghiduri cu pași pe care îi bifezi, iar **Arată-mi unde**
+deschide pagina și încercuiește butonul. **Ceva nu merge** adună problemele și
+alarmele cunoscute, cu ce ai de făcut. În stânga e tot manualul, pe domenii; ultimul
+este ghidul acesta, **Paginile interfeței**.
+
+![Ajutorul unei pagini, deschis alături](img/guide/38-help-panel.png)
+
+Semnul **?** de lângă titlul unei pagini deschide alături doar ajutorul ei: pe scurt
+ce face, ghidurile și problemele care țin de ea. Pagina rămâne unde era.
+
+---
+
+## 29. Sistem → Setări — Amplasament
+
+![Setări Amplasament](img/guide/36-settings-plant.png)
+
+Unde este instalația. **Locație** are latitudinea, longitudinea și altitudinea, cu
+**Editează**. De aici se calculează soarele din formule și noaptea invertoarelor:
+fără locație gateway-ul nu știe că e noapte, iar invertoarele oprite apar offline.
+
+**Confidențialitate** hotărăște cum văd viewerii coordonatele și cum
+sunt publicate: **Rotunjite** (cam 1 km), **Exacte** sau **Deloc**. **Publică numerele
+de serie** e oprit la început: atunci numărul de serie nu pleacă pe MQTT sau OPC UA.
+Un admin vede mereu coordonatele exacte.
+
+---
+
+## 30. Active → DRM
+
+![DRM](img/guide/39-drm.png)
+
+Distribuitorul poate cere unei instalații să trimită mai puțin în rețea.
+Echipamentul lui închide contacte; o placă cu intrări izolate le aduce în
+gateway, iar pagina aceasta spune ce înseamnă fiecare. Gateway-ul face din ele **o
+singură** limită de export, pentru toată instalația.
+
+> ⚠️ **Încercat doar pe o instalație simulată**, cea din captură, încă nu pe una
+> reală. **Nu este o oprire de urgență**: aceea este un buton cablat, fără niciun
+> program la mijloc. **Nu este un controler de centrală certificat**: unde regulile
+> sau contractul de racordare cer unul, ai nevoie de acela.
+
+Sus este ce e valabil acum: **Export permis acum**, **Limita de branșament**,
+**Exportat acum** și **Ordin**. Limita de branșament este cea pusă de **tine**, în
+atributele contorului de la branșament (*Racord la rețea*, exportul maxim permis).
+Kilowații din captură sunt ai instalației demo.
+
+**Ce cere fiecare intrare** are un rând pe contact: placa, intrarea, un nume, dacă
+cere când e închis sau deschis, și ce cere:
+
+- **Redu exportul cu** un procent sau **Exportă cel mult** un procent, mereu din
+  limita de branșament; alături scrie cât înseamnă în kW;
+- **Oprește instalația** sau **Deconectează de la rețea**: rămân până când un om
+  apasă **Încheie oprirea** pe pagina aceasta, și după ce contactul e eliberat.
+
+Cercul din față arată contactul de acum și e plin cât timp cere. **Adaugă intrare**
+pune oricâte ai nevoie, de pe o placă sau de pe mai multe. Dacă sunt active mai
+multe, rămâne limita cea mai mică.
+
+Pagina nu scrie în niciun dispozitiv. **Regulile care îl aplică** numește regulile
+care o fac și spune dacă sunt armate. Cât timp nu e niciuna, butonul **Creează
+regula de export, în probă** o face; urmărește-o, apoi
+armeaz-o de pe pagina ei (§22). Cele două opriri au nevoie de câte o regulă
+(MANUAL.ro.md §5.8).
+
+**Ce s-a cerut** este jurnalul: când, ce, limita, cât se exporta atunci și, la **Sub
+limită după**, câte secunde a durat. În captură contactul 3 cere cel mult 50 %, iar
+exportul a coborât în 152 s. Regula coboară în trepte, deci socotește câteva
+minute, nu o clipă. *nevăzut* înseamnă că exportul nu a ajuns încă sub limită.
+
+Fără o placă cu intrări digitale, pagina spune doar ce placă să adaugi.
 
 ---
 
 ## Note
 
-- **Roluri**: un *viewer* vede toate paginile (doar citire); un *operator* poate
-  folosi uneltele de comisionare și scrie pe dispozitive, dar nu schimbă
-  configurația; un *admin* poate tot, inclusiv jurnalul de audit și securitatea.
-- **Temă**: comutatorul soare/lună (dreapta-sus) schimbă clar/întunecat; UI-ul
-  respectă și preferința sistemului.
-- **Limbă**: EN + RO incluse; se adaugă altele copiind un fișier din
+- **Roluri**: un *viewer* vede paginile, fără să schimbe ceva. Un *operator*
+  poate și să testeze, să ruleze comenzi și să scrie pe dispozitive, dar nu schimbă
+  configurația. Un *admin* poate tot, inclusiv jurnalul de audit și
+  securitatea.
+- **Temă**: butonul soare / lună din dreapta sus. La prima deschidere se ia tema
+  sistemului.
+- **Limbă**: română și engleză. Alta se adaugă copiind un fișier din
   `ui/languages/`.
 - **Mai departe**: [MANUAL.ro.md](MANUAL.ro.md), [API.md](API.md),
-  [rules.md](rules.md), [opcua.md](opcua.md).
+  [rules.md](rules.md), [opcua.md](opcua.md) și ghidul acesta în engleză,
+  [UI-GUIDE.md](UI-GUIDE.md).
 
-*Capturi generate pe versiunea 3.101.0-rc1, pe un gateway demo cu dispozitive simulate
-și adrese de documentație (Playwright la 1440×950, temă clară, UI în engleză).*
+*Capturi făcute pe versiunea 3.120.0, pe un gateway demo cu dispozitive simulate și
+adrese de documentație (1440 de pixeli lățime, temă clară, interfața în română).*

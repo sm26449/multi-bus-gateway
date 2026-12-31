@@ -188,6 +188,18 @@ Object.assign(JanitzaMonitor.prototype, {
     // The bridge's state (dot, words) and, per bus, the busy meter, the line
     // health chip and a tap's frame count. Drawn by the section and patched in
     // place by _bridgesLiveTick, so the two can never say it differently.
+    // An older bridge than the last change of its code: said, never an alarm —
+    // it goes on reading. The button opens the commands.
+    _bridgeUpdateText(b) {
+        const u = (b.state || {}).update;
+        return u ? this.t('bridges.update', 'update available · runs {running}', { running: u.running }) : '';
+    },
+
+    _bridgeUpdateHtml(b) {
+        const text = this._bridgeUpdateText(b);
+        return text ? `<button type="button" class="btn btn-ghost btn-sm" ${this._act('bridgeSetup', [b.id])}><i aria-hidden="true" class="bi bi-arrow-up-circle"></i> ${this._esc(text)}</button>` : '';
+    },
+
     _bridgeStateHtml(b, part) {
         const st = b.state || {}, why = this._whySaid(st) || st.detail;
         if (part === 'dot') {
@@ -263,6 +275,7 @@ Object.assign(JanitzaMonitor.prototype, {
             if (!card) continue;
             put(card.querySelector('[data-live-state]'), this._bridgeStateHtml(b, 'dot'));
             put(card.querySelector('[data-live-state-text]'), this._bridgeStateHtml(b, 'text'));
+            put(card.querySelector('[data-live-update]'), this._bridgeUpdateHtml(b));
             for (const p of b.ports || []) {
                 put(card.querySelector(`[data-live-port="${CSS.escape(String(p.port))}"]`), this._bridgePortLiveHtml(b, p));
             }
@@ -325,6 +338,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <span class="dev-chip">${this._esc(ty.name || b.type)}</span>
                 <code>${this._esc(b.host)}</code>
                 <span class="bridge-live" data-live-state-text>${this._bridgeStateHtml(b, 'text')}</span>
+                <span class="bridge-live" data-live-update>${this._bridgeUpdateHtml(b)}</span>
                 <span class="bridge-actions">
                   ${ty.discovery === 'api' ? `<button data-admin class="btn btn-ghost btn-sm" ${this._act('bridgeScan', [b.id])}><i aria-hidden="true" class="bi bi-arrow-repeat"></i> ${t('bridges.scan', 'Buses')}</button>` : ''}
                   <button class="btn btn-ghost btn-sm" ${this._act('bridgeSetup', [b.id])}><i aria-hidden="true" class="bi bi-wrench"></i> ${t('bridges.setup', 'Set-up')}</button>
@@ -577,13 +591,14 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = (k, d, x) => this.t(k, d, x);
         const title = t('bridges.diag.title', 'Line health · bus :{port}', { port });
         let v = null, err = '';
+        const mine = this._turn('bridgeInfoModal');
         try {
             const r = await fetch(`/api/bridges/${encodeURIComponent(bridgeId)}/diagnostics`);
             const d = await r.json().catch(() => ({}));
             if (!r.ok) err = this._respError(r, d);
             else v = (d.ports || {})[String(port)] || null;
         } catch (e) { err = String(e.message || e); }
-        this._bridgeInfo(title, err ? `<div class="field-error">${this._esc(err)}</div>`
+        if (mine()) this._bridgeInfo(title, err ? `<div class="field-error">${this._esc(err)}</div>`
             : this._bridgeHealthHtml(port, v, Date.now() / 1000));
     },
 
@@ -782,6 +797,7 @@ Object.assign(JanitzaMonitor.prototype, {
                                        unit_id: this._unitOr1(document.getElementById('brFindUnit').value) }) });
             const d = await r.json().catch(() => ({}));
             if (!r.ok) throw new Error(this._respError(r, d));
+            if (!box.isConnected) return;                  // another panel is open: its rows are not these
             this._brFound = d.found || [];
             if (!this._brFound.length) {
                 box.innerHTML = `<div class="field-hint">${this.tn('bridges.findNone', d.scanned, 'Nothing found in {n} addresses. A converter may use another port: add it by hand with the port from its web page.')}</div>`;
@@ -829,11 +845,11 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async bridgesImportRun(apply) {
         const t = (k, d, x) => this.t(k, d, x);
+        const box = document.getElementById('brImportResult');       // this panel's: another opened meanwhile has its own
         const { ok, d, why } = await this._send(t('bridges.importTitle', 'Import bridges'), () => fetch('/api/bridges/import', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ yaml: document.getElementById('brImportText').value, apply,
                                    replace: document.getElementById('brImportReplace').checked }) }), { quiet: true });
-        const box = document.getElementById('brImportResult');
         if (!ok) { box.innerHTML = `<div class="field-error" role="alert">${this._esc(why)}</div>`; return; }
         const word = s => ({ new: t('bridges.importSt.new', 'new'), exists: t('bridges.importSt.exists', 'exists already'),
                              replace: t('bridges.importSt.replace', 'replaces the one here'), invalid: t('bridges.importSt.invalid', 'invalid') })[s] || s;
@@ -845,7 +861,9 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // ── add / edit ──────────────────────────────────────────────────────────
     async openBridgeModal(id = null, preset = null) {
+        const mine = this._turn('bridgeModal');
         await this._loadBridges();
+        if (!mine()) return;
         const t = (k, d, p) => this.t(k, d, p);
         const b = id ? (this._bridges || []).find(x => x.id === id) : null;
         this._bridgeEdit = { id, data: b ? JSON.parse(JSON.stringify(b)) : {
@@ -873,7 +891,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <span>${this._esc(this._bridgeSay(x, 'desc', x.description))}</span>
               </label>`).join('')}
           </div>
-          ${e.id ? '' : `<div class="field-hint" style="margin:-4px 0 8px;"><a href="#" ${this._act('openBridgesDiscover', [])}><i aria-hidden="true" class="bi bi-radar"></i> ${t('bridges.findLead', 'Not sure of its IP or port? Find bridges on the LAN')}</a></div>`}
+          ${e.id ? '' : `<div class="field-hint" style="margin:-4px 0 8px;"><a href="#" class="btn btn-ghost btn-sm" ${this._act('openBridgesDiscover', [])}><i aria-hidden="true" class="bi bi-radar"></i> ${t('bridges.findLead', 'Not sure of its IP or port? Find bridges on the LAN')}</a></div>`}
           <div class="form-row">
             <div class="form-group flex-2"><label class="form-label" for="brName">${t('bridges.name', 'Name')}</label>
               <input class="input" id="brName" value="${this._esc(d.name || '')}" placeholder="${this._esc(t('bridges.namePh', 'Pi in the garage'))}"></div>
@@ -904,6 +922,8 @@ Object.assign(JanitzaMonitor.prototype, {
             <ul class="tplu-list">${this._bridgeSteps(ty, ty.setup)}</ul></details>`;
         document.querySelectorAll('#bridgeBody input[name="brType"]').forEach(r => r.addEventListener('change', () => {
             this._bridgeCollect(); d.type = r.value; d.ports = []; this._renderBridgeForm(); }));
+        this._markRequired(['brId', 'brHost']);
+        document.querySelectorAll('#bridgeBody .br-port').forEach(x => x.setAttribute('aria-required', 'true'));
         const n = document.getElementById('brName'), idf = document.getElementById('brId');
         if (n && idf && !e.id) n.addEventListener('input', () => {
             if (!idf.dataset.touched) idf.value = n.value.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
@@ -954,7 +974,19 @@ Object.assign(JanitzaMonitor.prototype, {
                        max_connections: d.max_connections || 1,
                        ports: (d.ports || []).filter(p => p.port).map(({ devices, ...p }) => p) };
         if (d.control_port) body.control_port = d.control_port;
-        const fb = document.getElementById('bridgeFeedback');
+        const fb = document.getElementById('bridgeFeedback'), mine = this._here('bridgeModal');
+        // what it cannot be saved without is asked here, not by the gateway
+        const wants = [['brId', d.id], ['brHost', d.host]].filter(([, v]) => !v).map(([id]) => document.getElementById(id));
+        if (this._bridgeType(d.type).discovery !== 'api' && !body.ports.length) wants.push(document.querySelector('#bridgeBody .br-port'));
+        document.querySelectorAll('#bridgeBody [aria-invalid]').forEach(x => x.removeAttribute('aria-invalid'));
+        if (wants.length) {
+            const names = wants.map(x => x && (document.querySelector(`label[for="${x.id}"]`)?.textContent || x.getAttribute('aria-label')) || t('bridges.tcpPort', 'TCP port'));
+            wants.forEach(x => x?.setAttribute('aria-invalid', 'true'));
+            fb.textContent = t('common.fillIn', 'To fill in: {list}', { list: names.join(', ') });
+            fb.className = 'save-feedback err';
+            (wants.find(Boolean) || document.getElementById('brName')).focus();
+            return;
+        }
         try {
             const url = e.id ? `/api/bridges/${encodeURIComponent(e.id)}` : '/api/bridges';
             // its devices go to another wire: one that does not return to safe
@@ -964,13 +996,14 @@ Object.assign(JanitzaMonitor.prototype, {
                 body: JSON.stringify(body) }));
             const res = await r.json().catch(() => ({}));
             if (!r.ok) throw new Error(this._isLeaseRefusal(r, res) ? this._leaseText(res.detail) : (res.detail?.errors || [r.statusText]).join('\n'));
-            this.closeModal('bridgeModal');
+            if (mine()) this.closeModal('bridgeModal');
             this.showToast('success', t('bridges.saved', 'Bridge saved'),
                 (res.restarted || []).length ? t('bridges.restarted', 'its devices reconnected: {list}', { list: res.restarted.join(', ') }) : res.name || res.id);
             await this.renderDevicesList();
             await this._csBridgeSaved(res.id, !e.id);    // the connection step it was added from
             if (!e.id && this._bridgeType(d.type).discovery === 'api') this.bridgeSetup(res.id);
         } catch (err) {
+            if (!mine()) { this.showToast('error', t('toast.saveFailed', 'Save Failed'), this._errMsg(err)); return; }
             fb.textContent = this._errMsg(err); fb.className = 'save-feedback err';
         }
     },
@@ -988,6 +1021,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // ── information panels: set-up, buses, mode check ───────────────────────
     _bridgeInfo(title, html) {
+        this._turn('bridgeInfoModal');                   // one panel for all of them: the last one opened
         document.getElementById('bridgeInfoTitle').textContent = title;
         document.getElementById('bridgeInfoBody').innerHTML = html;
         this.openModal('bridgeInfoModal');
@@ -995,13 +1029,23 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async bridgeSetup(id) {
         const t = (k, d, p) => this.t(k, d, p);
+        const mine = this._turn('bridgeInfoModal');
         const { ok, d: s, why } = await this._send('', () => fetch(`/api/bridges/${encodeURIComponent(id)}/setup`), { quiet: true });
+        if (!mine()) return;
         if (!ok) { this._bridgeInfo(t('bridges.setupTitle', 'Set-up'), `<div class="field-error" role="alert">${this._esc(why)}</div>`); return; }
         const steps = `<ol class="tplu-list">${this._bridgeSteps(s, s.steps)}</ol>`;
         // the token is a key: seen only when asked for; Copy always takes the whole command
         const secret = s.token && !s.token.startsWith('<') ? s.token : '';
         const hidden = secret ? s.docker_run.split(secret).join(secret.slice(0, 4) + '••••••••') : s.docker_run;
         this._brRun = { full: s.docker_run, hidden };
+        const u = s.update;
+        const update = u ? `
+          <h4 class="tplu-h">${t('bridges.updateTitle', 'Update the bridge')}</h4>
+          <p class="field-hint">${this._esc(t('bridges.updateHint', 'It runs {running}; the bridge last changed in {needed}. On its host, with compose:', u))}</p>
+          <pre class="code-block">${this._esc(u.compose)}</pre>
+          <p class="field-hint">${t('bridges.updateRun', 'Started with docker run: remove the old container, then use the command below. The settings and the ports stay in its volume.')}</p>
+          <pre class="code-block">${this._esc(u.docker)}</pre>
+          <p class="field-hint">${t('bridges.updateStops', 'The devices behind it are not read for the few seconds of the restart.')}</p>` : '';
         const run = s.docker_run ? `
           <h4 class="tplu-h">${t('bridges.runOnHost', 'On the host the adapters are plugged into')}</h4>
           <p class="field-hint">${t('bridges.runHint', 'Any Linux with Docker — a Raspberry Pi, a server. Copy, run, and the bridge shows online here within a few seconds.')}</p>
@@ -1010,7 +1054,7 @@ Object.assign(JanitzaMonitor.prototype, {
           ${secret ? `<button type="button" class="btn btn-ghost btn-sm" id="brRunShow" aria-pressed="false" ${this._act('bridgeRunShow', [], { el: true })}><i aria-hidden="true" class="bi bi-eye"></i> <span>${t('bridges.tokenShow', 'Show the token')}</span></button>` : ''}
           <p class="field-hint" style="margin-top:8px;">${t('bridges.composeHint', 'Prefer compose: serial-bridge/docker-compose.bridge.yml, with BRIDGE_TOKEN set to the token in the command.')}
             <a href="https://github.com/sm26449/multi-bus-gateway/blob/main/docs/rtu-over-network.md" target="_blank" rel="noopener">${t('bridges.guide', 'Guide')}</a></p>` : '';
-        this._bridgeInfo(t('bridges.setupTitle', 'Set-up'), run + `<h4 class="tplu-h">${t('bridges.onTheBox', 'What to set on the box')}</h4>` + steps);
+        this._bridgeInfo(t('bridges.setupTitle', 'Set-up'), update + run + `<h4 class="tplu-h">${t('bridges.onTheBox', 'What to set on the box')}</h4>` + steps);
     },
 
     async bridgeRunCopy(btn) {
@@ -1030,7 +1074,9 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async bridgeScan(id) {
         const t = (k, d, p) => this.t(k, d, p);
+        const mine = this._turn('bridgeInfoModal');
         const { ok, d: s, why } = await this._send('', () => fetch(`/api/bridges/${encodeURIComponent(id)}/scan`), { quiet: true });
+        if (!mine()) return;
         if (!ok) { this._bridgeInfo(t('bridges.scanTitle', 'Buses'), `<div class="field-error" role="alert">${this._esc(why)}</div>`); return; }
         const PAR = ['N', 'E', 'O'], BAUD = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200];
         // the buses it serves are rows; a port it cannot serve (a HAT channel
@@ -1099,8 +1145,10 @@ Object.assign(JanitzaMonitor.prototype, {
         });
         if (unit === null) return;
         this._bridgeInfo(t('bridges.probeTitle', 'Check mode'), `<p class="field-hint">${t('bridges.probing', 'Asking… (a converter that takes one client drops the gateway\'s connection for a moment)')}</p>`);
+        const mine = this._here('bridgeInfoModal');
         const { ok, d, why } = await this._send('', () => fetch(`/api/bridges/${encodeURIComponent(id)}/probe`, { method: 'POST',
             headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ port, unit_id: unit }) }), { quiet: true });
+        if (!mine()) return;
         if (!ok) { document.getElementById('bridgeInfoBody').innerHTML = `<div class="field-error" role="alert">${this._esc(why)}</div>`; return; }
         document.getElementById('bridgeInfoBody').innerHTML = `
           <p><b>${this._esc(d.verdict || d.error || '')}</b></p>

@@ -92,6 +92,11 @@ export async function editorSettled(page) {
   await page.waitForFunction(() => !/Checking|Se verifică/.test(document.getElementById('devEditSummary')?.textContent || ''));
 }
 
+// a dialog that closed walks back its history entry (MF-13): a page.goto in those milliseconds is called off
+export async function dialogsLanded(page) {
+  await page.waitForFunction(() => { const a = window.app; return !a?._dlgAt || (!a._dlgGoing && !a._dlgT && a._dlgAt() <= a._dlgOpen()); }, null, { timeout: 4000 });
+}
+
 // Save: the modal's (answers the PATCH response — the device's, or a unit's
 // / a component's own route — null when nothing was sent: no change, a
 // refusal, a review cancelled), or a full editor's (its edit bar's Save)
@@ -109,6 +114,7 @@ export async function saveDeviceEditor(page) {
     await page.waitForFunction(() => !document.querySelector('#devEditModal.active'));
     // the page is drawn again from what is stored; it ends on ⋯
     await page.waitForFunction(() => document.activeElement?.id === 'ddvActions', null, { timeout: 8000 }).catch(() => {});
+    await dialogsLanded(page);
   }
   return r;
 }
@@ -117,6 +123,7 @@ export async function closeDeviceEditor(page) {
   if (await editorModalOpen(page)) {
     await page.click('#devEditCancel');
     await page.waitForFunction(() => !document.querySelector('#devEditModal.active'));
+    await dialogsLanded(page);
     return;
   }
   await page.click('#ddvEditDone');

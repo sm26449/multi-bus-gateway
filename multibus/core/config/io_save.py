@@ -169,6 +169,12 @@ class ConfigWriterMixin:
         if self.http_output_primary_enabled:
             data['http_output'] = {'enabled': True}
 
+        # Only when set: a file that never named a server stays as it was.
+        if self.ntp.server:
+            data['ntp'] = {'server': self.ntp.server}
+        if self.updates.check:
+            data['updates'] = {'check': True}
+
         if self.modules:
             data['modules'] = [dict(m) for m in self.modules]
 

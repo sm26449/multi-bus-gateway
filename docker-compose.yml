@@ -299,6 +299,48 @@ services:
     profiles:
       - rtu-bridge
 
+  # NTP server for the devices of the LAN (opt-in; ADR-0080). Off by default: a
+  # host usually answers NTP itself or can (docs/install.md, section I), and only one
+  # program can hold port 123. Start it with:
+  #   docker compose --profile ntp up -d ntp
+  # It never sets this host's clock: chronyd runs with -x (the image's default,
+  # said again below) and has no capability at all. It follows NTP_SERVERS and
+  # answers only the addresses in NTP_ALLOW.
+  ntp:
+    image: dockurr/chrony:4.9
+    container_name: mbg-ntp
+    logging: *default-logging
+    restart: unless-stopped
+    profiles: ["ntp"]
+    # the image's own unprivileged user (chrony); its generated configuration,
+    # its socket and its drift file live in memory
+    user: "100:101"
+    read_only: true
+    tmpfs:
+      - /etc/chrony:uid=100,gid=101,mode=0750
+      - /run/chrony:uid=100,gid=101,mode=0750
+      - /var/lib/chrony:uid=100,gid=101,mode=0750
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # binds 123 without a capability, inside its own network namespace only
+    sysctls:
+      - net.ipv4.ip_unprivileged_port_start=0
+    environment:
+      - ENABLE_SYSCLK=false
+      # where it takes the time from, comma-separated
+      - NTP_SERVERS=${NTP_SERVERS:-0.pool.ntp.org,1.pool.ntp.org,2.pool.ntp.org,3.pool.ntp.org}
+      # who may ask, comma-separated. 172.16.0.0/12 holds Docker's own networks:
+      # keep it when the gateway's clock check asks this service (server: ntp)
+      - ALLOW=${NTP_ALLOW:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      - NTP_DIRECTIVES=ratelimit
+    ports:
+      - "${NTP_BIND:-0.0.0.0}:123:123/udp"
+    networks:
+      - monitoring
+
 # The base file is STANDALONE and COMPLETE: `docker compose up -d` needs
 # nothing but this repo and brings up the full solution (gateway + MQTT
 # broker + InfluxDB + Grafana; MQTT Explorer only with --profile debug). The network it

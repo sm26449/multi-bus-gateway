@@ -44,3 +44,12 @@ def test_no_template_or_no_match_changes_nothing():
     assert apply_template_hygiene(regs, None) == (regs, [])
     assert apply_template_hygiene(regs, _tpl({'name': 'other', 'address': 99, 'daily': True, 'monotonic': True})) == (regs, [])
     assert not regs[0].daily and not regs[0].monotonic
+
+
+def test_a_range_in_another_unit_and_scale_is_not_taken():
+    """400 V read in mV would be refused by a range of 0 to 1000 V."""
+    t = {'name': 'pack_voltage', 'address': 5, 'unit': 'V', 'scale': 1.0, 'valid_min': 0.0, 'valid_max': 1000.0}
+    mv = SelectedRegister(address=5, name='pack_voltage', label='', unit='mV', scale=0.001, data_type='float', poll_group='n')
+    v = SelectedRegister(address=5, name='pack_voltage', label='', unit='V', data_type='float', poll_group='n')
+    assert apply_template_hygiene([mv], _tpl(t))[1] == [] and mv.valid_max is None
+    assert apply_template_hygiene([v], _tpl(t))[1] == ['pack_voltage:valid_range'] and v.valid_max == 1000.0

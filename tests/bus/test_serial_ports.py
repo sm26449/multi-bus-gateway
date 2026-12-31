@@ -21,7 +21,7 @@ from tests.devices.test_devices_api import make_app, needs_tc
 from tests.bus.test_serial_bridge_board_uarts import _driver, _link, _load, _of_node, _tty, _usb, _write
 
 REPO = Path(__file__).resolve().parents[2]
-BY_ID = "usb-FTDI_FT232R_USB_UART_B0045K08-if00-port0"
+BY_ID = "usb-FTDI_FT232R_USB_UART_B0012345-if00-port0"
 OTHER_PID = os.getpid() + 1
 
 
@@ -52,7 +52,7 @@ def host(tmp_path):
     _write(root / "sys/devices/virtual/tty/ptmx/dev", "5:2\n")
     _link(root / "sys/class/tty/ptmx", root / "sys/devices/virtual/tty/ptmx")
     _usb(root, "ttyUSB0", "1-1", "1a86", "7523", "", 0)
-    _usb(root, "ttyUSB1", "1-2", "0403", "6001", "B0045K08", 1, driver="ftdi_sio")
+    _usb(root, "ttyUSB1", "1-2", "0403", "6001", "B0012345", 1, driver="ftdi_sio")
     (root / "dev/serial/by-id").mkdir(parents=True)
     os.symlink("../../ttyUSB1", root / "dev/serial/by-id" / BY_ID)
     _write(root / "proc/cmdline", "coherent_pool=1M console=ttyAMA10,115200 console=tty1 rootwait\n")
@@ -77,7 +77,7 @@ def test_usb_adapter_stores_its_by_id_link(host):
     assert ftdi["kind"] == "usb" and ftdi["path"] == "/dev/ttyUSB1"
     assert ftdi["stable_path"] == f"/dev/serial/by-id/{BY_ID}"
     assert (ftdi["vendor_id"], ftdi["product_id"], ftdi["serial"], ftdi["port_path"]) == \
-        ("0403", "6001", "B0045K08", "1-2")
+        ("0403", "6001", "B0012345", "1-2")
     assert ftdi["model"] == "USB Serial" and ftdi["driver"] == "ftdi_sio"
     # no by-id link: the plain path is what is stored
     assert ch["stable_path"] == "/dev/ttyUSB0" and ch["serial"] == ""
@@ -212,7 +212,7 @@ devices:
     ftdi = ports["ttyUSB1"]
     # what the endpoint returned before ADR-0028, unchanged
     assert (ftdi["dev"], ftdi["vendor_id"], ftdi["product_id"], ftdi["serial"], ftdi["model"]) == \
-        ("/dev/ttyUSB1", "0403", "6001", "B0045K08", "USB Serial")
+        ("/dev/ttyUSB1", "0403", "6001", "B0012345", "USB Serial")
     for k in ("name", "path", "stable_path", "kind", "driver", "rs485", "state", "reason",
               "polled_by", "listened_by", "mapped"):
         assert k in ftdi, k
@@ -251,16 +251,16 @@ def nodes(monkeypatch):
 
 
 def test_a_udev_alias_is_the_port_the_container_has(host, nodes):
-    """Production: compose maps the Fronius adapter as /dev/ttyFRONIUS only;
+    """Compose maps the Fronius adapter as /dev/ttyMETER only;
     sysfs lists ttyUSB0. The port is mapped through the alias, stored by
     it, polled by fronius, and never offered as /dev/ttyUSB0."""
     os.remove(host / "dev/ttyUSB0")
-    _write(host / "dev/ttyFRONIUS", "")
-    nodes(host / "dev/ttyFRONIUS", "188:0")
-    p, _ = _inv(host, [_dev("fronius", "rtu", "/dev/ttyFRONIUS")])
+    _write(host / "dev/ttyMETER", "")
+    nodes(host / "dev/ttyMETER", "188:0")
+    p, _ = _inv(host, [_dev("fronius", "rtu", "/dev/ttyMETER")])
     usb0 = p["ttyUSB0"]
-    assert usb0["mapped"] is True and usb0["aliases"] == ["/dev/ttyFRONIUS"]
-    assert usb0["stable_path"] == "/dev/ttyFRONIUS"
+    assert usb0["mapped"] is True and usb0["aliases"] == ["/dev/ttyMETER"]
+    assert usb0["stable_path"] == "/dev/ttyMETER"
     assert usb0["state"] == "polled" and usb0["polled_by"] == ["fronius"]
     assert usb0["base_state"] == "free"                  # what it is without the claims
 
@@ -355,8 +355,8 @@ def test_the_bridge_produces_the_same_entries(monkeypatch, tmp_path, host, nodes
     # ttyUSB0 is in this /dev only as an alias: mapped, but no /dev/ttyUSB0
     # node — the bridge (which serves /dev/<name>) leaves it out, as before
     os.remove(host / "dev/ttyUSB0")
-    _write(host / "dev/ttyFRONIUS", "")
-    nodes(host / "dev/ttyFRONIUS", "188:0")
+    _write(host / "dev/ttyMETER", "")
+    nodes(host / "dev/ttyMETER", "188:0")
     sv = _load(monkeypatch, tmp_path, host)
     assert sv._sp.__file__ and Path(sv._sp.__file__).name == "serial_ports.py"
     from multibus import serial_ports

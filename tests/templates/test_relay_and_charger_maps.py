@@ -55,6 +55,32 @@ def test_a_relay_is_switched_and_read_back_as_a_coil(templates, tid):
     assert run(templates, tid, 'relay_3', Wire(stuck=True), value=1)['status'] == 'mismatch'
 
 
+def test_a_relay_and_an_input_are_one_or_zero_and_a_rule_may_count_with_them(templates):
+    """BITS-NUM-1: the poll gives 1 and 0, and a save refused them as text."""
+    from types import SimpleNamespace
+    from multibus.devices import text_inputs
+    from multibus.codec.register_parser import RegisterParser
+    from multibus.core.config import SelectedRegister
+    from multibus.transports.modbus.modbus_client import RegisterPoller
+    w = Wire()
+    w.coils[0] = True                                       # relay 1 and, in this wire, input 1
+    w.config = None
+    rows = [SelectedRegister(address=r.address, name=r.name, label=r.label, unit='', data_type=r.data_type, poll_group='fast', enum=r.enum, register_type=r.register_type)
+            for r in templates.get('waveshare_relay_8ch_di').registers if r.register_type in ('coil', 'discrete')]
+    rows.append(SelectedRegister(address=9, name='plain', label='', unit='', data_type='uint16', poll_group='fast', register_type='coil'))
+    got = RegisterPoller('fast', 2, rows, w, RegisterParser('big'), lambda *a: None)._poll_registers()
+    said = {v['register'].name: v['value'] for v in got.values()}
+    assert (said['input_1'], said['input_2'], said['relay_1'], said['relay_2'], said['plain']) == (1, 0, 1, 0, 0)
+
+    def config(protocol):
+        dev = SimpleNamespace(connection=SimpleNamespace(protocol=protocol))
+        return SimpleNamespace(get_device=lambda _id: dev, unit_registers=lambda _d, shared=False: rows, load_calculated=lambda _id: [])
+    ask = 'state_is(io.input_1, "Triggered")'
+    assert text_inputs.text_reads(config('tcp'), 'io.input_1 + io.relay_1') == [] and 'is a number' in text_inputs.state_problems(config('tcp'), ask)[0]
+    # a listen-only tap says the words
+    assert text_inputs.text_reads(config('rtu_tap'), 'io.input_1') == ['io.input_1'] and not text_inputs.state_problems(config('rtu_tap'), ask)
+
+
 def test_all_off_is_one_frame_and_checks_every_relay(templates):
     w = Wire()
     w.coils = {i: True for i in range(8)}

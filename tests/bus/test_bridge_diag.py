@@ -209,8 +209,13 @@ class FakeMqtt:
     def __init__(self):
         self.pub = []
 
+    config = SimpleNamespace(topic_prefix='gw')
+
     def publish_state(self, sub, payload, retain=True):
         self.pub.append((sub, payload))
+
+    def clear_topics(self, topics):
+        self.pub += [(t.removeprefix('gw/'), "") for t in topics]
 
 
 class FakeInflux:
@@ -222,11 +227,11 @@ class FakeInflux:
 
 
 BRIDGE = {"id": "pi", "name": "Pi garage", "type": "mbg_serial_bridge", "host": "192.0.2.9",
-          "token": "tok", "ports": [{"port": 7001, "adapter": "B0045K08"}]}
+          "token": "tok", "ports": [{"port": 7001, "adapter": "B0012345"}]}
 
 
 def _adapter(frame=0, rx=0, tx=0, connects=1, silent=1.0, line=True):
-    return {"stable_id": "B0045K08", "tcp_port": 7001, "status": "ok", "label": "FT232R",
+    return {"stable_id": "B0012345", "tcp_port": 7001, "status": "ok", "label": "FT232R",
             "driver": "ftdi_sio",
             "stats": {"line": ({**CLEAN, "frame": frame, "rx": rx, "tx": tx} if line else None),
                       "line_note": "", "bytes": {"from_device": rx, "to_device": tx},
@@ -307,7 +312,7 @@ def test_poll_correlates_with_the_gateways_own_counters():
 def test_events_follow_since_and_a_restarted_bridge_starts_over():
     br, clock = Bridge(), [1000.0]
     br.events = [{"seq": 1, "kind": "started", "key": "", "tcp_port": None, "message": "x", "ts": 1},
-                 {"seq": 2, "kind": "client_connected", "key": "B0045K08", "tcp_port": 7001,
+                 {"seq": 2, "kind": "client_connected", "key": "B0012345", "tcp_port": 7001,
                   "message": "client", "ts": 2}]
     d, _mq, _ix = _diag(br, clock)
     d.poll_once()
@@ -466,10 +471,10 @@ def test_health_published_under_the_gateway_prefix_and_influx():
     assert topics == {"bridges/pi/7001/health"}
     import json
     last = json.loads(mq.pub[-1][1])
-    assert last["diagnosis"] == "line_noise" and last["adapter"] == "B0045K08"
+    assert last["diagnosis"] == "line_noise" and last["adapter"] == "B0012345"
     assert last["client"] == "172.20.0.5:40000" and last["line"]["frame"] == 2
     lp = ix.points[-1].to_line_protocol()
-    assert lp.startswith("bridge_port,adapter=B0045K08,bridge=pi,port=7001 ")
+    assert lp.startswith("bridge_port,adapter=B0012345,bridge=pi,port=7001 ")
     assert "line_frame=2i" in lp and 'diagnosis="line_noise"' in lp
 
 
@@ -613,7 +618,7 @@ def test_diagnostics_route_serves_the_cache(tmp_path):
     diag.poll_once()
     n = len(br.calls)
     d = client.get("/api/bridges/pi/diagnostics").json()
-    assert d["ports"]["7001"]["adapter"] == "B0045K08" and d["supported"] is True
+    assert d["ports"]["7001"]["adapter"] == "B0012345" and d["supported"] is True
     card = client.get("/api/bridges/pi").json()
     port = next(p for p in card["ports"] if p["port"] == 7001)
     assert port["diag"]["diagnosis"]["code"] == "collecting"

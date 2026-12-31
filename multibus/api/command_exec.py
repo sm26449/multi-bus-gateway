@@ -16,6 +16,7 @@ import threading
 import time
 from typing import Optional
 
+from multibus.codec.value_decode import FormattedNumber, decode_hhmm, numeric_value, written_value
 from multibus.core.config import store_key
 from multibus.transports.driver import RegisterReadable
 
@@ -25,7 +26,7 @@ logger = logging.getLogger("multibus.api")  # preserve caplog logger name
 class CommandExec:
     """The command write-path seam (ADR-0038 service, api-layer for now)."""
 
-    def __init__(self, *, registry, _find_device, _write_rule, _writes_by_mqtt, _revert_rereads, _revert_rereads_lock, _commands_for, _submit_named_command, _publish_command_result, _modbus_driver_of, _mqtt_writes_refused, _submit_raw, _publish_raw_result, _raw_channel_conflict, _words_of, _conflict_text):
+    def __init__(self, *, registry, _find_device, _write_rule, _writes_by_mqtt, _revert_rereads, _revert_rereads_lock, _commands_for, _submit_named_command, _publish_command_result, _modbus_driver_of, _mqtt_writes_refused, _submit_raw, _publish_raw_result, _raw_channel_conflict, _words_of, _conflict_text, _is_writing_row):
         def _push_readback_to_store(device_id, address, value, register_type='holding'):
             """Write-then-refresh: push a just-written register's read-back value into
             the live store so the vmeters / UI reflect the new value AT ONCE instead
@@ -39,7 +40,9 @@ class CommandExec:
                 # mutation was the one non-atomic store write — a concurrent
                 # reader could see the new value with the old mono stamp
                 e = dict(store[address])
-                e['value'] = value
+                # a value shown as text (a time of day) goes on being shown so
+                e['value'] = (decode_hhmm(numeric_value(value)) if isinstance(e.get('value'), FormattedNumber)
+                              else value)
                 e['ts'] = time.time()
                 e['mono'] = time.monotonic()
                 store[address] = e
@@ -128,6 +131,11 @@ class CommandExec:
             if rule is None or not rule.writable:
                 return refuse(f"register {addr} is not declared writable",
                               "MQTT write REJECTED (not writable): device=%s addr=%s", device_id, addr)
+            if rule.name != rname or not _is_writing_row(dev_cfg, register):
+                # the address is the writer's too, the value is not (HA-SRC-1)
+                return refuse(f"register {addr} ({rname}) is not one of the source that writes",
+                              "MQTT write REJECTED (%s is not a row of the writing source): device=%s addr=%s",
+                              rname or '?', device_id, addr)
             cm = next((c for c in _commands_for(dev_cfg) if c['enabled'] and c['faces'].get('ha', True)
                        and c['def'].writes and c['def'].writes[0].get('register') == rname
                        and c['def'].value_param is not None), None)
@@ -135,7 +143,7 @@ class CommandExec:
                 # a register that a command writes first (WMaxLimPct) is written
                 # THROUGH the command — alone it would do nothing, or harm
                 try:
-                    value = float(payload)
+                    value = float(written_value(payload, rule))
                 except (TypeError, ValueError):
                     # REFAC-NUM-1: publish the rejection, don't just log — the bare
                     # register path (below) already refuses; this command-backed path
@@ -173,7 +181,7 @@ class CommandExec:
                                   "device=%s addr=%s", payload, device_id, addr)
             else:                                          # number: parse
                 try:
-                    value = float(payload)
+                    value = float(written_value(payload, rule))
                 except (TypeError, ValueError):
                     return refuse(f"not a number: {payload!r}", "MQTT write REJECTED (non-numeric %r): "
                                   "device=%s addr=%s", payload, device_id, addr)

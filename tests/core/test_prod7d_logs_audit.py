@@ -1,6 +1,6 @@
 # Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
-"""Seven days of production logs (lot H): what the log, the audit and the
+"""What a week of logs showed (lot H): what the log, the audit and the
 event ring keep.
 
 - LOG-CMD-1  a command that succeeded is INFO, a refusal/failure WARNING; the

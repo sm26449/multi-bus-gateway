@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Body, HTTPException, Query
 from ..payload import flag
+from ._shared import feeds_status
 
 
 def build(ctx) -> APIRouter:
@@ -44,6 +45,7 @@ def build(ctx) -> APIRouter:
         if mgr is None:
             return {"instances": []}
         return {"instances": mgr.overview(), "port_range": mgr.port_info()}
+    feeds_status(ctx, "vm", list_virtual_meters)
 
     @r.get("/api/virtual-meters/templates")
     def list_vm_templates():

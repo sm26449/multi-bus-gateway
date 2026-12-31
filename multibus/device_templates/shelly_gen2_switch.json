@@ -1,0 +1,233 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "shelly_gen2_switch",
+    "kind": "meter",
+    "name": "Shelly Plus / Pro relay or plug with metering (HTTP)",
+    "vendor": "Shelly",
+    "model": "Plus 1PM, Plus 2PM, Pro 1PM, Pro 2PM, Pro 4PM, Plus Plug S, Plug S Gen3 and later relays",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "One relay channel of a Shelly device of the second or a later generation (Plus, Pro, Gen3, Gen4), read over its local HTTP RPC: GET /rpc/Switch.GetStatus?id=N on port 80. No cloud account is needed. Read only: this template does not switch the relay.\n\nThe device id asked for when you add it is the channel: 0 for the first relay (all plugs and the 1PM models have only this one), 1 for the second relay of a 2PM, up to 3 on a Pro 4PM. Add one device per channel.\n\nModels without a power meter (Plus 1, Pro 3) give only the relay state and the temperature. A PM Mini has no relay: use shelly_gen2_pm1. A device set as a roller shutter has no switch channels. Shelly devices of the first generation have another API and are not covered.\n\nLocal access must be without a password: this source does not do the digest authentication of these devices.\n\nThe addresses are only row numbers; what is read is the JSON path.",
+    "source_document": "Shelly Gen2+ device API documentation, version 1.0, read 2026-12-31, Switch (https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/Switch); cross-read with the Home Assistant shelly integration (https://github.com/home-assistant/core/blob/dev/homeassistant/components/shelly/sensor.py) and evcc (https://github.com/evcc-io/evcc/blob/master/meter/shelly/gen2.go)",
+    "protocol": {
+      "transports": [
+        "http"
+      ],
+      "http": {
+        "path": "/rpc/Switch.GetStatus?id=${unit_id}"
+      },
+      "default_unit_id": 0
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 5,
+        "description": "everything, in one request"
+      }
+    },
+    "categories": {
+      "power_active": {
+        "label": "Active power",
+        "order": 1
+      },
+      "current": {
+        "label": "Current",
+        "order": 2
+      },
+      "voltage": {
+        "label": "Voltage",
+        "order": 3
+      },
+      "energy_active": {
+        "label": "Active energy",
+        "order": 4
+      },
+      "power_factor": {
+        "label": "Power factor",
+        "order": 5
+      },
+      "frequency": {
+        "label": "Frequency",
+        "order": 6
+      },
+      "status": {
+        "label": "Status",
+        "order": 7
+      },
+      "diagnostic": {
+        "label": "Diagnostics",
+        "order": 8
+      }
+    },
+    "canonical": false,
+    "display": {
+      "glance": [
+        "output",
+        "power_active_total",
+        "energy_active_total"
+      ],
+      "hero": [
+        "power_active_total"
+      ]
+    },
+    "registers": [
+      {
+        "address": 1,
+        "name": "output",
+        "label": "Relay",
+        "unit": "",
+        "data_type": "uint16",
+        "category": "status",
+        "poll_group": "fast",
+        "json_path": "output",
+        "enum": {
+          "0": "Off",
+          "1": "On"
+        },
+        "description": "output: true when the relay is on (0 = off, 1 = on)",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 2,
+        "name": "power_active_total",
+        "label": "Active power",
+        "unit": "W",
+        "data_type": "float",
+        "category": "power_active",
+        "poll_group": "fast",
+        "json_path": "apower",
+        "description": "apower: power of the load; can be minus on models that also measure returned energy",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 3,
+        "name": "voltage_l1_n",
+        "label": "Voltage",
+        "unit": "V",
+        "data_type": "float",
+        "category": "voltage",
+        "poll_group": "fast",
+        "json_path": "voltage",
+        "description": "voltage",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 4,
+        "name": "current_l1",
+        "label": "Current",
+        "unit": "A",
+        "data_type": "float",
+        "category": "current",
+        "poll_group": "fast",
+        "json_path": "current",
+        "description": "current",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 5,
+        "name": "power_factor_total",
+        "label": "Power factor",
+        "unit": "",
+        "data_type": "float",
+        "category": "power_factor",
+        "poll_group": "fast",
+        "json_path": "pf",
+        "description": "pf; not on every model"
+      },
+      {
+        "address": 6,
+        "name": "frequency",
+        "label": "Frequency",
+        "unit": "Hz",
+        "data_type": "float",
+        "category": "frequency",
+        "poll_group": "fast",
+        "json_path": "freq",
+        "description": "freq; not on every model"
+      },
+      {
+        "address": 7,
+        "name": "energy_active_total",
+        "label": "Active energy, both directions",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "aenergy.total",
+        "monotonic": true,
+        "description": "aenergy.total. The maker adds returned energy to this counter too; on a load or a plug it is simply the consumption",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 8,
+        "name": "energy_active_export",
+        "label": "Active energy returned",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "ret_aenergy.total",
+        "monotonic": true,
+        "description": "ret_aenergy.total; only on models that measure both directions"
+      },
+      {
+        "address": 9,
+        "name": "temperature",
+        "label": "Internal temperature",
+        "unit": "°C",
+        "data_type": "float",
+        "category": "diagnostic",
+        "poll_group": "fast",
+        "json_path": "temperature.tC",
+        "entity_category": "diagnostic",
+        "description": "temperature.tC"
+      }
+    ],
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published API and not yet tried on a device. Compare the first values with the device's own web page or app before you rely on them."
+      },
+      {
+        "level": "warning",
+        "text": "The device must answer without a password: Gen2 and newer devices use digest authentication, which this HTTP source does not send. With a password set, nothing is read."
+      },
+      {
+        "level": "info",
+        "text": "Import alone, on a model that measures both directions, is the energy of both directions minus the returned energy.",
+        "fields": [
+          "energy_active_total",
+          "energy_active_export"
+        ]
+      },
+      {
+        "level": "info",
+        "text": "The energy counters can be reset in the app and start from zero after it.",
+        "fields": [
+          "energy_active_total"
+        ]
+      }
+    ]
+  }
+}

@@ -65,8 +65,9 @@ Object.assign(JanitzaMonitor.prototype, {
         // the last cycle failed (the bus is down, a value does not fit): said before anything about
         // what it "sends" — the loop is alive, the frames are not going out
         if (s.running && s.last_error) return { dot: 'var(--danger,#c62828)', pill: 'bad', text: t('vbms.status.armedFailing', 'Armed · sending fails'), tip: s.last_error };
-        const cold = Object.entries(s.temps_missing || {});
-        if (s.running && s.data_state !== 'ok' && cold.length) return { dot: 'var(--warning,#b7791f)', pill: 'warn', text: t('vbms.status.armedNoTemp', 'Armed · a pack gives no temperature'), tip: t('vbms.status.armedNoTempTip', 'The frames carry the cell temperatures, and these packs do not give them, so they are left out: {packs}. Without them 0 °C would be sent.', { packs: cold.map(([d]) => d).join(', ') }) };
+        // a pack that answers and still may not be counted; one that is simply silent is said below
+        const out = Object.entries(s.left_out || {}).filter(([, why]) => why.some(w => w.why !== 'not_read' || !w.fields.includes('soc')));
+        if (s.running && s.data_state !== 'ok' && out.length) return { dot: 'var(--warning,#b7791f)', pill: 'warn', text: t('vbms.status.armedLeftOut', 'Armed · a pack is left out'), tip: out.map(([d, why]) => `${d}: ${this._vbmsWhyOut(why)}`).join('; ') };
         const missing = Object.entries(s.limits_missing || {});
         if (s.running && s.data_state === 'ok' && missing.length) {
             const side = f => (f === 'charge_current_limit' ? t('vbms.sideCharge', 'charge') : t('vbms.sideDischarge', 'discharge'));
@@ -80,6 +81,14 @@ Object.assign(JanitzaMonitor.prototype, {
         if (s.running && s.transmitting === false) return { dot: 'var(--warning,#b7791f)', pill: 'warn', text: t('vbms.status.armedWaiting', 'Armed · nothing sent yet'), tip: t('vbms.status.armedWaitingTip', 'No complete set of frames has gone out in the last seconds.') };
         if (s.running) return { dot: 'var(--success,#2e7d32)', pill: 'ok', text: t('vbms.status.armedTx', 'Armed · transmitting'), tip: t('vbms.status.armedTxTip', 'Transmitting its limits and readings to the inverter over CAN.') };
         return { dot: 'var(--warning,#b7791f)', pill: 'warn', text: t('vbms.status.armedIdle', 'Armed · not transmitting'), tip: s.last_error || t('vbms.status.armedIdleTip', 'Armed, but the transmitter is not running — the CAN interface is in listen-only. Take it out of listen-only on the host, then disarm and arm again.') };
+    },
+
+    // why a pack may not be counted, in words: every reason that holds now
+    _vbmsWhyOut(why) {
+        const t = (k, d, p) => this.t(k, d, p);
+        return (why || []).map(w => (w.why === 'sensor_fault' ? t('vbms.out.sensor', 'its own sensors report a failure ({fields})', { fields: w.fields.join(', ') })
+            : w.why === 'is_a_bank' ? t('vbms.out.bank', 'it is a bank of {n} modules, not one pack: use it alone', { n: w.modules })
+                : t('vbms.out.notRead', 'no reading for {fields}', { fields: w.fields.join(', ') }))).join('; ');
     },
 
     // one source pack: its name, and what keeps it out of the bank. A pack held for
@@ -192,7 +201,7 @@ Object.assign(JanitzaMonitor.prototype, {
             }
         } catch (e) {
             const now = this._vbmsPvEl(id);
-            if (now) now.innerHTML = this._vbmsPvHtml[id] = `<p role="alert" style="color:var(--danger,#c0392b);">${this._esc(this._loadWhy(e))}</p>`;
+            if (now) now.innerHTML = this._vbmsPvHtml[id] = `<p role="alert" style="color:var(--danger-text);">${this._esc(this._loadWhy(e))}</p>`;
         }
     },
 
@@ -207,13 +216,16 @@ Object.assign(JanitzaMonitor.prototype, {
         // nothing goes out while it is not armed, or silent: what it WOULD send is
         // said so, and with too few packs there is nothing it would send either
         const silent = pv.data_state === 'silent', idle = pv.transmitting === false;
-        const sent = k => (silent ? null : (pv.sends || {})[(pv.sent_as || {})[k] || k]);
+        // a pack's own limits go out as the control limits below, under those names
+        const limit = { ccl: 'charge_current_limit', dcl: 'discharge_current_limit' };
+        const sent = k => (silent ? null : limit[k] ? (pv.control || {})[limit[k]] : (pv.sends || {})[(pv.sent_as || {})[k] || k]);
         const ctl = k => (silent ? null : pv.control[k]);
+        const short = v => (typeof v === 'number' && !Number.isInteger(v) ? String(+v.toFixed(3)) : String(v));     // 25.850000000000023
         const head = `<tr><th style="text-align:left;">${this._esc(t('vbms.pvField', 'Field'))}</th>`
             + packs.map(p => `<th style="text-align:right;">${this._esc(p.id)}${p.eligible ? '' : ' ⚠'}</th>`).join('')
             + `<th style="text-align:right;">${this._esc(idle ? t('vbms.pvWould', 'Would send') : t('vbms.pvSends', 'Sends'))}</th></tr>`;
         const rows = keys.map(k => `<tr><td><code>${this._esc(k)}</code></td>`
-            + packs.map(p => `<td style="text-align:right;">${p.values && p.values[k] != null ? this._esc(String(p.values[k])) : '—'}</td>`).join('')
+            + packs.map(p => `<td style="text-align:right;">${p.values && p.values[k] != null ? this._esc(short(p.values[k])) : '—'}</td>`).join('')
             + `<td style="text-align:right;"><strong>${sent(k) != null ? this._esc(String(sent(k))) : '—'}</strong></td></tr>`).join('')
             // the control fields have no pack column: they come from the EMS / the floor, and
             // they are what the inverter obeys — shown, not left out
@@ -227,8 +239,11 @@ Object.assign(JanitzaMonitor.prototype, {
             const cell = (c, unit) => `${c.sent != null ? this._esc(String(c.sent)) : '—'}${unit} → ${c.received != null ? this._esc(String(c.received)) : '—'}${unit} ${c.received == null ? '' : (c.match ? '✓' : '⚠')}`;
             cross = `<p class="field-hint" style="margin-bottom:4px;">${this._esc(t('vbms.feeds', 'Feeds'))} <code>${this._esc(xc.inverter)}</code> — ${this._esc(t('vbms.pvSent', 'we send → it reads'))}: SOC ${cell(xc.soc, '%')} · V ${cell(xc.voltage, '')}</p>`;
         }
+        const line = text => `<p class="field-hint" data-vbms-gap><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(text)}</p>`;
+        const gaps = packs.map(p => ((p.left_out || []).length ? line(t('vbms.pvLeftOut', '{pack} is not counted: {why}', { pack: p.id, why: this._vbmsWhyOut(p.left_out) })) : '')
+            + ((p.not_read || []).length ? line(t('vbms.pvNotRead', 'Not read from {pack}: {fields}', { pack: p.id, fields: p.not_read.join(', ') })) : '')).join('');
         const quiet = silent ? t('vbms.pvSilent', 'Too few packs are live: it sends nothing.') : idle ? t('vbms.pvIdle', 'It is not transmitting now.') : '';
-        return cross + (quiet ? `<p class="field-hint" data-vbms-quiet><i aria-hidden="true" class="bi bi-info-circle"></i> ${this._esc(quiet)}</p>` : '') + `<p class="field-hint">${this._esc(packNote)} · ${this._esc(t('vbms.pvFrames', 'frames'))}: ${this._esc((pv.frames || []).join(' '))}${pv.send_optional === false ? ` (${this._esc(t('vbms.pvCoreOnly', 'core only'))})` : ''}</p>
+        return cross + gaps + (quiet ? `<p class="field-hint" data-vbms-quiet><i aria-hidden="true" class="bi bi-info-circle"></i> ${this._esc(quiet)}</p>` : '') + `<p class="field-hint">${this._esc(packNote)} · ${this._esc(t('vbms.pvFrames', 'frames'))}: ${this._esc((pv.frames || []).join(' '))}${pv.send_optional === false ? ` (${this._esc(t('vbms.pvCoreOnly', 'core only'))})` : ''}</p>
             <table class="data-table" style="font-size:12.5px;"><thead>${head}</thead><tbody>${rows || `<tr><td colspan="99" class="field-hint">${this._esc(t('vbms.pvNoData', 'no live pack data'))}</td></tr>`}</tbody></table>`;
     },
 
@@ -275,7 +290,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const old = document.getElementById('vbmsStaleNote');
         if (old && old.remove) old.remove();
         if (!stale || !el.insertAdjacentHTML) return;
-        el.insertAdjacentHTML('afterbegin', `<p id="vbmsStaleNote" role="status" class="field-hint" style="color:var(--warning,#b7791f);"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(this.t('vbms.stale', 'The gateway did not answer — what is shown below may be out of date. Retrying…'))}</p>`);
+        el.insertAdjacentHTML('afterbegin', `<p id="vbmsStaleNote" role="status" class="field-hint" style="color:var(--warning-text);"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(this.t('vbms.stale', 'The gateway did not answer — what is shown below may be out of date. Retrying…'))}</p>`);
     },
 
     _vbmsCardEl(id) {
@@ -298,6 +313,7 @@ Object.assign(JanitzaMonitor.prototype, {
     async openVbmsModal(id) {
         const t = (k, d) => this.t(k, d);
         this._vbmsEditing = id || null;
+        const mine = this._turn('vbmsModal');
         const body = document.getElementById('vbmsModalBody');
         const fb = document.getElementById('vbmsModalFeedback');
         if (fb) fb.textContent = '';
@@ -313,11 +329,11 @@ Object.assign(JanitzaMonitor.prototype, {
             ]);
             if (id) inst = await this._getJson(`/api/vbms/${encodeURIComponent(id)}`);
         } catch (e) {
-            body.innerHTML = this._loadFailed(t('vbms.formFailed', 'The form could not be loaded'), e,
+            if (mine()) body.innerHTML = this._loadFailed(t('vbms.formFailed', 'The form could not be loaded'), e,
                 `<button type="button" class="btn btn-ghost btn-sm" ${this._act('openVbmsModal', [id || ''])}>${this._esc(t('common.retry', 'Try again'))}</button>`);
             return;
         }
-        body.innerHTML = this._vbmsFormHtml(inst, ports, sources, profiles);
+        if (mine()) body.innerHTML = this._vbmsFormHtml(inst, ports, sources, profiles);
     },
 
     _vbmsFormHtml(inst, ports, sources, profiles) {
@@ -349,7 +365,7 @@ Object.assign(JanitzaMonitor.prototype, {
             <select class="input" id="vbfProfile">${profiles.map(p => `<option value="${this._esc(p.id)}" ${p.id === inst.profile ? 'selected' : ''}>${this._esc(p.name || p.id)}</option>`).join('')}</select></div>
         <div class="form-group"><label class="form-label" for="vbfPort">${this._esc(t('vbms.channel', 'CAN interface'))}</label>
             <select class="input" id="vbfPort">${ports.map(portOpt).join('') || `<option value="">${this._esc(t('vbms.noPorts', 'no CAN interfaces found'))}</option>`}</select>
-            ${warnLO ? `<p class="field-hint" style="color:var(--warning,#b7791f);">${this._esc(t('vbms.loWarn', 'A listen-only port can be saved, but it will not transmit until it is taken out of listen-only on the host.'))}</p>` : ''}</div>
+            ${warnLO ? `<p class="field-hint" style="color:var(--warning-text);">${this._esc(t('vbms.loWarn', 'A listen-only port can be saved, but it will not transmit until it is taken out of listen-only on the host.'))}</p>` : ''}</div>
         <div class="form-group"><div class="form-label" id="vbfPacksLabel">${this._esc(t('vbms.packs', 'Source packs'))}</div>
             <div id="vbfPacks" class="check-grid" role="group" aria-labelledby="vbfPacksLabel">${sources.length ? sources.map(s => `<label class="checkbox-label"><input type="checkbox" value="${this._esc(s.id)}" ${chosenPacks.has(s.id) ? 'checked' : ''}> <span>${this._esc(s.name || s.id)}</span></label>`).join('')
                 : `<span class="field-hint">${this._esc(t('vbms.noSources', 'no battery devices configured'))}</span>`}</div></div>
@@ -393,20 +409,21 @@ Object.assign(JanitzaMonitor.prototype, {
             fields: { send_optional: !!(document.getElementById('vbfSendOptional') || {}).checked },
         };
         if (fb) fb.textContent = '';
+        const mine = this._here('vbmsModal');
         try {
             const url = editing ? `/api/vbms/${encodeURIComponent(editing)}` : '/api/vbms';
             const r = await fetch(url, { method: editing ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
             const d = await r.json().catch(() => ({}));
             if (!r.ok) {
                 const why = d.detail?.errors ? d.detail.errors.join('\n') : this._errMsg(d);
-                if (fb) fb.textContent = why; else this.showToast('error', t('vbms.saveFail', 'Could not save'), why);
+                if (fb && mine()) fb.textContent = why; else this.showToast('error', t('vbms.saveFail', 'Could not save'), why);
                 return;
             }
-            this.closeModal('vbmsModal');
+            if (mine()) this.closeModal('vbmsModal');
             this.showToast('success', editing ? t('vbms.savedEdit', 'Virtual BMS updated') : t('vbms.savedNew', 'Virtual BMS created'), body.id);
             this._loadVbms(true);
         } catch (e) {
-            if (fb) fb.textContent = this._errMsg(e);
+            if (fb && mine()) fb.textContent = this._errMsg(e); else this.showToast('error', t('vbms.saveFail', 'Could not save'), this._errMsg(e));
         }
     },
 

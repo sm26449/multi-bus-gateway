@@ -36,18 +36,16 @@ from multibus.control.commands import (CommandDef, assign_channels, normalize_pa
 from multibus.control.command_dispatch import Job as _CmdJob
 from multibus.control.command_transport import (CommandTransports,
                                                 modbus_driver_of as _modbus_driver_of,
-                                                mqtt_driver_of as _mqtt_driver_of)
+                                                mqtt_driver_of as _mqtt_driver_of,
+                                                writes_elsewhere)
 from multibus.control.lanes import BusBusy as _BusBusy
+from multibus.control.quick_actions import RunId
 from multibus.core import prerequisites as prereq
-from multibus.core.config import NETWORK_PROTOCOLS, SERIAL_PROTOCOLS
+from multibus.core.config.models import writing_template
 from multibus.devices.validation import (CHANNEL_OVERRIDE_KEYS,
                                           channel_override_errors as _channel_override_errors,
                                           override_cid as _override_cid)
 from multibus.api.validation import validate_commands
-
-# verbatim from create_api: every Modbus way but listening (mirrors
-# control/raw_writes.py and api/endpoints_service.py).
-_POLLED_MODBUS = NETWORK_PROTOCOLS + SERIAL_PROTOCOLS
 
 
 class CommandService:
@@ -78,13 +76,11 @@ class CommandService:
 
 
         def _modbus_template_of(dev_cfg):
-            """The template whose registers a command writes: the Modbus source's,
-            else the MQTT source's, else the device's own."""
-            for proto in (_POLLED_MODBUS, ('mqtt',)):
-                for s in (dev_cfg.sources or []):
-                    if str(s.protocol or 'tcp').lower() in proto and s.template:
-                        return template_registry.get(s.template)
-            return template_registry.get(dev_cfg.template) if dev_cfg.template else None
+            """The template whose registers a command writes: that of the source that
+            writes (WRITE-SRC-1). A unit whose writing sources are all off keeps
+            listing its commands; one that writes nothing has the device's own."""
+            tid = writing_template(dev_cfg, off=True) or dev_cfg.template
+            return template_registry.get(tid) if tid else None
 
         # per-device channel settings a device may override (ADR-0019); `combine`
         # stays the template's — what the setting means is not a device's choice
@@ -367,7 +363,7 @@ class CommandService:
             return f"id: a text of 1..{_CMD_ID_MAX} characters — it is echoed in the result"
 
         def _admit_command(dev_cfg, client, name: str, params: Dict, *, who, ip, via, dry_run,
-                           lease_s, refresh_gen, still_wanted, is_current, cmd_id, recheck=None):
+                           lease_s, refresh_gen, still_wanted, is_current, cmd_id, recheck=None, kept=None):
             """Every refusal that costs nothing → (http_status, result); else the
             context the lane runs."""
             why = _cmd_id_error(cmd_id)
@@ -380,7 +376,7 @@ class CommandService:
                                             and 0 <= lease_s <= 86400):
                 return 422, {'status': 'rejected', 'reason': 'lease_s: a whole number of seconds, 0..86400',
                              'fields': {'lease_s': '0..86400 seconds'}}
-            c = _find_command(dev_cfg, name)
+            c = _find_command(dev_cfg, name) if kept is None else kept['c']
             if c is None:
                 return 404, {'status': 'rejected', 'reason': f"device '{dev_cfg.id}' offers no command '{name}'"}
             # an alias is another command with its parameters filled in: resolved
@@ -433,6 +429,9 @@ class CommandService:
                     # in the lane — a rejected, superseded or expired command must
                     # not silence a rule (F-09, 3.83.0; ADR-0018 D7)
                     _pause = (owner, secs)
+                elif isinstance(cmd_id, RunId) and (params or {}).get('override_s'):
+                    # paused already, by an earlier press maybe: the time starts again with the lease
+                    _pause = (None, float(params['override_s']))
             params = {k: v for k, v in (params or {}).items() if k != 'override_s'}
             # a dead-man revert restores the SAFE value the template declares; it
             # runs even if writes were disabled or the device locked after the
@@ -468,7 +467,8 @@ class CommandService:
                    # travels with the job — the budget is the stopping thread's own
                    'deadline': _budget_deadline() if _is_revert else None,
                    'pause': _pause, 'outside': outside, 'is_revert': _is_revert, 'transport': transport,
-                   'regs': {r.name: r for r in (tpl.registers if tpl else [])}, 'channel': cid,
+                   'regs': {**(kept['regs'] if kept is not None else {}), **{r.name: r for r in (tpl.registers if tpl else [])}},
+                   'channel': cid,
                    'max_age_s': float(((c.get('channels') or {}).get(cid) or {}).get('max_age_s')
                                       or DEFAULT_MAX_AGE_S)}
             # the held channel answers at once (D5) — when nothing waits ahead of
@@ -522,6 +522,16 @@ class CommandService:
             excepted."""
             if ctx['dry_run'] or ctx['is_revert']:
                 return _execute_open(ctx, job)
+            if isinstance(ctx['id'], RunId) and ctx['pause'] is not None:
+                # its pause of the rules ends with its lease: one that took none is told here
+                try:
+                    return _execute_held(ctx, job)
+                finally:
+                    _lease_mgr.tell_runs([(ctx['dev'].id, ctx['id'], 'sent')])
+            return _execute_held(ctx, job)
+
+        def _execute_held(ctx, job=None):
+            """``_execute``, for what writes."""
             if ctx['via'].startswith('rule:'):
                 # a rule never arms a lease (ADR-0019): refused like the rest,
                 # but nobody waits for one that runs — a rule that keeps trying a
@@ -536,6 +546,12 @@ class CommandService:
                                  'via': ctx['via'], 'by': ctx['who'], 'ts': round(time.time(), 3),
                                  'reason': f"device {ctx['dev'].id} is being removed or changed — nothing written"}
                 return _execute_open(ctx, job)
+
+        def _not_the_writer(ctx) -> Optional[str]:
+            """Why what runs is not the source whose map this command was read from, or None."""
+            _i, cur, client = _find_device(ctx['dev'].id)
+            return writes_elsewhere(cur or ctx['dev'], client or ctx['client'],
+                                    getattr(app.state, 'applied_wire', None), ctx['is_revert'])
 
         def _execute_open(ctx, job=None):
             """The lane's part, under the bus lock: the last checks (the lease
@@ -571,6 +587,8 @@ class CommandService:
                                          status='cancelled', detail={'params': norm, 'via': via, 'reason': res['reason']})
                         logger.info("COMMAND CANCELLED: device=%s %s %s via %s", dev_cfg.id, cmd.name, norm, via)
                         return 409, res
+                    if _is_stopped(ctx):
+                        return _dropped(ctx, 'stopped', "stopped before it was sent — nothing written")
                     recheck = ctx.get('recheck')
                     if recheck is not None and not dry_run:
                         # a rule's job is asked again here, under the bus lock,
@@ -630,6 +648,9 @@ class CommandService:
                                 return 403, {'status': 'rejected', 'reason':
                                              f"device '{_cur.id}' was retargeted — a restart is "
                                              "required before it can be written"}
+                    _why = _not_the_writer(ctx)
+                    if _why is not None:
+                        return 409, {'status': 'rejected', 'reason': f"{_why} — nothing written"}
                     # a rule's write behaves exactly as before 3.93 until the rules
                     # lot (CR2-6): no renewal shortcut, the rate token, the stamp
                     if not dry_run and not via.startswith('rule:'):
@@ -653,7 +674,10 @@ class CommandService:
                             return 409, {'status': 'rejected', 'reason':
                                          f"safety rule '{holder}' holds this channel now — it cannot be paused from outside"}
                     if ctx['pause'] is not None and not dry_run:
-                        rt.pause_channel(dev_cfg.id, cmd.name, ctx['pause'][1], who=who, via=via)
+                        undo = rt.pause_channel(dev_cfg.id, cmd.name, ctx['pause'][1], who=who,
+                                                via=ctx['id'].pauses_as if isinstance(ctx['id'], RunId) else via, params=ctx['norm'])
+                        if isinstance(ctx['id'], RunId) and ctx['id'].hold:
+                            ctx['unhold'] = lambda: rt.unhold(ctx['id'].pauses_as, dev_cfg.id, undo)
                     if not dry_run:
                         with _cmd_refresh_lock:
                             if via == 'refresh':
@@ -663,21 +687,110 @@ class CommandService:
                             else:
                                 _cmd_refresh_gen[_rkey] = _cmd_refresh_gen.get(_rkey, 0) + 1
                     if already is not None:
+                        if 'unhold' in ctx and _is_stopped(ctx):         # stopped while the device was asked what it holds
+                            ctx.pop('unhold')()
+                            raise _Stopped()
                         res = dict(already, status='success')
                     else:
                         # the Modbus run_command vs MQTT run_mqtt_command call now
                         # lives on the transport (ADR-0036 §2 L0 step 4); the
                         # `already` shortcut and the under-lock order stay here
-                        res = ctx['transport'].run(ctx)
+                        ctx['before_send'] = lambda: _before_send(ctx)
+                        try:
+                            res = ctx['transport'].run(ctx)
+                        except Exception:
+                            # it broke with its frames on their way: nobody knows what the device took
+                            if ctx.pop('lease_token', None) is not None:
+                                _arm_command_lease(ctx, _first_address(ctx), _lease_asked(ctx)[0])
+                            ctx.pop('unhold', lambda: None)()
+                            raise
+                        if res.get('status') not in ('success', 'unverified'):
+                            ctx.pop('unhold', lambda: None)()        # what was not done pauses no rule
                     if not dry_run:
                         _stamp(ctx, res)
             except ValueError as e:                       # a bad definition — the operator's to fix
                 return 422, {'status': 'rejected', 'reason': f"command definition: {e}"}
             except _BusBusy as e:
                 return 409, {'status': 'cancelled', 'reason': str(e)}
+            except _Stopped as e:
+                return _dropped(ctx, *(e.args or ('stopped', "stopped before it was sent — nothing written")))
             if queued_ms is not None:
                 res['queued_ms'] = queued_ms
             return _record(ctx, res)
+
+        def _lease_asked(ctx) -> Tuple[int, bool]:
+            """(the dead-man this command asks for, in seconds; whether it writes the safe values)."""
+            c, cmd, norm, via = ctx['c'], ctx['cmd'], ctx['norm'], ctx['via']
+            lease_s = ctx['lease_s']
+            lease = 0 if (via in ('refresh', 'lease-revert') or via.startswith('rule:')) else int(lease_s if lease_s is not None else c['lease_s'] or 0)
+            if ctx['is_revert']:
+                return lease, True               # the lease's own values, whatever the binding says by now (QA-M6)
+            vp = cmd.value_param
+            safe_keys = [vp.name] if (vp is not None and cmd.safe and vp.name in cmd.safe) else list((cmd.safe or {}).keys())
+            return lease, bool(cmd.safe) and all(norm.get(k) == cmd.safe[k] for k in safe_keys)
+
+        def _arm_command_lease(ctx, addr: int, lease: int, margin_s: float = 0.0) -> tuple:
+            """The dead-man of this command, on its first register; with a margin it is provisional."""
+            dev_cfg, cmd = ctx['dev'], ctx['cmd']
+            # one on the same first register that also covers registers this command does not
+            # write (a start, beside a new frequency) goes on as the dead-man of both: its safe
+            # value ends the start too
+            holder = cmd
+            for m in _lease_mgr.leases_of([dev_cfg.id]):
+                if m.get('register_type') == 'command' and int(m.get('address') or 0) == addr and m.get('command') != cmd.name:
+                    wider = _find_command(dev_cfg, str(m.get('command') or ''))
+                    if (wider is not None and wider['def'].safe and wider.get('channel') == ctx['channel']
+                            and not {w.get('register') for w in wider['def'].writes} <= {w.get('register') for w in cmd.writes}):
+                        holder = wider['def']
+            meta = {'device': dev_cfg.id, 'register_type': 'command', 'address': addr,
+                    'data_type': 'command', 'scale': 1.0, 'offset': 0.0,
+                    'safe_value': holder.safe.get('value'), 'lease_ms': lease * 1000,
+                    'command': holder.name,
+                    # what its end needs, should the binding or the template offer it no more (QA-M6)
+                    'safe': dict(holder.safe), 'recipe': holder.to_dict(),
+                    # a quick action's: what says it is active (ADR-0080)
+                    **({'run': str(ctx['id'])} if isinstance(ctx.get('id'), RunId) else {})}
+            named = {x.get(k) for part, k in ((holder.guard, 'read'), (holder.writes, 'register'), (holder.verify, 'read')) for x in part}
+            named |= {getattr(ctx['regs'].get(n), 'scale_from', '') for n in named}
+            # stopped while its frames were going out: its time is over at once (QA-M7)
+            time_s = 0 if margin_s <= 0 and _is_stopped(ctx) else lease + margin_s
+            return _lease_mgr.arm(dev_cfg.id, 'command', addr, int(time_s * 1000),
+                                  _make_command_lease_revert(dev_cfg.id, holder.name, meta,
+                                                             {n: r for n, r in ctx['regs'].items() if n in named}),
+                                  provisional=margin_s > 0, meta=meta)
+
+        class _Stopped(Exception):
+            """Its action was stopped before the first frame; ``args``: what dropped it and why, when no person did."""
+
+        def _is_stopped(ctx) -> bool:
+            return isinstance(ctx.get('id'), RunId) and ctx['id'].stopped
+
+        def _first_address(ctx) -> int:
+            cmd = ctx['cmd']
+            first = ctx['regs'].get(cmd.writes[0]['register']) if cmd.writes else None
+            return int(first.address) if first is not None else 0
+
+        def _before_send(ctx) -> None:
+            """The last question before the first frame. A rule's job is asked again: a ceiling or a pause
+            may have been set during the reads (CLAMP-3). A frame that left is followed by the others."""
+            got = ctx['recheck']() if ctx.get('recheck') is not None else None
+            if got is not None:
+                raise _Stopped(*got)
+            _lease_before_send(ctx)
+
+        def _lease_before_send(ctx) -> None:
+            """Under the bus lock, checks passed, before the first frame: the dead-man goes to disk now,
+            or a process that dies after the frame leaves the value for ever (QA-M1). It lasts past the
+            write; ``_record`` gives it its true time, or takes it back when nothing was sent."""
+            lease, is_safe = _lease_asked(ctx)
+            if lease > 0 and ctx['cmd'].safe and not is_safe and registry.still_as(ctx['dev']):
+                ctx['lease_token'] = _arm_command_lease(ctx, _first_address(ctx), lease, margin_s=_exec_timeout(ctx) + 30.0)
+            # asked after the lease is listed: a Stop either sees the lease, and waits for the write to
+            # end it, or is seen here (QA-M7)
+            if _is_stopped(ctx):
+                if ctx.get('lease_token') is not None:
+                    _lease_mgr.withdraw(ctx.pop('lease_token'))
+                raise _Stopped()
 
         def _stamp(ctx, res: Dict) -> None:
             """The channel's view of a command that ran — the last step under the
@@ -711,7 +824,7 @@ class CommandService:
                 _cmd_dispatch.count(dev_cfg.id, cmd.name, 'held')
             return 409, res
 
-        def _end_channel_leases(dev_cfg, channel, regs, keep: Optional[int] = None, by=None) -> int:
+        def _end_channel_leases(dev_cfg, channel, regs, keep: Optional[int] = None, by=None, how: str = 'taken') -> int:
             """End the dead-men taken through any command of this channel (each is keyed on its
             command's first register), ``keep`` aside. How many there were. ``by``: the command that
             takes their place — one that writes a register ``by`` does not write stays, or nothing
@@ -728,7 +841,7 @@ class CommandService:
                     oc for oc in offered if getattr(regs.get(oc['def'].writes[0].get('register')), 'address', None) == a]
                 if not took or (mine is not None and not {w.get('register') for w in took[0]['def'].writes} <= mine):
                     continue
-                _lease_mgr.clear(dev_cfg.id, 'command', a)
+                _lease_mgr.clear(dev_cfg.id, 'command', a, how=how)
                 ended += 1
             return ended
 
@@ -748,8 +861,7 @@ class CommandService:
             events, the audit, the last result, the channel's view, the read-back
             in the store, the result on MQTT, the dead-man, the refresh."""
             dev_cfg, cmd, norm, via, who = ctx['dev'], ctx['cmd'], ctx['norm'], ctx['via'], ctx['who']
-            dry_run, regs, c, ip = ctx['dry_run'], ctx['regs'], ctx['c'], ctx['ip']
-            lease_s = ctx['lease_s']
+            dry_run, regs, ip = ctx['dry_run'], ctx['regs'], ctx['ip']
             if ctx.get('id') is not None:
                 res['id'] = ctx['id']
             res.update({'device': dev_cfg.id, 'via': via, 'by': who, 'ts': round(time.time(), 3)})
@@ -819,24 +931,25 @@ class CommandService:
             is_rule = via.startswith('rule:')
             if is_rule and (ok or int(res.get('frames_sent') or 0) > 0):
                 _end_channel_leases(dev_cfg, ctx['channel'], regs)
-            lease = 0 if (via == 'refresh' or is_rule) else int(lease_s if lease_s is not None else c['lease_s'] or 0)
-            vp = cmd.value_param
-            safe_keys = [vp.name] if (vp is not None and cmd.safe and vp.name in cmd.safe) else list((cmd.safe or {}).keys())
-            is_safe = bool(cmd.safe) and all(norm.get(k) == cmd.safe[k] for k in safe_keys)
+            lease, is_safe = _lease_asked(ctx)
             # F-03 (3.83.0): frames that went out are on the device whatever the
             # read-back said — an unverified or mismatched command still needs
             # the dead-man, otherwise a dead controller leaves the limit in place
             # …and one that was sent and never answered may be there too (AUD-CMD-2)
             sent = int(res.get('frames_sent') or 0) > 0 or res.get('maybe_applied') is True
+            token = ctx.pop('lease_token', None)
+            if token is not None and not (ok or sent):
+                _lease_mgr.withdraw(token)                    # certain: nothing went out
             if (ok or sent) and lease > 0 and cmd.safe and not is_safe and not registry.still_as(dev_cfg):
                 # a forced change overtook this write: a dead-man armed now would
                 # write the safe value to whatever answers on the new wire
+                if token is not None:
+                    _lease_mgr.withdraw(token, restore=False)
                 res.update(lease_armed=False, lease_reason='the device was removed or changed while this was written — '
                                                            'set it by hand')
                 logger.error("COMMAND %s on %s: %s", cmd.name, dev_cfg.id, res['lease_reason'])
             elif (ok or sent) and lease > 0 and cmd.safe and not is_safe:
-                first = regs.get(cmd.writes[0]['register']) if cmd.writes else None
-                addr = int(first.address) if first is not None else 0
+                addr = _first_address(ctx)
                 # the record is declarative for the listing and for boot recovery;
                 # `command` is what recovery dispatches on — the raw fields are
                 # informational and are never written as such
@@ -845,28 +958,15 @@ class CommandService:
                 # one dead-man per channel: an older one, taken through another command of it, would
                 # fire over this setting
                 _end_channel_leases(dev_cfg, ctx['channel'], regs, keep=addr, by=cmd)
-                # …and one on the same first register that also covers registers this command does not
-                # write (a start, beside a new frequency) goes on as the dead-man of both: its safe
-                # value ends the start too
-                holder = cmd
-                for m in _lease_mgr.leases_of([dev_cfg.id]):
-                    if m.get('register_type') == 'command' and int(m.get('address') or 0) == addr and m.get('command') != cmd.name:
-                        wider = _find_command(dev_cfg, str(m.get('command') or ''))
-                        if (wider is not None and wider['def'].safe and wider.get('channel') == ctx['channel']
-                                and not {w.get('register') for w in wider['def'].writes} <= {w.get('register') for w in cmd.writes}):
-                            holder = wider['def']
-                _lease_mgr.arm(dev_cfg.id, 'command', addr, lease * 1000, _make_command_lease_revert(dev_cfg.id, holder.name),
-                               meta={'device': dev_cfg.id, 'register_type': 'command', 'address': addr,
-                                     'data_type': 'command', 'scale': 1.0, 'offset': 0.0,
-                                     'safe_value': holder.safe.get('value'), 'lease_ms': lease * 1000,
-                                     'command': holder.name})
+                _arm_command_lease(ctx, addr, lease)
                 res['lease_armed'] = True
             elif lease > 0 and not cmd.safe and (ok or sent):
                 # a dead-man without a release value never fires: said, not hidden
                 res.update(lease_armed=False, lease_reason='no safe value on the binding or the template — '
                                                           'the lease cannot release anything')
             elif ok and is_safe and cmd.writes:
-                _end_channel_leases(dev_cfg, ctx['channel'], regs, by=cmd)
+                # a return to safe ends its own lease here: that is its end, nobody took the channel
+                _end_channel_leases(dev_cfg, ctx['channel'], regs, by=cmd, how='ended' if ctx['is_revert'] else 'taken')
             elif ok and lease == 0 and not is_rule and via not in ('refresh', 'lease-revert'):
                 # a newer setting that asked for no dead-man: an older one's would put its safe value
                 # over it (AUD-CMD-9)
@@ -885,14 +985,14 @@ class CommandService:
 
         def _submit_named_command(dev_cfg, client, name: str, params: Dict, *, who='?', ip='?', via='api',
                                   dry_run=False, lease_s=None, refresh_gen=None, still_wanted=None,
-                                  is_current=None, cmd_id=None, tell=False, recheck=None):
+                                  is_current=None, cmd_id=None, tell=False, recheck=None, kept=None):
             """Admission, then the command in its lane. Returns (http_status,
             result) when it was refused or ran inline, else the queued Job.
             ``tell``: every outcome goes to cmd/result (a command that came over
             MQTT / HA: CMD-Q-4)."""
             adm = _admit_command(dev_cfg, client, name, params, who=who, ip=ip, via=via, dry_run=dry_run,
                                  lease_s=lease_s, refresh_gen=refresh_gen, still_wanted=still_wanted,
-                                 is_current=is_current, cmd_id=cmd_id, recheck=recheck)
+                                 is_current=is_current, cmd_id=cmd_id, recheck=recheck, kept=kept)
             if isinstance(adm, tuple):
                 code, res = adm
                 res.update({k: v for k, v in (('device', dev_cfg.id), ('via', via), ('by', who), ('id', cmd_id))
@@ -941,17 +1041,18 @@ class CommandService:
 
         def _run_named_command(dev_cfg, client, name: str, params: Dict, *, who='?', ip='?',
                                via='api', dry_run=False, lease_s=None, refresh_gen=None, still_wanted=None,
-                               is_current=None, cmd_id=None, recheck=None):
+                               is_current=None, cmd_id=None, recheck=None, kept=None):
             """Run one command on one unit with every gate, then record it —
             whichever face asked — and wait for it. Returns (http_status, result).
             `still_wanted` (a rule's write) is asked once the bus is ours: a rule
             that left armed meanwhile writes nothing (OV-F4); `is_current` (a
             lease revert) likewise. `recheck` (a rule's write, rules.recheck on)
             is asked there too: paused, yielded or held since it decided
-            (ADR-0021)."""
+            (ADR-0021). `kept` (a lease revert): the command as its lease keeps
+            it, when the device offers it no more."""
             got = _submit_named_command(dev_cfg, client, name, params, who=who, ip=ip, via=via, dry_run=dry_run,
                                         lease_s=lease_s, refresh_gen=refresh_gen, still_wanted=still_wanted,
-                                        is_current=is_current, cmd_id=cmd_id, recheck=recheck)
+                                        is_current=is_current, cmd_id=cmd_id, recheck=recheck, kept=kept)
             return got if isinstance(got, tuple) else _await_command(got)
 
         _APPLIED = ('success', 'mismatch', 'unverified')
@@ -1143,7 +1244,7 @@ class CommandService:
                 if cm is None:
                     continue
                 try:
-                    params = parse_payload(cm['def'], payload) if str(payload).strip() else {}
+                    params = parse_payload(cm['def'], payload)
                 except ValueError as e:
                     # nothing parsed: the payload as it came, for a client to match (CR2-12)
                     _publish_command_result(d, name, {'status': 'rejected', 'reason': str(e), 'device': d.id, 'via': 'mqtt',

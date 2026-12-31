@@ -21,30 +21,30 @@ def test_the_read_back_coming_back_to_the_want_is_recorded(tmp_path):
     inv = _Inverter(sf=-2)
     cfg, app, client, clock_, rt = _rule_app(tmp_path, {'pv-u1': inv}, mode='armed')
     rt.tick(clock_())
-    rule = rt.rules['ov-u1']
+    rule = rt.rules['ov-inv1']
     dev_cfg, dev_client = rt._targets(rule)[0]
-    st = rt.states[('ov-u1', 'pv-u1')]
+    st = rt.states[('ov-inv1', 'pv-u1')]
     want = {'value': 100}
     st.drift_since = clock_()
     rt._act(rule, dev_cfg, dev_client, st,
             Decision(clock_(), 'idle', 'read-back 80 ≠ want 100, watching', st.state, 0.0, want, 80.0), clock_())
-    assert rt.decisions['ov-u1'][0]['reason'].endswith('watching')
+    assert rt.decisions['ov-inv1'][0]['reason'].endswith('watching')
     st.drift_since = None
     rt._act(rule, dev_cfg, dev_client, st,
             Decision(clock_() + 10, 'idle', 'read-back matches', st.state, 0.0, want, 100.0), clock_() + 10)
-    assert rt.decisions['ov-u1'][0]['reason'] == 'read-back matches'
-    assert rt.live('ov-u1')['last']['reason'] == 'read-back matches'      # what the card and MQTT show
-    n = len(rt.decisions['ov-u1'])
+    assert rt.decisions['ov-inv1'][0]['reason'] == 'read-back matches'
+    assert rt.live('ov-inv1')['last']['reason'] == 'read-back matches'      # what the card and MQTT show
+    n = len(rt.decisions['ov-inv1'])
     rt._act(rule, dev_cfg, dev_client, st,
             Decision(clock_() + 20, 'idle', 'read-back matches', st.state, 0.0, want, 100.0), clock_() + 20)
-    assert len(rt.decisions['ov-u1']) == n                                # a steady match is not logged again
+    assert len(rt.decisions['ov-inv1']) == n                                # a steady match is not logged again
 
 
 @needs_tc
 def test_a_tie_on_a_min_channel_is_not_called_lower(tmp_path):
     inv = _Inverter(sf=-2)
     cfg, app, client, clock_, rt = _rule_app(tmp_path, {'pv-u1': inv})
-    client.delete("/api/rules/ov-u1")
+    client.delete("/api/rules/ov-inv1")
     base = {'mode': 'armed', 'target': {'device': 'pv-u1', 'command': 'power_limit'}, 'kind': 'condition',
             'when': ALWAYS, 'else': None, 'params': {'revert_s': 0},
             'timing': {'every_s': 2, 'debounce': 1, 'min_interval_s': 0, 'reassert_s': 0}}

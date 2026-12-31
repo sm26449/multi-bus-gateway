@@ -503,13 +503,14 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _adBadgeHtml(b, tpl) {
         const t = (k, d) => this.t(k, d);
-        const word = ({ listens: t('adddev.badge.listens', 'Only listens'), setup: t('adddev.badge.setup', 'Needs setup writes'),
+        const word = ({ preview: t('templates.preview', 'preview, untested'), listens: t('adddev.badge.listens', 'Only listens'), setup: t('adddev.badge.setup', 'Needs setup writes'),
                         parts: t('adddev.badge.parts', 'Has parts'), note: t('adddev.badge.note', 'Note') })[b] || b;
         const M = window.AddDevModel;
         const warn = b === 'note' && M.noteWarn(tpl);
         const tip = b === 'note' ? M.noteText(tpl)
             : b === 'setup' ? this.t('adddev.badge.setupTip', '{n} setup writes before every value is read; an admin unlocks them from its ⋯ → Unlock writes… after creation', { n: (tpl.setup || {}).count || 0 })
             : b === 'parts' ? (tpl.components || []).map(c => c.name || c.type).join(', ')
+            : b === 'preview' ? t('templates.previewTip', 'Made from published register maps, not yet tried on a device')
             : b === 'listens' ? t('adddev.badge.listensTip', 'A passive monitor: it never transmits on the bus') : '';
         return `<span class="ad-badge is-${b}${warn ? ' is-warn' : ''}" ${tip ? `title="${this._esc(tip)}"` : ''}>${warn
             ? `<i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ` : ''}${this._esc(word)}${warn
@@ -1159,7 +1160,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = (k, d, p) => this.t(k, d, p);
         const list = (su.writes || []).map(w => `FC${w.fc} ${t('adddev.chk.at', 'at')} ${w.address}`).join(', ');
         return `<p class="ad-setup-truth" id="adChkSetup"><i aria-hidden="true" class="bi bi-lock"></i> ${this._esc(this.tn('adddev.chk.setup', su.count,
-            'This model maps some values only after its {n} setup write(s){list}. A new device is created write-locked: those values stay empty until an admin unlocks it from its ⋯ → Unlock writes….',
+            'This model maps some values only after its {n} setup write(s){list}. A new device is created write-locked: those values stay empty until an admin unlocks it from its ⋯ → Unlock writes.',
             { list: list ? ` (${list})` : '' }))}</p>`;
     },
 
@@ -1351,12 +1352,12 @@ Object.assign(JanitzaMonitor.prototype, {
                             <span>${this._esc(t('devices.wizard.haDiscovery', 'Publish Home Assistant MQTT discovery for this device'))}</span></label>
                         <div class="field-hint" id="adOutHaWhy">${this._esc(o.mqtt ? '' : t('adddev.out.haNeedsMqtt', 'Home Assistant reads it over MQTT: turn MQTT on first.'))}</div></details>
                     <span class="ad-out ad-out-fixed" id="adOutOpcua"><span class="ad-out-st">OPC UA · ${this._esc(t('adddev.off', 'off'))}</span>
-                        <span class="field-hint">${this._esc(t('adddev.out.opcua', 'A new device is not served on OPC UA until it is turned on from its ⋯ → Outputs….'))}</span></span>
+                        <span class="field-hint">${this._esc(t('adddev.out.opcua', 'A new device is not served on OPC UA until it is turned on from its ⋯ → Outputs.'))}</span></span>
                 </div>
             </fieldset>
             <div class="ad-writes" id="adWrites"><i aria-hidden="true" class="bi bi-lock"></i>
                 <div><b>${this._esc(t('adddev.writes', 'Writes'))}</b>
-                <p>${this._esc(t('adddev.writes.locked', 'Created write-locked: nothing is written to the device until an admin unlocks it from its ⋯ → Unlock writes….'))}</p>
+                <p>${this._esc(t('adddev.writes.locked', 'Created write-locked: nothing is written to the device until an admin unlocks it from its ⋯ → Unlock writes.'))}</p>
                 ${su.count ? `<p>${this._esc(this.tn('adddev.writes.setup', su.count, 'Its {n} setup write(s) wait for that unlock too: the values they map stay empty until then.'))}</p>` : ''}</div></div>
             <label class="checkbox-label ad-enabled"><input type="checkbox" id="adEnabled" ${s.enabled ? 'checked' : ''}>
                 <span>${this._esc(t('adddev.enabled', 'Start reading now'))}</span></label>

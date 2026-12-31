@@ -18,7 +18,7 @@ from tests.rules.test_rules_api import _rule_app
 # ── the loader and the dump (no gateway) ─────────────────────────────────────
 
 HP = {
-    'id': 'hp-temp-pulse', 'label': 'Heat pump · ask 45 °C under 29.5 °C return',
+    'id': 'warm-pulse', 'label': 'Heat pump · ask 45 °C under 29.5 °C return',
     'target': {'device': 'pv-u1', 'command': 'power_limit'}, 'kind': 'condition', 'layer': 'optimize',
     'when': 'pv-u1.voltage_l1_n < 29.5',
     'release': 'pv-u1.voltage_l1_n > 32 or pv-u1.voltage_l2_n > 48',
@@ -29,7 +29,7 @@ HP = {
 }
 TRIM = {
     'id': 'cap', 'target': {'device': 'pv-u1', 'command': 'power_limit', 'param': 'value'}, 'kind': 'trim',
-    'signal': '45000 + pv-u1.voltage_l1_n', 'signal_unit': 'W under the cap',
+    'signal': '100000 + pv-u1.voltage_l1_n', 'signal_unit': 'W under the cap',
     'signal_valid': {'min': -100000, 'max': 100000, 'max_step': 40000},
     'above': 3000, 'below': 0, 'step': 10, 'gain': 0.002, 'min': 20, 'max': 100, 'off_value': 0,
     'timing': {'every_s': 2, 'debounce': 3, 'min_interval_s': 30, 'reassert_s': 120},
@@ -111,22 +111,22 @@ def test_load_keeps_the_id_and_never_changes_mode_or_enabled(tmp_path):
     import yaml
     text = yaml.safe_dump(dict(body, mode='armed', enabled=True), sort_keys=False)
     # equal to what the rule has: dropped, the rule comes back without them
-    r = client.post("/api/rules/yaml/load", json={'yaml': text, 'id': 'ov-u1'})
+    r = client.post("/api/rules/yaml/load", json={'yaml': text, 'id': 'ov-inv1'})
     assert r.status_code == 200, r.text
     assert 'mode' not in r.json()['rule'] and 'enabled' not in r.json()['rule']
     # different: refused, said on the field
     for over in ({'mode': 'shadow'}, {'enabled': False}):
-        r = client.post("/api/rules/yaml/load", json={'yaml': yaml.safe_dump(dict(body, **over)), 'id': 'ov-u1'})
-        assert r.status_code == 422 and 'rule card' in r.text, r.text
+        r = client.post("/api/rules/yaml/load", json={'yaml': yaml.safe_dump(dict(body, **over)), 'id': 'ov-inv1'})
+        assert r.status_code == 422 and "rule's page" in r.text, r.text
     # a rule cannot be renamed here
-    r = client.post("/api/rules/yaml/load", json={'yaml': yaml.safe_dump(dict(body, id='ov-u2')), 'id': 'ov-u1'})
+    r = client.post("/api/rules/yaml/load", json={'yaml': yaml.safe_dump(dict(body, id='ov-inv2')), 'id': 'ov-inv1'})
     assert r.status_code == 422 and 'id' in r.json()['detail'].get('fields', {}), r.text
     # a missing id is the rule's own
-    r = client.post("/api/rules/yaml/load", json={'yaml': yaml.safe_dump({k: v for k, v in body.items() if k != 'id'}), 'id': 'ov-u1'})
-    assert r.status_code == 200 and r.json()['rule']['id'] == 'ov-u1'
+    r = client.post("/api/rules/yaml/load", json={'yaml': yaml.safe_dump({k: v for k, v in body.items() if k != 'id'}), 'id': 'ov-inv1'})
+    assert r.status_code == 200 and r.json()['rule']['id'] == 'ov-inv1'
     # a new rule (no id given): only shadow/enabled may be written in it
     r = client.post("/api/rules/yaml/load", json={'yaml': yaml.safe_dump(dict(body, id='new-one', mode='armed'))})
-    assert r.status_code == 422 and 'rule card' in r.text
+    assert r.status_code == 422 and "rule's page" in r.text
     r = client.post("/api/rules/yaml/load", json={'yaml': yaml.safe_dump(dict(body, id='new-one', mode='shadow'))})
     assert r.status_code == 200 and 'mode' not in r.json()['rule']
     # the loader's refusals arrive with the line
@@ -140,9 +140,9 @@ def test_dump_and_load_change_nothing_and_are_not_audited(tmp_path):
     before = (tmp_path / "rules.yaml").read_text()
     n = len(_audit_paths(tmp_path))
     d = client.post("/api/rules/yaml/dump", json={'rule': dict(OV, mode='armed')})
-    assert d.status_code == 200 and 'mode:' not in d.json()['yaml'] and 'id: ov-u1' in d.json()['yaml']
+    assert d.status_code == 200 and 'mode:' not in d.json()['yaml'] and 'id: ov-inv1' in d.json()['yaml']
     assert client.post("/api/rules/yaml/dump", json={'rule': [1]}).status_code == 422
-    assert client.post("/api/rules/yaml/load", json={'yaml': d.json()['yaml'], 'id': 'ov-u1'}).status_code == 200
+    assert client.post("/api/rules/yaml/load", json={'yaml': d.json()['yaml'], 'id': 'ov-inv1'}).status_code == 200
     assert (tmp_path / "rules.yaml").read_text() == before
     assert len(_audit_paths(tmp_path)) == n
 
@@ -174,24 +174,24 @@ def test_import_reads_times_as_typed_and_refuses_aliases(tmp_path):
 def test_a_change_to_a_key_the_runtime_does_not_read_is_stored_without_a_state_reset(tmp_path):
     import yaml
     cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)}, mode='armed')
-    st = rt.states[('ov-u1', 'pv-u1')]
+    st = rt.states[('ov-inv1', 'pv-u1')]
     body = {k: v for k, v in OV.items() if k not in ('mode', 'enabled')}
     # the dry run (the editor's Check) says it would update
-    w = client.put("/api/rules/ov-u1?dry_run=true", json=dict(body, description='why this rule'))
+    w = client.put("/api/rules/ov-inv1?dry_run=true", json=dict(body, description='why this rule'))
     assert w.status_code == 200 and w.json()['would'] == 'update', w.text
-    r = client.put("/api/rules/ov-u1", json=dict(body, description='why this rule'))
+    r = client.put("/api/rules/ov-inv1", json=dict(body, description='why this rule'))
     assert r.status_code == 200, r.text
     stored = {x['id']: x for x in yaml.safe_load((tmp_path / "rules.yaml").read_text())['rules']}
-    assert stored['ov-u1']['description'] == 'why this rule'
-    assert rt.raw['ov-u1']['description'] == 'why this rule'
-    assert rt.states[('ov-u1', 'pv-u1')] is st                       # the live step is kept
-    assert rt.rules['ov-u1'].mode == 'armed'
+    assert stored['ov-inv1']['description'] == 'why this rule'
+    assert rt.raw['ov-inv1']['description'] == 'why this rule'
+    assert rt.states[('ov-inv1', 'pv-u1')] is st                       # the live step is kept
+    assert rt.rules['ov-inv1'].mode == 'armed'
     assert 'rule updated' in _audit_paths(tmp_path)
     # the same body again: nothing to store, nothing audited
     n = _audit_paths(tmp_path).count('rule updated')
-    w = client.put("/api/rules/ov-u1?dry_run=true", json=dict(body, description='why this rule'))
+    w = client.put("/api/rules/ov-inv1?dry_run=true", json=dict(body, description='why this rule'))
     assert w.json()['would'] == 'unchanged'
-    assert client.put("/api/rules/ov-u1", json=dict(body, description='why this rule')).status_code == 200
+    assert client.put("/api/rules/ov-inv1", json=dict(body, description='why this rule')).status_code == 200
     assert _audit_paths(tmp_path).count('rule updated') == n
 
 
@@ -199,10 +199,10 @@ def test_a_change_to_a_key_the_runtime_does_not_read_is_stored_without_a_state_r
 def test_check_is_the_save_itself_an_armed_rules_command_cannot_move(tmp_path):
     cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)}, mode='armed')
     body = {k: v for k, v in OV.items() if k not in ('mode', 'enabled')}
-    w = client.put("/api/rules/ov-u1?dry_run=true", json=dict(body, kind='trim', signal='pv-u1.voltage_l1_n',
+    w = client.put("/api/rules/ov-inv1?dry_run=true", json=dict(body, kind='trim', signal='pv-u1.voltage_l1_n',
                                                                above=1, below=0, step=1, min=0, max=100))
     assert w.status_code == 422 and 'armed' in w.text, w.text
-    assert rt.rules['ov-u1'].kind == 'steps'
+    assert rt.rules['ov-inv1'].kind == 'steps'
 
 
 @needs_tc
@@ -232,8 +232,8 @@ def test_an_export_imports_back_as_it_was(tmp_path):
     import yaml
     cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)})
     body = {k: v for k, v in OV.items() if k not in ('mode', 'enabled')}
-    assert client.put("/api/rules/ov-u1", json=dict(body, label='1e-05', description='+.5')).status_code == 200
-    text = client.get("/api/rules/export?ids=ov-u1").text
+    assert client.put("/api/rules/ov-inv1", json=dict(body, label='1e-05', description='+.5')).status_code == 200
+    text = client.get("/api/rules/export?ids=ov-inv1").text
     from multibus.control.rules_yaml import load_many
     back = load_many(text)[0]
     assert back['label'] == '1e-05' and back['description'] == '+.5'          # text stays text

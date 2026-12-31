@@ -212,6 +212,18 @@ def test_a_meter_that_went_quiet_today_is_said_and_no_consumption_is_worked_out(
     assert got['grid']['energy_in'] == {'kwh': 2.0, 'of': 1, 'got': 1, 'until': MID + 36000} and 'load' not in got
 
 
+def test_an_inverter_not_read_since_a_restart_still_has_its_unit(monkeypatch):
+    """EO-NIGHT-4: it sleeps, the store is empty, and its energy of the day is in the history."""
+    w = World({'solar': [{'device': 'a', 'power': 'p', 'energy': 'e'}]})
+    w.stores['a'] = {}
+    monkeypatch.setattr(w, 'load_device_registers', lambda dev, **kw: ([SimpleNamespace(name='e', label='', unit='Wh', daily=False)], {}))
+    rows = eo.items(w, w, None, w.energy_overview, MID)
+    assert rows[0]['live'] is None and rows[0]['factor'] == 1e-3
+    got = eo.today(rows, lambda r: {'before': (100000.0, MID - 60), 'first': (100000.0, MID + 60), 'last': (109100.0, MID + 60000)},
+                   w.energy_overview, MID)
+    assert got['solar']['energy']['kwh'] == 9.1
+
+
 def test_asleep_now_does_not_make_the_day_of_an_inverter_that_stopped_at_eleven_whole():
     DARK = MID + 16 * 3600
     solar = {**_row('solar', 'energy', 41000.0, daily=True, asleep=True), 'dark_from': DARK}

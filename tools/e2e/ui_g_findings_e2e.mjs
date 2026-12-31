@@ -2,7 +2,7 @@
 // Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 //
 // The guide findings UI-G1..G4 in a browser, on the demo gateway
-// (tools/demo/demo_up.sh: the UPS measured by its meters, the primary meter
+// (development tree only: the UPS measured by its meters, the primary meter
 // with its power factor and THD, InfluxDB for History). Read-only.
 //   G1  the UPS's fleet row shows what its meters give it — the numbers
 //       /api/fleet and its own page's source (/api/values) carry

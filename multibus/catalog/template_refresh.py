@@ -27,7 +27,7 @@ refreshed  label, unit, description, category, aggregates, and how a value
            a CAN signal's frame and bits) —
            on registers and template-shipped calculated fields matched by
            name (the unit only while the row keeps the template's scale and
-           offset)
+           offset; a time format only while nothing converts the number)
 kept       which rows are selected, their dashboard/ui flags, MQTT/InfluxDB
            switches and topics, thresholds, and every calculated EXPRESSION
            (a formula is logic; the operator may have tuned it)
@@ -52,11 +52,11 @@ from multibus.codec.register_parser import known_data_type
 from multibus.core.config.util import open_like, validate_register_identity
 from multibus.core.protocols import normalize_register_type
 
-REGISTER_KEYS = ("label", "unit", "description", "category", "enum", "bits", "mask", "shift", "nan")
+REGISTER_KEYS = ("label", "unit", "description", "category", "enum", "bits", "mask", "shift", "format", "nan")
 SILENT_FILL = ("description", "category")
 # how a value is decoded belongs to the template: one it dropped (a wrong
 # mask, an enum replaced by bits) is dropped from the row too
-DECODE_KEYS = ("enum", "bits", "mask", "shift", "nan")
+DECODE_KEYS = ("enum", "bits", "mask", "shift", "format", "nan")
 CALC_KEYS = ("label", "unit", "category")
 # how a value is read, with what a stored row that does not say it means
 READ_DEFAULTS = {"address": None, "register_type": "holding", "data_type": "float",
@@ -96,7 +96,20 @@ def _read_changes(row: Dict[str, Any], t) -> List[Tuple[str, Any, Any]]:
     # the operator's unit goes with the operator's scale: both change together
     if _rescaled(row, t) and getattr(t, "unit", "") and (row.get("unit") or "") != t.unit:
         out.append(("unit", row.get("unit") or "", t.unit))
+    # and the format their conversion kept out comes in with the template's (HHMM-3)
+    fmt = getattr(t, "format", None)
+    if fmt and row.get("format") != fmt and not _takes_format(row, fmt) \
+            and _takes_format({**row, **{k: new for k, _old, new in out}}, fmt):
+        out.append(("format", row.get("format") or "", fmt))
     return out
+
+
+def _takes_format(row: Dict[str, Any], fmt: str) -> bool:
+    """A format shows the raw number: a row the operator scales, shifts or counts with
+    would silently stop doing so. Judged by the rule a template is saved under; states and
+    bits are the template's here, whatever the row holds."""
+    from multibus.catalog.device_template import _format_errors
+    return not _format_errors("", {**{k: v for k, v in row.items() if k not in DECODE_KEYS}, "format": fmt})
 
 
 def _rescaled(row: Dict[str, Any], t) -> bool:
@@ -120,6 +133,8 @@ def _apply_row(row: Dict[str, Any], t, keys: Tuple[str, ...]) -> None:
         if k == "unit" and _rescaled(row, t):
             continue        # the operator's scale goes with the operator's unit
         v = getattr(t, k, None)
+        if k == "format" and v and not _takes_format(row, v):
+            continue        # nor is the operator's conversion silenced by a format (HHMM-3)
         if v not in (None, "", {}):
             row[k] = copy.deepcopy(v)
         elif k in DECODE_KEYS:

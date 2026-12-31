@@ -1,5 +1,4 @@
-# Every way a device is reached, shaped like production (fake addresses
-# only), for the connection form's golden round-trip: the form opens each
+# Every way a device is reached, with invented addresses, for the connection form's golden round-trip: the form opens each
 # device from GET /api/devices and an untouched save must change nothing;
 # one edited field must send that field and nothing else.
 bridges:
@@ -50,7 +49,7 @@ devices:
     name: Listening on a local port (seplos shape)
     template: seplos_bms_v3_rtu_tap
     enabled: false
-    connection: {protocol: rtu_tap, serial_port: /dev/ttySEPLOS, baudrate: 19200, parity: N, unit_id: 2}
+    connection: {protocol: rtu_tap, serial_port: /dev/ttyBANK, baudrate: 19200, parity: N, unit_id: 2}
   - id: tap-bridge
     name: Listening through a bridge
     template: seplos_bms_v3_rtu_tap
@@ -70,7 +69,7 @@ devices:
                  vars: {portal: c0ffee000001, vebus: '274'},
                  keepalive: {topic: 'R/{portal}/keepalive', payload: '', every_s: 30}}
   - id: gx-plain
-    name: GX as prod stores it (no username, no tls)
+    name: GX as it is stored (no username, no tls)
     template: victron_gx_mqtt
     enabled: false
     connection: {protocol: mqtt, broker: 192.0.2.10, port: 1883, topic: 'N/c0ffee000002/#',

@@ -24,9 +24,10 @@ import re
 import time
 import threading
 from collections import deque
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
+from multibus.codec.value_decode import numeric_value
 from multibus.core import why
 from multibus.core.redact import redact_url
 from multibus.core.config import InfluxDBConfig, SelectedRegister
@@ -1360,6 +1361,13 @@ class InfluxDBPublisher:
             except Exception:  # noqa: BLE001
                 pass
 
+    def history_export(self, bucket: Optional[str], device_tag: Optional[str], aggregate: bool, group: str,
+                       every: int, hold: float, stop: threading.Event):
+        """What reads this source for a file, until ``stop`` is set (outputs/history_export.py)."""
+        from multibus.outputs.history_export import Export, Gentle
+        return Export(self._reader(), bucket or self.config.bucket,
+                      lambda name: self._where(name, device_tag, aggregate, group), every, hold, Gentle(stop, self._not_answered))
+
     def _reader(self):
         """What History reads with; a new one when the connection changed."""
         from multibus.outputs.history_store import Reader
@@ -1371,20 +1379,27 @@ class InfluxDBPublisher:
 
     def _over_time(self, bucket, name, start, stop, every, device_tag, meas_filter, aggregate, group, hold):
         from multibus.outputs import history_store
-        txt, now = history_archive.flux_text, time.time()
+        now = time.time()
+        a, b = history_store.moment(start, now), min(now, history_store.moment(stop, now))
+        if b <= a:
+            return {"rows": [], "archived_before": None, "rest": None}
+        m = re.search(r'== "(\w+)"', meas_filter)
+        where, field = self._where(name, device_tag, aggregate, group, m.group(1) if m else '')
+        return self._reader().series(bucket or self.config.bucket, where, field, a, b, history_store.seconds(every), hold)
+
+    @staticmethod
+    def _where(name, device_tag, aggregate, group, measurement='') -> Tuple[str, str]:
+        """(the filter of a series after its field, its field)"""
+        txt = history_archive.flux_text
         if aggregate:
             where = ' and r["aggregate"] == "endpoint"' + (f' and r["group"] == "{txt(group)}"' if group else ' and not exists r["group"]')
         else:
             where = f' and r["name"] == "{txt(name)}"'
         if device_tag:
             where += f' and r["device"] == "{txt(device_tag)}"'
-        m = re.search(r'== "(\w+)"', meas_filter)
-        if m:
-            where += f' and r["_measurement"] == "{m.group(1)}"'
-        a, b = history_store.moment(start, now), min(now, history_store.moment(stop, now))
-        if b <= a:
-            return {"rows": [], "archived_before": None, "rest": None}
-        return self._reader().series(bucket, where, name if aggregate else 'value', a, b, history_store.seconds(every), hold)
+        if measurement:
+            where += f' and r["_measurement"] == "{measurement}"'
+        return where, name if aggregate else 'value'
 
     def counters_around(self, items: List[Dict[str, Any]], midnight: float) -> List[Optional[Dict[str, Any]]]:
         """For each counter ``{bucket, device, name}``: its last value before ``midnight`` (up to 7
@@ -1440,6 +1455,72 @@ class InfluxDBPublisher:
             return out
         finally:
             client.close()
+
+    def day_of_counter(self, bucket: str, device: str, name: str, midnight: float) -> Dict[str, Any]:
+        """What a day counter recorded: ``before`` its last value before ``midnight`` (up to 2 days
+        back, or None) and ``values``, every one since, in order; each (value, epoch). Raises when
+        the database does not answer."""
+        from datetime import datetime, timezone
+        from influxdb_client import InfluxDBClient
+
+        def at(t):
+            return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        sel = (f'filter(fn: (r) => r["_field"] == "value" and r["name"] == "{self._flux_text(name)}"'
+               + (f' and r["device"] == "{self._flux_text(device)}"' if device else '') + ')')
+        src = f'from(bucket: "{self._flux_text(bucket or self.config.bucket)}") |> range('
+        end = '|> toFloat() |> group() |> sort(columns: ["_time"])'
+        keep = '|> keep(columns: ["_time", "_value"])'
+        flux = (f'{src}start: {at(midnight - 2 * 86400)}, stop: {at(midnight)}) |> {sel} |> last() {end} |> last() {keep} '
+                f'|> yield(name: "before")\n{src}start: {at(midnight)}) |> {sel} {end} {keep} |> yield(name: "values")')
+        out: Dict[str, Any] = {'before': None, 'values': []}
+        client = InfluxDBClient(url=self.config.url, token=self.config.token, org=self.config.org, timeout=5_000)
+        try:
+            for table in client.query_api().query(flux, org=self.config.org):
+                for rec in table.records:
+                    if rec.get_value() is None:
+                        continue
+                    one = (float(rec.get_value()), rec.get_time().timestamp())
+                    if rec.values.get("result") == 'before':
+                        out['before'] = one
+                    else:
+                        out['values'].append(one)
+        finally:
+            client.close()
+        return out
+
+    def query_rule_events(self, rule: str, device_tag: str, hours: int,
+                          bucket: Optional[str] = None, limit: int = 500) -> Dict:
+        """A rule's decisions on one unit in the last ``hours``, newest first, and
+        ``before``: the last one older than that (up to 90 days), for what stood when the time
+        shown begins. ``{"events": [...], "before": {...}|None, "more": bool}`` or ``{"error": ...}``."""
+        if not self.config.enabled:
+            return {"error": "influxdb disabled"}
+        hours, limit = max(1, min(int(hours), 24 * 366)), max(1, min(int(limit), 2000))
+        src = (f'from(bucket: "{self._flux_text(bucket or self.config.bucket)}")\n'
+               '  |> range({range})\n'
+               f'  |> filter(fn: (r) => r["_measurement"] == "rule_event" and r["rule"] == "{self._flux_text(rule)}"'
+               f' and r["device"] == "{self._flux_text(device_tag)}")\n'
+               # the tags stay as columns by themselves; naming one here fails the whole query as soon as
+               # one point lacks it, and a decision that sent nothing has no `result`
+               '  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")\n'
+               # "result" is also the name of a column of the answer itself
+               '  |> map(fn: (r) => ({r with outcome: if exists r.result then r.result else ""}))\n  |> drop(columns: ["result"])\n'
+               '  |> group()\n  |> sort(columns: ["_time"], desc: true)\n  |> limit(n: {n})')
+
+        def row(rec):
+            v = rec.values
+            return {"ts": round(rec.get_time().timestamp(), 3),
+                    **{k: v.get("outcome" if k == "result" else k)
+                       for k in ("state", "action", "result", "reason", "result_reason", "signal", "want_value", "actual")
+                       if v.get("outcome" if k == "result" else k) not in (None, "")}}
+        got = self._run_pq_query(src.replace('{range}', f'start: -{hours}h').replace('{n}', str(limit + 1)), row, "events")
+        if "error" in got:
+            return got
+        before = self._run_pq_query(src.replace('{range}', f'start: -{hours + 90 * 24}h, stop: -{hours}h')
+                                    .replace('{n}', '1'), row, "events")
+        rows = got["events"]
+        return {"events": rows[:limit], "more": len(rows) > limit,
+                "before": next(iter(before.get("events") or []), None)}
 
     @staticmethod
     def _flux_text(value: Any) -> str:
@@ -1670,16 +1751,16 @@ def build_point(register: SelectedRegister, safe_val: Any, ts: float,
     # names share one field; verified identical on every live name)
     _name_l = register.name.lower().replace('[', '_').replace(']', '')
     field_name = _name_l[3:] if _name_l.startswith('_g_') else _name_l
+    # a number shown as text (format: "05:55") is stored as the number it is: the
+    # field was a float before the map had a format, and stays one (DEYE-FMT-1)
+    safe_val = numeric_value(safe_val)
     if isinstance(safe_val, (int, float)):
         point = point.field(field_name, float(safe_val))
         point = point.field('value', float(safe_val))
     else:
         # enum/bits decode to text. InfluxDB fixes a field's type on first write,
-        # and in production every enum/bits field has been written as a STRING for
-        # months, so the column is typed `string`. Writing a numeric code there now
-        # is a float-vs-string conflict and the point is DROPPED (INFLUX-ENUM-2,
-        # prod regression 2026-11-08: ~1k pts/5min on battery_status, outdoor_defrost,
-        # ess_state, alarm_*, iu0_*). So keep the historical field a STRING — existing
+        # and existing databases hold every enum/bits field as a STRING, so the column is typed `string`. Writing a numeric code there now
+        # is a float-vs-string conflict and the point is DROPPED (INFLUX-ENUM-2). So keep the historical field a STRING — existing
         # dashboards and the series stay intact — and expose the numeric value under a
         # distinct, conflict-free <field>_code companion for numeric graphing (recovered
         # from the enum map or the trailing "(n)"; absent for an unrecoverable bits join).

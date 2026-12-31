@@ -1,0 +1,323 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "keba_p30",
+    "kind": "charger",
+    "name": "KEBA KeContact P30 wallbox",
+    "vendor": "KEBA",
+    "model": "KeContact P30 c-series and x-series",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "KEBA KeContact P30 wallbox over Modbus TCP: port 502, unit id 255, read with function 3. The register numbers of the maker's guide are used as they are, nothing is subtracted; every value is 32 bits, high word first.\n\nSwitch it on first: on the c-series DIP switch DSW1.3 (firmware 3.10.16 or newer), on the x-series in the web interface (software 1.11 or newer). Do not use Modbus TCP and the UDP interface at the same time. A station without a meter gives 0 for power and energy. For a P40 use keba_p40.\n\nThe station answers one value (two registers) per request and wants half a second between requests, so the often-read group is kept small. The RFID tag of the session is left out on purpose: it is personal data.",
+    "source_document": "KEBA KeContact P30 Modbus TCP Programmer's Guide V1.07 (https://taphome.com/compatibility/devices/keba-kecontact-p30-charging-station/manufacturer/modbus-tcp-programmers-guide.pdf); cross-read with evcc charger/keba-modbus.go (https://github.com/evcc-io/evcc/blob/master/charger/keba-modbus.go)",
+    "protocol": {
+      "transports": [
+        "tcp"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 255,
+      "max_registers_per_read": 2
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 10,
+        "description": "state, currents, power, session energy"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "total energy, voltages, limit, error"
+      },
+      "identity": {
+        "interval": 3600,
+        "description": "serial, product, firmware"
+      }
+    },
+    "categories": {
+      "status": {
+        "label": "Status",
+        "order": 1
+      },
+      "measure": {
+        "label": "Measurements",
+        "order": 2
+      },
+      "settings": {
+        "label": "Settings",
+        "order": 3
+      },
+      "identity": {
+        "label": "Identity",
+        "order": 4
+      }
+    },
+    "canonical": false,
+    "display": {
+      "icon": "ev-station",
+      "glance": [
+        "ev_status",
+        "ev_power",
+        "ev_energy_session"
+      ],
+      "hero": [
+        "ev_power",
+        "ev_status"
+      ]
+    },
+    "registers": [
+      {
+        "address": 1000,
+        "name": "ev_status",
+        "label": "Charging state",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "status",
+        "poll_group": "fast",
+        "enum": {
+          "0": "Starting up",
+          "1": "Not ready",
+          "2": "Ready, waiting for a car",
+          "3": "Charging",
+          "4": "Error",
+          "5": "Interrupted"
+        },
+        "description": "Register 1000",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1004,
+        "name": "cable_state",
+        "label": "Cable and car",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "status",
+        "poll_group": "fast",
+        "enum": {
+          "0": "No cable",
+          "1": "Cable in the station",
+          "3": "Cable in the station, locked",
+          "5": "Car connected, not locked",
+          "7": "Car connected, locked"
+        },
+        "description": "Register 1004"
+      },
+      {
+        "address": 1006,
+        "name": "error_code",
+        "label": "Error code",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "status",
+        "poll_group": "energy",
+        "description": "Register 1006, 0 = no error. Only in the maker's documents"
+      },
+      {
+        "address": 1008,
+        "name": "current_l1",
+        "label": "Current L1",
+        "unit": "A",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "scale": 1000,
+        "description": "Register 1008, in mA"
+      },
+      {
+        "address": 1010,
+        "name": "current_l2",
+        "label": "Current L2",
+        "unit": "A",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "scale": 1000,
+        "description": "Register 1010, in mA"
+      },
+      {
+        "address": 1012,
+        "name": "current_l3",
+        "label": "Current L3",
+        "unit": "A",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "scale": 1000,
+        "description": "Register 1012, in mA"
+      },
+      {
+        "address": 1020,
+        "name": "ev_power",
+        "label": "Charging power",
+        "unit": "W",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "scale": 1000,
+        "description": "Register 1020, in mW",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1036,
+        "name": "ev_energy_total",
+        "label": "Total energy charged",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "energy",
+        "scale": 10,
+        "monotonic": true,
+        "description": "Register 1036, in 0.1 Wh",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1040,
+        "name": "voltage_l1_n",
+        "label": "Voltage L1",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "energy",
+        "description": "Register 1040, in V"
+      },
+      {
+        "address": 1042,
+        "name": "voltage_l2_n",
+        "label": "Voltage L2",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "energy",
+        "description": "Register 1042, in V"
+      },
+      {
+        "address": 1044,
+        "name": "voltage_l3_n",
+        "label": "Voltage L3",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "energy",
+        "description": "Register 1044, in V"
+      },
+      {
+        "address": 1502,
+        "name": "ev_energy_session",
+        "label": "Energy of this session",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "Register 1502, in 0.1 Wh",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1100,
+        "name": "ev_current_limit",
+        "label": "Current limit in force",
+        "unit": "A",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "energy",
+        "scale": 1000,
+        "description": "Register 1100, in mA. Only in the maker's documents"
+      },
+      {
+        "address": 1110,
+        "name": "current_max_supported",
+        "label": "Highest current of the hardware",
+        "unit": "A",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "identity",
+        "scale": 1000,
+        "description": "Register 1110, in mA. Only in the maker's documents; a station with a socket gives 6 A while no cable is in"
+      },
+      {
+        "address": 1014,
+        "name": "serial",
+        "label": "Serial number",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "identity",
+        "poll_group": "identity",
+        "entity_category": "diagnostic",
+        "description": "Register 1014"
+      },
+      {
+        "address": 1016,
+        "name": "product_code",
+        "label": "Product code",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "identity",
+        "poll_group": "identity",
+        "entity_category": "diagnostic",
+        "description": "Register 1016: six digits starting with 3; the maker's guide says what each digit means"
+      },
+      {
+        "address": 1018,
+        "name": "firmware_code",
+        "label": "Firmware version (code)",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "identity",
+        "poll_group": "identity",
+        "entity_category": "diagnostic",
+        "description": "Register 1018: to be read in hexadecimal, one byte for each part of the version from the highest byte: a value starting with 0x030A is 3.10"
+      }
+    ],
+    "calculated": [
+      {
+        "name": "ev_connected",
+        "label": "Car connected",
+        "category": "status",
+        "poll_group": "fast",
+        "expr": "state_is(cable_state, \"Car connected, not locked\", \"Car connected, locked\")"
+      }
+    ],
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the charger's own app or display before you rely on them."
+      },
+      {
+        "level": "info",
+        "text": "Set the smallest gap between two requests (endpoint_min_gap_s, in the advanced connection settings) to 0.5: the maker asks for at least half a second."
+      }
+    ]
+  }
+}

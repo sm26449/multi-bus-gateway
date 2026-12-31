@@ -376,3 +376,19 @@ def test_handler_refuses_while_the_broker_session_is_anonymous(tmp_path):
     cfg.mqtt.username = ""
     handler("ctrl", _reg(address=100), "42")
     assert 100 not in fake.reg                          # ignored: an anonymous broker cannot write hardware
+
+
+def test_an_empty_message_is_never_a_command():
+    """MQTT-EMPTY-1: a gateway clears its command topics on every connect; another one with the same topics hears that live."""
+    pub = _pub(allow_write_entities=True)
+    heard = []
+    pub._start_command_worker = lambda: None
+    pub.register_command('pv/1/cmd/restore', heard.append)
+    pub._command_map['pv/1/limit/set'] = ('pv-u1', _reg())
+    pub._write_handler = lambda *a: heard.append(a)
+    for topic in ('pv/1/cmd/restore', 'pv/1/limit/set'):
+        for payload in (b'', b'  \n'):
+            pub._on_message(None, None, SimpleNamespace(topic=topic, payload=payload, retain=False))
+    assert pub._command_queue.empty()
+    pub._on_message(None, None, SimpleNamespace(topic='pv/1/cmd/restore', payload=b'{}', retain=False))
+    assert pub._command_queue.get_nowait()[2] == '{}'

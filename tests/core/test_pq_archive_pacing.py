@@ -2,8 +2,8 @@
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """PQ-STALL-1: the waveform archive (one mk_hww reconstruction per channel on the
 meter's own web server) is paced and deferred so it cannot starve the meter's
-realtime Modbus poll. 2026-11-14 07:50:54Z: an L3 dip → archive of ~3001 samples
-fetched at once while the meter was busy; the umg512 realtime read took 25.5 s.
+realtime Modbus poll. An archive of ~3000 samples fetched at once
+while the meter was busy made a realtime read take 25 s.
 
 The archive never runs inside the recorder's ring poll; it waits for the capture
 window to settle, does ONE request per step with a gap between steps, and defers

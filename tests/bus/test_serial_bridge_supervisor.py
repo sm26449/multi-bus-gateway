@@ -111,10 +111,10 @@ def test_check_token(sv):
 # ---- portmap state / migration ---------------------------------------------
 
 def test_parse_legacy_flat_portmap(sv):
-    ports, serial = sv.parse_state({"B0045K08": 7001, "1a86:7523@1-1": 7002})
-    assert ports == {"B0045K08": 7001, "1a86:7523@1-1": 7002}
+    ports, serial = sv.parse_state({"B0012345": 7001, "1a86:7523@1-1": 7002})
+    assert ports == {"B0012345": 7001, "1a86:7523@1-1": 7002}
     assert serial == {}
-    assert sv.serial_for("B0045K08", serial) == sv.DEFAULT_SERIAL
+    assert sv.serial_for("B0012345", serial) == sv.DEFAULT_SERIAL
 
 
 def test_parse_drops_invalid_entries(sv):
@@ -187,8 +187,8 @@ _FAKE = [
      "serial": "", "manufacturer": "QinHeng", "model": "USB Serial", "port_path": "1-1",
      "stable_id": "1a86:7523@1-1"},
     {"dev": "/dev/ttyUSB1", "name": "ttyUSB1", "vendor_id": "0403", "product_id": "6001",
-     "serial": "B0045K08", "manufacturer": "FTDI", "model": "FT232R", "port_path": "1-2",
-     "stable_id": "B0045K08"},
+     "serial": "B0012345", "manufacturer": "FTDI", "model": "FT232R", "port_path": "1-2",
+     "stable_id": "B0012345"},
 ]
 
 
@@ -265,7 +265,7 @@ def test_token_required(api):
     assert _call(base + "/adapters")[0] == 401
     assert _call(base + "/adapters", token="wrong")[0] == 401
     assert _call(base + "/nope")[0] == 401                # no anonymous probing
-    assert _call(base + "/adapters/B0045K08/serial", "POST", {"baud": 19200})[0] == 401
+    assert _call(base + "/adapters/B0012345/serial", "POST", {"baud": 19200})[0] == 401
     code, data = _call(base + "/adapters", token="s3cret")
     assert code == 200 and data["auth"] is True and len(data["adapters"]) == 2
     # /health stays open but reveals no device details nor the hostname
@@ -287,7 +287,7 @@ def test_post_serial_persists_and_reloads(api, tmp_path):
     assert "serialdev,/dev/ttyUSB0,19200e81,local" in cfg
     assert "serialdev,/dev/ttyUSB1,9600n81,local" in cfg
     state = json.loads((tmp_path / "portmap.json").read_text())
-    assert state["1a86:7523@1-1"] == 7001 and state["B0045K08"] == 7002
+    assert state["1a86:7523@1-1"] == 7001 and state["B0012345"] == 7002
     assert state[m.SERIAL_STATE_KEY]["1a86:7523@1-1"]["baud"] == 19200
     # a later periodic reconcile sees no change → no extra reload
     m.reconcile()
@@ -301,11 +301,11 @@ def test_post_serial_persists_and_reloads(api, tmp_path):
 
 def test_post_serial_errors(api):
     _m, proc, base = api()
-    assert _call(base + "/adapters/B0045K08/serial", "POST", {"baud": 9601})[0] == 400
-    assert _call(base + "/adapters/B0045K08/serial", "POST", {"parity": "Z"})[0] == 400
+    assert _call(base + "/adapters/B0012345/serial", "POST", {"baud": 9601})[0] == 400
+    assert _call(base + "/adapters/B0012345/serial", "POST", {"parity": "Z"})[0] == 400
     assert _call(base + "/adapters/NOPE/serial", "POST", {"baud": 9600})[0] == 404
-    assert _call(base + "/adapters/B0045K08/serial", "GET")[0] == 405
-    req = urllib.request.Request(base + "/adapters/B0045K08/serial", data=b"{not json",
+    assert _call(base + "/adapters/B0012345/serial", "GET")[0] == 405
+    req = urllib.request.Request(base + "/adapters/B0012345/serial", data=b"{not json",
                                  method="POST")
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(req, timeout=5)

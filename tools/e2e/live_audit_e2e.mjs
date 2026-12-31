@@ -12,6 +12,7 @@
  */
 import { chromium } from 'playwright';
 import { appReady, openPage } from './lib/nav.mjs';
+import { openRule, ruleAction } from './lib/rules.mjs';
 import { openAdd, pickModel, answer } from './lib/add-device.mjs';
 const BASE = process.env.MBG_URL || 'http://127.0.0.1:18087';
 const CMD = process.env.CMD_URL || 'http://127.0.0.1:18088';
@@ -216,7 +217,8 @@ await part('m9-formula', CMD + '/', false, async page => {
   }, when);
   if (![200, 201, 409].includes(made[0])) check('M9 the rule was made', false, made);
   await openPage(page, 'rules');
-  await page.evaluate(() => window.app.openRuleModal('audit_long'));
+  await openRule(page, 'audit_long');
+  await ruleAction(page, 'audit_long', 'openRuleModal');
   const box = page.locator('#ruleModal textarea').filter({ visible: true }).first();
   await box.waitFor();
   await page.waitForTimeout(600);
@@ -249,10 +251,10 @@ await part('m11-phone', BASE + '/', true, async page => {
   await page.waitForTimeout(2500);
   const s = await page.evaluate(() => {
     const at = id => { const e = document.getElementById(id); if (!e) return null; const r = e.getBoundingClientRect(); return { shown: !!e.offsetParent, w: r.width, h: r.height, right: r.right, name: e.getAttribute('aria-label'), text: e.innerText.trim() }; };
-    return { all: at('statusAll'), alarms: at('statusAlarms'), counts: window.app.status?.alarms, over: document.documentElement.scrollWidth - innerWidth };
+    return { all: at('statusAll'), n: (window.app._sign?.m?.issues || []).length, over: document.documentElement.scrollWidth - innerWidth };
   });
   check('M11 one status sign in the phone header, with its words', s.all?.shown && s.all.h >= 40 && s.all.w >= 40 && s.all.right <= 390 && /:/.test(s.all.name), s.all);
-  check('M11 the alarm count beside it when there is an alarm', !(s.counts?.active) || (s.alarms.shown && /\d/.test(s.alarms.text) && s.alarms.h >= 40), s);
+  check('M11 with the number of problems when there are some', !s.n || /\d/.test(s.all.text), s);
   check('M11 nothing runs off the screen', s.over <= 0, s.over);
   await page.locator('#statusAll').tap();
   await page.waitForTimeout(500);

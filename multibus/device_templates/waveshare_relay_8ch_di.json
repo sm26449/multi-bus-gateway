@@ -7,6 +7,7 @@
   "vendor": "Waveshare",
   "model": "Modbus RTU Relay (D), 8-ch",
   "version": "0.1.0",
+  "maturity": "preview",
   "author": "",
   "description": "Eight relays over Modbus: state (FC01), a command per relay with check after write, and all off; eight digital inputs (FC02) and how each relay is tied to its input. No command is enabled until you enable it on the device.",
   "source_document": "Waveshare wiki, Modbus RTU Relay (D), protocol V2 (read 2026-12-25). Not checked on a board.",

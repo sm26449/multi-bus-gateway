@@ -44,7 +44,7 @@ număr. Textele alarmelor sunt în engleză în ambele limbi ale interfeței.
 | Alarma | Ce înseamnă | Ce faci |
 |---|---|---|
 | `rule '…' cannot apply … on …: … failures in a row (…)` | dispozitivul nu primește ce trimite regula; protecția poate să nu funcționeze | Motivul e în paranteză: scrieri oprite, dispozitiv blocat, fără răspuns. Încearcă de mână comanda, din dispozitiv |
-| `evaluation failed: …`, `rule '…' could not be loaded and is inactive: …` | regula nu mai hotărăște nimic | Deschide-o în Configurare → Reguli, corecteaz-o, salvează |
+| `evaluation failed: …`, `rule '…' could not be loaded and is inactive: …` | regula nu mai hotărăște nimic | Deschide-o în Automatizări, corecteaz-o, salvează |
 | `rules.yaml could not be loaded — ALL rules are inactive until it is repaired: …` | **nu merge nicio regulă** | Restaurează ultimul punct de restaurare sau repară fișierul |
 | `armed rule(s) … stopped (…) — nothing was released: their targets hold their last values.` | au dispărut reguli din fișier; dispozitivele țin ultima valoare primită | Adu regulile înapoi sau pune valoarea sigură din pagina dispozitivului |
 | `no rule is deciding` | motorul de reguli s-a oprit | Repornește gateway-ul și păstrează jurnalul pentru un raport |

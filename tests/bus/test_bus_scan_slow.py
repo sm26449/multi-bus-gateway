@@ -43,27 +43,27 @@ def test_a_shared_scan_says_how_much_it_slows_the_bus(tmp_path, slave, monkeypat
 @needs_tc
 def test_an_armed_rule_on_the_bus_refuses_the_scan_unless_confirmed(tmp_path, slave, monkeypatch):
     s, client, running, tty = _serial_holder(tmp_path, slave, monkeypatch, {1: sdm_words()}, timeout=1)
-    _armed(client, {"ov-u1": {"rs1"}, "other": {"pv-9"}})
+    _armed(client, {"ov-inv1": {"rs1"}, "other": {"pv-9"}})
     try:
         before = len(s.log)
         r = client.post("/api/bus-scan", json=_serial_scan(tty, **{"from": 2, "to": 3, "timeout": 0.3}))
         assert r.status_code == 409, r.text
         det = r.json()["detail"]
-        assert det["rules"] == ["ov-u1"] and "confirm_slow" in det["errors"][0]
-        assert det["slow"]["worst_per_cycle_s"] >= 1.3 and "ov-u1" in det["errors"][0]
+        assert det["rules"] == ["ov-inv1"] and "confirm_slow" in det["errors"][0]
+        assert det["slow"]["worst_per_cycle_s"] >= 1.3 and "ov-inv1" in det["errors"][0]
         assert len(s.log) == before                               # nothing sent
         r = client.post("/api/bus-scan", json=_serial_scan(tty, **{"from": 2, "to": 3, "timeout": 0.3,
                                                                     "confirm_slow": True}))
         assert r.status_code == 202, r.text
-        assert any("ov-u1" in w and "confirmed" in w for w in r.json()["warnings"])
+        assert any("ov-inv1" in w and "confirmed" in w for w in r.json()["warnings"])
         _wait(client, r.json()["job"])
     finally:
         running.disconnect()
     lines = [e for e in client.app.state.ctx.audit_log.recent(50) if e.get("action") == "bus-scan"]
     details = [json.loads(e["detail"]) for e in lines]
-    assert any(e["status"].startswith("refused (409)") and d.get("rules") == ["ov-u1"]
+    assert any(e["status"].startswith("refused (409)") and d.get("rules") == ["ov-inv1"]
                for e, d in zip(lines, details))
-    assert any(d.get("confirm_slow") is True and d.get("slow", {}).get("rules") == ["ov-u1"] for d in details)
+    assert any(d.get("confirm_slow") is True and d.get("slow", {}).get("rules") == ["ov-inv1"] for d in details)
 
 
 @needs_tc
@@ -84,8 +84,8 @@ def test_rules_that_cannot_be_read_refuse_like_an_armed_one(tmp_path, slave, mon
 def test_the_runtime_names_the_devices_its_armed_rules_read_and_drive(tmp_path):
     from tests.rules.test_rules_api import _Inverter, _rule_app
     _cfg, _app_, client, _clock, rt = _rule_app(tmp_path, {"pv-u1": _Inverter(sf=-2)}, mode="armed")
-    assert rt.armed_devices() == {"ov-u1": {"pv-u1"}}
-    assert client.put("/api/rules/ov-u1", json={**__import__("tests.rules.test_rules_api", fromlist=["OV"]).OV,
+    assert rt.armed_devices() == {"ov-inv1": {"pv-u1"}}
+    assert client.put("/api/rules/ov-inv1", json={**__import__("tests.rules.test_rules_api", fromlist=["OV"]).OV,
                                                 "mode": "shadow"}).status_code == 200
     assert rt.armed_devices() == {}                            # a shadow rule drives nothing
 

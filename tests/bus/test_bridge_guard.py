@@ -22,7 +22,7 @@ bridges:
     token: t0k
     ports:
       - port: 7001
-        adapter: B0045K08
+        adapter: B0012345
 devices:
   - id: m1
     template: {TPL}
@@ -51,7 +51,7 @@ class _Bridge:
     """What each bridge's /adapters says now: {url: {tcp_port: stable_id}}."""
 
     def __init__(self):
-        self.maps = {"http://192.0.2.50:7000": {7001: "B0045K08", 7002: "1a86:7523@1-1"},
+        self.maps = {"http://192.0.2.50:7000": {7001: "B0012345", 7002: "1a86:7523@1-1"},
                      "http://mbg-serial-bridge:7000": {7003: "spi0.0:0", 7004: "spi0.0:1"}}
         self.extra = {}            # url → [adapter dicts listed but not served]
         self.down = set()
@@ -95,7 +95,7 @@ def _raw_dev(cfg, did):
 # ── old configs and what a device carries ─────────────────────────────────────
 
 def test_the_bus_adapter_reaches_the_connection(cfg):
-    assert dev(cfg, "m1").adapter == "B0045K08"            # from the bridge's port entry
+    assert dev(cfg, "m1").adapter == "B0012345"            # from the bridge's port entry
     assert dev(cfg, "l1").adapter == "spi0.0:0"            # from its own connection
     assert dev(cfg, "m2").adapter == "" and dev(cfg, "l2").adapter == ""   # old: nothing recorded
     assert ModbusConfig().adapter == ""
@@ -115,11 +115,11 @@ def test_the_right_adapter_connects(cfg, bridge):
 # ── mismatch, disappearance, unverifiable ──────────────────────────────────────
 
 def test_mismatch_is_refused_and_says_where_the_adapter_went(cfg, bridge):
-    bridge.maps["http://192.0.2.50:7000"] = {7001: "OTHER-ADAPTER", 7005: "B0045K08"}
+    bridge.maps["http://192.0.2.50:7000"] = {7001: "OTHER-ADAPTER", 7005: "B0012345"}
     assert bridge_guard.allow(dev(cfg, "m1")) is False
     st = bridge_guard.state("192.0.2.50", 7001)
     assert st["status"] == "moved" and st["now_at"] == 7005 and st["found"] == "OTHER-ADAPTER"
-    assert "B0045K08 is now on :7005" in st["detail"]
+    assert "B0012345 is now on :7005" in st["detail"]
     assert bridge_guard.moves("192.0.2.50") == {7001: 7005}
 
 
@@ -144,7 +144,7 @@ def test_an_unanswering_control_api_keeps_reading_then_a_mismatch_refuses(cfg, b
     bridge.down.add("http://192.0.2.50:7000")
     assert bridge_guard.allow(dev(cfg, "m1")) is True
     st = bridge_guard.state("192.0.2.50", 7001)
-    assert st["status"] == "unverified" and "still reading as B0045K08" in st["detail"]
+    assert st["status"] == "unverified" and "still reading as B0012345" in st["detail"]
     assert [(p["port"], p["status"], p["allowed"]) for p in bridge_guard.problems()] == [
         (7001, "unverified", True)]                                   # listed, as a warning
     assert bridge_guard.allow(dev(cfg, "m2")) is True                # nothing recorded: as before
@@ -165,7 +165,7 @@ def test_an_unanswering_control_api_keeps_reading_then_a_mismatch_refuses(cfg, b
     assert kinds.count("bus_unverified") == 1                          # once per episode
     # the API is back and the adapter is elsewhere: refused, no socket
     bridge.down.clear()
-    bridge.maps["http://192.0.2.50:7000"] = {7001: "OTHER", 7005: "B0045K08"}
+    bridge.maps["http://192.0.2.50:7000"] = {7001: "OTHER", 7005: "B0012345"}
 
     def boom():
         raise AssertionError("a socket to the wrong bus was opened")
@@ -231,7 +231,7 @@ def test_follow_swaps_two_swapped_buses(cfg, bridge):
     """The bridge swapped two adapters' ports: both buses follow at once — a
     one-by-one move would put both on the same port."""
     assert bridge_guard.allow(dev(cfg, "m2")) is True                       # backfill 7002
-    bridge.maps["http://192.0.2.50:7000"] = {7001: "1a86:7523@1-1", 7002: "B0045K08"}
+    bridge.maps["http://192.0.2.50:7000"] = {7001: "1a86:7523@1-1", 7002: "B0012345"}
     assert bridge_guard.allow(dev(cfg, "m1")) is False
     m2 = ModbusConfig(host="192.0.2.50", port=7002, adapter="1a86:7523@1-1")
     assert bridge_guard.allow(m2) is False
@@ -239,7 +239,7 @@ def test_follow_swaps_two_swapped_buses(cfg, bridge):
     moved = cfg.follow_bus_adapters("192.0.2.50", bridge_guard.moves("192.0.2.50"))
     bridge_guard.forget("192.0.2.50")
     assert sorted(moved) == ["m1", "m2"]
-    assert (dev(cfg, "m1").port, dev(cfg, "m1").adapter) == (7002, "B0045K08")
+    assert (dev(cfg, "m1").port, dev(cfg, "m1").adapter) == (7002, "B0012345")
     assert (dev(cfg, "m2").port, dev(cfg, "m2").adapter) == (7001, "1a86:7523@1-1")
     assert bridge_guard.allow(dev(cfg, "m1")) and bridge_guard.allow(dev(cfg, "m2"))
 
@@ -257,7 +257,7 @@ def test_follow_a_host_port_device(cfg, bridge):
 @needs_tc
 def test_the_api_lists_problems_and_follows(tmp_path, bridge):
     cfg, client = make_app(tmp_path, extra_yaml=YAML)
-    bridge.maps["http://192.0.2.50:7000"] = {7001: "OTHER", 7009: "B0045K08"}
+    bridge.maps["http://192.0.2.50:7000"] = {7001: "OTHER", 7009: "B0012345"}
     assert bridge_guard.allow(dev(cfg, "m1")) is False
     probs = client.get("/api/bridge-guard").json()["problems"]
     assert [(p["host"], p["port"], p["status"], p["now_at"]) for p in probs] == [
@@ -267,7 +267,7 @@ def test_the_api_lists_problems_and_follows(tmp_path, bridge):
     r = client.post("/api/bridge-guard/follow", json={"host": "192.0.2.50"})
     assert r.status_code == 200, r.text
     assert r.json()["moved"] == {"7001": 7009} and r.json()["devices"] == ["m1"]
-    assert (dev(cfg, "m1").port, dev(cfg, "m1").adapter) == (7009, "B0045K08")
+    assert (dev(cfg, "m1").port, dev(cfg, "m1").adapter) == (7009, "B0012345")
     assert client.get("/api/bridge-guard").json()["problems"] == []
     assert client.post("/api/bridge-guard/follow", json={"host": "192.0.2.50"}).status_code == 409
 
@@ -279,7 +279,7 @@ def test_a_bridge_edit_keeps_the_recorded_adapters(tmp_path, bridge):
                                             "name": "Pi", "ports": [{"port": 7001}]})
     assert r.status_code == 200, r.text
     rec = next(b for b in cfg._raw_bridges if b["id"] == "pi")
-    assert rec["ports"] == [{"port": 7001, "adapter": "B0045K08"}]
+    assert rec["ports"] == [{"port": 7001, "adapter": "B0012345"}]
 
 
 def test_a_tap_through_the_bridge_is_guarded_too(cfg, bridge):

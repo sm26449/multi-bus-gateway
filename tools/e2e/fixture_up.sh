@@ -32,8 +32,8 @@ CFG=${TMPDIR:-/tmp}/$NAME
 # Which code this gateway will actually run (tools/preflight.sh): it mounts this checkout's
 # multibus/+ui/ but runs the IMAGE-baked main.py, so a changed main.py runs stale until the image
 # is rebuilt. Fails fast on a wrong tree / absent image. MBG_PREFLIGHT=0 skips it (run_all.sh sets
-# that and runs the preflight once, not per-script).
-if [ "${MBG_PREFLIGHT:-1}" != 0 ]; then
+# that and runs the preflight once, not per-script). A development-tree tool: the public tree runs without it.
+if [ "${MBG_PREFLIGHT:-1}" != 0 ] && [ -f "$(dirname "$0")/../preflight.sh" ]; then
   MBG_TREE="$REPO" MBG_IMAGE="$IMAGE" sh "$(dirname "$0")/../preflight.sh" >&2 \
     || { echo "fixture_up: preflight refused the run (see above)" >&2; exit 2; }
 fi

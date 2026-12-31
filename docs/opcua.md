@@ -36,8 +36,8 @@ In `config.yaml` it is the `opcua:` section, with the same names.
 
 ### Behind a load balancer
 
-Two gateways in a high-availability pair (master/standby is available in
-MBG Pro) are one OPC UA server to their clients: a load balancer (HAProxy) in front sends the connections to the
+Two gateways in a high-availability pair (master/standby is
+a separate service, not published yet) are one OPC UA server to their clients: a load balancer (HAProxy) in front sends the connections to the
 active one (it asks `GET /api/role`: 200 active, 503 standby). Set
 **Public address** to the balancer's, `opc.tcp://<balancer>:4840/mbg`:
 

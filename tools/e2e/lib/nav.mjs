@@ -1,16 +1,16 @@
 // Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 // Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 //
-// The main navigation (nav UX-13): one row — Dashboard and Status are
-// top-level links; the other pages sit in task submenus built with the shared
-// menu component (Assets ▾, Configuration ▾, System ▾); on a phone the whole
+// The main navigation (nav UX-13): one row — Dashboard, Actions,
+// Automations (the rules) and Status are top-level links; the other pages sit in task
+// submenus built with the shared menu component (Analysis ▾, Assets ▾, System ▾); on a phone the whole
 // row hides behind the "Navigation" disclosure. A page link inside a closed
-// submenu is not clickable, so a script that clicks `[data-page="rules"]`
+// submenu is not clickable, so a script that clicks `[data-page="templates"]`
 // directly times out (E2E-NAV-1). Open a page the way a user does — through
 // this helper — so the next reorganisation changes this file only.
 //
-//   await openPage(page, 'rules');      // Configuration ▾ → Rules
-//   await openPage(page, 'dashboard');  // a top-level link: one click
+//   await openPage(page, 'templates');  // Assets ▾ → Templates
+//   await openPage(page, 'rules');      // Automations, a top-level link: one click
 
 // The app wires its menus and data-action buttons only after it has loaded the
 // languages and checked the login (two requests after `load`). Under the load
@@ -69,6 +69,8 @@ export async function openPage(page, name) {
 export async function freshPage(page, name) {
   const here = await page.evaluate(n => (location.hash || '').replace(/^#\/?/, '').split(/[/?]/)[0] === n, name);
   if (here) {
+    // a dialog closed just now gives its history entry back first, which would call the reload off
+    await page.waitForFunction(() => !window.app?._dlgT && !window.app?._dlgGoing && (history.state?.dlg || 0) <= document.querySelectorAll('.modal.active').length);
     await page.reload();
     await page.waitForLoadState('networkidle');
   }

@@ -41,6 +41,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from multibus.codec.counter_filter import part_rule
 from multibus.codec.value_decode import valid_bound
 from multibus.paths import DEVICE_TEMPLATES_DIR
 from multibus.core import write_gate
@@ -90,7 +91,7 @@ class TemplateRegister:
     offset: float = 0.0                      # engineering = raw / scale + offset
     # SunSpec-style dynamic scale factor: the NAME of a sibling register whose
     # current raw value is a signed base-10 exponent → engineering = raw × 10^SF.
-    # When set, the static `scale` is ignored. The referent should live in the
+    # A static `scale` beside it divides after the exponent. The referent should live in the
     # same contiguous block (same batch) — the poller keeps a last-good SF as a
     # bridge across batches/cycles and treats the value as missing when no
     # valid SF (|SF| ≤ 10) has ever been seen.
@@ -128,6 +129,9 @@ class TemplateRegister:
     # cumulative counter (energy Wh/kWh/varh): reject a downward glitch so it
     # never looks like a counter reset to HA/Victron/InfluxDB difference()
     monotonic: bool = False
+    # this counter is one part of a total: {total: name, others: [names]}. A device that answers
+    # its total here while it wakes up is not believed; the last good value stays (ADR-0098)
+    part_of: Optional[Dict[str, Any]] = None
     # day counter recomputed by the source from whatever is awake (Solar API
     # Site.E_Day): hold the day's maximum, adopt only the midnight reset
     daily: bool = False
@@ -136,6 +140,7 @@ class TemplateRegister:
     bits: Optional[Dict[Any, str]] = None
     mask: Optional[int] = None
     shift: Optional[int] = None
+    format: Optional[str] = None             # "hhmm": 555 is shown as "05:55"
     # ── explicit Home Assistant entity typing (override the unit heuristic) ──
     device_class: str = ""
     state_class: str = ""
@@ -205,6 +210,8 @@ class TemplateRegister:
             d['valid_max'] = self.valid_max
         if self.monotonic:
             d['monotonic'] = True
+        if self.part_of:
+            d['part_of'] = self.part_of
         if self.daily:
             d['daily'] = True
         if self.enum:
@@ -215,6 +222,8 @@ class TemplateRegister:
             d['mask'] = self.mask
         if self.shift is not None:
             d['shift'] = self.shift
+        if self.format:
+            d['format'] = self.format
         if self.device_class:
             d['device_class'] = self.device_class
         if self.state_class:
@@ -297,6 +306,9 @@ class DeviceTemplate:
     author: str = ""
     description: str = ""
     source_document: str = ""
+    # 'preview': made from a published register map, not yet tried on a device
+    # (ADR-0092). Empty: tried, or its author says nothing
+    maturity: str = ""
     # what the equipment is: a built-in kind (device_kind.KINDS); the
     # attributes that fit it are offered first. Empty: unknown (guessed from
     # the canonical names)
@@ -370,6 +382,7 @@ class DeviceTemplate:
             'version': self.version, 'author': self.author,
             'description': self.description,
             'source_document': self.source_document,
+            **({'maturity': self.maturity} if self.maturity else {}),
             **({'kind': self.kind} if self.kind else {}),
             **({'types': list(self.types)} if self.types else {}),
             'protocol': self.protocol,
@@ -396,6 +409,7 @@ class DeviceTemplate:
             'id': self.id, 'name': self.name, 'vendor': self.vendor or self.manufacturer,
             'model': self.model, 'version': self.version,
             'builtin': self.builtin, 'registers': len(self.registers),
+            **({'maturity': self.maturity} if self.maturity else {}),
             'kind': self.kind or kind_from_names(self),
             **({'types': list(self.types)} if self.types else {}),
             'categories': len(self.categories),
@@ -654,6 +668,21 @@ def validate_template(data: Dict[str, Any], *, extras: bool = True) -> List[str]
             errors.append(f"register #{i} (addr {r.get('address')!r}, "
                           f"name {r.get('name')!r}): scale_from "
                           f"{sf_ref!r} does not match any register name")
+        if r.get('part_of') is not None:
+            w, rule = f"register #{i} (name {r.get('name')!r}): part_of", part_rule(r['part_of'])
+            if rule is None:
+                errors.append(f"{w} must be {{total: a counter's name, others: [the other parts]}}")
+            else:
+                named = [rule['total'], *rule['others']]
+                errors.extend(f"{w}: {n!r} does not match any register name" for n in named if n not in _names)
+                if r.get('name') in named or len(set(named)) != len(named):
+                    errors.append(f"{w}: the total and the other parts are different counters, none of them this one")
+                if r.get('monotonic') is not True:
+                    errors.append(f"{w} needs monotonic: true (it keeps the last good value of a counter)")
+                if any(isinstance(x, dict) and x.get('name') in named and x.get('part_of') for x in regs):
+                    errors.append(f"{w}: what it is held against cannot be a part of a total itself")
+                if r.get('json_path') or r.get('topic') or r.get('can_id') is not None:
+                    errors.append(f"{w} works on registers read over Modbus only")
         # scale ACCOMPANIES scale_from (it divides after the exponent, as a
         # unit conversion — SunSpec power factor is a percentage), so the two
         # are no longer exclusive. A zero scale is still nonsense.
@@ -751,6 +780,12 @@ def validate_template(data: Dict[str, Any], *, extras: bool = True) -> List[str]
     single = (t.get('protocol') or {}).get('single_register_writes') if isinstance(t.get('protocol'), dict) else None
     if single is not None and not isinstance(single, bool):
         errors.append("protocol.single_register_writes: true or false")
+    fc16 = (t.get('protocol') or {}).get('fc16_only') if isinstance(t.get('protocol'), dict) else None
+    if fc16 is not None and not isinstance(fc16, bool):
+        errors.append("protocol.fc16_only: true or false")
+    if fc16 is True and single is True:
+        errors.append("protocol: fc16_only and single_register_writes exclude each other — "
+                      "one writes only with FC16, the other only with FC6")
     errors.extend(_availability_errors(t.get('protocol')))
     errors.extend(_listen_only_errors(t.get('protocol')))
     from multibus.codec.can_signal import template_errors as _can_errors
@@ -771,7 +806,7 @@ COMPONENT_SEP = ':'
 _COMPONENT_KEYS = {'name', 'description', 'kind', 'instance', 'discover', 'categories',
                    'display', 'notes', 'poll_groups', 'registers', 'calculated'}
 _INHERITED_KEYS = ('schema_version', 'vendor', 'model', 'version', 'author',
-                   'source_document', 'protocol', 'canonical')
+                   'source_document', 'maturity', 'protocol', 'canonical')
 
 
 def component_document(t: Dict[str, Any], key: str, c: Dict[str, Any]) -> Dict[str, Any]:
@@ -941,7 +976,7 @@ def _rule_preset_errors(t: Dict[str, Any]) -> List[str]:
             out += [f"{w}: {e}" for e in validate_rule_def(rule, validate_expr=_expr_err)]
         except Exception as e:  # noqa: BLE001 — a malformed example is an answer, not a 500
             out.append(f"{w}: cannot be read as a rule: {e}")
-        for k in ('signal', 'when', 'release'):
+        for k in ('signal', 'when', 'release', 'keep_on_while'):
             for ref in re.findall(r"\{device\}\.([A-Za-z_][A-Za-z0-9_\[\]]*)", str(p.get(k) or '')):
                 if ref not in names:
                     out.append(f"{w}: {k} reads {ref!r}, which is not a field of this template")
@@ -1073,6 +1108,7 @@ def extra_errors(data: Dict[str, Any]) -> List[str]:
 
 
 TYPES_MAX = 32
+MATURITY = ('preview',)
 
 
 def _kind_errors(t: Dict[str, Any]) -> List[str]:
@@ -1084,6 +1120,8 @@ def _kind_errors(t: Dict[str, Any]) -> List[str]:
     k = t.get('kind')
     if k not in (None, '') and k not in KINDS:
         out.append(f"kind: one of {', '.join(KINDS)} (or empty)")
+    if t.get('maturity') not in (None, '', *MATURITY):
+        out.append(f"maturity: one of {', '.join(MATURITY)} (or empty)")
     ts = t.get('types')
     if ts is not None:
         if not isinstance(ts, list):
@@ -1113,6 +1151,25 @@ def aggregate_errors(where: str, agg: Any) -> List[str]:
             out.append(f"{where}: aggregates output {name!r} must be letters, digits and _")
         if op not in AGGREGATE_OPS:
             out.append(f"{where}: aggregates op {op!r} for {name!r} is not one of {', '.join(AGGREGATE_OPS)}")
+    return out
+
+
+def _format_errors(where: str, r: Dict[str, Any]) -> List[str]:
+    fmt = r.get('format')
+    if fmt in (None, ''):
+        return []
+    from multibus.codec.value_decode import FORMATS
+    if fmt not in FORMATS:
+        return [f"{where}: format {fmt!r} is not one of {', '.join(FORMATS)}"]
+    out = []
+    if str(r.get('data_type') or '').lower().startswith('string') \
+            or _norm_rtype(r.get('register_type') or r.get('fc')) in ('coil', 'discrete'):
+        out.append(f"{where}: format {fmt!r} is for a number, not for a text or a single bit")
+    extra = [k for k, none in (('enum', (None, {})), ('bits', (None, {})), ('scale_from', (None, '')),
+                               ('scale', (None, 1)), ('offset', (None, 0)),
+                               ('monotonic', (None, False)), ('daily', (None, False))) if r.get(k) not in none]
+    if extra:
+        out.append(f"{where}: format {fmt!r} shows the raw number as text — it cannot go with {', '.join(extra)}")
     return out
 
 
@@ -1178,6 +1235,7 @@ def _register_extra_errors(regs: List[Any], calcs: List[Any]) -> List[str]:
             v = r.get(k)
             if v is not None and (not isinstance(v, int) or isinstance(v, bool) or v < 0):
                 errors.append(f"{where}: {k} must be a whole number ≥ 0")
+        errors.extend(_format_errors(where, r))
         if r.get('state_class', '') not in _HA_STATE_CLASSES:
             errors.append(f"{where}: state_class must be one of {', '.join(x or '(empty)' for x in _HA_STATE_CLASSES)}")
         if r.get('entity_category', '') not in _HA_ENTITY_CATEGORIES:
@@ -1556,11 +1614,13 @@ def parse_template(data: Dict[str, Any], *, builtin: bool = False,
         valid_min=valid_bound(r.get('valid_min')),
         valid_max=valid_bound(r.get('valid_max')),
         monotonic=bool(r.get('monotonic', False)),
+        part_of=part_rule(r.get('part_of')),
         daily=bool(r.get('daily', False)),
         enum=r.get('enum'),
         bits=r.get('bits'),
         mask=r.get('mask'),
         shift=r.get('shift'),
+        format=(str(r['format']) if r.get('format') else None),
         device_class=str(r.get('device_class', '') or ''),
         state_class=str(r.get('state_class', '') or ''),
         entity_category=str(r.get('entity_category', '') or ''),
@@ -1594,6 +1654,7 @@ def parse_template(data: Dict[str, Any], *, builtin: bool = False,
         version=str(t.get('version', '1.0.0')), author=t.get('author', ''),
         description=t.get('description', ''),
         source_document=t.get('source_document', ''),
+        maturity=str(t.get('maturity', '') or ''),
         kind=str(t.get('kind', '') or ''),
         types=[str(x) for x in t['types'] if isinstance(x, str)] if isinstance(t.get('types'), list) else [],
         schema_version=int(t.get('schema_version', SCHEMA_VERSION)),

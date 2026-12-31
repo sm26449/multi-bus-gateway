@@ -51,6 +51,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 from urllib.parse import urlparse
 
+from multibus.codec.value_decode import numeric_value
+
 logger = logging.getLogger(__name__)
 # asyncua logs every monitored item and every publish request at INFO: a
 # SCADA with a thousand tags would bury the gateway's own log
@@ -184,6 +186,7 @@ class OpcUaServer:
         self._dev_names: Dict[str, str] = {}             # the label each was last given
         self._missing: Dict[Tuple[str, str], float] = {}  # (dev, name) → since when the device has no such value
         self._unread: set = set()                        # (dev, name) made before their first value
+        self._declared_as: Dict[Tuple[str, str], str] = {}             # (dev, name) → the type it was last declared as
         self.updates = 0
         OpcUaServer._instances.add(self)
 
@@ -216,6 +219,7 @@ class OpcUaServer:
         self._nodes.clear()
         self._last.clear()
         self._unread.clear()
+        self._declared_as.clear()
         self._dev_nodes.clear()
         self._dev_names.clear()
         self._missing.clear()
@@ -370,10 +374,34 @@ class OpcUaServer:
         self._nodes[key] = (var, vt)
         return self._nodes[key]
 
+    async def _retype(self, server, key, vt: str, ua) -> None:
+        """Another type for a node that is there: its id and every subscription stay.
+        The server refuses a value of another type than the one it holds, and only logs
+        it, so the held one is let go first; the caller writes the new one right after."""
+        var, _was = self._nodes[key]
+        server.set_attribute_value_callback(var.nodeid, lambda *_a: ua.DataValue(
+            StatusCode_=ua.StatusCode(ua.StatusCodes.BadWaitingForInitialData)))
+        await server.write_attribute_value(var.nodeid, ua.DataValue(ua.Variant(
+            ua.NodeId(getattr(ua.ObjectIds, vt)), ua.VariantType.NodeId)), ua.AttributeIds.DataType)
+        self._nodes[key] = (var, vt)
+
+    async def _declare(self, server, key, vt: str, ua) -> None:
+        """A served value is now declared as another type (its row became a time of day,
+        or stopped being one): the node follows. Only a CHANGE counts: a node that took
+        the type its value really has keeps it (HHMM-4)."""
+        was, self._declared_as[key] = self._declared_as.get(key), vt
+        if was in (None, vt) or key not in self._nodes or self._nodes[key][1] == vt:
+            return
+        await self._retype(server, key, vt, ua)
+        value, quality, ts = self._last.pop(key, None) or (None, 'waiting', None)
+        await self._put(server, key, self._nodes[key][0], vt, value, quality, ts, ua)
+
     async def _put(self, server, key, var, vt: str, value, quality: str, ts: Optional[float], ua) -> None:
         sig = (value, quality, ts)
         if self._last.get(key) == sig:
             return
+        if vt == 'Double':
+            value = numeric_value(value)                  # a time of day on a node that is a number (HHMM-4)
         v, actual = self._variant(value)
         if value is None:                                 # nothing read yet: the type's empty value
             v, actual = {'Double': 0.0, 'Boolean': False}.get(vt, ''), vt
@@ -383,10 +411,8 @@ class OpcUaServer:
                 # declared as one type, read as another (a text field of an HTTP
                 # template that says nothing): the node takes the real type in
                 # place, keeping its id and every subscription to it
-                await server.write_attribute_value(var.nodeid, ua.DataValue(ua.Variant(
-                    ua.NodeId(getattr(ua.ObjectIds, actual)), ua.VariantType.NodeId)), ua.AttributeIds.DataType)
+                await self._retype(server, key, actual, ua)
                 vt = actual
-                self._nodes[key] = (var, vt)
         if actual != vt:                                  # the type a node was born with stays
             if vt == 'String':
                 v = str(value)
@@ -431,6 +457,7 @@ class OpcUaServer:
                 var, _vt = await self._variable(node, idx, dev, special, value, special.strip('_'), '', ua)
                 await self._put(server, (dev, special), var, vt, value, 'good', time.time(), ua)
             for name, label, unit, vt in declared or ():
+                await self._declare(server, (dev, name), vt, ua)
                 if (dev, name) not in self._nodes and (chosen is None or name in chosen):
                     var, vt = await self._variable(node, idx, dev, name, None, label, unit, ua, vt=vt)
                     await self._put(server, (dev, name), var, vt, None, 'waiting', None, ua)
@@ -487,6 +514,8 @@ class OpcUaServer:
                 self._nodes.pop(key, None)
                 self._last.pop(key, None)
                 self._unread.discard(key)
+            for key in [k for k in self._declared_as if k[0] == dev]:
+                self._declared_as.pop(key, None)
             self._cmd_folders.pop(dev, None)
             for key in [k for k in self._cmd_nodes if k[0] == dev]:
                 for nid in [n for n, v in self._cmd_values.items() if v == key]:

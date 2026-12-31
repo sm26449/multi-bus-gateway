@@ -21,6 +21,7 @@ import logging
 from typing import Any, Dict, List, Tuple
 
 from multibus.core.config import CAN_PROTOCOLS, MODBUS_PROTOCOLS, VIRTUAL_MAP_PROTOCOLS
+from multibus.devices.day_memory import keeper
 
 logger = logging.getLogger(__name__)
 
@@ -173,6 +174,7 @@ def driver_for(config, template_registry, dev_cfg, src, regs, groups, allow_nonl
                         min_write_gap_s=float(((getattr(tpl, 'protocol', None) or {}).get('min_write_gap_s')) or 0),
                         max_read=int(((getattr(tpl, 'protocol', None) or {}).get('max_registers_per_read')) or 0),
                         single_writes=bool((getattr(tpl, 'protocol', None) or {}).get('single_register_writes')),
+                        fc16_only=bool((getattr(tpl, 'protocol', None) or {}).get('fc16_only')),
                         connect_settle_s=float(((getattr(tpl, 'protocol', None) or {}).get('connect_settle_s')) or 0))
 
 
@@ -201,8 +203,8 @@ def apply_template_hygiene(regs, template):
     ``monotonic`` and ``daily`` were added to the bundled templates after many
     device register sets had already been written to disk; a selection made
     before the flag existed keeps ``False`` forever, so the filter the
-    template promises never runs (Site.E_Day kept falling at sunset in
-    production for four days after 3.77.0 shipped it). A flag the template
+    template promises never runs (Site.E_Day kept falling at sunset
+    after 3.77.0 shipped it). A flag the template
     sets is applied to the matching selected register (same name, or same
     address when the names differ); a flag the selection already sets is
     kept. The plausibility range (``valid_min``/``valid_max``) follows the
@@ -215,6 +217,12 @@ def apply_template_hygiene(regs, template):
     from multibus.core.config import store_key
     by_addr = {store_key(t.address, getattr(t, 'register_type', '') or 'holding'): t
                for t in tregs if getattr(t, 'address', None) is not None}
+    # the map's name of a counter → the selection's. By its place first: a rule is about a
+    # register of the device, whatever the row is called
+    def place(reg):
+        return (by_addr.get(store_key(reg.address, getattr(reg, 'register_type', '') or 'holding'))
+                or by_name.get(reg.name))
+    mine = {t.name: reg.name for reg in regs if (t := place(reg)) is not None}
     changed = []
     for reg in regs:
         t = by_name.get(reg.name) or by_addr.get(store_key(reg.address, getattr(reg, 'register_type', '') or 'holding'))
@@ -227,11 +235,30 @@ def apply_template_hygiene(regs, template):
         # the plausibility range likewise (TAP-PLAUS-1): a selection that
         # declares none takes the template's; one that declares its own keeps it
         tmin, tmax = getattr(t, 'valid_min', None), getattr(t, 'valid_max', None)
-        if ((tmin is not None or tmax is not None)
+        # in another unit with another scale the range would refuse every reading
+        other_unit = ((getattr(reg, 'unit', '') or '') != (getattr(t, 'unit', '') or '')
+                      and (getattr(reg, 'scale', 1) or 1) != (getattr(t, 'scale', 1) or 1))
+        if ((tmin is not None or tmax is not None) and not other_unit
                 and getattr(reg, 'valid_min', None) is None and getattr(reg, 'valid_max', None) is None):
             reg.valid_min, reg.valid_max = tmin, tmax
             changed.append(f"{reg.name}:valid_range")
+        rule = getattr(place(reg), 'part_of', None)
+        if rule:
+            # the template's word, by the names THIS selection gives those counters (it may have
+            # renamed them since); one it does not read: no rule
+            named = [mine.get(n) for n in (rule['total'], *rule['others'])]
+            rule = {'total': named[0], 'others': named[1:]} if all(named) else None
+            if rule != getattr(reg, 'part_of', None):
+                reg.part_of = rule
+                changed.append(f"{reg.name}:part_of")
     return regs, changed
+
+
+def hygiene_of(template_registry, tid):
+    """What a source's selection goes through before its driver gets it: the template as it is then."""
+    def prepare(regs):
+        return apply_template_hygiene(regs, template_registry.get(tid) if tid else None)[0]
+    return prepare
 
 
 def build_device_client(config, template_registry, dev_cfg, allow_nonlan=False):
@@ -273,8 +300,11 @@ def build_device_client(config, template_registry, dev_cfg, allow_nonlan=False):
             if hygiene:
                 logger.info("Device '%s' source '%s': counter hygiene from the template — %s",
                             dev_cfg.id, src.id, ', '.join(hygiene))
-            parts.append((src, driver_for(config, template_registry, dev_cfg,
-                                          src, regs, groups, allow_nonlan)))
+            driver = driver_for(config, template_registry, dev_cfg, src, regs, groups, allow_nonlan)
+            # the same when its selection is replaced while it runs (HYG-RELOAD-1)
+            driver.prepare_registers = hygiene_of(template_registry, src.template or dev_cfg.template)
+            driver.day_known = keeper(dev_cfg.id, src)      # a day's total outlives its poller (ADR-0085)
+            parts.append((src, driver))
             if (src.protocol or '').lower() in TAPPABLE:
                 # what this source does while the gateway is standby: listen
                 # to the bus its partner masters (the same port, the same map)

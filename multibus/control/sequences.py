@@ -226,7 +226,7 @@ class SequenceRunner:
             if not self.running:
                 self._state_path.unlink(missing_ok=True)
                 return
-            doc = {sid: {k: run.get(k) for k in ('sequence', 'params', 'by', 'via', 'started', 'step', 'devices')}
+            doc = {sid: {k: run.get(k) for k in ('sequence', 'params', 'by', 'via', 'source', 'started', 'step', 'devices') if k in run}
                    for sid, run in self.running.items()}
             tmp = self._state_path.with_suffix('.json.tmp')
             with open(tmp, 'w', encoding='utf-8') as f:
@@ -313,7 +313,8 @@ class SequenceRunner:
         return None
 
     def start(self, seq: SequenceDef, params: Dict[str, Any], *, who: str, via: str,
-              dry_run: bool = False, wait: bool = False) -> Tuple[int, Dict[str, Any]]:
+              dry_run: bool = False, wait: bool = False, source: Optional[str] = None) -> Tuple[int, Dict[str, Any]]:
+        """``source``: what started it when that is not a person, such as ``quick:<action>``."""
         try:
             norm = normalize_params(seq.shell(), dict(params or {}))
         except ValueError as e:
@@ -326,7 +327,7 @@ class SequenceRunner:
                 return 409, {'status': 'rejected', 'reason': why}
         run = {'sequence': seq.id, 'params': norm, 'by': who, 'via': via, 'dry_run': dry_run,
                'status': 'running', 'started': round(self._clock(), 3), 'step': 0, 'steps': [],
-               'devices': seq.devices(), '_cancel': threading.Event(), '_deadline': self._mono() + seq.max_duration_s}
+               'devices': seq.devices(), **({'source': source} if source else {}), '_cancel': threading.Event(), '_deadline': self._mono() + seq.max_duration_s}
         if dry_run:
             self._execute(seq, run)
             return 200, self._public(run)

@@ -337,7 +337,7 @@ def test_deye_identify_reads_the_device_type(registry):
     assert _check(3, dev_type) and _check(0x0300, dev_type) and not _check(2, dev_type)
 
 
-# ── Deye bench check: SUN-8K-SG05LP1, RS485 9600 8N1, unit 1, no BMS (2026-10-27) ──
+# ── Deye bench check: SUN-8K-SG05LP1, RS485 9600 8N1, unit 1, no BMS ──
 
 def _s16(v):
     return v & 0xFFFF
@@ -347,8 +347,8 @@ def _u32(v):
     return [v & 0xFFFF, v >> 16]          # low word first, as the inverter sends it
 
 
-# Raw words the bench inverter answered: every value the bench gateway
-# published, inverted back through the template's scale and offset.
+# Raw words as an inverter answers them (the energy totals are invented and add up like
+# real ones), inverted back through the template's scale and offset.
 DEYE_BENCH = {
     "device_type": [3], "protocol_version": [513], "vendor_state": [2],
     "voltage_l1_n": [2313], "frequency": [4998], "current_l1": [751], "inverter_current": [50],
@@ -359,11 +359,11 @@ DEYE_BENCH = {
     "soc": [0], "battery_temperature": [0],
     "temperature_heatsink": [1462], "temperature_transformer": [1486],
     "battery_energy_charged_today": [1], "battery_energy_discharged_today": [2],
-    "battery_energy_charged_total": _u32(112127), "battery_energy_discharged_total": _u32(97918),
+    "battery_energy_charged_total": _u32(89702), "battery_energy_discharged_total": _u32(78334),
     "grid_energy_import_today": [67], "grid_energy_export_today": [0],
-    "grid_import_total_low": [31400], "grid_import_total_high": [3],
-    "energy_active_export": _u32(253), "energy_active_generated": _u32(190458),
-    "load_energy_today": [66], "load_energy_total": _u32(398145), "energy_today": [4],
+    "grid_import_total_low": [51334], "grid_import_total_high": [2],
+    "energy_active_export": _u32(202), "energy_active_generated": _u32(152366),
+    "load_energy_today": [66], "load_energy_total": _u32(318516), "energy_today": [4],
 }
 
 # rows whose bench value agreed with the physics and with the other rows
@@ -377,13 +377,13 @@ DEYE_CHECKED = {
     "grid_energy_import_today", "grid_energy_export_today",
     "grid_import_total_low", "grid_import_total_high", "energy_active_export",
     "energy_active_generated", "load_energy_today", "load_energy_total", "energy_today",
-    # the inverter display (2026-10-27 09:31) confirmed 172 is the external CT
+    # the inverter display confirmed 172 is the external CT
     # ("Total CT Power", noise near 0 with no CT fitted)
     "grid_ct_power",
 }
 CHECKED_MARK = "checked on hardware (sg05lp1, 2026-10-27)"
 
-# the 0.4.0 settings/TOU rows verified on 2026-11-03 (Solarman + the live Pi5
+# the 0.4.0 settings/TOU rows verified on 2026-11-03 (Solarman + a Modbus
 # read; the current limits also by the RS485 write test). The lead-acid-only
 # voltages, the voltage-mode TOU voltages, the special-functions word and the
 # BMS alarm/fault flag words stay "not yet checked" (inactive or bit map unknown).
@@ -421,15 +421,15 @@ def test_deye_bench_words_decode_to_what_the_inverter_was_doing(registry):
     assert _value(t, "battery_temperature", [1253]) == pytest.approx(25.3)
     assert v["temperature_heatsink"] == pytest.approx(46.2)
     assert v["temperature_transformer"] == pytest.approx(48.6)
-    # the import total rebuilt from 78 (low) and 80 (high): 22 800.8 kWh
+    # the import total rebuilt from 78 (low) and 80 (high): 18 240.6 kWh
     calc = next(c for c in t.calculated if c.name == "energy_active_import")
     imp = evaluate(calc.expr, v.get)
-    assert imp == pytest.approx(22_800_800)
+    assert imp == pytest.approx(18_240_600)
     # the 32-bit totals are low word first: years of service balance within a
     # few percent (load = import + PV - export - net battery charge - losses)
     net_charge = v["battery_energy_charged_total"] - v["battery_energy_discharged_total"]
     supplied = imp + v["energy_active_generated"] - v["energy_active_export"] - net_charge
-    assert v["load_energy_total"] == pytest.approx(39_814_500)
+    assert v["load_energy_total"] == pytest.approx(31_851_600)
     assert 0.95 < v["load_energy_total"] / supplied <= 1.0
     # today's import fed today's load
     assert v["load_energy_today"] == pytest.approx(6600) and v["grid_energy_import_today"] == pytest.approx(6700)
@@ -478,13 +478,13 @@ def test_deye_notes_say_how_a_bms_loss_looks(registry):
 
 
 # ── Deye GEN port (AC-coupled microinverter), the inverter's BMS block and the ──
-# ── battery settings: words derived from the inverter display, 2026-10-27 09:31 ──
+# ── battery settings: words as the inverter display shows them ──
 # (BMS disconnected: the display shows the BMS block at 0, its temperature -100)
 
 DEYE_DISPLAY = {
     "gen_power": [0], "gen_voltage": [2266], "gen_energy_today": [0],
-    "gen_energy_total_low": [30724], "gen_energy_total_high": [0],
-    "energy_lifetime": _u32(221183), "load_voltage": [2289],
+    "gen_energy_total_low": [24579], "gen_energy_total_high": [0],
+    "energy_lifetime": _u32(176946), "load_voltage": [2289],
     "bms_voltage": [0], "bms_current": [0], "bms_temperature": [0], "bms_soc": [0],
     "charge_current_limit": [0], "discharge_current_limit": [0],
     "bms_max_charge_current": [0], "bms_max_discharge_current": [0],
@@ -522,13 +522,13 @@ def test_deye_display_words_decode_to_what_the_screen_showed(registry):
     # Microinverter: MI Voltage 226.60 V, MI Power 0 W, Daily Production MI 0.00 kWh
     assert v["gen_voltage"] == pytest.approx(226.6) and v["gen_power"] == 0
     assert v["gen_energy_today"] == 0
-    # Total Production MI 3.07240 MWh, rebuilt from 92 (low) and 95 (high)
+    # Total Production MI 2.45790 MWh, rebuilt from 92 (low) and 95 (high)
     calc = next(c for c in t.calculated if c.name == "gen_energy_total")
     gen_total = evaluate(calc.expr, v.get)
-    assert gen_total == pytest.approx(3_072_400)
-    # Cumulative Production (Active) 22.11830 MWh = PV 19.04590 MWh + MI 3.07240 MWh
-    assert v["energy_lifetime"] == pytest.approx(22_118_300)
-    pv_total = _value(t, "energy_active_generated", _u32(190459))
+    assert gen_total == pytest.approx(2_457_900)
+    # Cumulative Production (Active) 17.69460 MWh = PV 15.23670 MWh + MI 2.45790 MWh
+    assert v["energy_lifetime"] == pytest.approx(17_694_600)
+    pv_total = _value(t, "energy_active_generated", _u32(152367))
     assert v["energy_lifetime"] == pytest.approx(pv_total + gen_total)
     assert v["load_voltage"] == pytest.approx(228.9)
     # Battery Rated Capacity 500 Ah, Battery Type lithium (enum text)

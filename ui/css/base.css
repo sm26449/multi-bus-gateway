@@ -9,41 +9,44 @@
 
 /* ==================== CSS VARIABLES ==================== */
 :root {
-    --bg-primary: #1e1e1e;
-    --bg-secondary: #2d2d2d;
-    --bg-tertiary: #3d3d3d;
-    --bg-window: rgba(30, 30, 30, 0.95);
+    /* what the browser draws itself (scrollbars, date pickers, open lists, checkboxes) follows the theme */
+    color-scheme: dark;
+    --scroll-thumb: #52666f;
+    --bg-primary: #111a20;
+    --bg-secondary: #1c282f;
+    --bg-tertiary: #273640;
+    --bg-window: #111a20;
     --bg-hover: rgba(255, 255, 255, 0.05);
-    /* Instrument-panel teal accent (adopted 2026-07-04) */
-    --accent: #12a3b2;
-    --accent-hover: #22c4d3;
-    --accent-text: #45d3e0;
-    --accent-tint: rgba(18, 163, 178, 0.16);
-    --accent-ink: #8fe6ef;
-    --on-accent: #04252a;        /* text on an accent fill: white was 3.04:1 on this teal (CX-A11Y-03) */
-    /* Status palette — muted, instrument-panel tones (softened 2026-07-06:
-       the raw iOS system colors #32d74b/#ff453a read neon against the teal
-       accent; these keep the semantic hue but sit much quieter). */
-    --success: #46a86b;
-    --success-text: #5ec488;
-    --warning-text: #e3b341;
-    --warning-tint: rgba(227, 179, 65, 0.14);
-    --danger-tint: rgba(240, 133, 127, 0.14);
+    /* The palette of the UI review of 2026-12-28 (ADR-0083): slate grounds, one teal for what can be
+       pressed, bright inks on dark and deep ones on light */
+    --accent: #62d6de;
+    --accent-hover: #89e3e9;
+    --accent-text: #62d6de;
+    --accent-tint: rgba(98, 214, 222, 0.14);
+    --accent-ink: #89e3e9;
+    --on-accent: #082429;        /* text on ANY fill (accent, success, warning, danger): white is under 3:1 on the bright ones (CX-A11Y-03) */
+    --success: #76d69b;
+    --success-text: #76d69b;
+    --warning-text: #ffca65;
+    --warning-tint: rgba(255, 202, 101, 0.14);
+    --danger-tint: rgba(255, 145, 141, 0.14);
     --purple-text: #d0a9ee;
-    --danger: #d4635d;
+    --danger: #ff918d;
     /* -text variant = AA-contrast ink for TEXT on the theme's grounds; the
        base tokens stay for borders/fills. Was defined only in light theme
        (a11y audit 2026-08-15) — .login-error and every no-fallback var()
        lost its semantic color on dark. */
-    --danger-text: #f0857f;
-    --warning: #d29922;
+    --danger-text: #ff918d;
+    --warning: #ffca65;
     --orange: #ff9f0a;
-    --text-primary: #ffffff;
-    --text-secondary: rgba(255, 255, 255, 0.7);
-    --text-tertiary: rgba(255, 255, 255, 0.62);
-    --border: rgba(255, 255, 255, 0.1);
-    --border-light: rgba(255, 255, 255, 0.05);
+    --text-primary: #f2f6f8;
+    --text-secondary: #bacbd4;
+    --text-tertiary: #bacbd4;
+    --border: rgba(129, 153, 167, 0.32);
+    --border-light: rgba(129, 153, 167, 0.18);
+    --border-control: #8199a7;   /* the edge of a field or a switch: 3:1 on a card and on the page */
     --shadow: 0 22px 70px 4px rgba(0, 0, 0, 0.56);
+    --tap: 44px;                 /* what a finger aims at (touch.css) */
     --radius: 10px;
     --radius-sm: 6px;
     --font-mono: 'SF Mono', 'Monaco', 'Consolas', monospace;
@@ -58,37 +61,40 @@
 
 /* Light Theme */
 :root[data-theme="light"] {
-    --bg-primary: #f5f5f7;
+    color-scheme: light;
+    --scroll-thumb: #9fb0b9;
+    --bg-primary: #f4f7f9;
     --bg-secondary: #ffffff;
-    --bg-tertiary: #e5e5e7;
-    --bg-window: rgba(255, 255, 255, 0.95);
+    --bg-tertiary: #e7eff2;
+    --bg-window: #f4f7f9;
     --bg-hover: rgba(0, 0, 0, 0.05);
     /* Instrument-panel teal accent — deeper for the light ground */
-    --accent: #0e7d8a;
-    --accent-hover: #0b6c78;
-    --accent-text: #0a5b65;
-    --accent-tint: rgba(14, 125, 138, 0.10);
-    --accent-ink: #0a5b65;
+    --accent: #006672;
+    --accent-hover: #00525c;
+    --accent-text: #006672;
+    --accent-tint: rgba(0, 102, 114, 0.10);
+    --accent-ink: #00525c;
     --on-accent: #ffffff;
     /* Status palette — deeper on the light ground (these overrides were
        missing: the neon dark-theme values were bleeding into light mode). */
-    --success: #2f8f55;
-    --success-text: #116932;
-    --danger: #c0504a;
-    --danger-text: #c0392b;
-    --warning: #b58414;
-    --warning-text: #8a5a00;
-    --warning-tint: rgba(181, 132, 20, 0.12);
-    --danger-tint: rgba(192, 57, 43, 0.09);
+    --success: #126338;
+    --success-text: #126338;
+    --danger: #a2282d;
+    --danger-text: #a2282d;
+    --warning: #805000;
+    --warning-text: #805000;
+    --warning-tint: rgba(128, 80, 0, 0.10);
+    --danger-tint: rgba(162, 40, 45, 0.08);
     --purple-text: #7c3aed;
     /* was missing (a11y audit): the dark #ff9f0a bled through at 2.06:1 on
        white — .btn-warning text/border was illegible in light mode */
     --orange: #b36b00;
-    --text-primary: #1d1d1f;
-    --text-secondary: rgba(0, 0, 0, 0.6);
-    --text-tertiary: rgba(0, 0, 0, 0.57);
-    --border: rgba(0, 0, 0, 0.1);
-    --border-light: rgba(0, 0, 0, 0.05);
+    --text-primary: #16252f;
+    --text-secondary: #485d6a;
+    --text-tertiary: #485d6a;
+    --border: rgba(115, 134, 145, 0.38);
+    --border-light: rgba(115, 134, 145, 0.2);
+    --border-control: #738691;
     --shadow: 0 22px 70px 4px rgba(0, 0, 0, 0.15);
 }
 
@@ -101,34 +107,32 @@
     box-sizing: border-box;
 }
 
+/* one quiet scrollbar everywhere: thin, no track, in the colours of the theme */
+* { scrollbar-width: thin; scrollbar-color: var(--scroll-thumb) transparent; }
+
 /* hidden is hidden, whatever display a class gives (M8) */
 [hidden]:not([hidden="until-found"]) { display: none !important; }
 
+/* a link takes the theme's ink: the browser's #00e is 1.5:1 on the dark card.
+   :where() has no specificity, so a link with a colour of its own keeps it */
+:where(a) { color: var(--accent-text); text-underline-offset: 2px; }
+
 body {
-    display: flow-root;      /* the window's margin stays inside: the page itself never scrolls */
     font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif;
-    background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+    background: var(--bg-window);
     color: var(--text-primary);
-    min-height: 100vh;
     line-height: 1.4;
     -webkit-font-smoothing: antialiased;
 }
 
-:root[data-theme="light"] body {
-    background: linear-gradient(135deg, #e8e8ed 0%, #d1d1d6 50%, #c7c7cc 100%);
-}
-
 /* ==================== WINDOW LAYOUT ==================== */
 .window {
-    max-width: 1600px;
-    width: calc(100% - 40px);
-    height: calc(100vh - 40px);
-    margin: 20px auto;
+    /* the whole window, no frame around it (LOOK-2). dvh follows a phone's own bars: with vh
+       alone the status line was under them */
+    height: 100vh;
+    height: 100dvh;
+    position: relative;      /* holds what is placed off screen for a reader, or the page itself scrolls */
     background: var(--bg-window);
-    border-radius: 12px;
-    box-shadow: var(--shadow);
-    backdrop-filter: blur(50px);
-    border: 1px solid var(--border);
     overflow: hidden;
     display: flex;
     flex-direction: column;
@@ -254,39 +258,7 @@ body {
     font-size: 14px;
 }
 
-/* Status Indicators */
-.status-indicators {
-    display: flex;
-    gap: 6px;
-}
-#statusAll { display: none; }        /* the phone's; a wide header shows every pill */
-
-.status-item {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--text-tertiary);
-    background: none;
-    border: none;
-    padding: 4px 8px;
-    border-radius: var(--radius-sm);
-    cursor: default;
-    white-space: nowrap;     /* "Modbus TCP" / "vMeter 2/2" never wrap */
-    flex: none;
-}
-.status-item .status-dot { flex: none; }
-
-.status-item.clickable {
-    cursor: pointer;
-    transition: all 0.2s;
-}
-
-.status-item.clickable:hover {
-    background: var(--bg-hover);
-    color: var(--text-primary);
-}
-
+/* A device's or a rule's dot */
 .status-dot {
     width: 8px;
     height: 8px;
@@ -295,55 +267,43 @@ body {
     transition: all 0.3s;
 }
 
-/* Soft translucent halo instead of the old neon glow (0 0 8px solid) — the
-   status still reads at a glance without shouting. Browsers without
-   color-mix() simply drop the halo and keep the plain dot. */
-.status-item.connected .status-dot {
-    background: var(--success);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 22%, transparent);
+/* The one status sign (ADR-0080): a badge in the menu entry, and the same badge
+   beside a folded menu. The icon is the level's shape, the number how many. */
+.sign-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0 6px;
+    border: 1px solid color-mix(in srgb, var(--st-ink) 45%, transparent);
+    border-radius: 999px;
+    background: var(--bg-secondary);      /* its own ground: the entry's is the accent on the Status page */
+    color: var(--st-ink);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 18px;
 }
-
-.status-item.disconnected .status-dot {
-    background: var(--danger);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 22%, transparent);
+.sign-badge[hidden] { display: none; }
+.sign-badge i, .nav-tab .sign-badge i { font-size: 11px; }
+.status-sign {
+    display: none;                        /* a menu in sight says it itself */
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    position: relative;
+    min-width: 44px;
+    min-height: 34px;                     /* as tall as the controls beside it… */
+    padding: 0 8px;
+    background: none;
+    border: none;
+    border-radius: var(--radius-sm);
+    color: var(--text-secondary);
+    font-size: 16px;
+    cursor: pointer;
 }
-
-.status-item.partial .status-dot {
-    background: var(--warning, #e08e0b);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning, #e08e0b) 22%, transparent);
-}
-
-.status-item.disabled .status-dot {
-    background: var(--text-tertiary);
-}
-
-/* /api/status did not answer: the counts are the last known ones (ADR-0061) */
-.status-indicators.status-lost .status-item { opacity: 0.6; }
-.status-indicators.status-lost .status-dot { background: var(--text-tertiary); box-shadow: none; }
-
-/* Status pills show only the colored dot by default (compact — keeps the 7
-   nav tabs fully visible on laptop widths); the full "Modbus TCP" etc. labels
-   appear on wide screens. The service name lives in each pill's title/aria so
-   the dots stay legible when collapsed. */
-.status-label {
-    display: none;
-}
-
-/* 1480–1599 px: a short label (Dev 7/8 · MQTT · DB · VM) so the state is
-   not color-only; the full words from 1600 px. Narrower, the nav tabs need
-   the room (measured, an alarm counted: the labels meet the tabs at 1440) and
-   the dots keep the state in their title and accessible name. */
-.status-abbr { display: none; }
-
-@media (min-width: 1480px) and (max-width: 1599px) {
-    .status-label { display: inline; }
-    .status-word { display: none; }
-    .status-abbr { display: inline; }
-}
-
-@media (min-width: 1600px) {
-    .status-label { display: inline; }
-}
+.status-sign::after { content: ''; position: absolute; inset: -5px 0; }     /* …44 px for a finger */
+/* the help is the last entry: its sign alone where the row is tight, its name in the folded menu */
+@media (min-width: 1280px) and (max-width: 1500px) { .nav-help span { display: none; } }
+.status-sign:hover { background: var(--bg-hover); color: var(--text-primary); }
 
 /* Language selector */
 .lang-select {
@@ -395,10 +355,29 @@ body {
     flex: 1;
     padding: 20px;
     overflow-y: auto;
+    scrollbar-gutter: stable;      /* a page that scrolls and one that does not start and end at the same place */
 }
 
 .page {
     display: none;
+    max-width: 1600px;       /* on a very wide screen a row is still read as one */
+    margin-inline: auto;
+}
+
+/* the page is enlarged by a pinch and runs out of the window (LOOK-2) */
+.pinch-note {
+    position: fixed; left: 0; top: 0; z-index: 1200; display: none; align-items: center; gap: 8px;
+    max-width: min(420px, 80vw); padding: 8px 8px 8px 14px; font-size: 13px;
+    background: var(--bg-tertiary); color: var(--text-primary); border: 1px solid var(--border-control);
+    border-radius: var(--radius-sm); box-shadow: var(--shadow);
+}
+.pinch-note.on { display: flex; }
+
+/* a page that lost a file and could not mend itself (boot-guard.js) */
+.boot-lost {
+    position: fixed; z-index: 2147483000; left: 50%; bottom: 48px; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100vw - 32px); padding: 12px 16px;
+    color: var(--text-primary); background: var(--bg-elevated, var(--bg-window)); border: 1px solid var(--warning-text); border-radius: 8px;
 }
 
 .page.active {
@@ -441,7 +420,7 @@ body {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 36px;             /* one height for buttons and fields: 36, small 30, a finger's 40 */
+    min-height: 36px;             /* one height for buttons and fields: 36, small 30, a finger's 44 (touch.css) */
     padding: 7px 16px;
     border-radius: var(--radius-sm);
     font-size: 13px;
@@ -503,7 +482,6 @@ body {
 }
 /* a small button beside a field takes the field's height */
 :is(.header-actions, .config-toolbar, .diag-toolbar, .points-filters):has(> :is(.input, .form-input, .form-select, .cbx)) > .btn-sm { min-height: 36px; }
-@media (max-width: 768px) { :is(.header-actions, .config-toolbar, .diag-toolbar, .points-filters):has(> :is(.input, .form-input, .form-select, .cbx)) > :is(.btn, .btn-sm) { min-height: 40px; } }
 
 .btn:disabled {
     opacity: 0.4;
@@ -546,7 +524,7 @@ body {
     min-height: 36px;
     padding: 7px 12px;
     background: var(--bg-primary);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-control);
     border-radius: var(--radius-sm);
     color: var(--text-primary);
     font-size: 13px;
@@ -800,6 +778,8 @@ input[type="time"].input {
 /* one form style in every dialog: its text, its labels, its buttons in sight */
 .modal-body { font-size: 13.5px; }
 .modal-body .form-group > label:not([class]) { display: block; margin-bottom: 6px; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+.modal-footer { flex-wrap: wrap; }
+.modal-footer > .save-feedback:not(:empty) { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }      /* what went wrong is read whole, and no button leaves the dialog */
 .modal-content > .modal-footer { position: sticky; bottom: 0; z-index: 3; background: var(--bg-secondary); }
 .modal-content:has(> .modal-footer) { scroll-padding-bottom: 72px; }      /* a focused field is never under them */
 /* a button in a row of labelled fields: on the fields' line, whatever hint is under them */
@@ -813,68 +793,6 @@ input[type="time"].input {
     border: none;
     border-top: 1px solid var(--border-light);
     margin: 20px 0;
-}
-
-/* Status Detail Modal */
-.status-detail-list {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-}
-
-.status-detail-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 8px 0;
-    border-bottom: 1px solid var(--border-light);
-}
-
-.status-detail-row:last-child {
-    border-bottom: none;
-}
-
-.status-detail-label {
-    font-size: 12px;
-    color: var(--text-tertiary);
-    text-transform: uppercase;
-    letter-spacing: 0.3px;
-}
-
-.status-detail-value {
-    font-size: 13px;
-    color: var(--text-primary);
-    font-weight: 500;
-}
-
-.status-detail-value.mono {
-    font-family: 'SF Mono', Monaco, Consolas, monospace;
-}
-
-.status-detail-value.success {
-    color: var(--success-text);
-}
-
-.status-detail-value.error {
-    color: var(--danger-text);
-}
-
-.status-detail-hint {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    padding: 6px 8px;
-    margin-top: 12px;
-    background: rgba(128, 128, 128, 0.1);
-    border-radius: var(--radius-sm);
-    font-size: 12px;
-    color: var(--text-tertiary);
-}
-
-.status-detail-hint i {
-    color: var(--text-tertiary);
-    font-size: 12px;
-    opacity: 0.7;
 }
 
 /* Info Box */
@@ -1243,38 +1161,30 @@ body:has(#ddvEditBar:not([hidden])) .toast-container { top: auto; bottom: 52px; 
     *, *::before, *::after {
         animation-duration: 0.01ms !important;
         animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
+        /* none, not a short one: a duration on * makes every element move over a frame, and a menu
+           measured in that frame is placed off the screen (NAV-DEAD-2) */
+        transition: none !important;
     }
     .spin { animation: spin 1.5s linear infinite !important; }
 }
 
 /* ==================== RESPONSIVE ==================== */
 @media (max-width: 1024px) {
-    .window {
-        width: 100%;
-        /* dvh tracks the mobile browser's retractable chrome — plain 100vh
-           left the statusbar clipped under it; vh stays as the fallback */
-        height: 100vh;
-        height: 100dvh;
-        margin: 0;
-        border-radius: 0;
-    }
-
     /* UX-13: the navigation has its own row now, so the destination labels stay
        VISIBLE on tablets (they no longer compete with the utilities for width);
        the row wraps if it must, never clipping a destination. */
     .nav-tab { padding: 8px 10px; }
 }
 
-/* The tabs, the brand and the pills need 1260 px side by side (measured every
-   20 px, in both languages, with an alarm counted; tools/e2e/layout_e2e.mjs
+/* The tabs, the brand and the controls side by side (measured every 20 px, in
+   both languages, with problems counted; tools/e2e/layout_e2e.mjs
    holds it). Narrower, the whole list folds behind the "Navigation"
    disclosure: the current section is named, the rest are one tap away. */
 @media (max-width: 1279px) {
     .nav-group { position: relative; justify-content: flex-start; }
     .nav-disclosure { display: inline-flex; flex: 0 1 260px; width: auto; min-width: 0; min-height: 36px; padding: 6px 12px; }
     .nav-disclosure .nav-current { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .status-item { padding: 4px 6px; }
+    .status-sign { display: inline-flex; }
     .nav-group .nav-tabs {
         display: none;         /* collapsed; the disclosure reveals it */
         position: absolute;
@@ -1291,7 +1201,9 @@ body:has(#ddvEditBar:not([hidden])) .toast-container { top: auto; bottom: 52px; 
         border-radius: var(--radius-sm);
         box-shadow: var(--shadow-md, 0 8px 24px rgba(0, 0, 0, 0.2));
         padding: 6px;
-        max-height: 70vh;
+        justify-content: flex-start;     /* centred, a list taller than its box loses its first entry */
+        max-height: calc(100vh - 116px);
+        max-height: calc(100dvh - 116px);
         overflow-y: auto;
     }
     .nav-group .nav-tabs.nav-open { display: flex; }
@@ -1308,36 +1220,18 @@ body:has(#ddvEditBar:not([hidden])) .toast-container { top: auto; bottom: 52px; 
         gap: 8px 10px;
         padding: 8px 12px 6px;
     }
-    /* Two clean rows on a phone: brand + controls on row 1, nav on row 2.
-       The health dots are redundant on mobile — the bottom status bar already
-       shows Connected/last-update and the Status page has the full picture — so
-       hide them here; that frees the width for the brand + language + theme to
-       sit together instead of spilling onto a third row. */
+    /* Two clean rows on a phone: brand + controls on row 1, the menu and the
+       status sign on row 2. */
     .logo { font-size: 13px; }
     .logo i { font-size: 18px; }
-    /* row 1: the brand and the page's own controls; row 2: the menu and the pills */
     .titlebar-right { display: contents; }
     .titlebar-left { flex: 1 1 auto; }
     .nav-group { order: 3; flex: 1 1 60%; }
-    .nav-disclosure { width: 100%; min-width: 0; min-height: 40px; }
+    .nav-disclosure { width: 100%; min-width: 0; }
     .nav-group .nav-tabs { right: 0; min-width: 0; }
-    .status-indicators { order: 4; }
-    /* …but an active alarm and one sign for all the links stay in sight (M11) */
-    .status-indicators { gap: 2px; }
-    .status-indicators .status-item { display: none; min-width: 40px; min-height: 40px; justify-content: center; }
-    .status-indicators #statusAll, .status-indicators #statusAlarms:not([hidden]) { display: flex; }
-    .status-indicators #statusAll .bi { font-size: 16px; }
-    .status-indicators .status-label, .status-indicators .status-abbr { display: inline; }
-    .status-indicators .status-word { display: none; }
-    .lang-select { height: 40px; width: 40px; padding: 0 8px; font-size: 16px; appearance: none; text-overflow: clip; }   /* its flag; the list has the names */
-    .theme-toggle, .logout-btn { width: 40px; height: 40px; }
-    /* fingers (L8) */
-    .btn, .btn-sm, .btn-action, .modal-close, .toast-close, .input, select.input { min-height: 40px; }
-    .btn-action, .modal-close, .toast-close { min-width: 40px; justify-content: center; }
-    input[type="checkbox"], input[type="radio"] { width: 22px; height: 22px; }
-    label.checkbox-label { min-height: 40px; }
-
-    .diag-toolbar :is(.form-input, .form-select), .attr-add > * { min-height: 40px; }
+    .status-sign { order: 4; }
+    .status-sign::after { content: none; }
+    .lang-select { width: var(--tap); padding: 0 11px; font-size: 16px; appearance: none; text-overflow: clip; }   /* its flag; the list has the names */
 
     .form-row {
         flex-direction: column;
@@ -1526,7 +1420,7 @@ body.role-operator [data-admin] { display: none !important; }
 .role-banner-meta { color: var(--text-secondary); font-size: 12.5px; }
 /* the gateway was updated under an open page: information, not a warning */
 .build-banner { background: var(--accent-tint, rgba(59, 130, 246, .12)); border-color: var(--accent, #3b82f6); }
-.build-banner .bi { color: var(--accent, #3b82f6); }
+.build-banner .bi { color: var(--accent-text); }
 .build-banner-actions { display: inline-flex; gap: 6px; margin-left: auto; }
 .modules-list { display: flex; flex-direction: column; gap: 8px; }
 .module-row { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border);
@@ -1552,6 +1446,13 @@ body.role-operator [data-admin] { display: none !important; }
     box-shadow: 0 2px 6px rgba(0, 0, 0, .18);
 }
 @media (hover: none) { [data-tip]:hover::after { content: none; } }
+/* the same by finger: a tap on words with a hint, a long press on a button (_wireTapTips) */
+.tap-tip { position: fixed; z-index: 100000; max-width: min(320px, calc(100vw - 16px)); padding: 8px 12px; border-radius: 6px;
+           font-size: 13px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere; pointer-events: none;
+           color: var(--bg-primary); background: var(--text-primary); box-shadow: 0 4px 14px rgba(0, 0, 0, .3); }
+@media (pointer: coarse) { button[data-tip], button[title] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
+/* a field its form is not saved without */
+.is-required::after { content: ' *' / ''; color: var(--danger-text, #c0392b); }
 
 /* ── One page header (Devices, Rules, Templates, Virtual Meters, Status,
    Diagnostics): an h2 the router focuses on arrival, the actions on the
@@ -1615,7 +1516,8 @@ body.role-operator [data-admin] { display: none !important; }
 .st-lv-ok       { --st-ink: var(--success-text); --st-tint: color-mix(in srgb, var(--success) 14%, transparent); }
 .state-chip { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px 1px 6px;
               border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 18px;
-              white-space: nowrap; color: var(--st-ink); background: var(--st-tint);
+              white-space: nowrap; color: var(--st-ink);
+              background: linear-gradient(var(--st-tint), var(--st-tint)) var(--bg-secondary);      /* its own ground: over another tint or a hovered row the ink fell to 4:1 */
               border: 1px solid color-mix(in srgb, var(--st-ink) 35%, transparent); vertical-align: middle; }
 .state-chip i { font-size: 11px; }
 .state-chip.st-lv-critical { font-weight: 700; }
@@ -1628,3 +1530,24 @@ body.role-operator [data-admin] { display: none !important; }
 .state-badge[hidden] { display: none; }
 .state-chip-lg .state-chip { font-size: 14px; padding: 3px 12px 3px 9px; line-height: 20px; }
 .state-chip-lg .state-chip i { font-size: 13px; }
+
+.vm-regs { width: 100%; font-size: 12.5px; }
+.vm-regs :is(th, td) { padding: 4px 6px; }
+.vm-own-order { display: block; margin-top: 2px; font-size: 12px; color: var(--text-secondary); }
+/* a table of fields on a phone: each row a block of two columns, each field under its own name */
+@media (max-width: 768px) {
+    .table.table-stack, .table.table-stack tbody { display: block; }
+    .table.table-stack thead { display: none; }
+    .table.table-stack tr { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; padding: 10px; margin-bottom: 8px; border: 1px solid var(--border-light); border-radius: var(--radius-sm); }
+    .table.table-stack td { display: block; padding: 0; border: 0; min-width: 0; text-align: left !important; }
+    .table.table-stack td[data-l]::before { content: attr(data-l); display: block; margin-bottom: 4px; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+    .table.table-stack td:not([data-l]) { grid-column: 2; align-self: end; justify-self: end; }
+    .table.table-stack td.wide { grid-column: 1 / -1; }
+    .vm-regs td :is(input, select):not([type="checkbox"]) { width: 100% !important; max-width: none; }
+}
+/* a phone on its side: the dialog takes the height there is, its head and buttons take less of it */
+@media (max-height: 480px) {
+    .modal-content { max-height: 100vh; max-height: 100dvh; }
+    .modal-header, .modal-footer { padding: 6px 16px; }
+    .modal-body { padding: 12px 16px; }
+}

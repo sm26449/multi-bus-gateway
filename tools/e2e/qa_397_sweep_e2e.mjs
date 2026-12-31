@@ -331,7 +331,7 @@ async function walkOpeners(p, combo, base, route, scope = '.page.active', prep =
 // ─────────────────────────── the walk ─────────────────────────────────────
 async function sweep(combo) {
   const p = await newPage(combo.lang, combo.width, combo.theme);
-  const pages = ['dashboard', 'devices', 'rules', 'templates', 'status', 'config', 'vmeters', 'diagnostics'];
+  const pages = ['dashboard', 'devices', 'rules', 'sequences', 'templates', 'status', 'config', 'vmeters', 'diagnostics'];
   for (const pg of (PARTS.includes('pages') ? (PAGES || pages) : [])) {
     await goRoute(p, `#/${pg}`);
     await audit(p, combo, `page:${pg}`, { wait: 1200 });

@@ -56,7 +56,7 @@ def _plant(tmp_path, monkeypatch, units=('pv-u1',), interval=30, rule=True, **ov
             # Q5), a rules.yaml holds it — loaded as the file is
             rt.store.save(list(rt.store.load()) + [raw])
             rt.load()
-            assert 'ov-u1' in rt.rules and 'ov-u1' not in rt.errors
+            assert 'ov-inv1' in rt.rules and 'ov-inv1' not in rt.errors
         else:
             r = client.post('/api/rules', json=raw)
             assert r.status_code == 200, r.text
@@ -91,7 +91,7 @@ def _decide(app, ck, rt, values=WARN, dev='pv-u1'):
     return out
 
 
-def _last(rt, rid='ov-u1'):
+def _last(rt, rid='ov-inv1'):
     return next(d for d in rt.decisions[rid] if d['action'] in ('run', 'reassert'))
 
 
@@ -151,7 +151,7 @@ def test_forward_a_lane_write_before_the_rules_head_holds_it(tmp_path, monkeypat
     assert _limits(inv) == [10000]                         # the rule's 70 % never went out
     d = _last(rt)
     assert d['result'] == 'cancelled' and d['dropped'] == 'held' and d['result_reason'].startswith('held:')
-    st = rt.states[('ov-u1', 'pv-u1')]
+    st = rt.states[('ov-inv1', 'pv-u1')]
     assert st.pending is True and st.commanded is None and st.last_cmd_ts is None   # undone: never sent
 
 
@@ -231,13 +231,13 @@ def test_an_override_while_the_job_waits_drops_it_paused(tmp_path, monkeypatch, 
     cfg, app, client, ck, rt, invs = _plant(tmp_path, monkeypatch)
     gate = _busy(rt)
     _decide(app, ck, rt, values)
-    assert client.post('/api/rules/ov-u1/override', json={'seconds': 600}).status_code == 200
+    assert client.post('/api/rules/ov-inv1/override', json={'seconds': 600}).status_code == 200
     gate.set()
     _drain(rt)
     assert invs['pv-u1'].writes == []
     d = _last(rt)
     assert d['result'] == 'cancelled' and d['dropped'] == 'paused'
-    assert rt.states[('ov-u1', 'pv-u1')].failures == 0           # not a failure
+    assert rt.states[('ov-inv1', 'pv-u1')].failures == 0           # not a failure
 
 
 def _cap(client, rid='cap', when='false', value=40, **over):
@@ -311,7 +311,7 @@ def test_the_synchronous_writer_sees_none_of_them(tmp_path, monkeypatch):
     for _ in range(3):
         _decide(app, ck, rt)
     rt._settle()
-    assert not any(d.get('dropped') for rid in ('ov-u1', 'cap') for d in rt.decisions[rid])
+    assert not any(d.get('dropped') for rid in ('ov-inv1', 'cap') for d in rt.decisions[rid])
     assert _limits(invs['pv-u1']) == [4000]
 
 
@@ -325,15 +325,15 @@ def test_a_want_queued_behind_a_dropped_send_stays_pending_and_urgent(tmp_path, 
     cfg, app, client, ck, rt, invs = _plant(tmp_path, monkeypatch)
     gate = _busy(rt)
     _decide(app, ck, rt)                                   # send 1: 70 %, waits
-    st = rt.states[('ov-u1', 'pv-u1')]
+    st = rt.states[('ov-inv1', 'pv-u1')]
     n1, before = st.send_no, st._last_undo['last_cmd_ts']
     _decide(app, ck, rt, EMERG)                            # 50 % urgent, queued behind it: not booked
     assert st.send_no == n1 and _last(rt)['result'] == 'queued'
     assert st.pending is True and st._urgent is True
-    assert client.post('/api/rules/ov-u1/override', json={'seconds': 600}).status_code == 200
+    assert client.post('/api/rules/ov-inv1/override', json={'seconds': 600}).status_code == 200
     gate.set()
     _drain(rt)
-    assert [d['result'] for d in rt.decisions['ov-u1'] if d['action'] == 'run'][-1] == 'cancelled'
+    assert [d['result'] for d in rt.decisions['ov-inv1'] if d['action'] == 'run'][-1] == 'cancelled'
     # send 1 is taken back by its own undo; the 50 % is still wanted
     assert st.pending is True and st.last_cmd_ts == before and st.want['value'] == 50
 
@@ -449,12 +449,12 @@ def test_the_recheck_never_waits_for_the_rules_lock(tmp_path, monkeypatch):
     threading.Thread(target=hold, daemon=True).start()
     assert held.wait(5)
     try:
-        st = RuleState(rt.rules['ov-u1'])
-        rt.states[('ov-u1', 'pv-u1')] = st
+        st = RuleState(rt.rules['ov-inv1'])
+        rt.states[('ov-inv1', 'pv-u1')] = st
         dev, cl = _unit(app)
-        t, out = _bg(rt._run_command, dev, cl, 'power_limit', {'value': 70, 'revert_s': 0}, who='rule ov-u1',
-                     ip='-', via='rule:ov-u1',
-                     recheck=rt._recheck_for(rt.rules['ov-u1'], dev, {'value': 70}, False, None))
+        t, out = _bg(rt._run_command, dev, cl, 'power_limit', {'value': 70, 'revert_s': 0}, who='rule ov-inv1',
+                     ip='-', via='rule:ov-inv1',
+                     recheck=rt._recheck_for(rt.rules['ov-inv1'], dev, {'value': 70}, False, None))
         t.join(5)
         assert not t.is_alive() and out['r'][0] == 200
     finally:
@@ -504,10 +504,10 @@ def test_standby_at_the_head_cancels_a_rule_write_and_fails_a_release(tmp_path, 
     said = []
     rt.event_log = type('E', (), {'add': lambda s, level, src, msg, *a, **k: said.append(msg)})()
     with lock:                                              # the bus is busy
-        t, out = _bg(rt._run_command, dev, cl, 'power_limit', {'value': 70, 'revert_s': 0}, who='rule ov-u1',
-                     ip='-', via='rule:ov-u1',
-                     recheck=rt._recheck_for(rt.rules['ov-u1'], dev, {'value': 70}, False, None))
-        t2, out2 = _bg(rt._release_one, rt.rules['ov-u1'], dev, cl, {'value': 100, 'revert_s': 0}, 'test')
+        t, out = _bg(rt._run_command, dev, cl, 'power_limit', {'value': 70, 'revert_s': 0}, who='rule ov-inv1',
+                     ip='-', via='rule:ov-inv1',
+                     recheck=rt._recheck_for(rt.rules['ov-inv1'], dev, {'value': 70}, False, None))
+        t2, out2 = _bg(rt._release_one, rt.rules['ov-inv1'], dev, cl, {'value': 100, 'revert_s': 0}, 'test')
         time.sleep(0.3)
         app.state.role.role = 'standby'                    # the role changed while they waited
     try:
@@ -566,18 +566,18 @@ def test_four_units_on_one_lane_are_all_written(tmp_path, monkeypatch):
 def test_a_drop_spends_no_rate_token(tmp_path, monkeypatch):
     cfg, app, client, ck, rt, invs = _plant(tmp_path, monkeypatch)
     cfg.security.write_rate_limit_per_s = 1.0                 # one token
-    st = RuleState(rt.rules['ov-u1'])
+    st = RuleState(rt.rules['ov-inv1'])
     st.paused_until = ck() + 600
-    rt.states[('ov-u1', 'pv-u1')] = st
+    rt.states[('ov-inv1', 'pv-u1')] = st
     dev, cl = _unit(app)
-    code, res = rt._run_command(dev, cl, 'power_limit', {'value': 70, 'revert_s': 0}, who='rule ov-u1', ip='-',
-                                via='rule:ov-u1',
-                                recheck=rt._recheck_for(rt.rules['ov-u1'], dev, {'value': 70}, False, None))
+    code, res = rt._run_command(dev, cl, 'power_limit', {'value': 70, 'revert_s': 0}, who='rule ov-inv1', ip='-',
+                                via='rule:ov-inv1',
+                                recheck=rt._recheck_for(rt.rules['ov-inv1'], dev, {'value': 70}, False, None))
     assert res['dropped'] == 'paused'
     st.paused_until = None
-    code, res = rt._run_command(dev, cl, 'power_limit', {'value': 70, 'revert_s': 0}, who='rule ov-u1', ip='-',
-                                via='rule:ov-u1',
-                                recheck=rt._recheck_for(rt.rules['ov-u1'], dev, {'value': 70}, False, None))
+    code, res = rt._run_command(dev, cl, 'power_limit', {'value': 70, 'revert_s': 0}, who='rule ov-inv1', ip='-',
+                                via='rule:ov-inv1',
+                                recheck=rt._recheck_for(rt.rules['ov-inv1'], dev, {'value': 70}, False, None))
     assert code == 200, res                                   # the token was still there
 
 
@@ -613,12 +613,12 @@ def test_a_deleted_rule_recreated_gets_no_old_clamp(tmp_path, monkeypatch):
     # is refused there, ADR-0022 Q5)
     cfg, app, client, ck, rt, invs = _plant(tmp_path, monkeypatch, interval=0)
     _decide(app, ck, rt, {'voltage_l1_n': 230, 'voltage_l2_n': 230, 'voltage_l3_n': 230})
-    assert client.post('/api/rules/ov-u1/clamp', json={'max': 60}).status_code == 200
-    raw = dict(rt.raw['ov-u1'])
-    assert client.delete('/api/rules/ov-u1').status_code == 200
+    assert client.post('/api/rules/ov-inv1/clamp', json={'max': 60}).status_code == 200
+    raw = dict(rt.raw['ov-inv1'])
+    assert client.delete('/api/rules/ov-inv1').status_code == 200
     assert client.post('/api/rules', json=raw).status_code == 200
     _decide(app, ck, rt, {'voltage_l1_n': 230, 'voltage_l2_n': 230, 'voltage_l3_n': 230})
-    assert rt.states[('ov-u1', 'pv-u1')].clamp is None
+    assert rt.states[('ov-inv1', 'pv-u1')].clamp is None
 
 
 @needs_tc
@@ -670,8 +670,8 @@ def test_an_urgent_want_decided_after_the_dropped_send_stays_urgent(tmp_path, mo
     cfg, app, client, ck, rt, invs = _plant(tmp_path, monkeypatch)
     gate = _busy(rt)
     _decide(app, ck, rt)                                   # send 1: 70 %, non-urgent, waits
-    st = rt.states[('ov-u1', 'pv-u1')]
-    assert client.post('/api/rules/ov-u1/override', json={'seconds': 60}).status_code == 200
+    st = rt.states[('ov-inv1', 'pv-u1')]
+    assert client.post('/api/rules/ov-inv1/override', json={'seconds': 60}).status_code == 200
     _decide(app, ck, rt, EMERG)                            # paused: the fast step sets _urgent, no send
     assert st._urgent is True and st.want['value'] == 50
     gate.set()
@@ -713,7 +713,7 @@ def test_a_reconcile_that_learnt_nothing_does_not_ask_the_hold(tmp_path, monkeyp
     seq = rt._seq_of(dev, 'power_limit')
     rt.channel_reconcile(dev, 'power_limit', {'value': 70, 'revert_s': 0})
     assert rt._seq_of(dev, 'power_limit') == seq
-    assert rt._recheck(rt.rules['ov-u1'], dev, {'value': 70, 'revert_s': 0}, False, seq) is None
+    assert rt._recheck(rt.rules['ov-inv1'], dev, {'value': 70, 'revert_s': 0}, False, seq) is None
 
 
 @needs_tc
@@ -754,8 +754,8 @@ def test_the_head_asks_the_rule_as_it_is_now(tmp_path, monkeypatch):
     gate = _busy(rt)
     _decide(app, ck, rt)                                   # ov 70 % (priority 50) waits
     _decide(app, ck, rt, dict(WARN, voltage_l2_n=241))     # hot wants 70 too: yields to ov on the tie
-    assert rt.states[('hot', 'pv-u1')].yielding_to == 'ov-u1'
-    r = client.put('/api/rules/ov-u1', json=dict(rt.raw['ov-u1'], priority=30))
+    assert rt.states[('hot', 'pv-u1')].yielding_to == 'ov-inv1'
+    r = client.put('/api/rules/ov-inv1', json=dict(rt.raw['ov-inv1'], priority=30))
     assert r.status_code == 200, r.text
     gate.set()
     _drain(rt)

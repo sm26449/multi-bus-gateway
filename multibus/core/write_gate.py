@@ -3,7 +3,7 @@
 """The bundle-apply guard for the stores that keep their own file beside
 config.yaml (A5-08b, ADR-0058).
 
-Rules, sequences, virtual meters and their templates, user device templates,
+Rules, sequences, quick actions, virtual meters and their templates, user device templates,
 passkeys, MQTT discovery and attributes do not write through ``Config``.
 ``create_api`` registers its ``Config`` here; each of those stores wraps its file
 changes in ``writing(path)``. While another thread applies a bundle (import,

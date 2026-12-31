@@ -168,6 +168,8 @@ Object.assign(JanitzaMonitor.prototype, {
         }
 
         document.documentElement.setAttribute('data-theme', effectiveTheme);
+        // the phone's own bar: the theme chosen here, not only the system's
+        document.querySelectorAll('meta[name="theme-color"]').forEach(m => { m.content = effectiveTheme === 'dark' ? '#111a20' : '#f4f7f9'; });
         this.updateThemeIcons();
         this._applyDefaultColors();     // phase vars are theme-aware (IEC negru)
         // a canvas keeps the colours it was drawn with: draw those on screen again
@@ -323,6 +325,21 @@ Object.assign(JanitzaMonitor.prototype, {
             .filter(n => n.offsetParent !== null);
     },
 
+    // Whose dialog it is (UI-LATE-1). A dialog that asks the gateway something may be closed, and opened for
+    // something else, before the answer comes: that answer must not fill it, nor what it would send.
+    //   const mine = this._turn('xModal');  …await…  if (!mine()) return;    the one who opens it
+    //   const mine = this._here('xModal');  …await…  if (!mine()) return;    a question asked from inside
+    // Every opener takes a turn before its first await, and closing ends the turn.
+    _turn(modalId) {
+        const modal = document.getElementById(modalId);
+        if (modal) modal._turnNo = (modal._turnNo || 0) + 1;
+        return this._here(modalId);
+    },
+    _here(modalId) {
+        const modal = document.getElementById(modalId), turn = modal?._turnNo;
+        return () => modal?._turnNo === turn;
+    },
+
     // opts.focus: the element that takes focus (default: the first focusable).
     openModal(modalId, opts = {}) {
         const modal = document.getElementById(modalId);
@@ -339,6 +356,7 @@ Object.assign(JanitzaMonitor.prototype, {
         this._modalZ = Math.max(this._modalZ || 1000, 1000) + 1;
         modal.style.zIndex = this._modalZ;
         document.body.classList.add('modal-open');
+        this._dlgSoon?.();                       // Back closes it (app-router.js)
         // Dialog semantics on the content box (the backdrop is just chrome).
         const dialog = modal.querySelector('.modal-content') || modal;
         dialog.setAttribute('role', 'dialog');
@@ -352,8 +370,10 @@ Object.assign(JanitzaMonitor.prototype, {
         // Move focus into the dialog (keyboard + screen-reader users land inside).
         setTimeout(() => {
             if (!modal.classList.contains('active')) return;
-            const f = this._modalFocusables(modal);
-            (opts.focus || f[0] || dialog).focus();
+            // a field taller than the dialog pulled its title and its cross out of a small window (zoom 150 %)
+            const at = this._modalFirstFocus(modal, dialog, head, opts.focus);
+            at.focus({ preventScroll: true });
+            if (dialog && at !== head && at.getBoundingClientRect().top > dialog.getBoundingClientRect().bottom - 110) at.scrollIntoView({ block: 'center' });
         }, 30);
         // Trap Tab within the dialog; Escape closes. stopPropagation: without
         // it the document-level shortcut handler saw the same Escape and
@@ -365,11 +385,85 @@ Object.assign(JanitzaMonitor.prototype, {
             const f = this._modalFocusables(modal);
             if (!f.length) return;
             const first = f[0], last = f[f.length - 1];
-            if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+            const on = document.activeElement;            // on the title, before the first one: round to the last too
+            if (e.shiftKey && (on === first || on === document.body || on.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING)) { e.preventDefault(); last.focus(); }
             else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
         };
         modal._trapHandler = onKey;
         modal.addEventListener('keydown', onKey);
+    },
+
+    // Where the keyboard starts in a dialog: its first field; by finger its title, or
+    // the phone's keyboard covers half of what just opened. Never the cross: Enter or
+    // Space right after opening closed the form (MF-18). A button the caller names
+    // (Cancel of a red question) keeps it on both.
+    _modalFirstFocus(modal, dialog, head, asked) {
+        const field = el => this._modalIsField(el);
+        const touch = matchMedia('(pointer: coarse)').matches;
+        if (asked && !(touch && field(asked))) return asked;
+        const first = !touch && this._modalFocusables(dialog).find(field);
+        if (first) return first;
+        if (!head) return dialog;
+        head.tabIndex = -1;
+        return head;
+    },
+
+    // What is said only by a mouse hint, by finger (MF-21): a tap on words or a sign that carry one shows
+    // it; on a button, which has its own work, a long press does. The next touch, a scroll or Esc takes it away.
+    _wireTapTips() {
+        const does = 'a, button, input, select, textarea, label, summary, [role="button"], [role="menuitem"], [role="option"], [data-action], [draggable="true"]';
+        let hold = 0, at = null, held = false;
+        const off = () => { clearTimeout(this._tapTipT); document.querySelector('.tap-tip')?.remove(); };
+        const show = (el, text) => {
+            off();
+            const tip = document.createElement('div');
+            tip.className = 'tap-tip';
+            tip.setAttribute('role', 'status');
+            document.body.appendChild(tip);
+            tip.textContent = text;
+            const r = el.getBoundingClientRect(), b = tip.getBoundingClientRect();
+            tip.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - b.width / 2, innerWidth - b.width - 8))}px`;
+            tip.style.top = `${r.top - b.height - 8 >= 8 ? r.top - b.height - 8 : Math.min(r.bottom + 8, innerHeight - b.height - 8)}px`;
+            this._tapTipT = setTimeout(off, 10000);
+        };
+        const clear = () => { clearTimeout(hold); at = null; };
+        document.addEventListener('pointerdown', e => {
+            clear(); off(); held = false;
+            if (e.pointerType !== 'touch') return;
+            const el = e.target.closest?.('[data-tip], button[title], a[title]');
+            const text = el && (el.dataset.tip || el.title);
+            if (!text) return;
+            at = { x: e.clientX, y: e.clientY };
+            hold = setTimeout(() => { held = true; at = null; show(el, text); }, 500);
+        }, true);
+        document.addEventListener('pointermove', e => { if (at && Math.hypot(e.clientX - at.x, e.clientY - at.y) > 10) clear(); }, true);
+        for (const k of ['pointerup', 'pointercancel']) document.addEventListener(k, clear, true);
+        // the phone's own menu over a button says nothing here; a link keeps its own
+        document.addEventListener('contextmenu', e => { if ((held || at) && e.target.closest?.('button')) e.preventDefault(); }, true);
+        document.addEventListener('click', e => {
+            if (held) { held = false; e.preventDefault(); e.stopImmediatePropagation(); return; }      // it was read, not pressed
+            if (e.pointerType ? e.pointerType !== 'touch' : !matchMedia('(hover: none)').matches) return;
+            const el = e.target.closest?.('[title]'), own = e.target.closest?.(does);
+            if (!el || !el.title || (own && el.contains(own)) || (own && own.contains(el))) return;
+            // the same words, all of them on the screen: nothing to add
+            if (el.textContent.trim() === el.title.trim() && el.scrollWidth <= el.clientWidth + 1) return;
+            show(el, el.title);
+        }, true);
+        document.addEventListener('scroll', off, { capture: true, passive: true });
+        window.addEventListener('hashchange', off);
+        document.addEventListener('keydown', e => { if (e.key === 'Escape') off(); }, true);
+    },
+
+    // fields a form refuses to be saved without: a * after the name, and said to a screen
+    // reader (MF-19). The star is the stylesheet's: a change of language keeps it.
+    _markRequired(ids, on = true) {
+        for (const id of ids) {
+            // a list that became a search field: what is on the screen carries it
+            const el = document.getElementById(`${id}-pick`) || document.getElementById(id);
+            if (!el) continue;
+            if (on) el.setAttribute('aria-required', 'true'); else el.removeAttribute('aria-required');
+            document.querySelector(`label[for="${CSS.escape(el.id)}"], label[for="${CSS.escape(id)}"]`)?.classList.toggle('is-required', on);
+        }
     },
 
     // no id → the TOP-most open modal (highest z-index), not the first in
@@ -386,8 +480,8 @@ Object.assign(JanitzaMonitor.prototype, {
     // sets it). Refined per field: each field's value when the user first
     // reached it (focus) — changed back, it is not unsaved; a field the form
     // has since redrawn still counts as edited.
-    // Esc and ✕ ask before such a modal closes (the page's own dialog, Keep
-    // editing focused); Save and Cancel close it as they always did. A modal
+    // Esc, ✕ and Cancel ask before such a modal closes (the page's own dialog, Keep
+    // editing focused); Save closes it as it always did. A modal
     // may say for itself (modal._dirty()) or opt out (data-no-dirty-guard);
     // a search box (type=search) or a field marked data-no-dirty never counts.
     // The backdrop never closes a modal, so there is nothing to guard there.
@@ -403,14 +497,15 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _modalTrackTyped(modal) {
         modal._typed = new Map();
-        modal._userEdited = false;
+        modal._userEdited = modal._pressed = modal._staged = false;
+        modal.querySelector('.modal-said')?.remove();
         if (modal._typedWired) return;
         modal._typedWired = true;
         modal.addEventListener('focusin', e => {
             const el = e.target;
             if (modal._typed && this._modalIsField(el) && !modal._typed.has(el)) modal._typed.set(el, this._modalFieldVal(el));
         });
-        const edited = e => { if (e.isTrusted && this._modalIsField(e.target)) modal._userEdited = true; };
+        const edited = e => { if (e.isTrusted && this._modalIsField(e.target)) { modal._userEdited = true; modal._pressed = false; modal.querySelector('.modal-said')?.remove(); } };
         modal.addEventListener('input', edited);
         modal.addEventListener('change', edited);
     },
@@ -418,6 +513,7 @@ Object.assign(JanitzaMonitor.prototype, {
     _modalDirty(modal) {
         if (!modal || ['appDialog', 'appKeyDialog'].includes(modal.id) || modal.hasAttribute('data-no-dirty-guard')) return false;
         if (typeof modal._dirty === 'function') return !!modal._dirty();
+        if (modal._staged) return true;                  // a dialog over it changed what it will save
         if (!modal._userEdited) return false;
         const typed = [...(modal._typed || [])];
         if (!typed.length) return true;
@@ -447,8 +543,17 @@ Object.assign(JanitzaMonitor.prototype, {
     // ✕ on a modal with unsaved edits asks first; its own action runs after
     // a Discard (every ✕ has one: closeModal or a modal's own close)
     _wireModalDismiss() {
+        window.addEventListener('beforeunload', ev => {      // a reload asks too
+            if ([...document.querySelectorAll('.modal.active')].some(m => this._modalDirty(m))) { ev.preventDefault(); ev.returnValue = ''; }
+        });
         document.addEventListener('click', ev => {
-            const x = ev.target.closest && ev.target.closest('.modal .modal-close');
+            const own = ev.target.closest && ev.target.closest('.modal-footer button');
+            if (own) own.closest('.modal')._pressed = true;
+            let x = ev.target.closest && ev.target.closest('.modal .modal-close');
+            // Cancel is the ✕ with a word on it: the footer's button that does the same (MF-14)
+            const cross = !x && own && !own.matches('.btn-primary') && own.dataset.action
+                && own.closest('.modal').querySelector('.modal-close');
+            if (cross && cross.dataset.action === own.dataset.action && (cross.dataset.args || '') === (own.dataset.args || '')) x = cross;
             if (!x) return;
             if (x._discardOk) { x._discardOk = false; return; }
             if (!this._modalDirty(x.closest('.modal'))) return;
@@ -462,6 +567,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const modal = this._modalTop(modalId);
         if (!modal) return;
         if (modal._keepOpen && modal._keepOpen()) return;
+        modal._turnNo = (modal._turnNo || 0) + 1;    // what it asked is not awaited any more
         modal.classList.remove('active');
         modal.style.zIndex = '';                 // back to the stylesheet default
         // nested modals (enum builder over the template editor): only unlock
@@ -469,6 +575,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!document.querySelector('.modal.active')) {
             document.body.classList.remove('modal-open');
         }
+        this._dlgSoon?.();
         const dialog = modal.querySelector('.modal-content') || modal;
         dialog.removeAttribute('aria-modal');
         if (modal._trapHandler) {
@@ -545,6 +652,16 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // ============ Toast Notifications ============
 
+    // what was refused stays in the dialog until something in it is changed: the toast is gone in seconds
+    _modalSays(text) {
+        const modal = this._modalTop(), foot = modal?.querySelector('.modal-content > .modal-footer');
+        if (!foot || !modal._pressed ||       // only what one of its own buttons was told
+             [...foot.querySelectorAll('.save-feedback:not(.modal-said)')].some(x => x.textContent.trim())) return;
+        let el = foot.querySelector('.modal-said');
+        if (!el) { el = document.createElement('span'); el.className = 'save-feedback err modal-said'; foot.prepend(el); }
+        el.textContent = text;
+    },
+
     showToast(type, title, message, duration = 4000) {
         const container = document.getElementById('toast-container');
         const toast = document.createElement('div');
@@ -553,6 +670,8 @@ Object.assign(JanitzaMonitor.prototype, {
         // the container's polite aria-live so a screen reader still announces them.
         if (type === 'error' || type === 'warning') toast.setAttribute('role', 'alert');
 
+        if (type === 'error') this._modalSays([title, message].filter(Boolean).join(': '));
+        else if (type === 'success') this._modalTop()?.querySelector('.modal-said')?.remove();
         const icons = {
             success: '&#10003;',
             error: '&#10007;',
@@ -590,20 +709,26 @@ Object.assign(JanitzaMonitor.prototype, {
         this._t = {};
         this._langs = [];
         this._defaultLang = 'en';
-        try {
-            const d = await (await fetch('/api/languages')).json();
-            this._langs = d.languages || [];
-            this._defaultLang = d.default || 'en';
-        } catch (e) { /* no languages dir → UI stays English (hardcoded) */ }
-        this._tEn = await this._fetchLang('en');
-        const saved = this._stLoad('mbg-lang', this._defaultLang);
-        await this.setLanguage(saved, false);
+        const langs = async () => await window.mbgAhead?.langs
+            || this._fetchT('/api/languages', {}, 8000).then(r => r.json()).catch(() => ({}));     // no languages: English, as written in the page
+        const first = this.setLanguage(this._stLoad('mbg-lang', this._defaultLang), false);
+        const d = await langs();
+        this._langs = d.languages || [];
+        this._defaultLang = d.default || 'en';
+        await first;
+        if (this._lang !== this._stLoad('mbg-lang', this._defaultLang)) await this.setLanguage(this._defaultLang, false);
         this._renderLangSelector();
     },
 
+    // one language, whole: its words over the English ones, and in `_en` the
+    // English of the terms _termWord compares. The first one was asked for by
+    // the page itself, before its scripts (boot-guard.js)
     async _fetchLang(code) {
-        try { const r = await fetch(`/api/languages/${code}`); return r.ok ? await r.json() : {}; }
-        catch (e) { return {}; }
+        const ahead = window.mbgAhead?.lang === code && window.mbgAhead.words;
+        if (ahead) { window.mbgAhead.words = null; const words = await ahead; if (words) return words; }
+        const build = document.querySelector('meta[name="mbg-build"]')?.content || '';
+        try { const r = await this._fetchT(`/api/languages/${code}?whole=1${build ? '&v=' + build : ''}`, {}, 20000); return r.ok ? await r.json() : null; }
+        catch (e) { return null; }
     },
 
     // dates, times and numbers in the page's language, not the browser's:
@@ -684,8 +809,18 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     async setLanguage(code, persist = true) {
-        const sel = (code && code !== 'en') ? await this._fetchLang(code) : this._tEn;
-        this._t = { ...this._tEn, ...sel };          // selected overrides the English base
+        code = code || 'en';
+        const seq = this._langSeq = (this._langSeq || 0) + 1;
+        const words = await this._fetchLang(code);
+        if (seq !== this._langSeq) return;           // another one was chosen meanwhile
+        if (!words && persist) {                     // the page stays as it is, and says so
+            this.showToast('error', this.t('lang.failed', 'The language did not load'), this.t('err.noAnswer', 'the gateway did not answer'));
+            this._renderLangSelector();
+            return;
+        }
+        const { _en, ...sel } = words || {};
+        this._t = sel;
+        this._tEn = _en || sel;
         this._lang = code;
         if (persist) this._stSave('mbg-lang', code);
         document.documentElement.lang = code;
@@ -706,7 +841,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const page = this.currentPage, v = this._view || {};
         if (page === 'dashboard') {
             if ((this._dashMode || 'fleet') === 'device' || !this._fleetCapable()) this.redrawDashDevice();
-            else { this.renderFleet(); this.renderOverview(); }
+            else { this.renderFleet(); this.renderOverview(); this.renderQuick(); }
             return;
         }
         if (page === 'devices' && v.type === 'device') {
@@ -723,6 +858,13 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         if (page === 'devices' && v.type === 'installation') { await this.openEndpointDetail(v.id); return; }
         if (page === 'devices' && v.type === 'missing') { this._routeMissing(v.what, v.id); return; }
+        if (page === 'help') {                              // what was searched stays; a chapter this language has not, the start
+            const q = document.getElementById('helpQ')?.value;
+            await this.renderHelpPage();
+            if (q) { document.getElementById('helpQ').value = q; await this.helpSearch(); }
+            this._routeSync(false);
+            return;
+        }
         this.navigateTo(page);
     },
 
@@ -735,6 +877,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     applyTranslations() {
+        this._helpMark?.();               // the "?" of each page's title, before its words are set
         document.querySelectorAll('[data-i18n]').forEach(el => {
             if (el.dataset.i18nOrig === undefined) el.dataset.i18nOrig = el.textContent;
             el.textContent = this.t(el.getAttribute('data-i18n'), el.dataset.i18nOrig);
@@ -759,10 +902,7 @@ Object.assign(JanitzaMonitor.prototype, {
             if (el.dataset.i18nOrigAria === undefined) el.dataset.i18nOrigAria = el.getAttribute('aria-label') || '';
             el.setAttribute('aria-label', this.t(el.getAttribute('data-i18n-aria'), el.dataset.i18nOrigAria));
         });
-        // the titlebar's names were just written afresh: say again that its
-        // counts are the last known ones
-        const lost = document.querySelector('.status-indicators.status-lost');
-        if (lost) { lost.classList.remove('status-lost'); this._statusMarkLost(true); }
+        this._signDraw();                 // the menu's sign says it in the new language too
     },
 
     // Secondary tab bars (.config-main-tabs): tab semantics + selection state
@@ -796,7 +936,12 @@ Object.assign(JanitzaMonitor.prototype, {
                 }
             }
         });
-        if (bar._keys) return;
+        this._tabKeys(bar);
+    },
+
+    // the arrows of a bar; also for the stable node around a bar that is redrawn
+    _tabKeys(bar) {
+        if (!bar || bar._keys) return;
         bar._keys = true;
         bar.addEventListener('keydown', e => {
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
@@ -936,17 +1081,51 @@ Object.assign(JanitzaMonitor.prototype, {
     _renderLangSelector() {
         const el = document.getElementById('langSelect');
         if (!el) return;
-        if (!this._langs.length) { el.style.display = 'none'; return; }
+        el.style.display = this._langs.length ? '' : 'none';        // the words may come before the list
+        if (!this._langs.length) return;
         el.innerHTML = this._langs.map(l =>
             `<option value="${this._esc(l.code)}" ${l.code === this._lang ? 'selected' : ''}>${this._esc(l.flag || '')} ${this._esc(l.nativeName || l.name)}</option>`).join('');
         if (!el._wired) { el._wired = true; el.addEventListener('change', () => this.setLanguage(el.value)); }
+    },
+
+    // A trackpad pinch enlarges the page while the browser still says 100 %, and pushes its right and
+    // bottom edges out of the window (LOOK-2). Said, never undone: somebody may need it larger.
+    _watchPinch() {
+        const vv = window.visualViewport;
+        if (!vv || this._pinch || !matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+        const box = this._pinch = document.createElement('div');
+        box.className = 'pinch-note';
+        box.setAttribute('role', 'status');
+        document.body.appendChild(box);
+        let said = '';
+        const place = () => {
+            const pct = Math.round(vv.scale * 100), on = pct >= 102 && !this._pinchOff;
+            box.classList.toggle('on', on);
+            if (pct < 102) this._pinchOff = false;          // back to whole: the next time is said again
+            if (!on) { if (said) { said = ''; box.replaceChildren(); } return; }
+            const text = this.t('look.pinch', 'The page is enlarged to {n} %. Pinch in on the trackpad to see all of it.', { n: pct });
+            if (text !== said) {
+                said = text;
+                box.innerHTML = `<span>${this._esc(text)}</span><button type="button" class="btn btn-ghost btn-sm" aria-label="${this._esc(this.t('common.dismiss', 'Dismiss'))}"><i aria-hidden="true" class="bi bi-x-lg"></i></button>`;
+                box.querySelector('button').onclick = () => { this._pinchOff = true; place(); };
+            }
+            box.style.transform = `translate(${vv.offsetLeft + 12}px, ${vv.offsetTop + vv.height - box.offsetHeight - 12}px)`;
+        };
+        vv.addEventListener('resize', place);
+        vv.addEventListener('scroll', place);
+        place();
     },
 
     async init() {
         this.installApiAuth();   // wrap fetch so writes carry the optional API key
         // Initialize theme FIRST to prevent flash
         this.initTheme();
+        // the menus first: whatever the gateway is slow to answer, a click on them opens them (NAV-DEAD-1)
+        this._wireTapTips();
+        this._wireActionDelegation();
+        this._wireNavDisclosure();
         await this.initI18n();   // load languages + apply the saved/default one
+        this._watchPinch();
 
         // Login gate: if auth is enabled and we're not authenticated, show the
         // login overlay and stop here — the rest of init runs after login.
@@ -972,7 +1151,10 @@ Object.assign(JanitzaMonitor.prototype, {
         // Connect WebSocket
         this.connectWebSocket();
 
-        // Load initial data
+        // Load initial data. Each step reads its answer in this order; the
+        // questions leave together, not one round trip after another (MF-7)
+        this._askAhead(['/api/config', '/api/device-types', '/api/status', '/api/fleet', '/api/devices',
+            '/api/registers/selected' + this._regDeviceQS(), '/api/registers/all' + this._regDeviceQS()]);
         await this.loadConfig();
         // the device-type catalog every list, filter and menu reads (ADR-0027)
         await this._loadDeviceTypes?.();
@@ -992,7 +1174,9 @@ Object.assign(JanitzaMonitor.prototype, {
         await this._setDashDevice(this.dashDevice || null);
         // fleet overview: the dashboard's default face with 2+ devices
         await this.initFleet();
+        this._ahead = null;                          // what nobody read is not kept for later
         this.initOverview();
+        this.initQuick();
         this.updateDashboard();
         this.renderDashDeviceChips();
 
@@ -1000,6 +1184,18 @@ Object.assign(JanitzaMonitor.prototype, {
         this._statusTimer = setInterval(() => this.loadStatus(), 5000);
         // the address says where to go (a link, a reload); from now on it follows the view
         if (this._routeStart) await this._routeStart();
+    },
+
+    // GETs of the start, sent at once: the first fetch() of each address takes
+    // its answer (installApiAuth), any later one asks again
+    _askAhead(urls) {
+        const ahead = new Map();
+        for (const u of urls) {
+            const p = this._fetchT(u);
+            p.catch(() => {});                       // whoever reads it hears of it
+            ahead.set(u, p);
+        }
+        this._ahead = ahead;
     },
 
     async loadConfig() {
@@ -1109,6 +1305,8 @@ Object.assign(JanitzaMonitor.prototype, {
         // the pages it embedded (Monitor, History…) home — before the pages
         // are switched, so the one asked for is shown where it lives
         if (page !== 'devices' && this._leaveDeviceDetail) this._leaveDeviceDetail();
+        if (page !== 'help' && this._helpLeave) this._helpLeave();
+        if (page !== prevPage && this.helpClose) this.helpClose(false);
 
         // Update pages
         document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
@@ -1174,29 +1372,40 @@ Object.assign(JanitzaMonitor.prototype, {
             this.initHistoryPage();
         } else if (page === 'energy') {
             this.initEnergyPage();
+        } else if (page === 'actions') {
+            this.renderActionsPage();
         } else if (page === 'alarms') {
             this.renderAlarmsPage();
         } else if (page === 'vmeters') {
             this.renderVirtualMeters();
         } else if (page === 'points') {
             this.renderPointsPage();
+        } else if (page === 'drm') {
+            this.renderDrmPage();
+        } else if (page === 'check') {
+            this.renderInstallCheckPage();
         } else if (page === 'vbms') {
             this.renderVbmsPage();
         } else if (page === 'rules') {
-            this.renderRulesPage();
+            // from the menu: the list; to a rule's page, or drawn again in another language: what was asked for
+            this.renderRulesPage({ list: !opts._opening && (opts.fromNav || prevPage !== 'rules') });
         } else if (page === 'templates') {
             this.renderTemplateManager();
+        } else if (page === 'help') {
+            if (!opts._opening || opts._leave) this.renderHelpPage();     // _leave: the answer to a question, nobody else draws it
         } else if (page === 'status') {
             this.initStatusPage();
         } else if (page === 'diagnostics') {
             this.initDiagnosticsPage();
         } else if (page === 'dashboard') {
+            this.renderActionsPage();            // what is active is true at once, not at the next reading
             // "take me to the overview" — a Dashboard tab click never shows a stale
             // drilled-in device. The router drives the device dimension from the URL
             // (_fromRoute), so only a user-initiated nav resets here.
             if (!opts._fromRoute && (this._dashMode || 'fleet') === 'device' && this.showFleetView) {
                 this.showFleetView();
             }
+            this.enterOverview();
         }
     },
 
@@ -1300,6 +1509,20 @@ Object.assign(JanitzaMonitor.prototype, {
         return { text: this._fmtNum(f.value, f.decimals, f.keep), unit: f.unit || '' };
     },
 
+    // The number of a live value, or null. Takes a value or its entry in the store: the `num` the server
+    // sends beside a formatted text, the number itself, or a time of day as its register holds it
+    // (hour * 100 + minute: '05:55' is 555, as the server reads it) (UI-HHMM-1).
+    _liveNum(v) {
+        if (v && typeof v === 'object') {
+            if (Number.isFinite(v.num)) return v.num;
+            v = v.value;
+        }
+        if (typeof v === 'number') return Number.isFinite(v) ? v : null;
+        const m = typeof v === 'string' && /^\s*(\d{1,2}):([0-5]\d)\s*$/.exec(v);
+        const n = m ? +m[1] * 100 + +m[2] : null;
+        return n !== null && n <= 2400 ? n : null;
+    },
+
     // Seconds that count from 1970 are a moment, not a duration (UI-TRUTH-3:
     // "20811 d 2 h" for the time of a minimum). 1e9 s is 31 years as a duration
     // and 2001 as a date; INT32 max is a register's "not available". Said in
@@ -1311,11 +1534,20 @@ Object.assign(JanitzaMonitor.prototype, {
             { timeZone: 'UTC', dateStyle: 'medium', timeStyle: 'medium' }), unit: 'UTC', moment: true };
     },
 
+    // AbortSignal.timeout, also where the browser has none (Safari before 16): without it the page stopped
+    // at its first question (UI-BOOT-2)
+    _timeoutSignal(ms) {
+        if (AbortSignal.timeout) return AbortSignal.timeout(ms);
+        const c = new AbortController();
+        setTimeout(() => c.abort(new DOMException('no answer in time', 'TimeoutError')), ms);
+        return c.signal;
+    },
+
     // fetch with an end: a frozen gateway neither answers nor fails. The limit
     // covers the body too. For what a page polls or loads — never for a scan or
     // an apply, which may rightly take long.
     _fetchT(url, opts = {}, ms = 15000) {
-        return fetch(url, { ...opts, signal: AbortSignal.timeout(ms), limitMs: ms });    // limitMs: app-auth's second try
+        return fetch(url, { ...opts, signal: this._timeoutSignal(ms), limitMs: ms });    // limitMs: app-auth's second try
     },
 
     // the JSON of a list, or an error that says why there is none: a 500's
@@ -1491,6 +1723,9 @@ Object.assign(JanitzaMonitor.prototype, {
         const dispatch = (ev, type) => {
             const el = find(ev.target, type);
             if (!el) return;
+            const menu = el.getAttribute('aria-haspopup') === 'menu';
+            if (!menu && !document.documentElement.dataset.uiWired) return;      // still starting: only the menus answer
+            if (menu && type === 'click' && ev.detail > 1) return;               // a double click opens a menu, it does not close it again
             const guard = el.dataset.guard;
             if (guard && ev.target.closest(guard) !== el && ev.target.closest(guard)) return;
             if (type === 'click' && el.tagName === 'A') ev.preventDefault();   // href="#" links
@@ -1545,6 +1780,12 @@ Object.assign(JanitzaMonitor.prototype, {
     // device made from it. `fields` names the rows/commands a note is about.
     // notes: the template's own notes. folded: one line "N notes" that opens
     // them (the device page — they are read once, not on every visit)
+    // a map nobody has tried on a device yet says so wherever it is offered (ADR-0092)
+    _tplPreviewHtml(x) {
+        return (x || {}).maturity === 'preview'
+            ? ` <span class="ad-badge is-preview" title="${this._esc(this.t('templates.previewTip', 'Made from published register maps, not yet tried on a device'))}">${this._esc(this.t('templates.preview', 'preview, untested'))}</span>` : '';
+    },
+
     _tplNotesHtml(notes, { folded = false } = {}) {
         const list = (notes || []).filter(n => n && n.text);
         if (!list.length) return '';
@@ -1587,7 +1828,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     // ── what a copy/paste brings (mirrors multibus/text_check.py) ──────────
-    _PASTE_FORMULA_IDS: ['calcExpr', 'advExpr', 'rlSignal', 'rlWhen', 'rlUntil', 'rlSchedWhen', 'rlTrimSignal'],
+    _PASTE_FORMULA_IDS: ['calcExpr', 'advExpr', 'rlSignal', 'rlWhen', 'rlUntil', 'rlSchedWhen', 'rlTrimSignal', 'rlKeepOn'],
     _PASTE_TOPIC_IDS: ['ddvMqttTopic', 'csAddMqttTopic', 'ddvKaTopic', 'tplKaTopic', 'tplAvTopic'],
     _PASTE_INSTEAD: {
         0x2212: '-', 0x2010: '-', 0x2011: '-', 0x2012: '-', 0x2013: '-', 0x2014: '-',
@@ -1616,7 +1857,10 @@ Object.assign(JanitzaMonitor.prototype, {
     // the first character a formula must not carry, or ''
     _formulaIssue(text) {
         let pos = 0;
-        for (const ch of String(text || '')) {
+        let s = String(text || '');
+        // the words of a state are the device's own: only what is outside their quotes is checked
+        if (s.includes('state_is')) s = s.replace(/"[^"]*"|'[^']*'/g, q => `"${'_'.repeat([...q].length - 2)}"`);
+        for (const ch of s) {
             pos++;
             if (ch === '\t' || ch === '\n' || ch === '\r' || (ch >= ' ' && ch <= '~')) continue;
             return this._pasteCharIssue(ch, pos);
@@ -1720,7 +1964,6 @@ Object.assign(JanitzaMonitor.prototype, {
     _clearHtml(id) { const el = document.getElementById(id); if (el) el.innerHTML = ''; },
 
     setupEventListeners() {
-        this._wireActionDelegation();
         this._findWireKey();          // Ctrl+K, from any page
         this._wireModalDismiss();     // ✕ on unsaved edits asks first (L3-F15)
         // Register search (debounced)
@@ -1786,14 +2029,6 @@ Object.assign(JanitzaMonitor.prototype, {
             this._stSave('mbg-dashboard-density', on ? 'compact' : 'normal');
             applyDensity(on);
         });
-
-        // Status indicator clicks
-        document.getElementById('statusDevices')?.addEventListener('click', () => this.navigateTo('devices'));
-        document.getElementById('statusMqtt').addEventListener('click', () => this.showStatusDetail('mqtt'));
-        document.getElementById('statusInflux').addEventListener('click', () => this.showStatusDetail('influxdb'));
-        document.getElementById('statusAlarms')?.addEventListener('click', () => this.navigateTo('alarms'));
-        const vmPill = document.getElementById('statusVmeter');
-        if (vmPill) vmPill.addEventListener('click', () => this.navigateTo('vmeters'));
 
         // Global keyboard shortcuts
         document.addEventListener('keydown', (e) => this.handleKeyboardShortcuts(e));
@@ -2038,10 +2273,11 @@ Object.assign(JanitzaMonitor.prototype, {
                         if (!this.valueHistory[addr]) {
                             this.valueHistory[addr] = [];
                         }
-                        if (typeof data.value === 'number') {
+                        const num = this._liveNum(data);
+                        if (num !== null) {
                             // when it was read: its delay counted on the server's clock, the browser's may be off (CX-FLOW-04)
                             const late = msg.ts && data.ts ? Math.max(0, msg.ts - data.ts) * 1000 : 0;
-                            this.valueHistory[addr].push({ time: timestamp - late, value: data.value });
+                            this.valueHistory[addr].push({ time: timestamp - late, value: num, text: typeof data.value === 'string' ? data.value : undefined });
                             if (this.valueHistory[addr].length > this.maxHistoryPoints) {
                                 this.valueHistory[addr].shift();
                             }

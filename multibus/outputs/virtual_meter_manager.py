@@ -39,6 +39,7 @@ import yaml
 from multibus.catalog.canonical_fields import is_cumulative_field
 from multibus.codec.encoder import RegisterEncoder
 from multibus.codec.register_parser import RegisterParser
+from multibus.codec.value_decode import numeric_value
 from multibus.core import write_gate
 from multibus.core.config.models import ConfigSaveBlocked
 from multibus.core.expressions import ageless, newest_of
@@ -72,8 +73,7 @@ _VALID_TYPES = ["int16", "uint16", "int32", "uint32", "int64", "uint64",
 
 # A row's derived freshness bound = GROUP_STALE_MULT × its poll interval —
 # a value simply cannot refresh faster than its group polls, so judging a 60s
-# slow-group row by a 15s instance bound would flap the meter (seen live at the
-# 3.3.4 deploy). 2.5× tolerates one missed poll plus jitter. The vmeter takes
+# slow-group row by a 15s instance bound would flap the meter. 2.5× tolerates one missed poll plus jitter. The vmeter takes
 # max(derived, instance bound): a derived bound may only RELAX the instance
 # floor, never tighten it (explicit row stale_after_s can do either).
 GROUP_STALE_MULT = 2.5
@@ -101,7 +101,7 @@ def _lookup(store: dict, name: str) -> Optional[tuple]:
     (from the store entry), or None for push sources / legacy entries — the
     instance bound then applies."""
     info = newest_of(store, name)
-    value = info.get("value") if info else None
+    value = numeric_value(info.get("value")) if info else None
     if value is None:
         return None
     _iv = info.get("interval")
@@ -419,7 +419,9 @@ class VirtualMeterManager:
                 logger.debug("data_health publish failed: %s", e)
 
     def _discovery_sig(self, pub) -> tuple:
-        return (id(pub), getattr(pub, "connects", 0), self._disc_gen)
+        cfg = getattr(pub, "config", None)
+        return (id(pub), getattr(pub, "connects", 0), self._disc_gen,
+                getattr(cfg, "ha_discovery_enabled", True), getattr(cfg, "ha_discovery_prefix", ""))
 
     def _discovery_due(self, pub) -> bool:
         """True when the retained discovery may be stale: never announced on
@@ -735,7 +737,7 @@ class VirtualMeterManager:
                       *(getattr(self, "device_values", None) or {}).values()):
             for info in list(store.values()):
                 if isinstance(info, dict) and info.get("name") == name:
-                    return info.get("value")
+                    return numeric_value(info.get("value"))
         return None
 
     def _normalize_registers(self, raw_regs: list, byte_order: str):

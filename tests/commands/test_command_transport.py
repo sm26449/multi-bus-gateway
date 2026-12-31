@@ -267,8 +267,8 @@ def test_modbus_already_set_skipped_when_flag_off():
 def test_modbus_run_calls_run_command(monkeypatch):
     seen = {}
 
-    def fake_run_command(cmd, params, conn, regs, *, byte_order, dry_run, max_read):
-        seen.update(cmd=cmd, conn=conn, byte_order=byte_order, dry_run=dry_run, max_read=max_read)
+    def fake_run_command(cmd, params, conn, regs, *, byte_order, dry_run, max_read, before_send):
+        seen.update(cmd=cmd, before_send=before_send, conn=conn, byte_order=byte_order, dry_run=dry_run, max_read=max_read)
         return {"status": "success"}
     monkeypatch.setattr(ct, "run_command", fake_run_command)
     deps, _, _ = make_deps()
@@ -276,16 +276,16 @@ def test_modbus_run_calls_run_command(monkeypatch):
     drv.byte_order, drv.max_read = "little", 120
     t = ct.ModbusCommandTransport(drv, deps)
     cmd = FakeCmd()
-    out = t.run({"cmd": cmd, "norm": {"v": 1}, "regs": {}, "dry_run": False})
-    assert out["status"] == "success"
+    out = t.run({"cmd": cmd, "norm": {"v": 1}, "regs": {}, "dry_run": False, "before_send": len})
+    assert out["status"] == "success" and seen["before_send"] is len
     assert seen["conn"] is drv.connection and seen["byte_order"] == "little" and seen["max_read"] == 120
 
 
 def test_mqtt_run_calls_run_mqtt_command_with_forbidden_topics(monkeypatch):
     seen = {}
 
-    def fake_run_mqtt(cmd, params, src, regs, *, dry_run, forbidden_topics):
-        seen.update(src=src, dry_run=dry_run, forbidden=forbidden_topics)
+    def fake_run_mqtt(cmd, params, src, regs, *, dry_run, forbidden_topics, before_send):
+        seen.update(src=src, before_send=before_send, dry_run=dry_run, forbidden=forbidden_topics)
         return {"status": "success"}
     monkeypatch.setattr(ct, "run_mqtt_command", fake_run_mqtt)
     deps, _, _ = make_deps(forbidden=lambda dev: ["gw/a", "gw/b"])
@@ -293,6 +293,7 @@ def test_mqtt_run_calls_run_mqtt_command_with_forbidden_topics(monkeypatch):
     t = ct.MqttCommandTransport(mq, deps)
     out = t.run({"cmd": FakeCmd(), "norm": {}, "regs": {}, "dry_run": True, "dev": FakeDev()})
     assert out["status"] == "success"
+    assert seen["before_send"] is None      # a command without a lease
     assert seen["src"] is mq and seen["dry_run"] is True and seen["forbidden"] == ["gw/a", "gw/b"]
 
 

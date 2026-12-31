@@ -47,7 +47,7 @@ const activeText = page => page.evaluate(() => {
   const id = el && el.getAttribute('aria-activedescendant');
   return id ? (document.getElementById(id)?.textContent || '').replace(/\s+/g, ' ').trim() : '';
 });
-const optionTexts = (page, list) => page.locator(`${list} [role="option"]:visible`).allInnerTexts();
+const optionTexts = (page, list) => page.locator(`${list} [role="option"]:visible`).allTextContents();   // innerText is empty below the fold (content-visibility)
 
 try {
   await api(`/api/rules/${RULE}`, { method: 'DELETE' });

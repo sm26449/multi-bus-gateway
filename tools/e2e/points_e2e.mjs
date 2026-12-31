@@ -22,12 +22,20 @@ await page.route('**/api/points', async r => {
 });
 try {
   await page.goto(BASE + '/#/points');
+  await page.waitForSelector('#pointsContent details');
+  check('folded by device, no row drawn yet', !(await page.$('#pointsContent tbody tr')));
+  await page.click('#pointsAll');
   await page.waitForSelector('#pointsContent table');
+  await page.waitForTimeout(300);
   const rows = () => page.$$eval('#pointsContent tbody tr', t => t.length);
   const all = await rows(), api = (await (await fetch(BASE + '/api/points')).json()).points;
   check('every point is listed', all === api.length, `${all} of ${api.length}`);
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-1.png' });
+  await page.click('#pointsAll');
+  await page.waitForTimeout(300);
+  check('closed again, the rows are gone', await rows() === 0);
   await page.selectOption('#pointsQuality', 'good');
+  await page.waitForTimeout(200);
   check('the quality filter', await rows() === 1);
   await page.selectOption('#pointsQuality', '');
   const dev = api[0].device;
@@ -51,6 +59,23 @@ try {
   await page.emulateMedia({ media: null });
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   check('nothing of it stays', await page.$eval('#printReport', e => !e.innerHTML));
+  // no list, no report: what was read before is not signed as read now
+  await page.route('**/api/points', r => r.abort());
+  await page.click('#pointsReportBtn');
+  await page.locator('dialog[open], .modal.active, .modal.show').last().locator('input').first().fill('x');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.toast');
+  check('no report from values that could not be read again', await page.evaluate(() => window.__printed === 1));
+  // a trackpad pinch: said while it lasts, inside what is seen (LOOK-2)
+  const cdp = await page.context().newCDPSession(page), note = () => page.$eval('.pinch-note', e => ({ on: e.classList.contains('on'), text: e.innerText, box: e.getBoundingClientRect().toJSON(), h: visualViewport.offsetTop + visualViewport.height }));
+  check('no word about a pinch when there is none', !(await note()).on);
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1.25 });
+  await page.waitForTimeout(500);
+  const n1 = await note();
+  check('an enlarged page says so', n1.on && /125/.test(n1.text) && n1.box.bottom <= n1.h + 1, JSON.stringify(n1));
+  await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 1 });
+  await page.waitForTimeout(500);
+  check('and stops when it is whole', !(await note()).on);
   await page.setViewportSize({ width: 390, height: 844 });
   check('nothing overflows on a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   check('no script error', !errors.length, errors.join(' | '));

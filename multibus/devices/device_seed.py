@@ -76,7 +76,7 @@ def seed_row(r) -> Dict[str, Any]:
         'register_type': getattr(r, 'register_type', 'holding'),
         **({'nan': r.nan} if getattr(r, 'nan', None) is not None else {}),
         **({'monotonic': True} if getattr(r, 'monotonic', False) else {}),
-        **{k: getattr(r, k) for k in ('enum', 'bits', 'mask', 'shift')
+        **{k: getattr(r, k) for k in ('enum', 'bits', 'mask', 'shift', 'format')
            if getattr(r, k, None) is not None},
         **{k: getattr(r, k) for k in
            ('device_class', 'state_class', 'entity_category', 'icon')

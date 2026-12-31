@@ -39,7 +39,7 @@ TPL_DIR = os.path.join(ROOT, "multibus", "device_templates")
 OUT = os.path.join(ROOT, "docs", "device-catalog.md")
 
 # Above this register count we summarise instead of dumping every row.
-DUMP_LIMIT = 120
+DUMP_LIMIT = 200
 # Render the primary Janitza built-in first, then the rest alphabetically.
 PRIMARY_ID = "janitza_umg512_pro"
 
@@ -160,6 +160,8 @@ def _section(tpl):
             f"**registers** {len(regs)}"]
     lines.append(" · ".join(meta))
     lines.append("")
+    if tpl.get("maturity") == "preview":
+        lines.append("- **Preview, untested:** made from published register maps, not yet tried on a device")
     lines.append(f"- **Transport:** {_transport_long(tpl)}")
     if tpl.get("source_document"):
         lines.append(f"- **Source / provenance:** {tpl['source_document']}")

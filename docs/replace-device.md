@@ -11,7 +11,7 @@ Rollback → Create**. Work in the electrical panel is for a qualified person.
 
 ## Before you connect the new one
 
-1. If rules write to the device, put them in shadow (**Configuration → Rules**).
+1. If rules write to the device, put them in shadow (**Automations**).
    Lock its writes too: ⋯ → **Lock writes**.
 2. Set the same communication settings on the new device: address (unit id), speed,
    parity and stop bits, or its IP address. They are on the device's **Setup** page.

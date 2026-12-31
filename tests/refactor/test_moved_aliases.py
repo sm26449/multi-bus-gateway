@@ -6,7 +6,7 @@ must be the SAME object as the new one, not a copy.
 The old paths used to be ``sys.modules`` shim files (structure audit §5.1). They
 are now one table, ``multibus/_moved.py`` ``MOVED``, answered by a meta-path
 finder — so the 213 ``monkeypatch`` / ``patch.object`` sites, the conftest global
-resets and tools/ov/diff_day.py keep hitting the real module. A ``from new
+resets and the development scripts keep hitting the real module. A ``from new
 import *`` alias would silently break all of them while the tests still passed.
 """
 import importlib

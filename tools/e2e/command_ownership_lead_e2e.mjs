@@ -27,9 +27,9 @@ try {
   check('no rule -> "Manual control — no rule drives this unit"',
         /Manual control/.test(manual) && /no rule drives/.test(manual), manual);
 
-  const owned = await lead([{ channel: 'c1', winner: 'ov-u1', rules: [{ rule: 'ov-u1' }] }]);
-  check('a winning rule -> "Controlled by ov-u1 · manual control available"',
-        /Controlled by ov-u1/.test(owned) && /available/.test(owned) && !/blocked/.test(owned), owned);
+  const owned = await lead([{ channel: 'c1', winner: 'ov-inv1', rules: [{ rule: 'ov-inv1' }] }]);
+  check('a winning rule -> "Controlled by ov-inv1 · manual control available"',
+        /Controlled by ov-inv1/.test(owned) && /available/.test(owned) && !/blocked/.test(owned), owned);
 
   const held = await lead([{ channel: 'c1', safety_holder: 'safety-1', rules: [{ rule: 'safety-1' }] }]);
   check('a safety holder -> "Controlled by safety-1 · manual control blocked"',

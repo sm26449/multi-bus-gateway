@@ -217,8 +217,8 @@ try {
       const body = JSON.parse(route.request().postData() || '{}');
       if (!body.confirm_slow) {
         return route.fulfill({ status: 409, json: { detail: {
-          errors: ['… Armed rule(s) ov-u1 read or drive a device on this bus …'], rules: ['ov-u1'],
-          slow: { devices: ['brpoll'], reads_per_cycle: 2, per_read_s: 1.3, worst_per_cycle_s: 2.6, rules: ['ov-u1'] } } } });
+          errors: ['… Armed rule(s) ov-inv1 read or drive a device on this bus …'], rules: ['ov-inv1'],
+          slow: { devices: ['brpoll'], reads_per_cycle: 2, per_read_s: 1.3, worst_per_cycle_s: 2.6, rules: ['ov-inv1'] } } } });
       }
       return route.continue();
     });
@@ -229,7 +229,7 @@ try {
     await page.click('#adMany-poll');
     const done = await waitScan(page, /Done|failed|refused/i);
     const asked = page.dlg.seen.find(x => /armed rules/i.test(x.title || ''));
-    check('G the app dialog names the rule and the delay', asked && /ov-u1/.test(asked.message) && /1\.3 s/.test(asked.message)
+    check('G the app dialog names the rule and the delay', asked && /ov-inv1/.test(asked.message) && /1\.3 s/.test(asked.message)
           && /2\.6 s/.test(asked.message), page.dlg.seen);
     const posted = page.sent.filter(x => /\/api\/bus-scan$/.test(x.url)).map(x => JSON.parse(x.body || '{}'));
     check('G Scan anyway sends confirm_slow, the first ask did not', calls === 2 && !posted[0].confirm_slow && posted[1].confirm_slow === true, posted);

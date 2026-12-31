@@ -116,7 +116,7 @@ def test_one_edited_field_changes_that_field_and_nothing_else(tmp_path):
 
 @needs_tc
 def test_a_serial_mode_never_carries_a_host_nor_a_bridge_a_line(tmp_path):
-    # the 2026-10-20 outage (FINDINGS BANK-1020) was a mode → payload slip:
+    # a battery bank's outage (BANK-1020) was a mode → payload slip:
     # every connection the form can build for a serial or bridged mode is
     # checked here, as sent
     fixtures = json.loads(PAYLOADS.read_text())

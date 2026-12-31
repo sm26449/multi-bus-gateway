@@ -1,0 +1,265 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "eastron_sdm230",
+    "name": "Eastron SDM230-Modbus (1-phase)",
+    "vendor": "Eastron",
+    "model": "SDM230-Modbus / SDM230-Modbus MID",
+    "kind": "meter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Eastron SDM230-Modbus single-phase energy meter, direct connection. INPUT registers (FC04), 32-bit floats, high word first. The maker numbers the registers 3xxxx from 1: address = register - 30001 (register 30013, active power, is address 0x000C). Energy is kept by the meter in kWh and kvarh and given here in Wh and varh. The maker allows at most 40 values (80 registers) in one read. Connection: RS485, two wires; the address, baud rate and parity are set with the button of the meter or by Modbus. Address 1 and 2400 baud are the factory values of the protocol document; some deliveries come at 9600, so read both on the display. The SDM220 and SDM120 are other meters: use eastron_sdm120 for the SDM120. Read-only.",
+    "source_document": "Eastron, SDM230Modbus Protocol V1.3 (https://d320a1b4.delivery.rocketcdn.me/wp-content/uploads/2023/10/sdm230-2t-mid-energiemeters-eastron-en-pro-modbus-2023.pdf); cross-read, every register, against volkszaehler/mbmd meters/rs485/sdm230.go (https://github.com/volkszaehler/mbmd/blob/master/meters/rs485/sdm230.go).",
+    "protocol": {
+      "line": {
+        "baudrate": 2400,
+        "parity": "N",
+        "bytesize": 8,
+        "stopbits": 1
+      },
+      "transports": [
+        "rtu",
+        "tcp"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 1,
+      "max_registers_per_read": 80,
+      "master_hint": "Often the grid meter of an inverter or a battery system, which then polls it: if one does, add this meter Listen-only."
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 5,
+        "description": "voltage, current, active power, frequency"
+      },
+      "normal": {
+        "interval": 10,
+        "description": "the other measured values"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy counters"
+      }
+    },
+    "categories": {
+      "voltage": {
+        "label": "Voltage",
+        "order": 1
+      },
+      "current": {
+        "label": "Current",
+        "order": 2
+      },
+      "power": {
+        "label": "Power",
+        "order": 3
+      },
+      "power_factor": {
+        "label": "Power factor",
+        "order": 4
+      },
+      "frequency": {
+        "label": "Frequency",
+        "order": 5
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 6
+      }
+    },
+    "canonical": true,
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the meter's own display before you rely on them."
+      },
+      {
+        "level": "info",
+        "text": "The total energy counters follow the measurement mode set on the meter: in the factory mode total = import + export, in the other modes import only or import - export. With export on site, use the import and export counters.",
+        "fields": [
+          "energy_active_total",
+          "energy_reactive_total"
+        ]
+      },
+      {
+        "level": "info",
+        "text": "No answer at 2400 baud: read the baud rate and the parity on the display of the meter and set the same on the connection."
+      }
+    ],
+    "registers": [
+      {
+        "address": 0,
+        "name": "voltage_l1_n",
+        "label": "Voltage L1-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 30001 (address 0x0000). Line to neutral voltage."
+      },
+      {
+        "address": 6,
+        "name": "current_l1",
+        "label": "Current L1",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 30007 (address 0x0006). Current."
+      },
+      {
+        "address": 12,
+        "name": "power_active_total",
+        "label": "Active power total",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 30013 (address 0x000C). Active power, + = imported, - = exported."
+      },
+      {
+        "address": 18,
+        "name": "power_apparent_total",
+        "label": "Apparent power total",
+        "unit": "VA",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 30019 (address 0x0012). Apparent power."
+      },
+      {
+        "address": 24,
+        "name": "power_reactive_total",
+        "label": "Reactive power total",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 30025 (address 0x0018). Reactive power."
+      },
+      {
+        "address": 30,
+        "name": "power_factor_total",
+        "label": "Power factor total",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 30031 (address 0x001E). Power factor."
+      },
+      {
+        "address": 70,
+        "name": "frequency",
+        "label": "Frequency",
+        "unit": "Hz",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "frequency",
+        "poll_group": "fast",
+        "description": "Register 30071 (address 0x0046). Frequency."
+      },
+      {
+        "address": 72,
+        "name": "energy_active_import",
+        "label": "Active energy import",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 30073 (address 0x0048). Imported active energy, kWh on the meter.",
+        "monotonic": true
+      },
+      {
+        "address": 74,
+        "name": "energy_active_export",
+        "label": "Active energy export",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 30075 (address 0x004A). Exported active energy, kWh on the meter.",
+        "monotonic": true
+      },
+      {
+        "address": 76,
+        "name": "energy_reactive_import",
+        "label": "Reactive energy import",
+        "unit": "varh",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 30077 (address 0x004C). Imported reactive energy, kvarh on the meter.",
+        "monotonic": true
+      },
+      {
+        "address": 78,
+        "name": "energy_reactive_export",
+        "label": "Reactive energy export",
+        "unit": "varh",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 30079 (address 0x004E). Exported reactive energy, kvarh on the meter.",
+        "monotonic": true
+      },
+      {
+        "address": 342,
+        "name": "energy_active_total",
+        "label": "Active energy total",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 30343 (address 0x0156). Total active energy, kWh on the meter; what it adds up depends on the measurement mode of the meter."
+      },
+      {
+        "address": 344,
+        "name": "energy_reactive_total",
+        "label": "Reactive energy total",
+        "unit": "varh",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 30345 (address 0x0158). Total reactive energy, kvarh on the meter; what it adds up depends on the measurement mode of the meter."
+      }
+    ]
+  }
+}

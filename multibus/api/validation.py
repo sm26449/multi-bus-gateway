@@ -415,6 +415,8 @@ class DeviceValidator:
                 errors.append("id: cannot be changed after creation")
             if not existing_id and registry.has(did):
                 errors.append(f"id: '{did}' already exists")
+            elif did == 'drm' and existing_id is None:
+                errors.append("id: 'drm' is the grid operator's order in formulas (drm.export_limit_w) — choose another")
             elif did == 'test' and existing_id is None:
                 errors.append("id: 'test' is an address of the API itself — choose another")
             if not existing_id:

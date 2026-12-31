@@ -1,0 +1,510 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "eastron_sdm72",
+    "name": "Eastron SDM72D-M V2 (3-phase)",
+    "vendor": "Eastron",
+    "model": "SDM72D-M V2 (SDM72D-M-2, SDM72DM-V2)",
+    "kind": "meter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Eastron SDM72D-M version 2 three-phase energy meter, direct connection up to 100 A. INPUT registers (FC04), 32-bit floats, high word first. The maker numbers the registers 3xxxx from 1: address = register - 30001 (register 30053, total active power, is address 0x0034). Energy is kept by the meter in kWh and kvarh and given here in Wh and varh. At most 30 values (60 registers) in one read. Connection: RS485, factory settings address 1, 9600 baud, no parity, 1 stop bit. Only for version 2: the first SDM72D-M (without V2) answers only total power, total, import and export energy at the same addresses, and its other registers do not exist. Read-only.",
+    "source_document": "Eastron, SDM72D-M-2 User Manual V1.1.1, 2023 (https://xn--stromzhler-v5a.eu/media/5f/b6/aa/1696582672/sdm72dm-v2.pdf); cross-read against volkszaehler/mbmd meters/rs485/sdm72v2.go (https://github.com/volkszaehler/mbmd/blob/master/meters/rs485/sdm72v2.go) and, for the line voltages, the average voltage and the neutral current, the register list at https://episensor.com/devices/eastron-sdm72dm-v2.",
+    "protocol": {
+      "line": {
+        "baudrate": 9600,
+        "parity": "N",
+        "bytesize": 8,
+        "stopbits": 1
+      },
+      "transports": [
+        "rtu",
+        "tcp"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 1,
+      "max_registers_per_read": 60,
+      "master_hint": "Often the grid meter of an inverter or a battery system, which then polls it: if one does, add this meter Listen-only."
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 5,
+        "description": "voltage, current, active power, frequency"
+      },
+      "normal": {
+        "interval": 10,
+        "description": "the other measured values"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy counters"
+      }
+    },
+    "categories": {
+      "voltage": {
+        "label": "Voltage",
+        "order": 1
+      },
+      "current": {
+        "label": "Current",
+        "order": 2
+      },
+      "power": {
+        "label": "Power",
+        "order": 3
+      },
+      "power_factor": {
+        "label": "Power factor",
+        "order": 4
+      },
+      "frequency": {
+        "label": "Frequency",
+        "order": 5
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 6
+      }
+    },
+    "canonical": true,
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the meter's own display before you rely on them."
+      },
+      {
+        "level": "warning",
+        "text": "Check that the front of the meter says V2 (or SDM72D-M-2). The first SDM72D-M has only total power and three energy counters: this template does not suit it."
+      },
+      {
+        "level": "info",
+        "text": "The total active energy is import + export. With export on site, use the import and export counters.",
+        "fields": [
+          "energy_active_total"
+        ]
+      }
+    ],
+    "registers": [
+      {
+        "address": 0,
+        "name": "voltage_l1_n",
+        "label": "Voltage L1-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 30001 (address 0x0000). Phase to neutral voltage."
+      },
+      {
+        "address": 2,
+        "name": "voltage_l2_n",
+        "label": "Voltage L2-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 30003 (address 0x0002). Phase to neutral voltage."
+      },
+      {
+        "address": 4,
+        "name": "voltage_l3_n",
+        "label": "Voltage L3-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 30005 (address 0x0004). Phase to neutral voltage. The table of the manual leaves this line out; the address is from the other sources and fits its neighbours."
+      },
+      {
+        "address": 6,
+        "name": "current_l1",
+        "label": "Current L1",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 30007 (address 0x0006). Phase current."
+      },
+      {
+        "address": 8,
+        "name": "current_l2",
+        "label": "Current L2",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 30009 (address 0x0008). Phase current."
+      },
+      {
+        "address": 10,
+        "name": "current_l3",
+        "label": "Current L3",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 30011 (address 0x000A). Phase current."
+      },
+      {
+        "address": 12,
+        "name": "power_active_l1",
+        "label": "Active power L1",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 30013 (address 0x000C). Phase active power, + = imported, - = exported."
+      },
+      {
+        "address": 14,
+        "name": "power_active_l2",
+        "label": "Active power L2",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 30015 (address 0x000E). Phase active power, + = imported, - = exported."
+      },
+      {
+        "address": 16,
+        "name": "power_active_l3",
+        "label": "Active power L3",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 30017 (address 0x0010). Phase active power, + = imported, - = exported."
+      },
+      {
+        "address": 18,
+        "name": "power_apparent_l1",
+        "label": "Apparent power L1",
+        "unit": "VA",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 30019 (address 0x0012). Phase apparent power."
+      },
+      {
+        "address": 20,
+        "name": "power_apparent_l2",
+        "label": "Apparent power L2",
+        "unit": "VA",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 30021 (address 0x0014). Phase apparent power."
+      },
+      {
+        "address": 22,
+        "name": "power_apparent_l3",
+        "label": "Apparent power L3",
+        "unit": "VA",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 30023 (address 0x0016). Phase apparent power."
+      },
+      {
+        "address": 24,
+        "name": "power_reactive_l1",
+        "label": "Reactive power L1",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 30025 (address 0x0018). Phase reactive power."
+      },
+      {
+        "address": 26,
+        "name": "power_reactive_l2",
+        "label": "Reactive power L2",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 30027 (address 0x001A). Phase reactive power."
+      },
+      {
+        "address": 28,
+        "name": "power_reactive_l3",
+        "label": "Reactive power L3",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 30029 (address 0x001C). Phase reactive power."
+      },
+      {
+        "address": 30,
+        "name": "power_factor_l1",
+        "label": "Power factor L1",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 30031 (address 0x001E). Phase power factor; its sign shows the direction of the current."
+      },
+      {
+        "address": 32,
+        "name": "power_factor_l2",
+        "label": "Power factor L2",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 30033 (address 0x0020). Phase power factor; its sign shows the direction of the current."
+      },
+      {
+        "address": 34,
+        "name": "power_factor_l3",
+        "label": "Power factor L3",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 30035 (address 0x0022). Phase power factor; its sign shows the direction of the current."
+      },
+      {
+        "address": 42,
+        "name": "voltage_ln_avg",
+        "label": "Voltage L-N average",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Register 30043 (address 0x002A). Average phase to neutral voltage."
+      },
+      {
+        "address": 52,
+        "name": "power_active_total",
+        "label": "Active power total",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 30053 (address 0x0034). Total active power, + = imported, - = exported."
+      },
+      {
+        "address": 56,
+        "name": "power_apparent_total",
+        "label": "Apparent power total",
+        "unit": "VA",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 30057 (address 0x0038). Total apparent power."
+      },
+      {
+        "address": 60,
+        "name": "power_reactive_total",
+        "label": "Reactive power total",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 30061 (address 0x003C). Total reactive power."
+      },
+      {
+        "address": 62,
+        "name": "power_factor_total",
+        "label": "Power factor total",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 30063 (address 0x003E). Total power factor; its sign shows the direction of the current."
+      },
+      {
+        "address": 70,
+        "name": "frequency",
+        "label": "Frequency",
+        "unit": "Hz",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "frequency",
+        "poll_group": "fast",
+        "description": "Register 30071 (address 0x0046). Frequency."
+      },
+      {
+        "address": 72,
+        "name": "energy_active_import",
+        "label": "Active energy import",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 30073 (address 0x0048). Imported active energy, kWh on the meter.",
+        "monotonic": true
+      },
+      {
+        "address": 74,
+        "name": "energy_active_export",
+        "label": "Active energy export",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 30075 (address 0x004A). Exported active energy, kWh on the meter.",
+        "monotonic": true
+      },
+      {
+        "address": 200,
+        "name": "voltage_l1_l2",
+        "label": "Voltage L1-L2",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Register 30201 (address 0x00C8). Line voltage."
+      },
+      {
+        "address": 202,
+        "name": "voltage_l2_l3",
+        "label": "Voltage L2-L3",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Register 30203 (address 0x00CA). Line voltage."
+      },
+      {
+        "address": 204,
+        "name": "voltage_l3_l1",
+        "label": "Voltage L3-L1",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Register 30205 (address 0x00CC). Line voltage."
+      },
+      {
+        "address": 224,
+        "name": "current_n",
+        "label": "Neutral current",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 1,
+        "category": "current",
+        "poll_group": "normal",
+        "description": "Register 30225 (address 0x00E0). Neutral current."
+      },
+      {
+        "address": 342,
+        "name": "energy_active_total",
+        "label": "Active energy total",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 30343 (address 0x0156). Total active energy (import + export), kWh on the meter.",
+        "monotonic": true
+      },
+      {
+        "address": 344,
+        "name": "energy_reactive_total",
+        "label": "Reactive energy total",
+        "unit": "varh",
+        "data_type": "float",
+        "register_type": "input",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 30345 (address 0x0158). Total reactive energy, kvarh on the meter; the manual does not say what it adds up."
+      }
+    ]
+  }
+}

@@ -27,25 +27,25 @@ def test_a_queued_write_of_a_rule_that_leaves_armed_is_never_sent(tmp_path):
     rt._writer('pv-u1').submit(gate.wait, 10)            # the device's writer is busy
     _wants_70(app, clock, rt)
     assert rt._inflight_for('pv-u1')                      # the 70 % waits behind it
-    assert client.post('/api/rules/ov-u1/mode', json={'mode': 'shadow'}).status_code == 200
+    assert client.post('/api/rules/ov-inv1/mode', json={'mode': 'shadow'}).status_code == 200
     gate.set()
     assert rt.wait_released(10)
     rt._settle()
     # the 70 % never reached the device; the release put it back to safe
     assert [w[1][0] for w in inv.writes] == [10000]
-    assert any(r.get('result') == 'cancelled' for r in rt.decisions['ov-u1'])
+    assert any(r.get('result') == 'cancelled' for r in rt.decisions['ov-inv1'])
 
 
 @needs_tc
 def test_a_write_waiting_for_the_bus_asks_its_rule_first(tmp_path):
     inv = _Inverter(sf=-2)
     cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': inv}, mode='armed')
-    (dev, cl), = rt._targets(rt.rules['ov-u1'])
-    code, res = rt._run_command(dev, cl, 'power_limit', {'value': 70}, who='rule ov-u1', ip='-',
-                                via='rule:ov-u1', still_wanted=lambda: False)
+    (dev, cl), = rt._targets(rt.rules['ov-inv1'])
+    code, res = rt._run_command(dev, cl, 'power_limit', {'value': 70}, who='rule ov-inv1', ip='-',
+                                via='rule:ov-inv1', still_wanted=lambda: False)
     assert res['status'] == 'cancelled' and code == 409 and not inv.writes
-    code, res = rt._run_command(dev, cl, 'power_limit', {'value': 70}, who='rule ov-u1', ip='-',
-                                via='rule:ov-u1', still_wanted=lambda: True)
+    code, res = rt._run_command(dev, cl, 'power_limit', {'value': 70}, who='rule ov-inv1', ip='-',
+                                via='rule:ov-inv1', still_wanted=lambda: True)
     assert res['status'] == 'success' and inv.writes[-1][1][0] == 7000
 
 
@@ -55,12 +55,12 @@ def test_a_rule_left_on_hold_still_drops_its_queued_write(tmp_path):
     # after the operator stopped it either
     inv = _Inverter(sf=-2)
     cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': inv}, mode='armed')
-    body = {**rt.raw['ov-u1'], 'on_disable': 'hold'}
-    assert client.put('/api/rules/ov-u1', json=body).status_code == 200
+    body = {**rt.raw['ov-inv1'], 'on_disable': 'hold'}
+    assert client.put('/api/rules/ov-inv1', json=body).status_code == 200
     gate = threading.Event()
     rt._writer('pv-u1').submit(gate.wait, 10)
     _wants_70(app, clock, rt)
-    assert client.put('/api/rules/ov-u1', json={**body, 'enabled': False}).status_code == 200
+    assert client.put('/api/rules/ov-inv1', json={**body, 'enabled': False}).status_code == 200
     gate.set()
     rt._writer('pv-u1').submit(lambda: None).result(10)  # the writer has drained
     rt._settle()
@@ -94,7 +94,7 @@ def test_a_rule_that_leaves_armed_while_a_tick_still_evaluates_it_writes_nothing
     rt._writer('pv-u1').submit(lambda: None).result(10)
     rt._settle()
     assert inv.writes == []
-    assert any(r.get('result') == 'cancelled' for r in rt.decisions['ov-u1'])
+    assert any(r.get('result') == 'cancelled' for r in rt.decisions['ov-inv1'])
 
 
 @needs_tc
@@ -125,8 +125,8 @@ def test_disarmed_and_armed_again_the_new_want_lands(tmp_path):
     gate = threading.Event()
     rt._writer('pv-u1').submit(gate.wait, 10)
     _wants_70(app, clock, rt)
-    assert client.post('/api/rules/ov-u1/mode', json={'mode': 'shadow'}).status_code == 200
-    assert client.post('/api/rules/ov-u1/mode', json={'mode': 'armed'}).status_code == 200
+    assert client.post('/api/rules/ov-inv1/mode', json={'mode': 'shadow'}).status_code == 200
+    assert client.post('/api/rules/ov-inv1/mode', json={'mode': 'armed'}).status_code == 200
     gate.set()
     assert rt.wait_released(10)
     _wants_70(app, clock, rt)
@@ -154,7 +154,7 @@ def test_a_write_cancelled_by_a_disarm_and_rearm_within_one_tick_is_sent_again(t
     _wants_70(app, clock, rt)
     rt._writer('pv-u1').submit(lambda: None).result(10)
     rt._settle()
-    assert inv.writes == [] and rt.states[('ov-u1', 'pv-u1')].pending
+    assert inv.writes == [] and rt.states[('ov-inv1', 'pv-u1')].pending
     clock.t += 30                                       # at the rate limit, as a failed write — not after reassert_s
     _wants_70(app, clock, rt)
     rt._writer('pv-u1').submit(lambda: None).result(10)

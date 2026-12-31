@@ -313,6 +313,13 @@
 #devTplModal .tpl-table tr > :last-child { position: sticky; right: 0; }
 #devTplModal .tpl-table tr > td:last-child { background: var(--bg-secondary); }
 #devTplModal .tpl-table tr > th:last-child { background: var(--bg-tertiary); }
+/* on a phone what is kept in sight is which register the row is, its first column (MF-9) */
+@media (max-width: 768px) {
+    #devTplModal .tpl-table tr > :last-child { position: static; }
+    #devTplModal .tpl-table tr > :first-child { position: sticky; left: 0; z-index: 1; box-shadow: 1px 0 0 var(--border); }
+    #devTplModal .tpl-table tr > td:first-child { background: var(--bg-secondary); }
+    #devTplModal .tpl-table tr > th:first-child { background: var(--bg-tertiary); z-index: 2; }
+}
 /* selects (type / FC) must never truncate their shortest option */
 #devTplModal select.tpl-cell { min-width: 62px; }
 #devTplModal select.tpl-cell[data-f="data_type"] { min-width: 86px; }
@@ -538,6 +545,8 @@
 .reg-table th.reg-tick, .reg-table td.reg-tick { width: 34px; padding-right: 0; }
 .reg-table td.reg-tick input { width: 16px; height: 16px; cursor: pointer; }
 .reg-table th.num, .reg-table td.num { text-align: right; white-space: nowrap; }
+/* a tablet: a value in words takes a second line, so that the table keeps to the page (UI-820-1) */
+@media (max-width: 1000px) { .reg-table td.value { white-space: normal; min-width: 150px; } }
 .reg-table .reg-age { color: var(--text-tertiary); font-size: 12px; margin-left: 4px; }
 .reg-table .reg-interval { white-space: nowrap; color: var(--text-secondary); }
 .reg-lock { color: var(--text-tertiary); padding: 0 6px; }

@@ -41,7 +41,7 @@ def test_polar_day_and_night_give_an_elevation():
 def places():
     ex.set_place_provider(lambda p: {'site': PARIS, 'pv': PARIS}.get(p),
                           lambda: {'site', 'pv', 'umg512'})
-    ex.set_attr_provider(lambda t, c, f: {('umg512', 'grid_connection', 'max_export_kw'): 45,
+    ex.set_attr_provider(lambda t, c, f: {('umg512', 'grid_connection', 'max_export_kw'): 100,
                                           ('umg512', 'grid_connection', 'role'): 'connection_point'}.get((t, c, f)))
     yield
     ex.set_place_provider(None, None)
@@ -83,7 +83,7 @@ def test_places_and_attributes_are_checked_on_save(places):
 
 def test_attr_reads_a_number_and_text_is_no_value(places):
     assert _ev('attr("umg512", "grid_connection", "max_export_kw") * 1000 + p',
-               {'p': -42000}) == 3000                       # 3 kW of room under the cap
+               {'p': -97000}) == 3000                       # 3 kW of room under the cap
     with pytest.raises(ex.MissingValue):
         _ev('attr("umg512", "grid_connection", "role")')
     with pytest.raises(ex.MissingValue):

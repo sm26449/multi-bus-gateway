@@ -31,8 +31,8 @@ PORT = 15022
 VALUES_BY_ADDR = {
     0x0028: -20049.0,    # total power W
     0x0033: 49.99,       # frequency Hz
-    0x0034: 87992.0,     # forward (import) energy Wh
-    0x004e: 27913246.0,  # reverse (export) energy Wh
+    0x0034: 75990.0,     # forward (import) energy Wh
+    0x004e: 31490512.0,  # reverse (export) energy Wh
     0x0000: 239.1, 0x0002: 238.2, 0x0004: 238.0,        # V L1-3
     0x000c: 27.96, 0x000e: 28.3, 0x0010: 28.1,          # A L1-3
     0x0012: -6659.0, 0x0014: -6716.0, 0x0016: -6656.0,  # W L1-3
@@ -71,7 +71,7 @@ def test_em24_conformance():
         assert abs(got['L1_V'] - 239.1) < 0.2
         assert abs(got['L1_A'] - 27.96) < 0.01
         assert abs(got['L1_W'] - (-6659.0)) < 0.5
-        assert abs(got['energy_export_kWh'] - 27913.246) < 0.2   # Wh->kWh*10 scale
+        assert abs(got['energy_export_kWh'] - 31490.512) < 0.2   # Wh->kWh*10 scale
     finally:
         vm.stop()
 

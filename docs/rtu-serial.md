@@ -62,7 +62,7 @@ kind (USB, RS-485 HAT, board UART), its model and one state:
 | Console | the kernel console or a getty | hidden (`?all=1` shows it) |
 
 A port is matched to the container's `/dev` by its device number
-(`major:minor`), not by its name: a udev alias node (`/dev/ttyFRONIUS`) or a
+(`major:minor`), not by its name: a udev alias node (`/dev/ttyMETER`) or a
 renamed mapping (`/dev/ttyUSB1:/dev/ttyUSB0`) is the port it really is, and
 the picker stores the path the container has it under — the
 `/dev/serial/by-id` link when the container sees one, else its own node,
@@ -172,7 +172,7 @@ device; **Edit bus line…** changes the bridge port and its devices together
 Each port gets a stable key, so its TCP port survives replug/restart:
 
 - **Preferred:** the adapter's unique USB serial (FTDI, CP210x, branded) — e.g.
-  `B0045K08`.
+  `B0012345`.
 - **Fallback (no serial):** cheap CH340 clones report no serial number, so the
   bridge keys them by **physical USB port-path** (e.g. `1a86:7523@1-1`). That is
   stable *as long as you don't move the cable to a different USB port*. If you
@@ -209,7 +209,7 @@ Before every fresh connection to the bridge, the gateway asks the bridge's
 
 - **The same one:** it connects.
 - **Another one, or none:** the device is **not read** — nor written — and
-  the Devices page says so: *"its adapter B0045K08 is now on :7005"* or *"…
+  the Devices page says so: *"its adapter B0012345 is now on :7005"* or *"…
   is missing"*. **Follow the adapters** re-points every moved bus of that
   bridge in one go (two swapped buses swap), and the devices restart on the
   right bus.

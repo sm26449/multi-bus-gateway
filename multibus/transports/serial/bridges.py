@@ -76,6 +76,25 @@ def load_types(directory: Path = TYPES_DIR) -> Dict[str, Dict[str, Any]]:
 TYPES = load_types()
 
 
+def _release(version: Any) -> Optional[tuple]:
+    m = re.match(r"v?(\d+)\.(\d+)\.(\d+)", str(version or "").strip())
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def update_for(bridge_type: Any, version: Any, types: Dict[str, Dict] = None) -> Optional[Dict[str, str]]:
+    """``{running, needed}`` when a bridge runs code older than the last change
+    of the bridge itself, else None.
+
+    ``needed`` is the type's ``current_since``, not this gateway's version: most
+    releases change nothing in the bridge, and those must not ask for an update.
+    A build without a release number ("dev") is never called old."""
+    needed = str(((TYPES if types is None else types).get(bridge_type) or {}).get("current_since") or "")
+    have, want = _release(version), _release(needed)
+    if not have or not want or have >= want:
+        return None
+    return {"running": str(version), "needed": needed}
+
+
 # ── a bridge's control API (our serial bridge: serial_config "api") ─────────
 class BridgeApiError(Exception):
     """A call to a bridge's control API failed: ``status`` is the bridge's

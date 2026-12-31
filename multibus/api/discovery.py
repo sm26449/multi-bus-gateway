@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from typing import Dict, List
 
 from multibus.catalog.device_kind import attribute_kind as _attribute_kind
 from multibus.catalog.device_template import mppt_count_of as _mppt_count_of
 from multibus.catalog.device_types import meter_only_model as _meter_only_model
 from multibus.core.config import store_key
+from multibus.core.config.register_files import row_id
 
 logger = logging.getLogger("multibus.api")  # preserve caplog logger name
 
@@ -120,8 +122,10 @@ class DiscoveryService:
                 if getattr(r, 'register_type', 'holding') != 'holding':
                     continue
                 rule = _write_rule(d, r.address, 'holding')
-                if rule is None or not rule.writable:
+                if rule is None or not rule.writable or rule.name != getattr(r, 'name', ''):
                     continue
+                if not config.is_writing_row(d, r):
+                    continue          # another source's row at an address the writer has too (HA-SRC-1)
                 # advertise only what the write handler would accept:
                 # a scale_from or command-fronted register writes
                 # THROUGH its command, so without an enabled HA-faced
@@ -148,6 +152,12 @@ class DiscoveryService:
 
         def _discovery_regs(d) -> List:
             regs = config.unit_registers(d)     # all of the unit's sources, one entry per name
+            if len(d.sources or []) > 1:
+                # a row the writer reads too is announced as the writer's own: its options are what is written
+                # (the topic stays that of the source the unit is read by first: it is where the value is published)
+                mine = config.writing_rows(d)
+                regs = [replace(mine[row_id(r)], mqtt_topic=r.mqtt_topic, mqtt_enabled=r.mqtt_enabled)
+                        if row_id(r) in mine else r for r in regs]
             # derived measurements (status/text, status/alarm, …) are entities too
             return regs + [e['_reg'] for e in calc_engine.store.get(d.id, []) if e.get('_reg') is not None]
 
@@ -195,7 +205,7 @@ class DiscoveryService:
                         logger.warning(f"device discovery publish failed: {e}")
             # the controller's command topics follow the same lifecycle (the
             # function is defined further down; at boot it runs itself once)
-            for _hook in ('command_topics', 'vbms_command_topics', 'rules_reload'):
+            for _hook in ('command_topics', 'vbms_command_topics', 'rules_reload', 'quick_topics'):
                 fn = _late_hooks.get(_hook)
                 if fn is None:
                     continue

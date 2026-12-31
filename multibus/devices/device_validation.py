@@ -24,9 +24,9 @@ def _vmap_mode(conn) -> str:
     return str(raw or 'poll').lower()
 
 
-# a serial line named where a network address goes: "/dev/ttySEPLOS" as a TCP
-# host opened a socket to "/dev/ttySEPLOS:502" and the bank went dark
-# (2026-10-20, FINDINGS BANK-1020)
+# a serial line named where a network address goes: "/dev/ttyBANK" as a TCP
+# host opened a socket to "/dev/ttyBANK:502" and the bank went dark
+# (BANK-1020)
 _SERIAL_PATH_RE = re.compile(r'^(?:/|\\\\\.\\|COM\d+$|tty[A-Za-z]*\d+$)', re.I)
 
 

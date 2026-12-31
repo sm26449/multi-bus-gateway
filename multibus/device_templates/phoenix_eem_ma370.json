@@ -1,0 +1,241 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "phoenix_eem_ma370",
+    "name": "Phoenix Contact EMpro EEM-MA370 / MA371 (3-phase)",
+    "vendor": "Phoenix Contact",
+    "model": "EEM-MA370, EEM-MA371, EEM-MB370",
+    "kind": "meter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Phoenix Contact EMpro three-phase energy meters EEM-MA370, EEM-MA371 and EEM-MB370. HOLDING registers (FC03; FC04 gives the same), 32-bit floats with the LOW word first. The register numbers are the addresses sent on the bus: nothing is converted (32790 is 0x8016). Values are in V, A, W, Hz and Wh, on the primary side of the current transformers set in the meter. Connection: Modbus TCP on port 502; in the web page of the meter Modbus TCP must be enabled and the compatibility mode disabled. The -R versions also have Modbus RTU: take the serial settings from the meter. Phoenix Contact's own register table could not be opened for this template: the registers come from other published sources, and only those on which independent sources agree are here. The maker's online help confirms the function codes, the word order, the frequency (32780) and the total active power (32790). Read-only.",
+    "source_document": "No register table of the maker; other published sources: OpenEMS PhoenixContactMeterImpl, written for the EEM-MB370 (https://github.com/OpenEMS/openems/tree/develop/io.openems.edge.meter.phoenixcontact), the register layout of the EEM-MA/MB3xx at https://docs.smart-stuff.nl/koppelingen/modbus-rtu-tcp/phoenix-eem-mx3xx, and https://episensor.com/devices/phoenix-contact-eem-ma370 (frequency, total active power, function codes and word order). Also the user manual of the Xemex smart connect, which imitates the EEM-MA370 (https://pimassetsprdst.blob.core.windows.net/assets/apc_Original/84/13/154058413.pdf), for every register except the frequency; and the online help of Phoenix Contact for the word order, the function codes, 32780 and 32790 (https://www.phoenixcontact.com/empro-help/rm/tasks/Communication/Data_types_and_registers.htm, https://www.phoenixcontact.com/empro-help/pm/tasks/Network%20settings/Modbus/Modbus_mapping.htm). Connection: https://voltmasters.io/en/docs/device-integrations/energy-meters/phoenix-contact/.",
+    "protocol": {
+      "transports": [
+        "tcp",
+        "rtu"
+      ],
+      "byte_order": "little",
+      "default_unit_id": 1,
+      "max_registers_per_read": 60,
+      "master_hint": "Often the grid meter of an inverter or a battery system, which then polls it: if one does, add this meter Listen-only."
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 5,
+        "description": "voltage, current, active power, frequency"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy counters"
+      }
+    },
+    "categories": {
+      "voltage": {
+        "label": "Voltage",
+        "order": 1
+      },
+      "current": {
+        "label": "Current",
+        "order": 2
+      },
+      "power": {
+        "label": "Power",
+        "order": 3
+      },
+      "frequency": {
+        "label": "Frequency",
+        "order": 5
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 6
+      }
+    },
+    "canonical": true,
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: the register table of the maker could not be opened. The registers come from other published sources (open source drivers and devices that imitate this meter). Not yet tried on a device. Compare the first values with the meter's own display before you rely on them."
+      },
+      {
+        "level": "info",
+        "text": "All values absurdly large or tiny: the word order or the compatibility mode of the meter is different. Disable the compatibility mode in its web page."
+      }
+    ],
+    "registers": [
+      {
+        "address": 32774,
+        "name": "voltage_l1_n",
+        "label": "Voltage L1-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 32774 (0x8006). Phase to neutral voltage."
+      },
+      {
+        "address": 32776,
+        "name": "voltage_l2_n",
+        "label": "Voltage L2-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 32776 (0x8008). Phase to neutral voltage."
+      },
+      {
+        "address": 32778,
+        "name": "voltage_l3_n",
+        "label": "Voltage L3-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 32778 (0x800A). Phase to neutral voltage."
+      },
+      {
+        "address": 32780,
+        "name": "frequency",
+        "label": "Frequency",
+        "unit": "Hz",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "frequency",
+        "poll_group": "fast",
+        "description": "Register 32780 (0x800C). Frequency."
+      },
+      {
+        "address": 32782,
+        "name": "current_l1",
+        "label": "Current L1",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 32782 (0x800E). Phase current."
+      },
+      {
+        "address": 32784,
+        "name": "current_l2",
+        "label": "Current L2",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 32784 (0x8010). Phase current."
+      },
+      {
+        "address": 32786,
+        "name": "current_l3",
+        "label": "Current L3",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 32786 (0x8012). Phase current."
+      },
+      {
+        "address": 32790,
+        "name": "power_active_total",
+        "label": "Active power total",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 32790 (0x8016). Total active power, + = imported, - = exported."
+      },
+      {
+        "address": 32798,
+        "name": "power_active_l1",
+        "label": "Active power L1",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 32798 (0x801E). Phase active power, + = imported, - = exported."
+      },
+      {
+        "address": 32800,
+        "name": "power_active_l2",
+        "label": "Active power L2",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 32800 (0x8020). Phase active power, + = imported, - = exported."
+      },
+      {
+        "address": 32802,
+        "name": "power_active_l3",
+        "label": "Active power L3",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 32802 (0x8022). Phase active power, + = imported, - = exported."
+      },
+      {
+        "address": 33024,
+        "name": "energy_active_import",
+        "label": "Active energy import",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 33024 (0x8100). Imported active energy, Wh.",
+        "monotonic": true
+      },
+      {
+        "address": 33030,
+        "name": "energy_active_export",
+        "label": "Active energy export",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 33030 (0x8106). Exported active energy, Wh.",
+        "monotonic": true
+      }
+    ]
+  }
+}

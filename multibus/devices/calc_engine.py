@@ -46,7 +46,7 @@ from typing import Callable, Dict, List, Optional, Set
 
 from multibus.core import expressions
 from multibus.core.config import SelectedRegister
-from multibus.codec.value_decode import decode_register
+from multibus.codec.value_decode import decode_register, numeric_value
 
 logger = logging.getLogger(__name__)
 
@@ -259,7 +259,7 @@ class CalcEngine:
         def _index(store):
             # snapshot before iterating: a poller thread may insert a new address
             # concurrently (dict changed size during iteration otherwise)
-            return {nm: (it.get('value'), it.get('timestamp'),
+            return {nm: (numeric_value(it.get('value')), it.get('timestamp'),
                          it.get('mono'), it.get('interval'), expressions.ageless(it),
                          it.get('ts'))
                     for nm, it in expressions.newest_by_name(store).items()}
@@ -496,7 +496,7 @@ class CalcEngine:
                 continue              # failed validation at load() — never evaluate
             st = e['_state']
             # dt for rate/integral formulas is on the MONOTONIC clock — a wall
-            # step (NTP/chrony, e.g. the 2026-07-28 +138s jump) between two calc
+            # step (NTP/chrony, e.g. a jump of minutes) between two calc
             # runs would otherwise corrupt the derived value persisted to Influx.
             now_mono = time.monotonic()
             dt = (now_mono - st['ts_mono']) if st['ts_mono'] is not None else 0.0

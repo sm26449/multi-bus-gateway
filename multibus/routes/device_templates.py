@@ -82,12 +82,13 @@ def build(ctx) -> APIRouter:
     @r.get("/api/device-templates")
     def list_device_templates(q: Optional[str] = None, kind: Optional[str] = None,
                               protocol: Optional[str] = None, origin: Optional[str] = None,
-                              sort: Optional[str] = None, type: Optional[str] = None):  # noqa: A002
+                              sort: Optional[str] = None, type: Optional[str] = None,  # noqa: A002
+                              maturity: Optional[str] = None):
         """Template library (built-ins + user uploads) for the wizard picker.
         Optional: ``q`` (search), ``kind`` (the device kind), ``type`` (a
         device type: the templates of its built-in kind and the ones that
         list it, ADR-0027), ``protocol`` (modbus/http/mqtt), ``origin``
-        (builtin/custom) — each a comma list — and ``sort`` (name, id,
+        (builtin/custom), ``maturity`` (tried/preview) — each a comma list — and ``sort`` (name, id,
         vendor, kind, used_by; ``-`` for descending)."""
         from ..catalog.device_kind import template_kind
         used = _templates_in_use()
@@ -103,15 +104,32 @@ def build(ctx) -> APIRouter:
             s['device_kind'], s['device_kind_source'] = template_kind(t, t.id)
             rows.append((s, s['device_kind']))
         out = [s for s, _k in rows]
-        if not all(v in (None, '') for v in (q, kind, protocol, origin, sort, type)):
+        if not all(v in (None, '') for v in (q, kind, protocol, origin, sort, type, maturity)):
             from ..list_filters import FilterError, filter_templates
             try:
                 out = filter_templates(rows, q=q, kind=kind, protocol=protocol, origin=origin, sort=sort,
-                                       type=type)
+                                       type=type, maturity=maturity)
             except FilterError as err:
                 raise HTTPException(status_code=422, detail={"errors": [str(err)], "fields": err.fields})
         return {"templates": out, "load_errors": template_registry.load_errors,
                 "load_warnings": getattr(template_registry, "load_warnings", {})}
+
+    @r.get("/api/device-templates-contents")
+    def device_template_contents():
+        """What each template reads, for a search inside them: ``{id: [[name,
+        label, where]]}`` — where: the address (a number), the topic or the
+        JSON path; calculated values and commands have none (null)."""
+        out = {}
+        for t in template_registry.list():
+            rows = []
+            for reg in t.registers:
+                where = getattr(reg, 'topic', '') or getattr(reg, 'json_path', '')
+                rows.append([reg.name, reg.label or '', where or reg.address])
+            rows += [[c.name, c.label or '', None] for c in (t.calculated or [])]
+            rows += [[k, str((c or {}).get('label') or '') if isinstance(c, dict) else str(getattr(c, 'label', '') or ''), None]
+                     for k, c in (t.commands or {}).items()]
+            out[t.id] = rows
+        return {"contents": out}
 
     # a template's own revision (ADR-0030)
     edit_lock = threading.Lock()

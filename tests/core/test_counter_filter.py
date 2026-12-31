@@ -148,10 +148,10 @@ def test_the_daily_counter_holds_the_days_maximum_and_adopts_midnight():
     adopts the reset at midnight."""
     from multibus.counter_filter import DailyCounterFilter
     f = DailyCounterFilter()
-    assert f.feed(1000) == 1000 and f.feed(272810) == 272810        # a growing day
-    assert f.feed(199020) is None and f.feed(137670) is None and f.feed(125150) is None   # sunset: held
+    assert f.feed(1000) == 1000 and f.feed(240000) == 240000        # a growing day
+    assert f.feed(175080) is None and f.feed(121100) is None and f.feed(110100) is None   # sunset: held
     assert not f.just_reset
-    assert f.feed(272900) == 272900                                # a late uptick is real
+    assert f.feed(240090) == 240090                                # a late uptick is real
     assert f.feed(0) == 0 and f.just_reset                          # midnight: adopt
     assert f.feed(517) == 517 and f.feed(20000) == 20000            # the new day grows
     assert f.feed(1999) is None and f.feed(4000) is None             # dips (10 %, 20 %) are sleeping units, not a reset
@@ -171,18 +171,18 @@ class _Clock:
 
 
 def test_small_back_step_is_held_then_recovers():
-    """Prod 2026-11-14: after a 25 s stall the umg512 import counter read
-    491475.44 → 491473.06 and three coherent reads ADOPTED it as a reset;
+    """After a stall of the meter its import counter read
+    250375.44 → 250373.06 and three coherent reads ADOPTED it as a reset;
     the downstream virtual meter saw energy run backwards."""
     clk = _Clock()
     f = MonotonicFilter(reset_confirm=3, clock=clk)
-    assert f.feed(491475.44) == 491475.44
-    for v in (491473.06, 491473.10, 491473.30, 491474.0, 491475.0):
+    assert f.feed(250375.44) == 250375.44
+    for v in (250373.06, 250373.10, 250373.30, 250374.0, 250375.0):
         clk.t += 5
-        assert f.feed(v) == 491475.44          # held at the last good value
+        assert f.feed(v) == 250375.44          # held at the last good value
         assert f.just_reset is False
     clk.t += 5
-    assert f.feed(491475.80) == 491475.80      # grew past it → resumes
+    assert f.feed(250375.80) == 250375.80      # grew past it → resumes
     assert f.just_reset is False
 
 
@@ -217,7 +217,7 @@ def test_recovery_restarts_the_hold_timer():
 def test_genuine_reset_to_near_zero_is_still_adopted_by_confirmation():
     clk = _Clock()
     f = MonotonicFilter(reset_confirm=3, clock=clk)
-    f.feed(491475.44)
+    f.feed(250375.44)
     assert f.feed(0.5) is None
     assert f.feed(0.6) is None
     assert f.feed(0.7) == 0.7                  # large drop, coherent → adopted
@@ -227,15 +227,15 @@ def test_genuine_reset_to_near_zero_is_still_adopted_by_confirmation():
 
 def test_small_drop_frac_zero_restores_the_read_count_rule():
     f = MonotonicFilter(reset_confirm=3, small_drop_frac=0)
-    f.feed(491475.44)
-    assert f.feed(491473.06) is None
-    assert f.feed(491473.06) is None
-    assert f.feed(491473.07) == 491473.07
+    f.feed(250375.44)
+    assert f.feed(250373.06) is None
+    assert f.feed(250373.06) is None
+    assert f.feed(250373.07) == 250373.07
 
 
 def test_umg512_template_flags_unsigned_counters_only():
-    """CNT-FLAGS-1: the reactive/apparent counters stepped back unguarded on
-    prod; the NET counters (_G_WH_SUML13, _QH[4]) are signed and legitimately
+    """CNT-FLAGS-1: the reactive/apparent counters stepped back unguarded;
+    the NET counters (_G_WH_SUML13, _QH[4]) are signed and legitimately
     fall, so they must never carry the flag (it would freeze them)."""
     import json
     from multibus.device_template import parse_template

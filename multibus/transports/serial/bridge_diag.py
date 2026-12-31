@@ -798,13 +798,12 @@ class BridgeDiag:
         if not self.is_active():
             return                                    # a standby does not touch the broker
         mqtt, _ = self.publishers()
-        if mqtt is None or not hasattr(mqtt, "publish_state"):
+        if mqtt is None or not hasattr(mqtt, "clear_topics"):
             return
-        for port in st.get("ports", {}):
-            try:
-                mqtt.publish_state(f"bridges/{bid}/{port}/health", "")
-            except Exception:  # noqa: BLE001
-                pass
+        try:                                          # one that cannot go out now stays owed (MQTT-LEFT-1)
+            mqtt.clear_topics({f"{mqtt.config.topic_prefix}/bridges/{bid}/{port}/health" for port in st.get("ports", {})})
+        except Exception:  # noqa: BLE001
+            logger.debug("bridge %s: clearing its health failed", bid, exc_info=True)
 
     # -- the views the routes serve --
     def port_view(self, bridge_id: str, port: int) -> Optional[Dict[str, Any]]:

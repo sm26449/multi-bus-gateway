@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from multibus.codec.encoder import RegisterEncoder
 from multibus.codec.register_parser import RegisterParser
-from multibus.codec.value_decode import apply_corrections
+from multibus.codec.value_decode import apply_corrections, numeric_value, parse_hhmm, scale_exponent
 
 
 # ── expressions: literal · ${param} · one if · one arithmetic op ────────────
@@ -227,6 +227,49 @@ def assign_channels(defs: Dict[str, CommandDef]) -> Dict[str, str]:
     return ids
 
 
+def take_value(name: str, p: ParamDef, val: Any) -> Any:
+    """One value as the parameter takes it: a number, within its bounds. Raises ValueError with the reason."""
+    if p.format == 'hhmm':
+        val = parse_hhmm(val)                     # "05:55" is 555
+    try:
+        val = float(val)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be a number")
+    if val != val or val in (float('inf'), float('-inf')):
+        raise ValueError(f"{name} must be finite")
+    if p.min is not None and val < p.min:
+        raise ValueError(f"{name} {val:g} is below the minimum {p.min:g}")
+    if p.max is not None and val > p.max:
+        raise ValueError(f"{name} {val:g} is above the maximum {p.max:g}")
+    if p.allowed and val not in [float(x) for x in p.allowed]:
+        raise ValueError(f"{name} {val:g} is not one of {p.allowed}")
+    if float(val).is_integer():
+        val = int(val)
+    if p.format == 'hhmm' and not (isinstance(val, int) and 0 <= val <= 2359 and val % 100 < 60):
+        raise ValueError(f"{name} {val:g} is not a time as HHMM (e.g. 1830)")      # DEYE-FMT-2
+    return val
+
+
+def plain_params(cmd: CommandDef, given: Dict[str, Any]) -> Dict[str, Any]:
+    """``given`` with the command's own names and numbers, before it is sent: "05:55" is 555, "80" is 80, an
+    alias is its parameter (RULE-CLOCK-1). Nothing is added, and what the command would refuse stays as it
+    is: it is refused, with the reason, when it is sent."""
+    names = {a: n for n, p in cmd.params.items() for a in p.aliases}
+    if not any(isinstance(v, str) or k in names for k, v in given.items()):
+        return given
+    out: Dict[str, Any] = {k: v for k, v in given.items() if k not in names}
+    for n, p in cmd.params.items():
+        also = [a for a in p.aliases if a in given]
+        if also and out.get(n) is None:           # the name itself wins, then the first alias, as in normalize_params
+            out[n] = next((given[a] for a in also if given[a] is not None), None)
+        if isinstance(out.get(n), str):
+            try:
+                out[n] = take_value(n, p, out[n])
+            except ValueError:
+                pass
+    return out
+
+
 def normalize_params(cmd: CommandDef, given: Dict[str, Any]) -> Dict[str, Any]:
     """Defaults, aliases, bounds. Raises ValueError with the reason."""
     given = dict(given or {})
@@ -248,24 +291,7 @@ def normalize_params(cmd: CommandDef, given: Dict[str, Any]) -> Dict[str, Any]:
             if p.required and p.default is None:
                 raise ValueError(f"{name} is required")
             val = p.default
-        if val is not None:
-            try:
-                val = float(val)
-            except (TypeError, ValueError):
-                raise ValueError(f"{name} must be a number")
-            if val != val or val in (float('inf'), float('-inf')):
-                raise ValueError(f"{name} must be finite")
-            if p.min is not None and val < p.min:
-                raise ValueError(f"{name} {val:g} is below the minimum {p.min:g}")
-            if p.max is not None and val > p.max:
-                raise ValueError(f"{name} {val:g} is above the maximum {p.max:g}")
-            if p.allowed and val not in [float(x) for x in p.allowed]:
-                raise ValueError(f"{name} {val:g} is not one of {p.allowed}")
-            if float(val).is_integer():
-                val = int(val)
-            if p.format == 'hhmm' and not (isinstance(val, int) and 0 <= val <= 2359 and val % 100 < 60):
-                raise ValueError(f"{name} {val:g} is not a time as HHMM (e.g. 1830)")      # DEYE-FMT-2
-        out[name] = val
+        out[name] = None if val is None else take_value(name, p, val)
     return out
 
 
@@ -293,6 +319,8 @@ def parse_payload(cmd: CommandDef, payload: Any) -> Dict[str, Any]:
         try:
             return {'value': float(data)}
         except ValueError:
+            if parse_hhmm(data) is not data:
+                return {'value': data}                    # a time of day; the parameter's format reads it
             raise ValueError(f'not a number or a command object: {data[:40]!r}')
     if not isinstance(data, dict):
         raise ValueError('a command is a number or an object')
@@ -414,7 +442,7 @@ def _read_named(conn, regs, names: List[str], parser: RegisterParser, sf_names: 
                 max_read: int = 0):
     """Read every named register (plus the scale factors they need), in as
     few blocks per table (coils and discrete inputs are bits) as the device allows, and decode each.
-    Returns ({name: value}, {sf_name: raw}) or None. Holding registers go out
+    Returns ({name: value}, {sf_name: exponent or None}) or None. Holding registers go out
     as FC3, input registers as FC4 — a guard on an input register used to be
     read with FC3 and could never hold (F-14, 3.83.0)."""
     need = list(dict.fromkeys(list(names) + list(sf_names)))
@@ -446,7 +474,8 @@ def _read_named(conn, regs, names: List[str], parser: RegisterParser, sf_names: 
         return [words_at[(rtype, int(r.address) + i)] for i in range(c)]
     sf: Dict[str, Any] = {}
     for n in sf_names:
-        sf[n] = parser.parse_value(_words(n), regs[n].data_type or 'int16', nan=None)
+        # judged as the poller judges it: None when it is not available (SF-NAN-1)
+        sf[n] = scale_exponent(parser.parse_value(_words(n), regs[n].data_type or 'int16', nan=None), regs[n])
     out: Dict[str, Any] = {}
     for n in names:
         out[n] = _decode(regs[n], _words(n), parser, sf)
@@ -458,6 +487,7 @@ def _check(rule: Dict, got: Any, params: Dict[str, Any], reg: Any = None) -> Opt
     reads back as its text ("On"); a rule written with the code (1) is
     compared through the same register's states."""
     name = rule.get('read')
+    got = numeric_value(got)                             # a time of day is compared as its number
     if got is None:
         return f"{name} did not decode (missing or a sentinel)"
     if 'expect' in rule:
@@ -517,9 +547,10 @@ def _check_minmax(rule: Dict, got: Any, name) -> Optional[str]:
 
 def run_command(cmd: CommandDef, params: Dict[str, Any], conn, regs: Dict[str, Any], *,
                 byte_order: str = 'big', dry_run: bool = False, max_read: int = 0,
-                sleep: Callable[[float], None] = time.sleep) -> Dict:
+                sleep: Callable[[float], None] = time.sleep, before_send: Optional[Callable[[], None]] = None) -> Dict:
     """Guard → writes → settle → verify, with a verdict. ``regs`` is the
-    device's template map by NAME. Never raises for a device's misbehaviour;
+    device's template map by NAME. ``before_send`` is called once, when all checks
+    passed and the first frame is about to go. Never raises for a device's misbehaviour;
     a bad definition raises ValueError (that is the operator's to fix)."""
     t0 = time.monotonic()
     parser, encoder = RegisterParser(byte_order), RegisterEncoder(byte_order)
@@ -565,6 +596,8 @@ def run_command(cmd: CommandDef, params: Dict[str, Any], conn, regs: Dict[str, A
     if dry_run:
         out.update(status='dry_run', ms=round((time.monotonic() - t0) * 1000, 1))
         return out
+    if before_send is not None and frames:
+        before_send()
     sent = 0
     for fr in frames:
         if fr['type'] == 'coil':
@@ -651,12 +684,13 @@ def mqtt_payload(reg, value: Any, sf: Dict[str, Any]) -> str:
 
 
 def run_mqtt_command(cmd: CommandDef, params: Dict[str, Any], src, regs: Dict[str, Any], *,
-                     dry_run: bool = False, forbidden_topics: Optional[List[str]] = None) -> Dict:
+                     dry_run: bool = False, forbidden_topics: Optional[List[str]] = None,
+                     before_send: Optional[Callable[[], None]] = None) -> Dict:
     """Guard → (already set?) → publish → wait for the read-back, with the
     Modbus run's verdicts. ``src`` is the MQTT input source (publish, last,
     wait_for, alive, resolve_topic); ``regs`` the template's registers by
     name. ``forbidden_topics``: the gateway's own command topics — a write
-    there would be taken as a new command. Never raises for a device's
+    there would be taken as a new command. ``before_send``: as in ``run_command``. Never raises for a device's
     misbehaviour; a bad definition raises ValueError."""
     from multibus.transports.mqtt.mqtt_input import topic_matches
     t0 = time.monotonic()
@@ -741,6 +775,8 @@ def run_mqtt_command(cmd: CommandDef, params: Dict[str, Any], src, regs: Dict[st
     if dry_run:
         return done('dry_run')
     mark = getattr(src, '_seq', 0)
+    if before_send is not None and frames:
+        before_send()
     sent = 0
     for fr in frames:
         ok, err = src.publish(fr['topic'], fr['payload'])

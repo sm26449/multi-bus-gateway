@@ -122,12 +122,12 @@ def test_real_gx_payloads_decode(gx):
     """As the GX sends them: a setting carries min/max next to its value,
     DVCC is a JSON boolean, an enum arrives as its code."""
     src = _victron_source(gx)
-    _say(src, "settings/0/Settings/CGwacs/AcPowerSetPoint", -15711.0, max=1000000.0, min=-1000000.0)
+    _say(src, "settings/0/Settings/CGwacs/AcPowerSetPoint", -12500.0, max=1000000.0, min=-1000000.0)
     _say(src, "system/0/Control/Dvcc", True)
     _say(src, "settings/0/Settings/CGwacs/Hub4Mode", 2)
     _say(src, "system/0/Dc/Battery/Soc", 99.0)
     r = _regs(gx)
-    assert src.last(r['ess_setpoint'].address)[0] == -15711.0
+    assert src.last(r['ess_setpoint'].address)[0] == -12500.0
     assert src.last(r['dvcc'].address)[0] == 'On'
     assert src.last(r['ess_mode'].address)[0] == 'Optimized, no phase compensation'
     assert src.last(r['soc'].address)[0] == 99.0

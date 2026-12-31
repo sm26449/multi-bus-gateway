@@ -35,7 +35,7 @@ Object.assign(JanitzaMonitor.prototype, {
         // every map is drawn once; the search and filters only hide cards
         // (app-find.js) — a keystroke never re-renders the page
         if (this._tplFindIndex) this._tplFindIndex(devTpls);
-        const devCards = devErr ? this._loadFailed(t('templates.loadFailed', 'The device maps could not be loaded'), devErr, retry) : devTpls.length ? devTpls.map(x => {
+        const devCards = devErr ? this._loadFailed(t('templates.loadFailed', 'The device templates could not be loaded'), devErr, retry) : devTpls.length ? devTpls.map(x => {
             const users = this._tplUsers(x.used_by);
             const inUse = users.length;
             const meta = [x.vendor, x.model].filter(Boolean).map(s => this._esc(s)).join(' · ');
@@ -61,17 +61,18 @@ Object.assign(JanitzaMonitor.prototype, {
             return `<div class="settings-card" style="margin-bottom:10px;" data-f="${this._esc(x.id)}">
                 <div class="settings-card-body tm-card">
                   <div style="min-width:0;">
-                    <div>${this._kindIconHtml ? this._kindIconHtml(x.device_kind) : ''}<b>${this._esc(x.name)}</b> ${x.builtin ? badgeBuiltin : badgeUser}</div>
-                    <div style="color:var(--text-secondary);font-size:12px;margin-top:3px;">id <code>${this._esc(x.id)}</code>${meta ? ' · ' + meta : ''}${proto} · ${x.registers} ${t('templates.regs', 'registers')}${x.version ? ' · v' + this._esc(x.version) : ''}</div>
+                    <div>${this._kindIconHtml ? this._kindIconHtml(x.device_kind) : ''}<b>${this._esc(x.name)}</b> ${x.builtin ? badgeBuiltin : badgeUser}${this._tplPreviewHtml(x)}</div>
+                    <div style="color:var(--text-secondary);font-size:12px;margin-top:3px;">id <code>${this._esc(x.id)}</code>${meta ? ' · ' + meta : ''}${proto} · ${x.registers} ${t('templates.regs', 'measurements')}${x.version ? ' · v' + this._esc(x.version) : ''}</div>
                     ${usedRow}
                     ${pendRow}
+                    <div class="tm-found" data-found hidden></div>
                   </div>
                   <div class="tm-acts">${actions}</div>
                 </div></div>`;
-        }).join('') : (`<div class="settings-card" style="padding:14px;"><p style="margin:0 0 8px;">${t('templates.noneLead', 'No device maps yet. A map (template) says which registers a device has and how to read them — every device uses one.')}</p>
+        }).join('') : (`<div class="settings-card" style="padding:14px;"><p style="margin:0 0 8px;">${t('templates.noneLead', 'No device templates yet. A template says what a device measures and how to read it — every device uses one.')}</p>
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                  <button data-admin class="btn btn-primary btn-sm" ${this._act('openTplEditor', [null])}><i aria-hidden="true" class="bi bi-plus-lg"></i> ${t('templates.createFirst', 'Create a map')}</button>
-                  <button data-admin class="btn btn-ghost btn-sm" ${this._act('tplUpload', [])}><i aria-hidden="true" class="bi bi-upload"></i> ${t('templates.uploadFirst', 'Upload a map file')}</button>
+                  <button data-admin class="btn btn-primary btn-sm" ${this._act('openTplEditor', [null])}><i aria-hidden="true" class="bi bi-plus-lg"></i> ${t('templates.createFirst', 'Create a template')}</button>
+                  <button data-admin class="btn btn-ghost btn-sm" ${this._act('tplUpload', [])}><i aria-hidden="true" class="bi bi-upload"></i> ${t('templates.uploadFirst', 'Upload a template file')}</button>
                   <a class="btn btn-ghost btn-sm" href="https://github.com/sm26449/multi-bus-gateway/blob/main/docs/device-templates.md" target="_blank" rel="noopener"><i aria-hidden="true" class="bi bi-book"></i> ${t('devtpl.guide', 'Guide: writing a template')}</a>
                 </div></div>`);
 
@@ -83,13 +84,16 @@ Object.assign(JanitzaMonitor.prototype, {
         const warnBanner = warnKeys.length
             ? `<div class="settings-card" style="border-left:3px solid #f59e0b;padding:8px 12px;margin-bottom:10px;color:var(--warning-text,#b45309);font-size:12.5px;"><i aria-hidden="true" class="bi bi-exclamation-circle"></i> ${t('templates.canonicalWarn', 'Non-canonical field names (see docs/canonical-fields.md)')}: ${warnKeys.map(k => `<b>${this._esc(k)}</b> — ${this._esc(loadWarnings[k])}`).join(' · ')}</div>`
             : '';
-        const devToolbar = `<div style="display:flex;justify-content:flex-end;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap;">
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button data-admin class="btn btn-ghost btn-sm" id="tmImportCsvBtn"><i aria-hidden="true" class="bi bi-filetype-csv"></i> ${t('registers.importCsv', 'Import CSV')}</button>
-              <button data-admin class="btn btn-ghost btn-sm" id="tmImportYamlBtn"><i aria-hidden="true" class="bi bi-filetype-yml"></i> ${t('registers.importYaml', 'Import YAML')}</button>
-              <button data-admin class="btn btn-ghost btn-sm" id="tmUploadBtn"><i aria-hidden="true" class="bi bi-upload"></i> ${t('templates.upload', 'Upload JSON')}</button>
-              <button data-admin class="btn btn-primary btn-sm" id="tmNewBtn"><i aria-hidden="true" class="bi bi-plus-lg"></i> ${t('templates.new', 'New map')}</button>
-            </div></div>`;
+        const devToolbar = `<div class="tm-tools">
+              <div class="mbg-menu-wrap">
+                <button data-admin type="button" class="btn btn-ghost btn-sm" id="tmImportBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="tmImportMenu" ${this._act('_menuToggle', [], { el: true })}><i aria-hidden="true" class="bi bi-upload"></i> ${t('common.import', 'Import')} <i aria-hidden="true" class="bi bi-chevron-down"></i></button>
+                <div class="mbg-menu" role="menu" id="tmImportMenu" hidden>
+                  <button role="menuitem" data-admin type="button" id="tmImportCsvBtn"><i aria-hidden="true" class="bi bi-filetype-csv"></i> ${t('registers.importCsv', 'Import CSV')}</button>
+                  <button role="menuitem" data-admin type="button" id="tmImportYamlBtn"><i aria-hidden="true" class="bi bi-filetype-yml"></i> ${t('registers.importYaml', 'Import YAML')}</button>
+                  <button role="menuitem" data-admin type="button" id="tmUploadBtn"><i aria-hidden="true" class="bi bi-filetype-json"></i> ${t('templates.upload', 'Upload JSON')}</button>
+                </div></div>
+              <button data-admin class="btn btn-primary btn-sm" id="tmNewBtn"><i aria-hidden="true" class="bi bi-plus-lg"></i> ${t('templates.new', 'New template')}</button>
+            </div>`;
 
         // ── Meter emulations (vmeter output templates) ──
         const vmCards = vmErr ? this._loadFailed(t('templates.emuLoadFailed', 'The meter emulations could not be loaded'), vmErr, retry) : vmTpls.length ? vmTpls.map(tp => `
@@ -114,13 +118,13 @@ Object.assign(JanitzaMonitor.prototype, {
         this._tfDraft = this._tfFormDraft() || this._tfDraft;       // a field being added survives the redraw
         el.innerHTML = `
             <div class="config-main-tabs" id="tmTabs">
-              <button class="config-main-tab ${activeTab === 'devmaps' ? 'active' : ''}" data-tmtab="devmaps"><i aria-hidden="true" class="bi bi-table"></i> ${t('templates.tab.devmaps', 'Device maps')} <span style="opacity:.6;">(${devErr ? '?' : devTpls.length})</span></button>
-              <button class="config-main-tab ${activeTab === 'emulations' ? 'active' : ''}" data-tmtab="emulations"><i aria-hidden="true" class="bi bi-hdd-network"></i> ${t('templates.tab.emu', 'Meter emulations')} <span style="opacity:.6;">(${vmErr ? '?' : vmTpls.length})</span></button>
+              <button class="config-main-tab ${activeTab === 'devmaps' ? 'active' : ''}" data-tmtab="devmaps"><i aria-hidden="true" class="bi bi-table"></i> ${t('templates.tab.devmaps', 'Device templates')} <span>(${devErr ? '?' : devTpls.length})</span></button>
+              <button class="config-main-tab ${activeTab === 'emulations' ? 'active' : ''}" data-tmtab="emulations"><i aria-hidden="true" class="bi bi-hdd-network"></i> ${t('templates.tab.emu', 'Meter emulations')} <span>(${vmErr ? '?' : vmTpls.length})</span></button>
               <button class="config-main-tab ${activeTab === 'fields' ? 'active' : ''}" data-tmtab="fields"><i aria-hidden="true" class="bi bi-tags"></i> ${t('templates.tab.fields', 'Canonical fields')}</button>
               <button class="config-main-tab ${activeTab === 'types' ? 'active' : ''}" data-tmtab="types"><i aria-hidden="true" class="bi bi-bookmarks"></i> ${t('types.tab', 'Device types')}</button>
             </div>
-            <div data-tmpanel="devmaps" ${activeTab === 'devmaps' ? '' : 'hidden'}>${errBanner}${warnBanner}${devToolbar}
-                ${devTpls.length && this._findBarHtml ? this._findBarHtml('templates') : ''}
+            <div data-tmpanel="devmaps" ${activeTab === 'devmaps' ? '' : 'hidden'}>${errBanner}${warnBanner}
+                <div class="tm-top">${devTpls.length && this._findBarHtml ? this._findBarHtml('templates') : ''}${devToolbar}</div>
                 <div class="tm-cards">${devCards}</div>
                 <div class="tm-table" hidden></div>
                 <div class="tm-find-empty find-empty" hidden><i aria-hidden="true" class="bi bi-search"></i>
@@ -148,6 +152,7 @@ Object.assign(JanitzaMonitor.prototype, {
             el.querySelector('[data-find-clear-empty]')?.addEventListener('click', () =>
                 el.querySelector('.find-bar[data-find="templates"] .find-clear')?.click());
             this._tplFindApply(true);
+            this._tplFindDeep();
         }
         // device-map actions (reuse the wizard handlers; their refresh re-renders this page)
         el.querySelectorAll('[data-tm-view]').forEach(b => b.addEventListener('click', () => this.viewTemplate(b.dataset.tmView)));
@@ -181,12 +186,13 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     async viewTemplate(id) {
-        const t = this.t.bind(this);
+        const t = this.t.bind(this), mine = this._turn('tmViewModal');
         let full;
         try {
             full = (await (await fetch(`/api/device-templates/${encodeURIComponent(id)}`)).json()).device_template;
         } catch (e) { this.showToast('error', this.t('toast.template', 'Template'), e.message); return; }
         if (!full) { this.showToast('error', this.t('toast.template', 'Template'), id); return; }
+        if (!mine()) return;
         const regs = full.registers || [];
         const proto = full.protocol || {};
         const tr = (proto.transports || []).map(x => String(x).toLowerCase());
@@ -209,14 +215,17 @@ Object.assign(JanitzaMonitor.prototype, {
         document.getElementById('tmViewTitle').textContent =
             `${full.name || id}${full.builtin ? ' · ' + t('templates.builtin', 'built-in') : ''}`;
         const meta = `<div style="display:flex;gap:18px 26px;flex-wrap:wrap;font-size:12.5px;margin-bottom:10px;">
-            <div><div style="color:var(--text-secondary);">id</div><code>${this._esc(full.id)}</code></div>
+            <div><div style="color:var(--text-secondary);">${t('templates.id', 'Identifier')}</div><code>${this._esc(full.id)}</code></div>
             <div><div style="color:var(--text-secondary);">${t('templates.vendorModel', 'Vendor / model')}</div>${this._esc([full.vendor, full.model].filter(Boolean).join(' · ') || '—')}</div>
             <div data-tpl-transport><div style="color:var(--text-secondary);">${t('templates.transport', 'Transport')}</div>${this._esc(transport)}</div>
-            <div><div style="color:var(--text-secondary);">${t('templates.regs', 'registers')}</div><b>${regs.length}</b></div>
-            ${full.version ? `<div><div style="color:var(--text-secondary);">version</div>v${this._esc(full.version)}</div>` : ''}
+            <div><div style="color:var(--text-secondary);">${t('templates.regsHead', 'Measurements')}</div><b>${regs.length}</b></div>
+            ${full.version ? `<div><div style="color:var(--text-secondary);">${t('templates.version', 'Version')}</div>v${this._esc(full.version)}</div>` : ''}
           </div>`;
+        const preview = full.maturity === 'preview'
+            ? `<p class="field-hint" style="margin:0 0 8px;">${this._tplPreviewHtml(full)} ${this._esc(t('templates.previewSaid', 'Made from published register maps, not yet tried on a device. Compare the first values with the device itself; if they are right or wrong, tell us, so that it can be marked.'))}
+                <a href="https://github.com/sm26449/multi-bus-gateway/issues/new?template=device_template_report.yml" target="_blank" rel="noopener">${t('templates.previewTell', 'Say how it went')}</a></p>` : '';
         const src = full.source_document
-            ? `<div style="font-size:12px;color:var(--text-secondary);margin-bottom:8px;"><i aria-hidden="true" class="bi bi-journal-check"></i> ${t('templates.source', 'Source')}: ${this._esc(full.source_document)}</div>` : '';
+            ? `<div style="overflow-wrap:anywhere;font-size:12px;color:var(--text-secondary);margin-bottom:8px;"><i aria-hidden="true" class="bi bi-journal-check"></i> ${t('templates.source', 'Source')}: ${this._esc(full.source_document)}</div>` : '';
         const desc = full.description
             ? `<details style="margin-bottom:10px;"><summary style="cursor:pointer;font-size:12.5px;color:var(--text-secondary);">${t('templates.details', 'Details / provenance')}</summary><p style="font-size:12.5px;color:var(--text-secondary);margin:6px 0 0;">${this._esc(full.description)}</p></details>` : '';
         const also = this._tplViewAlso(full);
@@ -234,28 +243,58 @@ Object.assign(JanitzaMonitor.prototype, {
                 first = `<code style="word-break:break-all;">${this._esc(where || '—')}</code>`;
             }
             const fcNote = modbus && (r.register_type || 'holding') !== 'holding' ? ` <span style="color:var(--text-secondary);">(${fcOf(r)[0]})</span>` : '';
-            return `<tr>
-                <td style="padding:2px 10px 2px 0;font-variant-numeric:tabular-nums;">${first}</td>
-                <td style="padding:2px 10px 2px 0;"><code>${this._esc(r.name || '')}</code></td>
-                <td style="padding:2px 10px 2px 0;">${this._esc(r.label || '')}</td>
-                <td style="padding:2px 10px 2px 0;">${this._esc(r.data_type || '')}${fcNote}</td>
-                <td style="padding:2px 10px 2px 0;text-align:right;font-variant-numeric:tabular-nums;" ${r.scale_from ? `title="dynamic SunSpec scale factor: engineering = raw × 10^${this._esc(r.scale_from)}"` : ''}>${r.scale_from ? `×10^<code>${this._esc(r.scale_from)}</code>` : this._esc(String(r.scale ?? 1))}</td>
-                <td style="padding:2px 10px 2px 0;">${this._esc(r.unit || '')}</td>
-                <td style="padding:2px 0;color:var(--text-secondary);">${this._esc(r.poll_group || '')}</td>
+            const word = this._labelWord(r.label || '', r.name), pg = r.poll_group || '';
+            const find = this._fold([modbus ? `${r.address} ${typeof r.address === 'number' ? this._tplHex(r.address) : ''}` : `${r.topic || ''} ${r.json_path || ''}`, r.name, r.label, word, r.unit].filter(Boolean).join(' '));
+            return `<tr role="row" data-q="${this._esc(find)}">
+                <td role="cell" class="tv-at">${first}</td>
+                <td role="cell" class="tv-name"><code>${this._esc(r.name || '')}</code></td>
+                <td role="cell" class="tv-label">${this._esc(word)}</td>
+                <td role="cell" data-h="${this._esc(t('templates.type', 'Type'))}">${this._esc(r.data_type || '—')}${fcNote}</td>
+                <td role="cell" data-h="${this._esc(t('templates.conversion', 'Conversion'))}" data-conv>${this._esc(this._conversion(r) || (r.format ? t('templates.convTime', 'to a time of day') : r.enum || r.bits ? t('templates.convStates', 'to words') : t('templates.convNone', 'as read')))}</td>
+                <td role="cell" data-h="${this._esc(t('templates.unit', 'Unit'))}">${this._esc(r.unit || '—')}</td>
+                <td role="cell" data-h="${this._esc(t('templates.poll', 'Poll'))}">${this._esc(pg ? t(`pg.${pg}`, pg) : '—')}</td>
               </tr>`;
         }).join('');
-        const table = `<div style="overflow-x:auto;"><table style="width:100%;font-size:12.5px;border-collapse:collapse;" data-tpl-view-regs>
-            <thead><tr style="text-align:left;border-bottom:1px solid var(--border);color:var(--text-secondary);">
-              <th style="padding:4px 10px 4px 0;">${firstHead}</th><th style="padding:4px 10px 4px 0;">${t('templates.name', 'Name')}</th>
-              <th style="padding:4px 10px 4px 0;">${t('templates.label', 'Description')}</th><th style="padding:4px 10px 4px 0;">${t('templates.type', 'Type')}</th>
-              <th style="padding:4px 10px 4px 0;text-align:right;">${t('templates.scale', 'Scale')}</th><th style="padding:4px 10px 4px 0;">${t('templates.unit', 'Unit')}</th>
-              <th style="padding:4px 0;">${t('templates.poll', 'Poll')}</th></tr></thead>
-            <tbody>${rows || `<tr><td colspan="7" style="color:var(--text-secondary);padding:8px 0;">${t('templates.noRegs', 'No registers.')}</td></tr>`}</tbody></table></div>`;
-        document.getElementById('tmViewBody').innerHTML = meta + src + desc + also + '<section id="tmUsedBy"></section>' + table;
+        const heads = [firstHead, t('templates.name', 'Name'), t('templates.label', 'Description'), t('templates.type', 'Type'),
+            t('templates.conversion', 'Conversion'), t('templates.unit', 'Unit'), t('templates.poll', 'Poll')];
+        const find = regs.length > 12 ? `<div class="tv-find"><label class="sr-only" for="tmViewQ">${t('templates.findIn', 'Search in this template')}</label>
+            <input type="search" class="form-input" id="tmViewQ" autocomplete="off" spellcheck="false" placeholder="${this._esc(t('templates.findInPh', 'Name, description or address…'))}" aria-describedby="tmViewN">
+            <span class="field-hint" id="tmViewN" role="status"></span></div>` : '';
+        const table = `${find}<table class="tv-table" role="table" data-tpl-view-regs>
+            <thead role="rowgroup"><tr role="row">${heads.map((h, i) => `<th role="columnheader" scope="col"${i === 4 ? ` title="${this._esc(t('templates.conversionTip', 'What is done to the raw value the device sends'))}"` : ''}>${this._esc(h)}</th>`).join('')}</tr></thead>
+            <tbody role="rowgroup">${rows || `<tr role="row"><td role="cell" colspan="7">${t('templates.noRegs', 'No measurements.')}</td></tr>`}</tbody></table>`;
+        document.getElementById('tmViewBody').innerHTML = meta + preview + src + desc + also + '<section id="tmUsedBy" class="ub-bare"></section>' + table;
+        const q = document.getElementById('tmViewQ');
+        if (q) {
+            q.addEventListener('input', () => this._tplViewFind(q.value));
+            // found by something inside it: it opens on that
+            const inside = this._tplInsideWords ? this._tplInsideWords(id).join(' ') : '';
+            if (inside.length > 2) q.value = inside;
+            this._tplViewFind(q.value, true);
+        }
         document.getElementById('tmViewExportBtn').onclick = () => this.tplExport(id);
         document.getElementById('tmViewDupBtn').onclick = () => { this.closeModal('tmViewModal'); this.openTplEditor(id, true); };
         this.openModal('tmViewModal');
-        this._ubMount('template', id, document.getElementById('tmUsedBy'));
+        // used by nothing: a line, not a card above what was opened to be read
+        const host = document.getElementById('tmUsedBy');
+        const deps = await this._ubMount('template', id, host);
+        host.classList.toggle('ub-bare', !!deps && ![deps.blocking, deps.warnings, deps.follows].some(x => (x || []).length));
+        const box = document.getElementById('tmViewBody');
+        if (q?.value && q.isConnected) box.scrollTop += q.getBoundingClientRect().top - box.getBoundingClientRect().top - 12;
+    },
+
+    // first: opened on a search, so what else matched (a calculated value, a command) is unfolded too
+    _tplViewFind(q, first = false) {
+        const words = this._findWords(q), rows = [...document.querySelectorAll('#tmViewBody tr[data-q]')];
+        rows.forEach(r => { r.hidden = !words.every(w => this._findWordHit(r.dataset.q, w)); });
+        document.querySelectorAll('#tmViewBody [data-also]').forEach(d => {
+            const li = [...d.querySelectorAll('li[data-q]')], hit = li.filter(x => words.every(w => this._findWordHit(x.dataset.q, w)));
+            li.forEach(x => { x.hidden = !hit.includes(x); });
+            if (words.length ? hit.length : !first) d.open = !!words.length;
+            else if (words.length) d.open = false;
+        });
+        const n = rows.filter(r => !r.hidden).length, out = document.getElementById('tmViewN');
+        if (out) out.textContent = !words.length ? '' : n ? this.t('find.showing', 'Showing {shown} of {total}', { shown: n, total: this.tn('templates.nRegs', rows.length, '{n} measurements') }) : this.t('find.noMatch', 'Nothing matches');
     },
 
     // what else the map holds, beside its registers, read-only: each count
@@ -267,7 +306,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const chRaw = full.channels || {};
         const chans = Array.isArray(chRaw) ? chRaw.map(c => [c.name || c.id || '', c.label || ''])
             : Object.entries(chRaw).map(([k, c]) => [k, (c && (c.label || c.description || (c.combine && `${this.t('templates.combine', 'combine')}: ${c.combine}`))) || '']);
-        const comps = Object.entries(full.components || {}).map(([k, c]) => [k, `${(c && c.name) || ''}${c && c.registers ? ` · ${this.tn('templates.nRegs', c.registers.length, '{n} registers')}` : ''}`]);
+        const comps = Object.entries(full.components || {}).map(([k, c]) => [k, `${(c && c.name) || ''}${c && c.registers ? ` · ${this.tn('templates.nRegs', c.registers.length, '{n} measurements')}` : ''}`]);
         const presets = (full.rule_presets || full.rules || []).map(p => [p.id || p.name || '', p.label || '']);
         const parts = [
             ['calculated', 'templates.nCalc', '{n} calculated', calc],
@@ -278,9 +317,9 @@ Object.assign(JanitzaMonitor.prototype, {
         ].filter(([, , , list]) => list.length);
         if (!parts.length) return '';
         return `<div data-tpl-view-also style="display:flex;gap:6px 18px;flex-wrap:wrap;font-size:12.5px;margin-bottom:10px;">
-            <span style="color:var(--text-secondary);">${t('templates.alsoIn', 'Also in this map')}:</span>
+            <span style="color:var(--text-secondary);">${t('templates.alsoIn', 'Also in this template')}:</span>
             ${parts.map(([key, k, d, list]) => `<details data-also="${key}"><summary style="cursor:pointer;">${this._esc(this.tn(k, list.length, d))}</summary>
-                <ul style="margin:4px 0 0;padding-left:18px;">${list.map(([n, l]) => `<li><code>${this._esc(n)}</code>${l ? ` — ${this._esc(l)}` : ''}</li>`).join('')}</ul></details>`).join('')}
+                <ul style="margin:4px 0 0;padding-left:18px;">${list.map(([n, l]) => `<li data-q="${this._esc(this._fold(`${n} ${l} ${this._labelWord(l, n)}`))}"><code>${this._esc(n)}</code>${l ? ` — ${this._esc(this._labelWord(l, n))}` : ''}</li>`).join('')}</ul></details>`).join('')}
           </div>`;
     },
 
@@ -407,7 +446,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const canonLine = _named.length
                 ? `<div style="margin-top:4px;font-size:12.5px;color:${_nonCanon ? 'var(--warning-text,#c77700)' : 'var(--success-text,#1a8f4c)'};">`
                   + `${_nonCanon ? '⚠' : '✓'} ${_canonOk}/${_named.length} ${this.t('devtpl.canonCount', 'canonical')}`
-                  + (_nonCanon ? ` — ${this.t('csv.canonFix', 'edit the map after import to canonicalize names')}` : '')
+                  + (_nonCanon ? ` — ${this.t('csv.canonFix', 'edit the template after import to canonicalize names')}` : '')
                   + `</div>`
                 : '';
             // how each factor column was read, on a row of this map (FE-01)
@@ -556,6 +595,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async openTplEditor(id, duplicate = false) {
         let data, etag = null;
+        const mine = this._turn('devTplModal');
         if (id) {
             try {
                 const res = await fetch(`/api/device-templates/${encodeURIComponent(id)}`);
@@ -587,8 +627,9 @@ Object.assign(JanitzaMonitor.prototype, {
                      registers: [{ address: 0, name: '', label: '', unit: '', data_type: 'float',
                                    access: 'RD', category: 'basic', description: '' }] };
         }
-        this._tplEdit = { data, isNew: !id || duplicate, openedId: (!id || duplicate) ? '' : id, search: '', etag, held: JSON.parse(JSON.stringify(data)) };
         await this._loadCanonicalFields();   // canonical dictionary for name guidance (before first render)
+        if (!mine()) return;
+        this._tplEdit = { data, isNew: !id || duplicate, openedId: (!id || duplicate) ? '' : id, search: '', etag, held: JSON.parse(JSON.stringify(data)) };
         document.getElementById('devTplTitle').textContent =
             (!id ? this.t('devtpl.newTitle', 'New Device Template')
                  : duplicate ? this.t('devtpl.dupTitle', 'Duplicate Template')
@@ -743,7 +784,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <td><input class="input tpl-cell" data-f="label" value="${this._esc(r.label || '')}" aria-label="${this._esc(this.t('devtpl.colLabel', 'Label'))}"></td>
                 ${this._tplUnitCell(r)}
                 <td><input class="input tpl-cell" data-f="data_type" list="tplTypeList" value="${this._esc(r.data_type || 'float')}" style="width:84px" aria-label="${this._esc(this.t('devtpl.aria.dataType', 'Data type'))}"></td>
-                <td><input class="input tpl-cell" data-f="scale" type="number" step="any" value="${r.scale ?? 1}" style="width:68px" aria-label="${this._esc(this.t('devtpl.colScale', 'Scale'))}"></td>
+                <td><input class="input tpl-cell" data-f="scale" type="number" step="any" value="${r.scale ?? 1}" style="width:68px" aria-label="${this._esc(this.t('devtpl.colScale', 'Divide by'))}" title="${this._esc(this.t('devtpl.tip.scale', 'The raw value is divided by this: 10 turns 2305 into 230.5; 0.1 multiplies by 10'))}"></td>
                 <td><input class="input tpl-cell" data-f="offset" type="number" step="any" value="${r.offset ?? 0}" style="width:68px" aria-label="${this._esc(this.t('devtpl.colOffset', 'Offset'))}" title="${this._esc(this.t('devtpl.tip.offset', 'engineering = raw / scale + offset'))}"></td>
                 ${isModbus ? `<td><select class="input tpl-cell" data-f="register_type" aria-label="${this._esc(this.t('devtpl.aria.registerType', 'Register type'))}" title="${this._esc(this.t('devtpl.fcHint', 'Modbus function code: FC3 holding / FC4 input registers; FC1 coils / FC2 discrete inputs are single bits'))}">
                     <option value="holding" ${(r.register_type || 'holding') === 'holding' ? 'selected' : ''}>FC3</option>
@@ -760,8 +801,8 @@ Object.assign(JanitzaMonitor.prototype, {
                 <td><input class="input tpl-cell" data-f="write_max" type="number" step="any" value="${r.write_max ?? ''}" style="width:60px" placeholder="max" aria-label="${this._esc(this.t('devtpl.aria.writeMax', 'Write max'))}"></td>
                 <td><input class="input tpl-cell" data-f="write_safe" type="number" step="any" value="${r.write_safe ?? ''}" style="width:60px" placeholder="safe" aria-label="${this._esc(this.t('devtpl.aria.writeSafe', 'Write safe (auto-revert)'))}"></td>
                 <td style="white-space:nowrap;">
-                    <button class="btn btn-ghost btn-sm" ${this._act('tplEditStates', [i])} title="${this.t('devtpl.editStates', 'Decode states (enum / bitfield)')}" aria-label="${this._esc(this.t('devtpl.aria.states', 'Decode states'))}" style="${(r.enum || r.bits) ? 'color:var(--accent,#3b82f6);' : ''}"><i aria-hidden="true" class="bi bi-list-ol"></i>${(r.enum || r.bits) ? ` <span style="font-size:10px;">${r.bits ? 'bits' : Object.keys(r.enum).length}</span>` : ''}</button>
-                    <button class="btn btn-ghost btn-sm" ${this._act('tplRowExtras', [i])} title="${this._esc(this.t('adv.row.title', 'Row details: description, not-available marker, counters, scale factor, totals, Home Assistant'))}" aria-label="${this._esc(this.t('devtpl.aria.rowDetails', 'Row details'))}" style="${this._advRowHasExtras?.(r) ? 'color:var(--accent,#3b82f6);' : ''}"><i aria-hidden="true" class="bi bi-sliders"></i></button>
+                    <button class="btn btn-ghost btn-sm" ${this._act('tplEditStates', [i])} title="${this.t('devtpl.editStates', 'Decode states (enum / bitfield)')}" aria-label="${this._esc(this.t('devtpl.aria.states', 'Decode states'))}" style="${(r.enum || r.bits) ? 'color:var(--accent-text);' : ''}"><i aria-hidden="true" class="bi bi-list-ol"></i>${(r.enum || r.bits) ? ` <span style="font-size:10px;">${r.bits ? 'bits' : Object.keys(r.enum).length}</span>` : ''}</button>
+                    <button class="btn btn-ghost btn-sm" ${this._act('tplRowExtras', [i])} title="${this._esc(this.t('adv.row.title', 'Row details: description, not-available marker, counters, scale factor, totals, Home Assistant'))}" aria-label="${this._esc(this.t('devtpl.aria.rowDetails', 'Row details'))}" style="${this._advRowHasExtras?.(r) ? 'color:var(--accent-text);' : ''}"><i aria-hidden="true" class="bi bi-sliders"></i></button>
                     <button class="btn btn-ghost btn-sm" ${this._act('tplDelRow', [i])} title="${this.t('common.delete', 'Delete')}" aria-label="${this._esc(this.t('devtpl.aria.deleteRow', 'Delete row'))}"><i aria-hidden="true" class="bi bi-trash"></i></button>
                 </td>
             </tr>`).join('');
@@ -804,7 +845,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 · ${d.registers.length} ${this.t('devtpl.total', 'total')}</span>
             <label class="checkbox-label" style="margin-left:auto;" title="${this._esc(this.t('devtpl.canonHint', 'Validate register names against the canonical dictionary (flags non-canonical names).'))}">
                 <input type="checkbox" id="tplCanonical" ${d.canonical ? 'checked' : ''}>
-                <span>${this.t('devtpl.canonical', 'Canonical map')}</span></label>
+                <span>${this.t('devtpl.canonical', 'Canonical names')}</span></label>
             <span class="field-hint" id="tplCanonSummary">${this._esc(this._tplCanonSummaryText())}</span>
         </div>
         <datalist id="tplCanonList">${(this._canonicalNames || []).map(n => {
@@ -815,7 +856,7 @@ Object.assign(JanitzaMonitor.prototype, {
         <datalist id="tplGroupList">${groups.map(g => `<option value="${this._esc(g)}"></option>`).join('')}</datalist>
         <div class="table-container" style="max-height:320px;overflow:auto;">
             <table class="data-table tpl-table">
-                <thead><tr><th>${this.t('devtpl.colAddr', 'Addr')}</th><th>${this.t('devtpl.colName', 'Name')}</th><th>${this.t('devtpl.colLabel', 'Label')}</th><th>${this.t('devtpl.colUnit', 'Unit')}</th><th>${this.t('devtpl.colType', 'Type')}</th><th>${this.t('devtpl.colScale', 'Scale')}</th><th title="${this._esc(this.t('devtpl.tip.offset', 'engineering = raw / scale + offset'))}">${this.t('devtpl.colOffset', 'Offset')}</th>${isModbus ? `<th title="${this._esc(this.t('devtpl.tip.fc', 'Function code'))}">${this.t('devtpl.colFC', 'FC')}</th>` : ''}${usesPath ? `<th title="${this._esc(this.t('devtpl.jsonPathHint', 'Where the value sits in the JSON payload, dot/bracket path'))}">json_path</th>` : ''}${usesTopic ? `<th title="${this._esc(this.t('devtpl.topicHint', 'Its own MQTT topic; ~/leaf is relative to the device topic'))}">topic</th>` : ''}${usesTopic ? `<th title="${this._esc(this.t('devtpl.writeTopicHint', 'Where a command publishes this row’s new value; what arrives on its topic is the read-back. Empty: not written over MQTT.'))}">write topic</th>` : ''}<th>${this.t('devtpl.colCategory', 'Category')}</th><th>${this.t('devtpl.colGroup', 'Poll group')}</th><th title="${this._esc(this.t('devtpl.tip.writable', 'Writable via the write API'))}">${this.t('devtpl.colWr', 'Wr')}</th><th>${this.t('devtpl.colMin', 'Min')}</th><th>${this.t('devtpl.colMax', 'Max')}</th><th title="${this._esc(this.t('devtpl.tip.safe', 'Auto-revert value on lease expiry'))}">${this.t('devtpl.colSafe', 'Safe')}</th><th></th></tr></thead>
+                <thead><tr><th>${this.t('devtpl.colAddr', 'Addr')}</th><th>${this.t('devtpl.colName', 'Name')}</th><th>${this.t('devtpl.colLabel', 'Label')}</th><th>${this.t('devtpl.colUnit', 'Unit')}</th><th>${this.t('devtpl.colType', 'Type')}</th><th>${this.t('devtpl.colScale', 'Divide by')}</th><th title="${this._esc(this.t('devtpl.tip.offset', 'engineering = raw / scale + offset'))}">${this.t('devtpl.colOffset', 'Offset')}</th>${isModbus ? `<th title="${this._esc(this.t('devtpl.tip.fc', 'Function code'))}">${this.t('devtpl.colFC', 'FC')}</th>` : ''}${usesPath ? `<th title="${this._esc(this.t('devtpl.jsonPathHint', 'Where the value sits in the JSON payload, dot/bracket path'))}">json_path</th>` : ''}${usesTopic ? `<th title="${this._esc(this.t('devtpl.topicHint', 'Its own MQTT topic; ~/leaf is relative to the device topic'))}">topic</th>` : ''}${usesTopic ? `<th title="${this._esc(this.t('devtpl.writeTopicHint', 'Where a command publishes this row’s new value; what arrives on its topic is the read-back. Empty: not written over MQTT.'))}">write topic</th>` : ''}<th>${this.t('devtpl.colCategory', 'Category')}</th><th>${this.t('devtpl.colGroup', 'Poll group')}</th><th title="${this._esc(this.t('devtpl.tip.writable', 'Writable via the write API'))}">${this.t('devtpl.colWr', 'Wr')}</th><th>${this.t('devtpl.colMin', 'Min')}</th><th>${this.t('devtpl.colMax', 'Max')}</th><th title="${this._esc(this.t('devtpl.tip.safe', 'Auto-revert value on lease expiry'))}">${this.t('devtpl.colSafe', 'Safe')}</th><th></th></tr></thead>
                 <tbody>${rows}</tbody>
             </table>
         </div>
@@ -936,6 +977,8 @@ Object.assign(JanitzaMonitor.prototype, {
             if (Number.isFinite(gap) && gap > 0) p.min_write_gap_s = gap; else delete p.min_write_gap_s;
             const single = g('tplSingleWrites');
             if (single) { if (single.checked) p.single_register_writes = true; else delete p.single_register_writes; }
+            const fc16 = g('tplFc16Only');
+            if (fc16) { if (fc16.checked) p.fc16_only = true; else delete p.fc16_only; }
             const mx = parseInt(g('tplMaxRead')?.value, 10);
             if (Number.isFinite(mx)) p.max_registers_per_read = mx;
             if (g('tplByteOrder')) p.byte_order = g('tplByteOrder').value;
@@ -1017,7 +1060,7 @@ Object.assign(JanitzaMonitor.prototype, {
               <label class="form-label">${t('devtpl.transports', 'Ways to reach it')}</label>
               <div class="tpl-proto-checks">${TRANSPORTS.map(([v, l]) => `
                 <label class="checkbox-label"><input type="checkbox" class="tpl-tr" value="${v}" ${tr.includes(v) ? 'checked' : ''}> <span>${l}</span></label>`).join('')}</div>
-              <div class="field-hint">${t('devtpl.transportsHint', 'What the map is written for. HTTP and MQTT rows read a value by its json_path instead of an address; the columns appear when you tick them.')}</div>
+              <div class="field-hint">${t('devtpl.transportsHint', 'What the template is written for. HTTP and MQTT rows read a value by its json_path instead of an address; the columns appear when you tick them.')}</div>
             </div>
             <div class="form-row" ${modbus ? '' : 'style="display:none"'}>
               <div class="form-group flex-2">
@@ -1043,6 +1086,10 @@ Object.assign(JanitzaMonitor.prototype, {
               <div class="form-group">
                 <label class="checkbox-label"><input type="checkbox" id="tplSingleWrites" ${proto.single_register_writes ? 'checked' : ''}> ${t('devtpl.singleWrites', 'Single-register writes only (FC6)')}</label>
                 <div class="field-hint">${t('devtpl.singleWritesHint', 'For devices that refuse FC16: every write goes out as one FC6 per register, in order.')}</div>
+              </div>
+              <div class="form-group">
+                <label class="checkbox-label"><input type="checkbox" id="tplFc16Only" ${proto.fc16_only ? 'checked' : ''}> ${t('devtpl.fc16Only', 'FC16 writes only (never FC6)')}</label>
+                <div class="field-hint">${t('devtpl.fc16OnlyHint', 'For devices that hang on FC6 (Deye): one register is written with FC16 too.')}</div>
               </div>
             </div>
             ${tr.includes('mqtt') ? this._tplMqttProtoHtml(proto) : ''}
@@ -1123,7 +1170,7 @@ Object.assign(JanitzaMonitor.prototype, {
     // in-memory — the user reviews the grid and still has to Save.
     async tplAutoCanonicalize() {
         this._tplCollectMeta();
-        const regs = this._tplEdit.data.registers;
+        const ed = this._tplEdit, regs = ed.data.registers;
         // classify the non-canonical rows on the server (the single, unit-tested
         // source of truth — the classifier deliberately returns null when unsure)
         const idx = [], batch = [];
@@ -1146,6 +1193,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 return;
             }
         }
+        if (this._tplEdit !== ed) return;                  // another map is in the editor now
         // apply, never creating a duplicate name (a colliding guess is left amber)
         const taken = new Set(regs.filter(r => this._isCanonical(r.name))
                                   .map(r => String(r.name).toLowerCase()));
@@ -1277,6 +1325,7 @@ Object.assign(JanitzaMonitor.prototype, {
     enumBuilderClear() {
         const reg = this._tplEdit.data.registers[this._enumBuilder.idx];
         delete reg.enum; delete reg.bits; delete reg.mask; delete reg.shift;
+        document.getElementById('devTplModal')._staged = true;     // the template is not saved yet
         this.closeModal('enumBuilderModal');
         this._tplEditorRender();
     },
@@ -1314,8 +1363,9 @@ Object.assign(JanitzaMonitor.prototype, {
             }
         }
         const reg = this._tplEdit.data.registers[b.idx];
-        delete reg.enum; delete reg.bits; delete reg.mask; delete reg.shift;
+        delete reg.enum; delete reg.bits; delete reg.mask; delete reg.shift; delete reg.format;
         Object.assign(reg, { [b.mode === 'bits' ? 'bits' : 'enum']: map }, extra);
+        document.getElementById('devTplModal')._staged = true;     // the template is not saved yet
         this.closeModal('enumBuilderModal');
         this._tplEditorRender();
     },
@@ -1351,6 +1401,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const errBox = document.getElementById('tplErrors');
         // a new map, a duplicate, or an edit saved under another id must not
         // replace an existing template silently
+        const mine = this._here('devTplModal');
         const create = !!this._tplEdit.isNew || (this._tplEdit.openedId && d.id !== this._tplEdit.openedId);
         try {
             const tag = !create && this._tplEdit.etag ? { 'If-Match': this._tplEdit.etag } : {};
@@ -1359,6 +1410,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 body: JSON.stringify({ device_template: d, ...(create ? { create: true } : {}) }),
             });
             let res = await r.json();
+            if (!r.ok && !mine()) { this.showToast('error', this.t('toast.saveFailed', 'Save Failed'), this._respError(r, res)); return; }
             if (r.status === 412) { this._tplConflict(res.detail || {}); return; }
             if (r.status === 409 && !res.detail?.config_blocked) {
                 if (res.detail?.builtin) {
@@ -1388,7 +1440,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 fb.className = 'save-feedback err';
                 return;
             }
-            this.closeModal('devTplModal');
+            if (mine()) this.closeModal('devTplModal');
             const rs = res.restarted || [];
             this.showToast('success', this.t('devtpl.saved', 'Template saved'),
                            `${res.template.id} · ${res.template.registers} reg` + (rs.length
@@ -1397,7 +1449,8 @@ Object.assign(JanitzaMonitor.prototype, {
                                ' · ' + this.t('probe.primaryWaits', '{name}: the primary device reads the old way until the gateway is restarted.', { name })).join(''));
             await this._refreshWizTemplates(res.template.id);
         } catch (e) {
-            fb.textContent = e.message;
+            if (!mine()) { this.showToast('error', this.t('toast.saveFailed', 'Save Failed'), this._loadWhy(e)); return; }
+            fb.textContent = this._loadWhy(e);
             fb.className = 'save-feedback err';
         }
     },

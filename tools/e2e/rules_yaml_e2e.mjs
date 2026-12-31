@@ -16,6 +16,7 @@
 import { chromium } from 'playwright';
 import { watchDialogs } from './lib/dialogs.mjs';
 import { openPage } from './lib/nav.mjs';
+import { ruleAction } from './lib/rules.mjs';
 const BASE = process.env.MBG_URL || 'http://127.0.0.1:18190';
 const PASS = process.env.MBG_PASS || 'e2e-pass';
 const RULE = 'e2e-yaml';
@@ -50,11 +51,10 @@ try {
   await page.evaluate(() => { try { localStorage.removeItem('mbg.rules.view'); } catch (e) {} });
   const later = page.locator('button:has-text("Later")'); if (await later.count()) await later.first().click().catch(() => {});
   await openPage(page, 'rules'); await page.waitForTimeout(800);
-  const content = page.locator('#rulesContent');
   const m = page.locator('#ruleModal');
   const openEditor = async () => {
-    await page.click('#rulesRefreshBtn').catch(() => {}); await page.waitForTimeout(600);
-    await content.locator(`[data-rule="${RULE}"] button[data-action="openRuleModal"]`).click(); await page.waitForTimeout(800);
+    await page.evaluate(() => app._loadRules());
+    await ruleAction(page, RULE, 'openRuleModal'); await page.waitForTimeout(800);
   };
 
   // ── untouched round trip: Form → YAML → Form is no change ──
@@ -67,7 +67,7 @@ try {
   check('the YAML holds every key, the ones the form does not show too', /description: a key the form does not show/.test(y0)
         && /when: between\("00:00", "24:00"\)/.test(y0), y0.slice(0, 300));
   check('the YAML never carries mode or enabled', !/^mode:/m.test(y0) && !/^enabled:/m.test(y0));
-  check('it says how the rule is armed, and where to change that', /armed/i.test(await m.locator('[data-rl-yaml-mode]').innerText()));
+  check('it says how the rule is armed, and where to change that', /armed.*on the rule's page/is.test(await m.locator('[data-rl-yaml-mode]').innerText()));
   await m.locator('#rlViewForm').click(); await page.waitForTimeout(600);
   check('YAML → Form, nothing touched: the same rule', await page.evaluate(() => app._ruleCanon(app._ruleFromForm())) === canon0);
   check('…and not "unsaved"', await page.evaluate(() => document.getElementById('ruleModal')._dirty()) === false);
@@ -109,7 +109,7 @@ try {
   y = await m.locator('#rlYaml').inputValue();
   await m.locator('#rlYaml').fill('mode: shadow\n' + y);
   await m.locator('[data-rl-yaml-check]').click(); await page.waitForTimeout(800);
-  check('a YAML that would disarm is refused: arming lives on the rule card', /rule card/.test(await m.locator('#rlYamlCheck').innerText()));
+  check('a YAML that would disarm is refused: arming lives on the rule\'s page', /rule.s page/.test(await m.locator('#rlYamlCheck').innerText()));
   await m.locator('[data-rule-save]').click(); await page.waitForTimeout(800);
   check('…and Save sends nothing', (await rawOf()).mode === 'armed' && await m.isVisible());
   await m.locator('#rlYaml').fill(y.replace(/^id: .*$/m, 'id: other-name'));

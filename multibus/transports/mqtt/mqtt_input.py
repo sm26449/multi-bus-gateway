@@ -34,9 +34,10 @@ import time
 from collections import deque
 from typing import Any, Dict, List, Optional
 
-from multibus.codec.counter_filter import DailyCounterFilter, MonotonicFilter
+from multibus.codec.counter_filter import DailyCounterFilter, MonotonicFilter, known_of
 from multibus.transports.http.http_client import resolve_json_path, _coerce_numeric
-from multibus.codec.value_decode import apply_corrections
+from multibus.codec.value_decode import apply_corrections, scale_exponent, written_value
+from multibus.transports.driver import prepared
 from multibus.core import why as _why
 from multibus.transports.health import age_s, health
 
@@ -321,6 +322,13 @@ class MqttInputClient:
             for m in held.values():
                 self._on_message_inner(None, None, m)
 
+    def _note_factor(self, r, exponent: Optional[int]) -> None:
+        """What a scale factor says now; one that is not available drops its dependents (SF-NAN-1)."""
+        if exponent is None:
+            self._sf_last_good.pop(r.name, None)
+        else:
+            self._sf_last_good[r.name] = exponent
+
     def _on_message_inner(self, client, userdata, msg):
         av = self._availability()
         if av and topic_matches(av, msg.topic):
@@ -370,12 +378,16 @@ class MqttInputClient:
             with self._cond:
                 for r in cleared:
                     self._last.pop(r.address, None)
+            for r in cleared:
+                if getattr(r, 'name', '') in self._sf_refs and _said_null(doc, r.json_path):
+                    self._note_factor(r, None)
         # extract each register's raw value once; SF registers are recorded
         # FIRST so same-message dependents scale on this message's exponent
         # (the pollers do the same prescan per batch)
         extracted: list = []
         for r in regs:
             jp = getattr(r, 'json_path', '') or ''
+            is_factor = bool(self._sf_refs) and getattr(r, 'name', '') in self._sf_refs
             try:
                 if jp:
                     val = resolve_json_path(doc, jp) if doc is not None else None
@@ -393,6 +405,7 @@ class MqttInputClient:
                         if _s:
                             extracted.append((r, _s[:256]))
                         continue
+                    val = written_value(val, r)          # "05:55" of a time of day → 555
                     _em = getattr(r, 'enum', None)
                     if _em:
                         _rev = {str(lbl): code for code, lbl in _em.items()}
@@ -401,18 +414,19 @@ class MqttInputClient:
                                 val = int(_rev[_s])
                             except (TypeError, ValueError):
                                 val = _rev[_s]
+                if is_factor and val is not None:
+                    # said, and no number (false, "N/A"): not available. Only one not said keeps the last (SF-NAN-2)
+                    self._note_factor(r, None if isinstance(val, bool) else scale_exponent(_coerce_numeric(val), r))
                 val = _coerce_numeric(val)
             except (ValueError, TypeError, OverflowError, RecursionError) as e:
                 # one hostile field must not cost the message its other
                 # registers (F-63, 3.83.0)
+                if is_factor:
+                    self._note_factor(r, None)
                 logger.debug("MQTT-in %s: register %s skipped: %s", msg.topic, getattr(r, 'name', '?'), e)
                 continue
             if val is None:
                 continue
-            if (self._sf_refs and getattr(r, 'name', '') in self._sf_refs
-                    and isinstance(val, (int, float)) and not isinstance(val, bool)
-                    and abs(val) <= 10):
-                self._sf_last_good[r.name] = val
             extracted.append((r, val))
         if extracted or any(_said_null(doc, r.json_path) for r in cleared):
             # a value, or the source's own "not available": it was heard. A message that says
@@ -440,7 +454,7 @@ class MqttInputClient:
             if getattr(r, 'daily', False):
                 _df = self._daily_filters.get(r.address)
                 if _df is None:
-                    _df = self._daily_filters[r.address] = DailyCounterFilter()
+                    _df = self._daily_filters[r.address] = DailyCounterFilter(known=known_of(self, r))
             val = apply_corrections(val, r, counter_filter=_cf,
                                     siblings=self._sf_last_good, daily_filter=_df)
             if val is None:
@@ -563,6 +577,7 @@ class MqttInputClient:
                 self._cond.wait(left)
 
     def update_registers(self, registers: list, poll_groups: dict = None):
+        registers = prepared(self, registers)
         old_subs = set(self._subscriptions())
         self.registers = registers
         self._by_topic = self._index()

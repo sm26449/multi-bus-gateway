@@ -73,6 +73,10 @@ try {
   check('it stands above the installations and the devices', await page.evaluate(() =>
     document.getElementById('energyOverview').getBoundingClientRect().bottom <= document.getElementById('fleetView').getBoundingClientRect().top));
   await shot('dark');
+  // UI-OV-1: opened again it stands there at once; it waited for the next 5 s step and the page jumped
+  await page.evaluate(() => { location.hash = '#/points'; }); await page.waitForTimeout(6000);
+  await page.evaluate(() => { location.hash = '#/dashboard'; }); await page.waitForTimeout(400);
+  check('the dashboard opened again shows it at once', await page.locator('#energyOverview .eo-bars').isVisible());
   // a disagreement of one cycle is not said, a lasting one is
   page.now = { ...NOW, balance: null, roles: { ...NOW.roles, load: { state: 'disagree', w: null, calculated: true } } };
   await page.evaluate(() => app.refreshOverview());

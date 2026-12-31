@@ -120,10 +120,11 @@ const setCell = async (loc, v) => { await loc.fill(String(v)); await loc.dispatc
 const lastRow = () => page.locator('#devTplBody tbody tr').last();
 async function toTemplates() {
   await openPage(page, 'templates');
-  await page.waitForSelector('#tmImportCsvBtn');
+  await page.waitForSelector('#tmImportBtn');
 }
 async function importMap({ fmt, id, name, vendor, transport = '', order, text }) {
   await toTemplates();
+  await page.click('#tmImportBtn');
   await page.click(fmt === 'yaml' ? '#tmImportYamlBtn' : '#tmImportCsvBtn');
   await page.waitForSelector('#csvImportModal.active');
   await page.fill('#csvId', id);

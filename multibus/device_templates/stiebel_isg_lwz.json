@@ -1,0 +1,924 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "stiebel_isg_lwz",
+    "kind": "heat_pump",
+    "name": "Stiebel Eltron LWZ / Tecalor THZ ventilation heat pump (ISG)",
+    "vendor": "Stiebel Eltron",
+    "model": "LWZ and LWA integral ventilation units, Tecalor THZ, behind an ISG web or ISG plus",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Stiebel Eltron integral ventilation units with heat pump (LWZ, LWA) and Tecalor THZ, over the Modbus TCP of the ISG internet gateway: port 502, unit id 1. The ISG web or ISG plus needs the Modbus software; do not combine it with another software interface of the ISG.\n\nThe manual counts registers from 1, so the address here is the manual's number minus one; each row names the manual's number. Values are input registers (function 4), settings holding registers (function 3). A value the heat pump does not have comes as 0x8000 and stays empty here; so do -60 and -50 degrees on a temperature sensor, which the manual gives for a broken or missing sensor and for a short circuit.\n\nEnergy totals come in two registers, kWh from 0 to 999 and whole MWh; the calculated rows put them together.\n\nFor the units without refrigerant R290: the maker gives the newer R290 units (LWZ Plus with an ISG Connect) a different map, with the numbers of the WPM one. Heat pumps with a WPM controller use stiebel_isg.",
+    "source_document": "Stiebel Eltron, Modbus TCP/IP software documentation for ISG, doc-00081716 (https://www.stiebel-eltron.com/content/dam/ste/cdbassets/current/commissioning_manual/commissioning_manual_doc-00081716.pdf); cross-read with python-stiebel-eltron (https://github.com/ThyMYthOS/python-stiebel-eltron)",
+    "protocol": {
+      "transports": [
+        "tcp"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 1,
+      "max_registers_per_read": 30
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 10,
+        "description": "state and temperatures"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy, hours and settings"
+      }
+    },
+    "categories": {
+      "status": {
+        "label": "Status",
+        "order": 1
+      },
+      "temperature": {
+        "label": "Temperatures",
+        "order": 2
+      },
+      "water": {
+        "label": "Water circuit",
+        "order": 3
+      },
+      "dhw": {
+        "label": "Domestic hot water",
+        "order": 4
+      },
+      "compressor": {
+        "label": "Compressor and refrigerant",
+        "order": 5
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 6
+      },
+      "settings": {
+        "label": "Settings",
+        "order": 7
+      },
+      "ventilation": {
+        "label": "Ventilation",
+        "order": 8
+      },
+      "hours": {
+        "label": "Running hours",
+        "order": 9
+      }
+    },
+    "canonical": false,
+    "display": {
+      "glance": [
+        "outdoor_temp",
+        "room_temp_hc1",
+        "supply_temp",
+        "dhw_temp"
+      ],
+      "alarms": [
+        {
+          "field": "fault",
+          "severity": "danger"
+        }
+      ]
+    },
+    "registers": [
+      {
+        "address": 2000,
+        "name": "status_bits",
+        "label": "Operating status",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "status",
+        "poll_group": "fast",
+        "nan": 32768,
+        "bits": {
+          "0": "Switching program",
+          "1": "Compressor",
+          "2": "Heating",
+          "3": "Cooling",
+          "4": "Hot water",
+          "5": "Electric reheating",
+          "6": "Service",
+          "7": "Power-off",
+          "8": "Filters",
+          "9": "Ventilation",
+          "10": "Heating circuit pump",
+          "11": "Evaporator defrost",
+          "12": "Extract air filter",
+          "13": "Ventilation air filter",
+          "14": "Heat-up program"
+        },
+        "description": "Manual no. 2001",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 2001,
+        "name": "fault",
+        "label": "Fault",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "status",
+        "poll_group": "fast",
+        "nan": 32768,
+        "enum": {
+          "0": "No fault",
+          "1": "Fault"
+        },
+        "description": "Manual no. 2002",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 6,
+        "name": "outdoor_temp",
+        "label": "Outside temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "temperature",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": [
+          -32768,
+          -600,
+          -500
+        ],
+        "description": "Manual no. 7",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 0,
+        "name": "room_temp_hc1",
+        "label": "Room temperature, heating circuit 1",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "temperature",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": [
+          -32768,
+          -600,
+          -500
+        ],
+        "description": "Manual no. 1, from the remote control",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1,
+        "name": "room_set_temp_hc1",
+        "label": "Room set temperature, heating circuit 1",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "temperature",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": -32768,
+        "description": "Manual no. 2"
+      },
+      {
+        "address": 2,
+        "name": "humidity_hc1",
+        "label": "Humidity, heating circuit 1",
+        "unit": "%",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "temperature",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": -32768,
+        "description": "Manual no. 3, from the remote control"
+      },
+      {
+        "address": 3,
+        "name": "room_temp_hc2",
+        "label": "Room temperature, heating circuit 2",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "temperature",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": [
+          -32768,
+          -600,
+          -500
+        ],
+        "description": "Manual no. 4, from the remote control"
+      },
+      {
+        "address": 4,
+        "name": "room_set_temp_hc2",
+        "label": "Room set temperature, heating circuit 2",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "temperature",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": -32768,
+        "description": "Manual no. 5"
+      },
+      {
+        "address": 5,
+        "name": "humidity_hc2",
+        "label": "Humidity, heating circuit 2",
+        "unit": "%",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "temperature",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": -32768,
+        "description": "Manual no. 6, from the remote control"
+      },
+      {
+        "address": 7,
+        "name": "hc1_temp",
+        "label": "Heating circuit 1 temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": [
+          -32768,
+          -600,
+          -500
+        ],
+        "description": "Manual no. 8"
+      },
+      {
+        "address": 8,
+        "name": "hc1_set_temp",
+        "label": "Heating circuit 1 set temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": -32768,
+        "description": "Manual no. 9"
+      },
+      {
+        "address": 9,
+        "name": "hc2_temp",
+        "label": "Heating circuit 2 temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": [
+          -32768,
+          -600,
+          -500
+        ],
+        "description": "Manual no. 10"
+      },
+      {
+        "address": 10,
+        "name": "hc2_set_temp",
+        "label": "Heating circuit 2 set temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": -32768,
+        "description": "Manual no. 11"
+      },
+      {
+        "address": 11,
+        "name": "supply_temp",
+        "label": "Flow temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": [
+          -32768,
+          -600,
+          -500
+        ],
+        "description": "Manual no. 12",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 12,
+        "name": "return_temp",
+        "label": "Return temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": [
+          -32768,
+          -600,
+          -500
+        ],
+        "description": "Manual no. 13",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 13,
+        "name": "heating_pressure",
+        "label": "Heating circuit pressure",
+        "unit": "bar",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": -32768,
+        "description": "Manual no. 14, in 0.1 bar, only LWZ"
+      },
+      {
+        "address": 14,
+        "name": "flow",
+        "label": "Water flow",
+        "unit": "l/min",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": -32768,
+        "description": "Manual no. 15, in 0.1 l/min, only LWZ"
+      },
+      {
+        "address": 15,
+        "name": "dhw_temp",
+        "label": "Hot water temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "dhw",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": [
+          -32768,
+          -600,
+          -500
+        ],
+        "description": "Manual no. 16",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 16,
+        "name": "dhw_set_temp",
+        "label": "Hot water set temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "dhw",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": -32768,
+        "description": "Manual no. 17"
+      },
+      {
+        "address": 17,
+        "name": "supply_fan_speed",
+        "label": "Ventilation air fan",
+        "unit": "Hz",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "ventilation",
+        "poll_group": "fast",
+        "nan": 32768,
+        "description": "Manual no. 18, actual value"
+      },
+      {
+        "address": 18,
+        "name": "supply_air_set_flow",
+        "label": "Ventilation air flow set",
+        "unit": "m3/h",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "ventilation",
+        "poll_group": "fast",
+        "nan": 32768,
+        "description": "Manual no. 19"
+      },
+      {
+        "address": 19,
+        "name": "extract_fan_speed",
+        "label": "Extract air fan",
+        "unit": "Hz",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "ventilation",
+        "poll_group": "fast",
+        "nan": 32768,
+        "description": "Manual no. 20, actual value"
+      },
+      {
+        "address": 20,
+        "name": "extract_air_set_flow",
+        "label": "Extract air flow set",
+        "unit": "m3/h",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "ventilation",
+        "poll_group": "fast",
+        "nan": 32768,
+        "description": "Manual no. 21"
+      },
+      {
+        "address": 21,
+        "name": "extract_air_humidity",
+        "label": "Extract air humidity",
+        "unit": "%",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "ventilation",
+        "poll_group": "fast",
+        "nan": 32768,
+        "description": "Manual no. 22, only LWZ"
+      },
+      {
+        "address": 27,
+        "name": "hot_gas_temp",
+        "label": "Hot gas temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "compressor",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": [
+          -32768,
+          -600,
+          -500
+        ],
+        "description": "Manual no. 28"
+      },
+      {
+        "address": 28,
+        "name": "high_pressure",
+        "label": "High pressure",
+        "unit": "bar",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "compressor",
+        "poll_group": "fast",
+        "scale": 100,
+        "nan": -32768,
+        "description": "Manual no. 29, in 0.01 bar"
+      },
+      {
+        "address": 29,
+        "name": "low_pressure",
+        "label": "Low pressure",
+        "unit": "bar",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "compressor",
+        "poll_group": "fast",
+        "scale": 100,
+        "nan": -32768,
+        "description": "Manual no. 30, in 0.01 bar"
+      },
+      {
+        "address": 3000,
+        "name": "heat_heating_today",
+        "label": "Heat for heating, today",
+        "unit": "kWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "daily": true,
+        "description": "Manual no. 3001, since midnight"
+      },
+      {
+        "address": 3001,
+        "name": "heat_heating_total_kwh_part",
+        "label": "Heat for heating, total, kWh part",
+        "unit": "kWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "entity_category": "diagnostic",
+        "description": "Manual no. 3002, 0 to 999, the part under one MWh"
+      },
+      {
+        "address": 3002,
+        "name": "heat_heating_total_mwh_part",
+        "label": "Heat for heating, total, MWh part",
+        "unit": "MWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "entity_category": "diagnostic",
+        "description": "Manual no. 3003, whole MWh"
+      },
+      {
+        "address": 3003,
+        "name": "heat_dhw_today",
+        "label": "Heat for hot water, today",
+        "unit": "kWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "daily": true,
+        "description": "Manual no. 3004, since midnight"
+      },
+      {
+        "address": 3004,
+        "name": "heat_dhw_total_kwh_part",
+        "label": "Heat for hot water, total, kWh part",
+        "unit": "kWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "entity_category": "diagnostic",
+        "description": "Manual no. 3005, 0 to 999, the part under one MWh"
+      },
+      {
+        "address": 3005,
+        "name": "heat_dhw_total_mwh_part",
+        "label": "Heat for hot water, total, MWh part",
+        "unit": "MWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "entity_category": "diagnostic",
+        "description": "Manual no. 3006, whole MWh"
+      },
+      {
+        "address": 3006,
+        "name": "heat_reheating_heating_total_kwh_part",
+        "label": "Electric reheating for heating, total, kWh part",
+        "unit": "kWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "entity_category": "diagnostic",
+        "description": "Manual no. 3007, 0 to 999, the part under one MWh"
+      },
+      {
+        "address": 3007,
+        "name": "heat_reheating_heating_total_mwh_part",
+        "label": "Electric reheating for heating, total, MWh part",
+        "unit": "MWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "entity_category": "diagnostic",
+        "description": "Manual no. 3008, whole MWh"
+      },
+      {
+        "address": 3008,
+        "name": "heat_reheating_dhw_total_kwh_part",
+        "label": "Electric reheating for hot water, total, kWh part",
+        "unit": "kWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "entity_category": "diagnostic",
+        "description": "Manual no. 3009, 0 to 999, the part under one MWh"
+      },
+      {
+        "address": 3009,
+        "name": "heat_reheating_dhw_total_mwh_part",
+        "label": "Electric reheating for hot water, total, MWh part",
+        "unit": "MWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "entity_category": "diagnostic",
+        "description": "Manual no. 3010, whole MWh"
+      },
+      {
+        "address": 3010,
+        "name": "heat_recovery_today",
+        "label": "Heat recovered, today",
+        "unit": "kWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "daily": true,
+        "description": "Manual no. 3011, since midnight"
+      },
+      {
+        "address": 3011,
+        "name": "heat_recovery_total_kwh_part",
+        "label": "Heat recovered, total, kWh part",
+        "unit": "kWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "entity_category": "diagnostic",
+        "description": "Manual no. 3012, 0 to 999, the part under one MWh"
+      },
+      {
+        "address": 3012,
+        "name": "heat_recovery_total_mwh_part",
+        "label": "Heat recovered, total, MWh part",
+        "unit": "MWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "entity_category": "diagnostic",
+        "description": "Manual no. 3013, whole MWh"
+      },
+      {
+        "address": 3021,
+        "name": "consumption_heating_today",
+        "label": "Electricity for heating, today",
+        "unit": "kWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "daily": true,
+        "description": "Manual no. 3022, since midnight"
+      },
+      {
+        "address": 3022,
+        "name": "consumption_heating_total_kwh_part",
+        "label": "Electricity for heating, total, kWh part",
+        "unit": "kWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "entity_category": "diagnostic",
+        "description": "Manual no. 3023, 0 to 999, the part under one MWh"
+      },
+      {
+        "address": 3023,
+        "name": "consumption_heating_total_mwh_part",
+        "label": "Electricity for heating, total, MWh part",
+        "unit": "MWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "entity_category": "diagnostic",
+        "description": "Manual no. 3024, whole MWh"
+      },
+      {
+        "address": 3024,
+        "name": "consumption_dhw_today",
+        "label": "Electricity for hot water, today",
+        "unit": "kWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "daily": true,
+        "description": "Manual no. 3025, since midnight"
+      },
+      {
+        "address": 3025,
+        "name": "consumption_dhw_total_kwh_part",
+        "label": "Electricity for hot water, total, kWh part",
+        "unit": "kWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "entity_category": "diagnostic",
+        "description": "Manual no. 3026, 0 to 999, the part under one MWh"
+      },
+      {
+        "address": 3026,
+        "name": "consumption_dhw_total_mwh_part",
+        "label": "Electricity for hot water, total, MWh part",
+        "unit": "MWh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": 32768,
+        "entity_category": "diagnostic",
+        "description": "Manual no. 3027, whole MWh"
+      },
+      {
+        "address": 3027,
+        "name": "hours_heating",
+        "label": "Compressor hours, heating",
+        "unit": "h",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "hours",
+        "poll_group": "energy",
+        "nan": 32768,
+        "description": "Manual no. 3028"
+      },
+      {
+        "address": 3028,
+        "name": "hours_cooling",
+        "label": "Compressor hours, cooling",
+        "unit": "h",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "hours",
+        "poll_group": "energy",
+        "nan": 32768,
+        "description": "Manual no. 3029"
+      },
+      {
+        "address": 3029,
+        "name": "hours_dhw",
+        "label": "Compressor hours, hot water",
+        "unit": "h",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "hours",
+        "poll_group": "energy",
+        "nan": 32768,
+        "description": "Manual no. 3030"
+      },
+      {
+        "address": 3030,
+        "name": "hours_reheating_heating",
+        "label": "Electric reheating hours, heating",
+        "unit": "h",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "hours",
+        "poll_group": "energy",
+        "nan": 32768,
+        "description": "Manual no. 3031"
+      },
+      {
+        "address": 3031,
+        "name": "hours_reheating_dhw",
+        "label": "Electric reheating hours, hot water",
+        "unit": "h",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "hours",
+        "poll_group": "energy",
+        "nan": 32768,
+        "description": "Manual no. 3032"
+      },
+      {
+        "address": 1000,
+        "name": "operating_mode",
+        "label": "Operating mode",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "energy",
+        "nan": 32768,
+        "enum": {
+          "0": "Emergency",
+          "1": "Standby",
+          "3": "Day mode",
+          "4": "Setback mode",
+          "5": "Hot water",
+          "11": "Automatic",
+          "14": "Manual"
+        },
+        "description": "Manual no. 1001, holding register, only read here"
+      }
+    ],
+    "calculated": [
+      {
+        "name": "heat_heating_total",
+        "label": "Heat for heating, total",
+        "unit": "Wh",
+        "category": "energy",
+        "poll_group": "energy",
+        "expr": "(heat_heating_total_mwh_part * 1000 + heat_heating_total_kwh_part) * 1000"
+      },
+      {
+        "name": "heat_dhw_total",
+        "label": "Heat for hot water, total",
+        "unit": "Wh",
+        "category": "energy",
+        "poll_group": "energy",
+        "expr": "(heat_dhw_total_mwh_part * 1000 + heat_dhw_total_kwh_part) * 1000"
+      },
+      {
+        "name": "heat_reheating_heating_total",
+        "label": "Electric reheating for heating, total",
+        "unit": "Wh",
+        "category": "energy",
+        "poll_group": "energy",
+        "expr": "(heat_reheating_heating_total_mwh_part * 1000 + heat_reheating_heating_total_kwh_part) * 1000"
+      },
+      {
+        "name": "heat_reheating_dhw_total",
+        "label": "Electric reheating for hot water, total",
+        "unit": "Wh",
+        "category": "energy",
+        "poll_group": "energy",
+        "expr": "(heat_reheating_dhw_total_mwh_part * 1000 + heat_reheating_dhw_total_kwh_part) * 1000"
+      },
+      {
+        "name": "heat_recovery_total",
+        "label": "Heat recovered, total",
+        "unit": "Wh",
+        "category": "energy",
+        "poll_group": "energy",
+        "expr": "(heat_recovery_total_mwh_part * 1000 + heat_recovery_total_kwh_part) * 1000"
+      },
+      {
+        "name": "consumption_heating_total",
+        "label": "Electricity for heating, total",
+        "unit": "Wh",
+        "category": "energy",
+        "poll_group": "energy",
+        "expr": "(consumption_heating_total_mwh_part * 1000 + consumption_heating_total_kwh_part) * 1000"
+      },
+      {
+        "name": "consumption_dhw_total",
+        "label": "Electricity for hot water, total",
+        "unit": "Wh",
+        "category": "energy",
+        "poll_group": "energy",
+        "expr": "(consumption_dhw_total_mwh_part * 1000 + consumption_dhw_total_kwh_part) * 1000"
+      }
+    ],
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the unit's own display or the ISG web page before you rely on them."
+      },
+      {
+        "level": "info",
+        "text": "Left out because the sources disagree or are not clear: compressor starts (31) and compressor speed (32)."
+      },
+      {
+        "level": "info",
+        "text": "Rows a model does not have stay empty: remove them."
+      }
+    ]
+  }
+}

@@ -13,6 +13,7 @@ rules between installations.
 - [3. Recipes](#3-recipes)
 - [4. Export and import](#4-export-and-import)
 - [5. When a rule does not do what you expect](#5-when-a-rule-does-not-do-what-you-expect)
+- [6. Actions: one press](#6-actions-one-press)
 - Sequences: [§3.10](#310-sequences-commands-in-order)
 
 ## 1. Before you write one
@@ -39,6 +40,7 @@ umg512.power_active_total < -3000 and bms.soc >= 98
 
 Functions: `min`, `max`, `avg`, `abs`, `round`, `sqrt`, `pow`, `floor`,
 `ceil`, `clamp(x, lo, hi)`, `first(a, b, …)` (the first that has a value),
+`state_is(x, "State")` (1 when a field decoded to text says that state),
 `fresh(x)`, `count_fresh(a, b, …)`, `age(x)`, `absent()`, `steps(x, below,
 t1, v1, …)`, `ema(x, seconds)`, `hysteresis(x, low, high)`
 ([examples](templates-advanced.md#calculated-fields)), an installation's
@@ -86,6 +88,29 @@ is never stale: the clock has no age.
 | `min_off_s` | once stopped, it stays off at least this long |
 | `max_on_s` | after this long on, it stops and rests `min_off_s`, whatever the signal says |
 | `max_starts_per_h` | starts in any 60 minutes, at most |
+| `keep_on_max_s` | how long `keep_on_while` (below) may hold a stop: 60 to 7200, 1200 when absent |
+
+**Do not stop while…** (`keep_on_while`, optional, on any kind with an off
+value). While the expression holds, a stop the rule decides waits: the one
+its signal asks for and the one after `max_on_s`. A heat pump then finishes
+its defrost instead of stopping with ice on the coil:
+
+```yaml
+keep_on_while: state_is(heat-pump.outdoor_operation, "De-ice")
+timing: { min_on_s: 1200, max_on_s: 3600, min_off_s: 900, keep_on_max_s: 1200 }
+```
+
+- It never starts anything.
+- It ends by itself: after `keep_on_max_s` the target stops whatever the
+  expression says. A new run may be held again.
+- It looks at what runs, whoever started it: also after a restart of the
+  gateway, and for a run another rule began.
+- An expression that stops holding for less than 30 s still counts, because
+  two fields are not read in the same instant.
+- A value that is missing, or older than `stale_after_s`, holds nothing.
+- Not held: a stale signal that asks for the safe or a fixed value, a `fast`
+  step, a forced value or a clamp, a disarmed or deleted rule, a command from outside.
+- Each rule has its own. When two rules drive one target, give it to both.
 
 "On" and "off" come from the value the command is asked for:
 - off is the rule's `off_value`;
@@ -126,7 +151,11 @@ for `off_value`.
   `{"force": null}` end it early.
 - At most 24 h. It survives a restart and is audited.
 - The operator's ceiling (clamp) still caps it, and the motor's timers
-  (minimum stop, starts per hour) still hold a start.
+  (minimum stop, starts per hour) still hold a start. On a steps rule a
+  ceiling whose time is up stays until the signal is under `release_below`,
+  under a force too.
+- A ceiling under the rule's `off_value` is refused, and so is one under what
+  a rest after `max_on_s` asks for: it would keep the target on (3.120).
 - On a rule in shadow, it only says what it would do.
 
 The card's **Today** column shows the run time and the starts of the day
@@ -177,7 +206,8 @@ Two settings decide what happens when things go wrong:
 ## 3. Recipes
 
 The ids below (`pv-u1`, `umg512`, `battery-bank`, the `pv` installation and
-its `inverters` group) are examples. Use your own, from the Devices page.
+its `inverters` group) are examples. Use your own, from the Devices page. So are the names after the dot: a template may call
+the same thing otherwise, and the editor offers the ones your device has.
 
 ### 3.1 Over-voltage protection on one inverter (steps)
 
@@ -185,7 +215,7 @@ The grid voltage is high, so reduce feed-in in steps; release only once the
 voltage is clearly back.
 
 ```yaml
-- id: ov-u1
+- id: ov-inv1
   label: Over-voltage protection · inverter 1
   target: { device: pv-u1, command: power_limit }
   kind: steps
@@ -262,7 +292,7 @@ was not told to change exactly as stored, and an unchanged form sends
 nothing. A value out of range is refused by the server and said under its
 box. The rule card lists the keys that are set.
 
-Copy it once per inverter (`ov-u2`… with its own target and signal), or
+Copy it once per inverter (`ov-inv2`… with its own target and signal), or
 point one rule at the whole group with
 `target: { endpoint: pv, group: inverters, command: power_limit }` and a
 signal from the site meter.
@@ -407,7 +437,9 @@ How it moves:
   and drift apart.
 - **States:** `raising`, `lowering`, `holding`, `at max`, `at min`, `off`.
   An event is logged on a change of state, not on every nudge.
-- **The operator's clamp** caps it like any rule.
+- **The operator's clamp** caps it like any rule, also the value it holds in
+  the dead band: the next evaluation asks for the ceiling (3.120). When the
+  ceiling ends, the trim rises again as the signal asks.
 
 Pick the band wide enough for one step to fit inside it. A 2 Hz step on a
 2.2 kW pump moves roughly a few hundred watts, so a 100–500 W band holds;
@@ -571,6 +603,10 @@ the gateway asks again on what the rule decided:
   paused belongs at layer `safety`, which nothing from outside pauses.
 - **yielded** — another rule won the channel meanwhile (a force, a higher
   rule's new want, a lower value on a `min` channel). Not for urgent wants.
+- **capped** — an operator set a ceiling (clamp) meanwhile and the value is
+  over it (3.120): nothing is written, urgent wants included; the next
+  evaluation asks for the ceiling. Asked once more after the command's own
+  reads, right before its first frame.
 - **held** — something else wrote the channel since the rule decided (a
   refresh, a dead-man's revert, another rule's release) and its pace or
   timers hold it now. Not for urgent wants.
@@ -713,24 +749,26 @@ a device `ha` with a row `export_limit` on topic `home/limits/export`:
 
 ### 3.12 An export cap on a group of inverters (trim)
 
-The grid connection allows at most 45 kW of export. The rule lowers the
-inverters' power limit while the export is over the cap, and raises it
-back once there is room.
+The grid connection allows only so much export: the attribute *Largest export
+allowed* of the meter there. The rule lowers the inverters' power limit while
+the export is over it, and raises it back once there is room. It works in
+percent of that limit, so the same numbers fit a small plant and a large one.
 
 ```yaml
-- id: export-cap
-  label: Export cap 45 kW
+- id: export-limit
+  label: Export cap
   target: { endpoint: pv, group: inverters, command: power_limit }
   kind: trim
-  # the room under the cap, in W; this meter reads export as negative:
-  #   exporting 40 kW → 45000 − 40000 =  5000 (room)
-  #   exporting 47 kW → 45000 − 47000 = −2000 (over)
-  signal: "45000 + umg512.power_active_total"
-  signal_unit: W under the cap
+  # the room under the cap, in % of it; this meter reads export as negative (W):
+  #   exporting 90 % of what is allowed →  10 (room)
+  #   exporting 105 %                   →  −5 (over)
+  # floor: whole percents, so it ends just under the cap and rests there
+  signal: floor(100 + umg512.power_active_total / attr("umg512", "grid_connection", "max_export_kw") / 10)
+  signal_unit: "% under the cap"
   below: 0          # over the cap: lower the limit
-  above: 3000       # 3 kW of room: raise it back
+  above: 7          # this much room: raise it back
   step: 10          # % per adjustment, at most
-  gain: 0.002       # % per W past the threshold: 5 kW over → 10 %
+  gain: 0.6         # for each % past the threshold: 5 % over → 3 % down
   min: 0
   max: 100
   params: { revert_s: 300 }   # the inverter's own timer: back to 100 % if the gateway stops
@@ -740,9 +778,10 @@ back once there is room.
   on_disable: safe  # disarmed: back to 100 %
 ```
 
+- **Inverters that can give more than three times the limit** need a smaller `gain`, 0.3: each percent they move is a larger part of what is allowed.
 - **Check the sign first.** Read the meter while exporting: here the
-  export is negative, so the room is `cap + power`. A meter that counts
-  export as positive needs `cap − power`.
+  export is negative, so the room is `100 + power…`. A meter that counts
+  export as positive needs `100 − power…`.
 - **`revert_s` and `reassert_s` together.** The inverter drops the limit by
   itself `revert_s` after the last write; `reassert_s` writes it again
   before that. If the gateway stops, the inverters are back at 100 % within
@@ -758,10 +797,222 @@ back once there is room.
   inverters' production is fine; one that holds the grid power constant
   would make up for every cut from its battery.
 
-Tested on a 4-inverter plant on 2026-10-20 with a 20 kW cap, armed for
-7 minutes, export 10–46 kW with clouds: mean 18.0 kW, 95th percentile
-20.4 kW, the highest 21.2 kW (15 s over 20.5 kW), 33 commands, all
-answered. That run found the shadow-to-armed and group fixes above.
+Tested armed on a working plant with several inverters: the export stayed around the cap, with short passes above it while clouds
+moved, and every command was answered. That run found the shadow-to-armed and group fixes above.
+
+### 3.13 The grid operator's limit, by contacts
+
+*For a limit on the export, set up the page **DRM** instead: §3.16. This one limits what the inverters produce.*
+
+In many places the operator can lower a plant's output from outside: a ripple-control or radio receiver with four
+contacts (100 %, 60 %, 30 %, 0 %), or relays driven by its own remote terminal. Bring the contacts in through any
+module with inputs that this gateway reads (here `io`, a Waveshare relay module with 8 inputs).
+
+```yaml
+- id: operator-limit
+  label: Grid operator's limit
+  layer: safety
+  target: { endpoint: pv, group: inverters, command: power_limit }
+  kind: steps
+  # how much has to go, in %. Two contacts at once: the stricter. None at all: -1, not known, ignored
+  signal: >-
+    max(100 * io.input_4, 70 * io.input_3, 40 * io.input_2)
+    if io.input_1 + io.input_2 + io.input_3 + io.input_4 > 0 else -1
+  signal_unit: '% to take off'
+  signal_valid: { min: 0, max: 100 }
+  steps:
+    - { at: 40, value: 60, label: 60 % }
+    - { at: 70, value: 30, label: 30 % }
+    - { at: 100, value: 0, label: 0 %, fast: true }
+  release_below: 20
+  normal: { value: 100 }
+  params: { revert_s: 0 }     # the limit stays when the gateway stops
+  timing: { every_s: 2, debounce: 2, min_interval_s: 5, reassert_s: 120 }
+  stale_after_s: 30
+  on_stale: hold              # contacts not read: the last order stands
+```
+
+- **An input is 1 when it is closed** on this module. Look at the device's page while the contact is closed; if yours is 0 then, write `(1 - io.input_4)`.
+- **The smaller limit wins.** The over-voltage rule (§3.1), an export limit (§3.12, §3.14) and this one can be armed on the
+  same inverters when the command's channel combines by `min` (the Fronius template does): the lowest value is the one written.
+- **`revert_s: 0` in every rule on these inverters.** The rule with the lowest value is written with all of *its* parameters. If that is the export cap
+  with `revert_s: 300` and the gateway stops, the inverters go back to 100 % after five minutes, and the operator's order with them.
+  The same holds for a limit given by hand: *Reverts after* 0.
+- **0 % means 0 or 1 %:** an inverter that says 1 % is taken as obeying (the tolerance of its command). If your operator measures that, open its contactor as well.
+- **A receiver without a 100 % contact** cannot tell "no limit" from a broken wire. Then the signal is only the
+  `max(…)`, and a wire that breaks lifts the limit.
+- **After a restart of the gateway with the contacts not readable,** the rule does not know the last order and asks for nothing. The inverters keep the limit they
+  hold, unless another rule raises it. The alert that the module does not answer comes after about two minutes. Four open contacts raise none.
+- **What was asked, and when,** is on the rule's page (*History*), in InfluxDB (`rule_event`) and in the audit. That is not the energy lost: at night a limit costs nothing.
+- **This is not a certified plant controller.** Where the rules ask for one (in the EU, plants under RfG type B and
+  above, or what your connection contract names), it has to be one. Ask before you rely on this.
+
+### 3.14 The grid operator's limit, in watts
+
+A remote terminal, a trader or an energy manager says **how much may be fed in, in W**. Bring it in as an MQTT
+device (§3.11); here `op.feed_in_limit`, sent every 30 s, also when it does not change. The export cap of §3.12 feels its way down, step by step; an order
+has to be met at once, so this rule works the limit out: what is used on site + what may be fed in, as a share of what the inverters can give.
+
+```yaml
+- id: operator-feed-in
+  label: Feed-in limit, the smaller of contract and order
+  layer: safety
+  target: { endpoint: pv, group: inverters, command: power_limit }
+  kind: steps
+  # used on site = what the inverters give + what the grid gives (this meter reads export as negative)
+  # 150000: what the inverters can give together, W · 20000: while no order comes · attr(…): the contract, in kW
+  signal: >-
+    clamp(100 - 100 * (min(1000 * attr("umg512", "grid_connection", "max_export_kw"), op.feed_in_limit if fresh(op.feed_in_limit) else 20000)
+    + pv.power_active_total + umg512.power_active_total) / 150000, 0, 100)
+  signal_unit: '% to take off'
+  steps:                      # down at once (fast), back up only after a quiet minute (step_down_hold_s)
+    - { at: 0, value: 100 }
+    - { at: 0.01, value: 90, fast: true }
+    - { at: 10, value: 80, fast: true }
+    - { at: 20, value: 70, fast: true }
+    - { at: 30, value: 60, fast: true }
+    - { at: 40, value: 50, fast: true }
+    - { at: 50, value: 40, fast: true }
+    - { at: 60, value: 30, fast: true }
+    - { at: 70, value: 20, fast: true }
+    - { at: 80, value: 10, fast: true }
+    - { at: 90, value: 0, fast: true }
+  release_below: -1           # never: the first step is 100 %
+  normal: { value: 100 }
+  params: { revert_s: 0 }
+  timing: { every_s: 2, debounce: 1, min_interval_s: 10, reassert_s: 120, step_down_hold_s: 60 }
+  stale_after_s: 75
+  on_stale: 0                 # the meter or the inverters are not read: the only limit that keeps every order
+```
+
+- **Steps of 10 %** always end on the safe side of the order. Make them finer if the lost energy matters.
+- **`pv.power_active_total`** has to be the inverters and nothing else: the total of an installation is that of its first group. When the meter is that first group, write the sum of the inverters.
+- **The quiet minute** also hides that the meter and the inverters are not read in the same second: for a moment after each change the sum is wrong.
+- **Two numbers are yours:** what the inverters can give together, and what holds while no order comes. The contract is the attribute *Largest export allowed* of the meter. Agree on the last one with who sends the orders.
+- **The meter lost:** after `stale_after_s` the inverters go to 0 %. If the operator never orders less than 20 kW, 10 (%) is enough here: 20 of 150 kW, with nothing used on site.
+  With `hold` the feed-in would rise when something on site is switched off.
+- **How fast:** the meter's and the inverters' reading time, then the writing: about 5 s for each unit behind a Fronius Datamanager. Try it, and time it, before you promise a figure.
+- **`fresh()`** takes an order for old after a minute, so it has to be sent more often than that.
+
+### 3.15 Loads that give way, in order
+
+The connection allows 10 kW. When more is drawn, loads go off one after the other, the least needed first, and come back when
+there is room. One rule for each load. Here a boiler of 3 kW and a car charger of 7 kW, each behind a contactor that a relay switches on.
+
+```yaml
+- id: shed-1-boiler
+  label: Gives way first · boiler
+  target: { device: io, command: relay_1 }
+  kind: condition
+  when: "umg512.power_active_total < 6000"       # 10 kW less the 3 kW it draws, and some more
+  release: "umg512.power_active_total > 9500"    # nearly too much: let it go
+  then: { params: { value: 1 } }
+  else: { params: { value: 0 } }
+  timing: { every_s: 2, debounce: 2, min_interval_s: 0, reassert_s: 120, off_for_s: 5, for_s: 600, min_off_s: 300 }
+  stale_after_s: 30
+  on_stale: safe                                 # the meter is lost: off
+- id: shed-2-charger
+  label: Gives way second · car charger
+  target: { device: io, command: relay_2 }
+  kind: condition
+  when: "umg512.power_active_total < 2000"       # 10 kW less the 7 kW it draws, and some more
+  release: "umg512.power_active_total > 9500"
+  then: { params: { value: 1 } }
+  else: { params: { value: 0 } }
+  timing: { every_s: 2, debounce: 2, min_interval_s: 0, reassert_s: 120, off_for_s: 20, for_s: 300, min_off_s: 300 }
+  stale_after_s: 30
+  on_stale: safe
+```
+
+- **Who goes first** is the shorter `off_for_s`; who comes back first, when there is room for both, the shorter `for_s`. If both come back together and it is too much, or a load that was on
+  comes back after the meter was lost, the first goes off again within seconds. If the draw falls under 9.5 kW before the second one's 20 s are over, it stays on.
+- **`when` leaves room for the load itself:** under *what is allowed − what this load draws*. Else it comes back, goes over, and goes off again, every few minutes.
+- **What is not under a rule is not shed.** Two loads that draw 10 kW together do not help against an oven, a kettle and a heat pump.
+- **The relay module lost:** nobody can switch anything off, and the relays stay as they are. The breaker is what protects the cable, always; this rule only
+  keeps it from tripping. Leave the relays in *Normal* mode; in the others the module does not listen to commands.
+- **On a generator** (the *Generator transfer* template, device `gen`): add `and state_is(gen.transfer_state, "on grid")` to `when`, and to `release`
+  `or state_is(gen.transfer_state, "on grid", "test run", "off") == 0`. The loads are let go while the generator starts, if `off_for_s` is shorter
+  than its start and warm-up, and come back only on the grid. The gateway, its network and the relay module have to stay alive meanwhile: on a UPS.
+
+### 3.16 One order for the whole plant (DRM)
+
+On the page **DRM** you say what each input of the grid operator's equipment means: *reduce the export by X %* or *export at most X %*, always of
+the connection limit (the attribute *Largest export allowed* of the meter at the connection). The gateway makes one number of it, `drm.export_limit_w`:
+the connection limit while nothing is asked, less while an order stands. So the export cap and the operator's order are **one rule**:
+
+```yaml
+- id: export-limit
+  label: Export limit, with the grid operator's order
+  layer: safety
+  target: { endpoint: pv, group: inverters, command: power_limit }
+  kind: trim
+  # the room left under the limit, in % of the connection limit; this meter reads export as negative
+  # whole percents, so it ends just under the limit and rests there
+  signal: "floor(100 * (drm.export_limit_w + umg512.power_active_total) / max(drm.connection_limit_w, 1000))"
+  signal_unit: "% of the connection limit"
+  below: 0
+  above: 7
+  step: 10
+  gain: 0.6
+  min: 0
+  max: 100
+  params: { revert_s: 0 }       # the limit stays when the gateway stops
+  safe_params: { value: 100, revert_s: 0 }
+  timing: { every_s: 5, debounce: 2, min_interval_s: 15, reassert_s: 120 }
+  stale_after_s: 30
+  on_stale: hold
+  on_disable: safe
+```
+
+- **Nothing in it depends on the size of the plant.** Change the connection limit in the meter's attributes and the rule follows.
+- **Inverters that can give more than three times the limit** need a smaller `gain`, 0.3: each percent they move is a larger part of what is allowed.
+- **How long it takes:** a step of 10 % about every 15 s, so about two minutes from full power down to a quarter on a simulated plant.
+- **With or without a battery the rule is the same.** What a battery takes is not exported, so the meter shows room and the inverters come back up.
+- **A battery of a plant that has one** needs a rule of its own, or its energy manager does it: while `drm.order_active == 1 or drm.stop == 1` it charges from the surplus and feeds
+  nothing into the grid. When the order is **0 %** the inverters are not let up for the battery: there is no room under a limit of zero.
+- **`min: 0`,** else an order under the minimum cannot be met.
+- **What can be read:** `drm.export_limit_w`, `drm.connection_limit_w`, `drm.order_pct`, `drm.order_active`, `drm.order_known` (0 while an input was never read), `drm.stop` and `drm.disconnect`. A stop is not an order in percent: `order_active` stays 0 with it.
+- **The board is silent, or the gateway restarts:** the last order known stands, and after two minutes an alert says that the board is not read.
+
+**One input that stops everything.** An input can also mean *stop the plant* (`drm.stop`) or *leave the grid* (`drm.disconnect`, which stops it too). Both stay after the contact is
+released, until a person ends them on the page. Two rules carry them out: the inverters first, then the contactor, which opens with little or no current.
+
+```yaml
+- id: plant-stop
+  label: Stop the plant
+  layer: safety
+  target: { endpoint: pv, group: inverters, command: power_limit }
+  kind: condition
+  when: "drm.stop == 1"
+  then: { params: { value: 0, revert_s: 0 } }
+  else: null                    # after the stop the export limit brings them back up
+  timing: { every_s: 2, debounce: 1, min_interval_s: 5, reassert_s: 60 }
+  stale_after_s: 30
+  on_stale: hold
+  on_disable: hold              # disarming it does not start the plant
+- id: leave-the-grid
+  label: Leave the grid
+  layer: safety
+  target: { device: io, command: relay_1 }           # 1 opens the contactor
+  kind: condition
+  when: "drm.disconnect == 1"
+  then: { params: { value: 1 } }
+  else: null                    # it never closes the contactor: a person does
+  timing: { every_s: 2, debounce: 1, min_interval_s: 5, reassert_s: 60, for_s: 30 }    # half a minute for the inverters to go down
+  stale_after_s: 30
+  on_stale: hold
+  on_disable: hold
+```
+
+- **This is an operating stop, not the emergency stop of a machine or of a building.** That one is a wired button that opens a contactor with no program between them. Let the
+  same button do both: one contact block in the wire, one on the input, so the gateway knows and tells.
+- **`plant-stop` needs `export-limit` armed beside it:** after the stop it lets go, and the inverters go back to the limit they had, which the export limit then corrects.
+- **The contactor opens after half a minute even if the inverters did not obey,** because the order is to leave the grid. It must be rated to break the plant's full current.
+- **Nothing closes the contactor by itself,** neither the end of the stop nor a restart. Make a quick action for it on the page *Actions*.
+- **Wire the input closed in normal use** and set it *active when it reads 0*: a wire that breaks then stops the plant instead of hiding it.
+- **After the contactor opens,** the inverters lose the grid and stop by themselves, unless something on the site makes one (an inverter with a battery in island mode).
+  Where that is the case, decide on which side of it the contactor stands, with who designed the installation.
+- **The contactor's own feedback** (an auxiliary contact on another input) is what says that it opened. Put an alarm on it.
 
 ## 4. Export and import
 
@@ -821,12 +1072,100 @@ from both tabs, with the same confirmation for an armed rule.
 | state **stale** | an input is older than `stale_after_s` | check the device is reading; raise `stale_after_s` for slow sources |
 | signal **ignored** | outside `signal_valid` or a jump bigger than `max_step` | expected for glitches; widen it if real values are rejected |
 | wants a value, actual stays | in shadow (nothing is written), or the command is refused | arm it; see the command's last result on the device |
+| *the command does not take …: nothing is sent* | a clamp or a trim stopped between two values of a command that takes only a list | choose a ceiling from the list, or steps that fall on its values |
 | changes too often | debounce/min interval too short | raise `debounce` (samples) and `min_interval_s` |
 | reacts too slowly | debounce × every_s too long | lower them, or mark the emergency step `fast: true` |
 | result **sent**, then **queued** | the device has not answered the last command yet; the next one waits for it (in order, never piled up) | normal for a slow link; if it stays, the device or its bus is away — after 3 failures an alert says so |
-| result **cancelled — paused / yielded / held** | asked again at the bus, the write was no longer right: the rule was paused, another rule won the channel, or the channel was written meanwhile and holds (§3.9) | nothing to do: it is sent again when it may. Often: look for the other writer (an EMS with `override_s`, a refresh) |
+| result **cancelled — paused / capped / yielded / held** | asked again at the bus, the write was no longer right: the rule was paused, a ceiling under it was set, another rule won the channel, or the channel was written meanwhile and holds (§3.9) | nothing to do: it is sent again when it may. Often: look for the other writer (an EMS with `override_s`, a refresh) |
 | alert *the rules engine has not run* | the rules thread stopped (the watchdog checks every 10 s) | look at the log; restart the gateway |
 
 Every decision is also an InfluxDB point (`rule_event`) and an MQTT state
 (`mbg/rules/<id>/state`), so you can chart a rule next to the values it
 watches.
+
+## 6. Actions: one press
+
+What the plant is told every day, such as charge now, no export or pump at 20 Hz, has
+a button on the **Actions** page (`#/actions`), with its own name, icon and colour, by
+group. There is no limit to how many. An administrator makes them there (**Add action**,
+**Manage**); an operator presses them; a viewer sees their state. The API and the file
+call them quick actions. On a phone, open the page and add it to the home screen.
+
+**The dashboard** shows a button only when the action says **Show on the dashboard too**.
+While an action is active, or its end is not confirmed, the dashboard has a line for it
+with the time left and **Stop**, whatever that option says.
+
+**One target.** A command of a device or of a group with fixed values, or a sequence.
+A press goes the way of every command: writes allowed, bounds, the check after the
+write, the audit, the channel's protection, the safety rules.
+
+**A duration** is the command's own write lease, at most 24 hours. At its end, or when
+you press **Stop**, the gateway writes the command's safe value. So it needs one: set it
+from the device's ⋯ → **Commands & bindings…**, or in the installation's group.
+Without a duration the value stays, or, when the command has a lease of its own, for that
+lease; the tile counts that time.
+
+- If the gateway stops or restarts, the safe value is written then: a quick action does
+  not go on after a restart.
+- An action of a group is active as soon as one device has its value, also while another one
+  does not answer. **Stop** ends those that were written; the ones still waiting are not written.
+- If the device does not answer at the end, or answers with another value, the tile stays
+  active, says that the safe value is not confirmed, and the gateway tries until the
+  device takes it.
+- The safe value is written at the end even if another controller wrote directly to the
+  device meanwhile: the gateway cannot see that. What was written through the gateway is
+  seen, and ends the action instead.
+- Restoring or importing a configuration ends an active action first.
+- If the command loses its safe value later, the tile says so and cannot be pressed. One that is
+  active then still ends with the safe value it started with.
+- A device with a timer of its own (*Reverts after*, `revert_s` of an inverter's power
+  limit) gets it from the duration, one minute later: a second net for a gateway that is
+  down at the end. Past what the timer can count, the gateway alone ends it. Over the API,
+  a `revert_s` shorter than the duration is refused.
+- When two people press at once, one press is sent and the other is told so. An active
+  tile has only **Stop**; over the API or MQTT a press on it starts its time again.
+
+**What the tile says is what the gateway knows.** Active means that the lease this press
+took is still there. When a rule or another program writes the same command, the tile
+says that it ended early, for a group on which units. If somebody changes what the action
+does while you read the question, your press is refused and nothing is sent.
+
+**Rules on the same channel.** While a rule drives the channel a press is refused,
+unless the action pauses the rules for its duration (*Pause the rules on the same
+setting*). The pause lasts exactly as long as the action: a new press starts both again,
+and Stop, another writer or a restart ends both. A pause that a person set stays. Safety rules are never paused.
+
+**An outside controller** (an EMS, Node-RED) that writes the same setting can change it
+back. The gateway cannot see that; the confirmation says so where it is likely.
+
+**An on / off switch** (*Type* in the window) is one control that shows whether the device is on
+and changes it. You choose what it writes to turn on, what it writes to turn off, and the
+reading that tells which it is; by default, that is what the command itself checks after writing. The
+window says what it makes of the reading now. The state is the device's, whoever changed
+it. When it is not known (no recent reading, or a group with some on and some off), the tile offers
+both **Turn on** and **Turn off**. A switch has no duration.
+
+While an armed rule controls the setting, a press of a switch is refused too. With *Pause them after each press*
+the rules on that setting wait for the time you give (1 minute to 24 hours), counted from the last press, also over a
+restart. The tile says which rules wait and for how long, and **Resume the rules now** ends it. Then each rule asks
+again for what it wants, under its own on/off times: it may change the device back. A press that was not
+done pauses nothing, and a switch that is changed or deleted gives the rules back, as does an import or a restore. Safety rules are never paused.
+
+**From another program, over MQTT.** Tick *Also over MQTT* and the action has topics of its own:
+
+| Topic | |
+|---|---|
+| `mbg/actions/<id>/set` | write `ON` or `OFF` for a switch (`STOP`: the rules it paused decide again), `PRESS` or `STOP` for a button; or `{"do": "on", "id": "<8..64, one for each press>", "source": "ha"}` |
+| `mbg/actions/<id>/state` | retained JSON: `state` (`ON`, `OFF`, null = not known), `status`, `available`, `reason`, `ends_at`, `last`; for a switch that paused rules also `rules_paused` and `rules_paused_until` |
+| `mbg/actions/<id>/result` | how each request ended, a refusal included |
+
+There is no toggle: a message delivered twice would undo itself. An `id` sent again is not
+pressed again. The last message wins: an `OFF` that comes while `ON` is still being sent is sent after it, and
+`STOP` does not wait. Two gateways on one broker need different names for their actions: both
+obey the same topic. With Home Assistant discovery on, the action appears there by itself.
+It needs *Writes over MQTT* (Settings → Security) and a broker with a user and a password. The
+question before sending is not asked there, and every program that may write to that topic can
+press it: limit that in the broker's access list.
+
+Over HTTP: `POST /api/quick-actions/<id>/run {"press": "<unique>"}`, with `"do": "on"` or `"off"`
+for a switch; see [API.md](API.md).

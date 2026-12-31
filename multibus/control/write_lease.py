@@ -65,6 +65,10 @@ class WriteLeaseManager:
 
     def __init__(self, tick_s: float = 1.0, persist_path=None):
         self._leases: Dict[_Key, dict] = {}
+        # beside them, the ones of writes that run now (``arm(provisional=True)``): on disk and listed,
+        # while the lease that stands on the key goes on as if nothing was asked (QA-H3)
+        self._ahead: Dict[_Key, dict] = {}
+        self._on_disk: Optional[List[dict]] = None     # the records last written
         self._failing: set = set()        # keys whose revert failed at least once (F-59)
         self._inflight: set = set()       # keys whose revert runs now (the sweep does not join)
         self._returning: Dict[str, int] = {}   # device → release() calls that wait for it now
@@ -75,6 +79,9 @@ class WriteLeaseManager:
         # outside the lock with device/register_type/address/attempts/for_s/reason
         self.on_failing: Optional[Callable[..., None]] = None
         self.on_recovered: Optional[Callable[..., None]] = None
+        # …and this one to the quick actions: (device, run, how) once a run's lease is over, however
+        # it ended ('ended' | 'taken'), or its command is through ('sent'). Called outside the lock
+        self.on_run_over: Optional[Callable[[str, str, str], None]] = None
         self._lock = threading.Lock()
         self._tick = tick_s
         self._gen = 0                 # monotonic generation; bumps on every arm()
@@ -103,9 +110,9 @@ class WriteLeaseManager:
         self._stop.set()
         if not revert_now:
             return
-        self._settle(lambda _k: True, time.monotonic() + max(0.0, timeout_s), "at shutdown")
+        self._settle(lambda _k, _v: True, time.monotonic() + max(0.0, timeout_s), "at shutdown")
         with self._lock:
-            left = len(self._leases)
+            left = len(self._leases.keys() | self._ahead.keys())
         if left:
             logger.warning("write-lease: %d lease(s) not returned to safe at shutdown, left for boot recovery", left)
 
@@ -116,12 +123,17 @@ class WriteLeaseManager:
         stay, expired, and the dead-man goes on trying. The caller keeps new
         writes off the devices meanwhile (DeviceRegistry.closing)."""
         ids = set(device_ids)
+        self._settle_waited(ids, lambda k, _v: k[0] in ids, timeout_s, "before its device goes away")
+        return self.leases_of(ids)
+
+    def _settle_waited(self, ids, wanted: Callable[[_Key, dict], bool], timeout_s: float, when: str) -> None:
+        """``_settle`` while somebody waits for these devices: another value than the safe one is no
+        confirmation, also from a revert the sweeper already runs."""
         with self._lock:
             for d in ids:
                 self._returning[d] = self._returning.get(d, 0) + 1
         try:
-            self._settle(lambda k: k[0] in ids, time.monotonic() + max(0.0, timeout_s), "before its device goes away")
-            return self.leases_of(ids)
+            self._settle(wanted, time.monotonic() + max(0.0, timeout_s), when)
         finally:
             with self._lock:
                 for d in ids:
@@ -129,18 +141,66 @@ class WriteLeaseManager:
                     if not self._returning[d]:
                         del self._returning[d]
 
+    def runs(self, prefix: str) -> List[dict]:
+        """The live leases taken by a run whose id starts with ``prefix`` (a quick action's); one whose
+        write is not over yet says ``provisional``."""
+        now = time.monotonic()
+        with self._lock:
+            return [self._row(k, v, now) for part in (self._leases, self._ahead)
+                    for k, v in sorted(part.items(), key=lambda kv: kv[0]) if self._run_of(v).startswith(prefix)]
+
+    @staticmethod
+    def _run_of(lease: dict) -> str:
+        return str((lease.get('meta') or {}).get('run') or '')
+
+    def _over_locked(self, key: _Key, lease: Optional[dict], how: str, by: str = '') -> List[tuple]:
+        """The runs that end with this lease: its own, and the one of a lease that ran out while this
+        one's write was still running (``_sweep``). A renewal by the same action (``by``) ends nothing."""
+        owner = by.rpartition(':')[0]
+        out = [(run, h) for run, h in ((self._run_of(lease or {}), how),
+                                       (self._run_of((lease or {}).get('over') or {}), 'taken')) if run]
+        seen: Dict[str, tuple] = {}
+        for run, h in out:
+            if run.rpartition(':')[0] != owner:
+                seen.setdefault(run.rpartition(':')[0], (key[0], run, h))
+        return list(seen.values())
+
+    def tell_runs(self, over: List[tuple]) -> None:
+        for device, run, how in over if self.on_run_over is not None else ():
+            try:
+                self.on_run_over(device, run, how)
+            except Exception:  # noqa: BLE001 — the dead-man never fails on its messenger
+                logger.warning("write-lease: the end of %s on %s was not told", run, device, exc_info=True)
+
+    def end_runs(self, prefix: str, timeout_s: float = 10.0) -> List[dict]:
+        """End these runs' leases now: the reverts they would have had at their expiry, on the same
+        path; one whose write still runs is waited for. Answers the ones NOT confirmed; the dead-man
+        goes on trying those."""
+        devices = {m['device'] for m in self.runs(prefix)}
+        self._settle_waited(devices, lambda _k, v: self._run_of(v).startswith(prefix), timeout_s,
+                            "at a person's request")
+        return self.runs(prefix)
+
     def leases_of(self, device_ids) -> List[dict]:
         """The live leases of these devices, with the safe value each holds."""
         ids, now = set(device_ids), time.monotonic()
         with self._lock:
-            return [{'device': k[0], 'register_type': k[1], 'address': k[2],
-                     'safe_value': (v.get('meta') or {}).get('safe_value'),
-                     'command': (v.get('meta') or {}).get('command'),
-                     'remaining_s': round(max(0.0, v['expiry'] - now), 1),
-                     **({'reason': v['why']} if v.get('why') else {})}
-                    for k, v in sorted(self._leases.items(), key=lambda kv: kv[0]) if k[0] in ids]
+            return [self._row(k, v, now) for k, v in sorted(self._listed_locked().items(), key=lambda kv: kv[0])
+                    if k[0] in ids]
 
-    def _settle(self, wanted: Callable[[_Key], bool], deadline: float, when: str) -> None:
+    def _listed_locked(self) -> Dict[_Key, dict]:
+        """One lease for each key: the one that stands, else the one of the write that runs."""
+        return {**self._ahead, **self._leases}
+
+    def _row(self, k: _Key, v: dict, now: float) -> dict:
+        meta = v.get('meta') or {}
+        return {'device': k[0], 'register_type': k[1], 'address': k[2], 'safe_value': meta.get('safe_value'),
+                'command': meta.get('command'), **({'run': meta['run']} if self._run_of(v) else {}),
+                'remaining_s': round(max(0.0, v['expiry'] - now), 1),
+                **({'provisional': True} if self._ahead.get(k) is v else {}),
+                **({'reason': v['why']} if v.get('why') else {})}
+
+    def _settle(self, wanted: Callable[[_Key, dict], bool], deadline: float, when: str) -> None:
         """Expire the wanted leases and run their reverts, each in its own
         thread: one dead device never spends the others' time. A revert the
         sweeper already runs is waited for, then tried here if it failed: the
@@ -153,10 +213,12 @@ class WriteLeaseManager:
             busy, todo = False, []
             with self._lock:
                 now = time.monotonic()
+                # a write that still runs decides what there is to return: waited for
+                busy = any(wanted(k, v) for k, v in self._ahead.items())
                 for k, v in self._leases.items():
-                    if k in tried or not wanted(k):
+                    if k in tried or not wanted(k, v):
                         continue
-                    if k in self._inflight:
+                    if k in self._inflight or k in self._ahead:
                         busy = True
                         continue
                     v['expiry'] = min(v['expiry'], now)
@@ -183,9 +245,10 @@ class WriteLeaseManager:
             if not ok:
                 skipped.append(True)
             return ok
-        why, ended = '', None
+        why, ended, said, over = '', None, None, []
         try:
-            if revert(is_current) == 'mismatch':
+            said = revert(is_current)
+            if said == 'mismatch':
                 why = "the device answered with another value than the safe one"
         except Exception as e:  # noqa: BLE001
             why = str(e) or type(e).__name__
@@ -196,7 +259,7 @@ class WriteLeaseManager:
                 mine = cur is not None and cur['gen'] == gen
                 done = mine and not why and not skipped
                 if done:
-                    del self._leases[key]
+                    over = self._over_locked(key, self._leases.pop(key), 'taken' if said == 'held' else 'ended')
                     self._failing.discard(key)
                     ended = self._end_spell_locked(key)
                     self._persist_locked()
@@ -204,6 +267,7 @@ class WriteLeaseManager:
                     cur['why'] = why or "nothing was written"
                     cur['expiry'] = time.monotonic() + max(1.0, self._tick * 3)      # the sweeper tries again
         self._tell_recovered(ended)
+        self.tell_runs(over)
         if done:
             logger.warning("WRITE-LEASE reverted %s device=%s %s addr=%s", when, *key)
         elif why:
@@ -213,7 +277,7 @@ class WriteLeaseManager:
 
     def arm(self, device_id: str, register_type: str, address: int,
             lease_ms: int, revert: Callable[[Callable[[], bool]], None],
-            meta: Optional[dict] = None, fire_now: bool = False) -> None:
+            meta: Optional[dict] = None, fire_now: bool = False, provisional: bool = False) -> tuple:
         """Set or renew a lease.
 
         ``revert`` is invoked once if the lease expires. It receives an
@@ -226,13 +290,16 @@ class WriteLeaseManager:
         safe_value/lease_ms) mirrored to disk so the lease survives a crash.
         ``fire_now`` (boot recovery) marks the lease already-expired so the next
         sweep reverts to safe immediately — a crash means the renewer is gone.
+
+        ``provisional``: armed before the write it is for, so that a process that dies between the
+        two still finds it on disk. It stands BESIDE the lease of the key, which keeps its time, its
+        retries and its failing spell until the write is known to have gone out: then the arm that
+        follows takes the place of both. The answer is what ``withdraw`` takes when nothing was sent.
         """
         key: _Key = (device_id, register_type, int(address))
         with self._lock:
             self._gen += 1
-            existed = key in self._leases
-            ended = self._end_spell_locked(key)              # a renewal ends a failing spell
-            self._leases[key] = {
+            lease = {
                 'expiry': time.monotonic() + (0.0 if fire_now else lease_ms / 1000.0),
                 'revert': revert,
                 'gen': self._gen,
@@ -240,29 +307,67 @@ class WriteLeaseManager:
                 'armed_ts': time.time(),
                 'meta': meta,
             }
-            if not existed:                        # a renewal doesn't change the set
+            token = (key, self._gen)
+            if provisional:
+                self._ahead[key] = lease
                 self._persist_locked()
+                return token
+            self._ahead.pop(key, None)
+            ended = self._end_spell_locked(key)              # a renewal ends a failing spell
+            over = self._over_locked(key, self._leases.get(key), 'taken', by=self._run_of(lease))
+            self._leases[key] = lease
+            self._persist_locked()
         self._tell_recovered(ended)
+        self.tell_runs(over)
+        return token
 
-    def clear(self, device_id: str, register_type: str, address: int) -> None:
+    def withdraw(self, token: tuple, restore: bool = True) -> None:
+        """Nothing was sent: the provisional lease goes, and the one beside it was never touched. Not
+        when it was renewed or cleared since. ``restore=False``: the other one goes too."""
+        key, gen = token
+        ended, over = None, []
+        with self._lock:
+            ran_out = (self._leases.get(key) or {}).get('gen') == gen        # its write took longer than its time
+            if ran_out:
+                stood = self._leases.pop(key).get('over')
+                if stood is not None:
+                    self._leases[key] = stood
+            elif (self._ahead.get(key) or {}).get('gen') == gen:
+                del self._ahead[key]
+            else:
+                return
+            if not restore:
+                over = self._over_locked(key, self._leases.pop(key, None), 'taken')
+            left = self._leases.get(key)
+            if left is None or (ran_out and left['expiry'] > time.monotonic()):
+                ended = self._end_spell_locked(key)
+            self._persist_locked()
+        self._tell_recovered(ended)
+        self.tell_runs(over)
+
+    def clear(self, device_id: str, register_type: str, address: int, how: str = 'taken') -> None:
         key = (device_id, register_type, int(address))
         with self._lock:
             ended = self._end_spell_locked(key)
-            if self._leases.pop(key, None) is not None:
+            gone = [part.pop(key) for part in (self._leases, self._ahead) if key in part]
+            over = [x for lease in gone for x in self._over_locked(key, lease, how)]
+            if gone:
                 self._persist_locked()
         self._tell_recovered(ended)
+        self.tell_runs(over)
 
     def clear_device(self, device_id: str) -> None:
         """Drop all leases for a device (e.g. on delete) without reverting."""
         with self._lock:
-            removed = [k for k in self._leases if k[0] == device_id]
+            removed = [k for k in self._listed_locked() if k[0] == device_id]
             ended = [e for e in (self._end_spell_locked(k) for k in removed) if e]
-            for k in removed:
-                del self._leases[k]
+            over = [x for k in removed for part in (self._leases, self._ahead)
+                    for x in self._over_locked(k, part.pop(k, None), 'taken')]
             if removed:
                 self._persist_locked()
         for e in ended:
             self._tell_recovered(e)
+        self.tell_runs(over)
 
     def export_mirror(self) -> list:
         """The leases with their records and the time left, for a standby
@@ -270,12 +375,13 @@ class WriteLeaseManager:
         now = time.monotonic()
         with self._lock:
             return [{**v['meta'], 'remaining_s': round(max(0.0, v['expiry'] - now), 3)}
-                    for v in self._leases.values() if v.get('meta')]
+                    for v in self._recorded_locked()]
 
     def drop_persisted(self) -> None:
         """Forget the leases kept on disk without reverting them: the file then
         holds only what this run armed (a standby gateway takes no lease)."""
         with self._lock:
+            self._on_disk = None
             self._persist_locked()
 
     def snapshot(self) -> List[dict]:
@@ -284,7 +390,7 @@ class WriteLeaseManager:
             return [{'device': k[0], 'register_type': k[1], 'address': k[2],
                      'remaining_s': round(max(0.0, v['expiry'] - now), 1),
                      'lease_ms': v['lease_ms'], 'armed_ts': round(v['armed_ts'], 3)}
-                    for k, v in self._leases.items()]
+                    for k, v in self._listed_locked().items()]
 
     def load_persisted(self) -> List[dict]:
         """Declarative leases left on disk by a previous (possibly crashed) run.
@@ -347,11 +453,21 @@ class WriteLeaseManager:
                 logger.debug("write-lease: on_failing failed", exc_info=True)
 
     # ── internals ─────────────────────────────────────────────────────────
+    def _recorded_locked(self) -> List[dict]:
+        """The leases with a record: those that stand, then those of the writes that run — of two on one
+        key the last wins at a start, so a write that may have gone out is the one that is ended."""
+        standing = [v for v in self._leases.values() if v.get('meta')]
+        return standing + [v for k, v in self._ahead.items()
+                           if v.get('meta') and v['meta'] != (self._leases.get(k) or {}).get('meta')]
+
     def _persist_locked(self) -> None:
-        """Atomically mirror the current lease set to disk. Caller holds _lock."""
+        """Atomically mirror the current lease set to disk, when it changed (a renewal changes neither
+        the set nor the records). Caller holds _lock."""
         if not self._persist_path:
             return
-        records = [v['meta'] for v in self._leases.values() if v.get('meta')]
+        records = [v['meta'] for v in self._recorded_locked()]
+        if records == self._on_disk:
+            return
         try:
             self._persist_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self._persist_path.with_name(self._persist_path.name + ".tmp")
@@ -361,7 +477,9 @@ class WriteLeaseManager:
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp, self._persist_path)
+            self._on_disk = [dict(m) for m in records]
         except Exception as e:  # noqa: BLE001
+            self._on_disk = None
             logger.error("write-lease: could not persist leases to %s: %s",
                          self._persist_path, e)
 
@@ -383,6 +501,10 @@ class WriteLeaseManager:
     def _sweep(self) -> None:
         now = time.monotonic()
         with self._lock:
+            # a write that never came back (its thread died, or hangs past every time-out) may have
+            # gone out: its lease is one like the others now, over the one that stood
+            for k in [k for k, v in self._ahead.items() if v['expiry'] <= now]:
+                self._leases[k] = {**self._ahead.pop(k), 'over': self._leases.get(k)}
             due = [(k, v['gen'], v['revert']) for k, v in self._leases.items()
                    if v['expiry'] <= now]
         if not due:
@@ -426,16 +548,17 @@ class WriteLeaseManager:
     def _do_revert(self, key: _Key, gen: int, revert: Callable) -> None:
         if not self._is_current(key, gen):
             return                              # renewed/cleared before we got to it
-        ok = False
+        ok, why, said, over = False, '', None, []
         try:
             # revert re-checks is_current() right before its safe-write and raises
             # on a failed write; a no-op (renewed) return also lands here as ok=True
             said = revert(lambda _k=key, _g=gen: self._is_current(_k, _g))
             with self._lock:
-                waited = key[0] in self._returning
+                # a quick action says "ended" to a person: it needs the confirmation too
+                waited = key[0] in self._returning or bool(self._run_of(self._leases.get(key) or {}))
             if said == 'mismatch' and waited:
-                # release() waits for this one: another value than the safe one
-                # is no confirmation — kept, and tried there
+                # another value than the safe one is no confirmation — kept, and tried again
+                # (by release(), when that is who waits)
                 raise RuntimeError("the device answered with another value than the safe one")
             ok = True
             recovered = key in self._failing
@@ -446,6 +569,7 @@ class WriteLeaseManager:
             logger.warning("WRITE-LEASE expired → reverted device=%s %s addr=%s%s",
                            key[0], key[1], key[2], " (after earlier failures)" if recovered else "")
         except Exception as e:  # noqa: BLE001
+            why = str(e) or type(e).__name__
             # first failure at ERROR, the retries every few seconds at DEBUG
             # — an offline device used to produce 20 ERROR lines a minute per
             # lease (F-59, 3.83.0); recovery is logged at WARNING below
@@ -455,7 +579,7 @@ class WriteLeaseManager:
                 self._failing.add(key)
                 logger.error("WRITE-LEASE revert FAILED (will retry every few seconds, further "
                              "failures at debug level) device=%s addr=%s: %s", key[0], key[2], e)
-            self._check_spell(key, failed=str(e) or type(e).__name__)
+            self._check_spell(key, failed=why)
         # Recompute the clock AFTER the (possibly multi-second, blocking) revert so
         # the retry is scheduled relative to now, not to sweep-start — otherwise the
         # backoff lands in the past and a permanently-offline device is retried every
@@ -466,9 +590,12 @@ class WriteLeaseManager:
             if cur is None or cur['gen'] != gen or cur['expiry'] > now:
                 return                          # renewed or cleared during the revert — leave it (its spell ended there)
             if ok:
-                del self._leases[key]           # safe value written (or renewal took over) — done
+                # safe value written (or renewal took over) — done
+                over = self._over_locked(key, self._leases.pop(key), 'taken' if said == 'held' else 'ended')
                 self._persist_locked()
             else:
                 # keep the dead-man alive: retry until the register reaches its safe
                 # value (a stuck setpoint is exactly what we guard against)
                 cur['expiry'] = now + max(1.0, self._tick * 3)
+                cur['why'] = why                # as a return somebody waited for: it is past its time
+        self.tell_runs(over)

@@ -14,7 +14,9 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #
-"""General (non-security) app settings — currently the report timezone.
+"""General (non-security) app settings: the report timezone, the default
+colors, the NTP server the gateway compares its clock with, and whether
+it asks for new versions.
 
 ``ui.timezone`` drives the monthly-energy calendar boundaries
 (routes/energy.py reads it per request), so a change applies live — no
@@ -26,6 +28,7 @@ from typing import Dict
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
+from ..payload import flag
 from ._shared import saved_or_undone
 
 
@@ -43,7 +46,8 @@ def build(ctx) -> APIRouter:
             zones = []
         return {"timezone": config.ui.timezone or "Europe/Bucharest",
                 "timezones": zones,
-                "default_colors": config.ui.default_colors or {}}
+                "default_colors": config.ui.default_colors or {},
+                "ntp_server": config.ntp.server, "updates_check": config.updates.check}
 
     @r.post("/api/config/general")
     async def update_general_config(payload: Dict = Body(...)):
@@ -85,12 +89,27 @@ def build(ctx) -> APIRouter:
             colors = {"phase_convention": conv, "phase_custom": dc.get("phase_custom") or [], "categories": cats}
         else:
             colors = config.ui.default_colors
-        with saved_or_undone(config, config.ui, "default_colors", "timezone"):
+        # The clock check (ADR-0080 C): absent = kept, empty = off.
+        ntp = config.ntp.server
+        if "ntp_server" in payload:
+            from ..core.sntp import server_error
+            ntp = str(payload.get("ntp_server") or "").strip()
+            if server_error(ntp):
+                raise HTTPException(status_code=422, detail={"errors": [
+                    f"ntp_server: '{ntp}' is not {server_error(ntp)}"]})
+        updates = flag(payload, "updates_check", config.updates.check)       # absent = kept (ADR-0081)
+        with saved_or_undone(config, config, "ui.default_colors", "ui.timezone", "ntp.server", "updates.check"):
             config.ui.default_colors, config.ui.timezone = colors, tz
+            config.ntp.server, config.updates.check = ntp, updates
         from ..core import clock
         clock.set_timezone(tz)          # rules and calculated fields read the hour in it
+        for name in ("clock_watch", "update_watch"):
+            watch = getattr(ctx.app.state, name, None)
+            if watch is not None:
+                watch.wake()            # what was switched on is asked now
         return {"status": "ok", "timezone": tz, "applies": "live",
-                "default_colors": config.ui.default_colors}
+                "default_colors": config.ui.default_colors, "ntp_server": config.ntp.server,
+                "updates_check": config.updates.check}
 
     # ── how new devices are named (ADR-0026 §3) ──────────────────────────
     def _identity_view() -> Dict:

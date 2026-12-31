@@ -55,14 +55,14 @@ def test_a_rule_is_enabled_only_by_true(tmp_path):
     from tests.commands.test_commands import _Inverter
     from tests.rules.test_rules_api import _rule_app
     cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)})
-    assert client.post("/api/rules/ov-u1/enable", json={"enabled": False}).status_code == 200
-    assert rt.rules['ov-u1'].enabled is False
+    assert client.post("/api/rules/ov-inv1/enable", json={"enabled": False}).status_code == 200
+    assert rt.rules['ov-inv1'].enabled is False
     # "false" or nothing used to ENABLE it
-    assert client.post("/api/rules/ov-u1/enable", json={"enabled": "false"}).status_code == 422
-    assert client.post("/api/rules/ov-u1/enable", json={}).status_code == 422
-    assert rt.rules['ov-u1'].enabled is False
-    assert client.post("/api/rules/ov-u1/enable", json={"enabled": True}).status_code == 200
-    assert rt.rules['ov-u1'].enabled is True
+    assert client.post("/api/rules/ov-inv1/enable", json={"enabled": "false"}).status_code == 422
+    assert client.post("/api/rules/ov-inv1/enable", json={}).status_code == 422
+    assert rt.rules['ov-inv1'].enabled is False
+    assert client.post("/api/rules/ov-inv1/enable", json={"enabled": True}).status_code == 200
+    assert rt.rules['ov-inv1'].enabled is True
 
 
 @needs_tc
@@ -115,12 +115,12 @@ def test_mqtt_disables_a_rule_on_false_and_ignores_what_it_cannot_read(tmp_path)
     from tests.commands.test_commands import _Inverter
     from tests.rules.test_rules_api import _rule_app
     cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)})
-    rt._mqtt_set('ov-u1', '{"enabled": "maybe"}')
-    assert rt.rules['ov-u1'].enabled is True
-    rt._mqtt_set('ov-u1', '{"enabled": true}')          # enabling stays with the API
-    assert rt.rules['ov-u1'].enabled is True
-    rt._mqtt_set('ov-u1', '{"enabled": "false"}')       # a controller taking over: off
-    assert rt.rules['ov-u1'].enabled is False
+    rt._mqtt_set('ov-inv1', '{"enabled": "maybe"}')
+    assert rt.rules['ov-inv1'].enabled is True
+    rt._mqtt_set('ov-inv1', '{"enabled": true}')          # enabling stays with the API
+    assert rt.rules['ov-inv1'].enabled is True
+    rt._mqtt_set('ov-inv1', '{"enabled": "false"}')       # a controller taking over: off
+    assert rt.rules['ov-inv1'].enabled is False
 
 
 @needs_tc

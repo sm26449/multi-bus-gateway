@@ -117,14 +117,13 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     /**
-     * Get CSS class for value based on register thresholds
+     * Get CSS class for value (or its entry in the store) based on register thresholds
      * Uses per-register thresholds if available, otherwise detects from type
      * Returns: 'value-normal', 'value-warning', 'value-danger', or 'value-success'
      */
     getValueColorClass(value, register) {
-        if (typeof value !== 'number' || isNaN(value)) {
-            return 'value-normal';
-        }
+        value = this._liveNum(value);
+        if (value === null) return 'value-normal';
 
         // switched off for this value: no limits, not the usual ones either
         if (register?.thresholds && register.thresholds.enabled === false) return 'value-normal';
@@ -151,7 +150,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const gate = thresholds.onlyWhen;
         if (gate && gate.field) {
             const other = Object.values(this._dashStore() || {}).find(v => v && v.name === gate.field);
-            const ov = other && typeof other.value === 'number' ? other.value : null;
+            const ov = this._liveNum(other);
             if (ov === null || (gate.above != null && !(ov > gate.above))) return 'value-normal';
         }
 
@@ -213,8 +212,9 @@ Object.assign(JanitzaMonitor.prototype, {
         // 100 VA turns red (the false-alarm we shipped once ourselves).
         const live = Object.values(this._dashStore() || {})
             .find(v => v && v.name === name);
-        const liveTxt = (live && typeof live.value === 'number')
-            ? ` · ${this.t('thr.currentLive', 'current live value:')} <b>${this._fmtNum(live.value, 2)} ${this._esc(unit || '')}</b>` : '';
+        const liveNum = this._liveNum(live);
+        const liveTxt = liveNum !== null
+            ? ` · ${this.t('thr.currentLive', 'current live value:')} <b>${this._fmtNum(liveNum, 2)} ${this._esc(unit || '')}</b>` : '';
         const unitLine = unit
             ? `<div>${this.t('thr.unitHint', 'Thresholds are compared against the RAW value in')} <b>${this._esc(unit)}</b>${liveTxt}</div>` : '';
         if (template) {
@@ -253,7 +253,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const dl = document.getElementById(`${prefix}ThreshGateFields`);
         if (dl) {
             const names = [...new Set(Object.values(this._dashStore() || {})
-                .filter(v => v && v.name && v.name !== name && typeof v.value === 'number')
+                .filter(v => v && v.name && v.name !== name && this._liveNum(v) !== null)
                 .map(v => v.name))].sort();
             dl.innerHTML = names.map(n => `<option value="${this._esc(n)}"></option>`).join('');
         }
@@ -520,7 +520,6 @@ Object.assign(JanitzaMonitor.prototype, {
         // Update or create widgets in correct order
         heroRegs.forEach((reg, index) => {
             const value = this._dashStore()[this._rk(reg)];
-            const numValue = value?.value;
             const existingCard = existingWidgets.get(this._rk(reg));
 
             if (existingCard) {
@@ -531,11 +530,11 @@ Object.assign(JanitzaMonitor.prototype, {
 
                 if (currentType !== targetType || existingCard._sig !== this._cardSig(reg)) {
                     // Widget type changed - replace with new widget
-                    const newCard = this.createWidgetCard(reg, numValue);
+                    const newCard = this.createWidgetCard(reg, value);
                     existingCard.replaceWith(newCard);
                 } else {
                     // Widget exists - just update the value (incremental update)
-                    this.updateWidgetValue(existingCard, reg, numValue);
+                    this.updateWidgetValue(existingCard, reg, value);
 
                     // Check if order is correct
                     const currentIndex = [...grid.querySelectorAll('.widget-card')].indexOf(existingCard);
@@ -551,7 +550,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 }
             } else {
                 // Create new widget
-                const card = this.createWidgetCard(reg, numValue);
+                const card = this.createWidgetCard(reg, value);
                 const children = grid.querySelectorAll('.widget-card');
                 if (index < children.length) {
                     grid.insertBefore(card, children[index]);
@@ -597,7 +596,9 @@ Object.assign(JanitzaMonitor.prototype, {
     // One display contract for cards, live updates and the table view:
     // a TEXT value (a decoded enum state like 'Standby', a string register)
     // renders as text — it used to fall through the numeric formatter as '--'.
+    // Takes a value or its entry in the store.
     _displayValue(numValue, reg) {
+        if (numValue && typeof numValue === 'object') numValue = numValue.value;
         if (typeof numValue === 'string' && numValue !== '') {
             return { text: this._valueWord(numValue), unit: '', isText: true };
         }
@@ -613,8 +614,8 @@ Object.assign(JanitzaMonitor.prototype, {
             reg.poll_group !== this._dashDominantGroup && reg.poll_group, this._lang]);
     },
 
-    createWidgetCard(reg, numValue) {
-        const disp = this._displayValue(numValue, reg);
+    createWidgetCard(reg, value) {
+        const disp = this._displayValue(value, reg);
         const displayValue = disp.text;
 
         // Widget card (CSS Grid handles responsive layout)
@@ -653,13 +654,13 @@ Object.assign(JanitzaMonitor.prototype, {
         let content = '';
         switch (reg.ui_widget) {
             case 'gauge':
-                content = this.renderGaugeWidget(reg, numValue);
+                content = this.renderGaugeWidget(reg, value);
                 break;
             case 'chart':
                 content = this.renderChartWidget(reg);
                 break;
             default: // 'value'
-                const colorClass = this.getValueColorClass(numValue, reg);
+                const colorClass = this.getValueColorClass(value, reg);
                 content = `
                     <div class="widget-value">
                         <span class="value-number ${disp.isText ? 'value-text' : ''} ${colorClass}">${this._esc(displayValue)}</span><span class="widget-unit">${this._esc(disp.unit)}</span>
@@ -683,12 +684,12 @@ Object.assign(JanitzaMonitor.prototype, {
         return card;
     },
 
-    updateWidgetValue(card, reg, numValue) {
+    updateWidgetValue(card, reg, value) {
         const widgetType = reg.ui_widget || 'value';
 
         switch (widgetType) {
             case 'gauge':
-                this.updateGaugeWidget(card, reg, numValue);
+                this.updateGaugeWidget(card, reg, value);
                 break;
             case 'chart':
                 this.updateChartWidget(card, reg);
@@ -696,7 +697,7 @@ Object.assign(JanitzaMonitor.prototype, {
             default: // 'value'
                 const valueEl = card.querySelector('.value-number');
                 if (valueEl) {
-                    const disp = this._displayValue(numValue, reg);
+                    const disp = this._displayValue(value, reg);
                     if (valueEl.textContent !== disp.text) {
                         valueEl.textContent = disp.text;
                     }
@@ -707,7 +708,7 @@ Object.assign(JanitzaMonitor.prototype, {
                         unitEl.textContent = disp.unit;
                     }
                     // Update color class
-                    const newColorClass = this.getValueColorClass(numValue, reg);
+                    const newColorClass = this.getValueColorClass(value, reg);
                     valueEl.classList.remove('value-normal', 'value-warning', 'value-danger', 'value-success');
                     valueEl.classList.add(newColorClass);
                 }
@@ -865,7 +866,7 @@ Object.assign(JanitzaMonitor.prototype, {
         rest.forEach(r => {
             const cell = this._sectionCells[String(this._rk(r))];
             if (!cell || !cell.val) return;
-            const numValue = store[this._rk(r)]?.value;
+            const entry = store[this._rk(r)], numValue = entry?.value;
             let disp = this._displayValue(numValue, r);
             if (bitmasks[r.name] && typeof numValue === 'number') {
                 disp = { text: this._bitList(numValue, bitmasks[r.name]), unit: '' };
@@ -874,7 +875,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 disp = { text: this._fmtNum(numValue, cell.decimals, true), unit: r.unit || '' };
             }
             if (cell.val.textContent !== disp.text) cell.val.textContent = disp.text;
-            const cls = 'table-value ' + (this.getValueColorClass(numValue, r) || 'value-normal');
+            const cls = 'table-value ' + (this.getValueColorClass(entry, r) || 'value-normal');
             if (cell.val.className !== cls) cell.val.className = cls;
             if (cell.unit.textContent !== disp.unit) cell.unit.textContent = disp.unit;
             // an unused slot (0 V) or a missing reading is not the weak cell
@@ -885,7 +886,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 cell.el.classList.remove('ct-min', 'ct-max');
             }
             if (cell.activeOnly) {
-                const on = this._isActiveValue(numValue);
+                const on = this._isActiveValue(this._liveNum(entry) ?? numValue);
                 if (cell.el.hidden === on) cell.el.hidden = !on;
                 active.set(cell.sec, (active.get(cell.sec) || 0) + (on ? 1 : 0));
             }
@@ -957,7 +958,16 @@ Object.assign(JanitzaMonitor.prototype, {
         }
     },
 
-    updateGaugeWidget(card, reg, value) {
+    // what a gauge says: a time as it is written, a number in its best unit
+    _gaugeText(entry, reg) {
+        const value = entry && typeof entry === 'object' ? entry.value : entry;
+        if (typeof value === 'string' && value !== '') return this._displayValue(value, reg);
+        const f = this.formatValueWithUnit(value, reg.unit);
+        return { text: this._fmtNum(f.value, f.decimals, f.keep), unit: f.unit };
+    },
+
+    updateGaugeWidget(card, reg, entry) {
+        const value = this._liveNum(entry);
         const { min, max } = this.getGaugeRange(reg, value);
         const color = this.getGaugeColor(value, reg);
 
@@ -981,19 +991,19 @@ Object.assign(JanitzaMonitor.prototype, {
         const numberEl = card.querySelector('.gauge-number');
         const unitEl = card.querySelector('.gauge-unit');
         if (numberEl) {
-            const fmt = this.formatValueWithUnit(value, reg.unit);
-            const displayValue = this._fmtNum(fmt.value, fmt.decimals, fmt.keep);
-            if (numberEl.textContent !== displayValue) {
-                numberEl.textContent = displayValue;
+            const said = this._gaugeText(entry, reg);
+            if (numberEl.textContent !== said.text) {
+                numberEl.textContent = said.text;
             }
-            if (unitEl && unitEl.textContent !== fmt.unit) {
-                unitEl.textContent = fmt.unit;
+            if (unitEl && unitEl.textContent !== said.unit) {
+                unitEl.textContent = said.unit;
             }
         }
     },
 
     // Shared sparkline geometry (dashboard SVG widgets). Returns the SVG path
-    // string + the value range used for the min/max labels.
+    // string + the value range used for the min/max labels; `word(v)`: the text
+    // a value came with (a time of day), if any.
     _sparkPath(history, width = 200, height = 60) {
         const values = history.map(h => h.value);
         const minVal = Math.min(...values);
@@ -1002,7 +1012,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const pathD = 'M ' + history.map((h, i) =>
             `${(i / (history.length - 1)) * width},${height - ((h.value - minVal) / range) * height}`
         ).join(' L ');
-        return { pathD, minVal, maxVal };
+        return { pathD, minVal, maxVal, word: v => history.find(h => h.value === v)?.text };
     },
 
     updateChartWidget(card, reg) {
@@ -1023,7 +1033,7 @@ Object.assign(JanitzaMonitor.prototype, {
             return; // Not enough data yet
         }
 
-        const { pathD, minVal, maxVal } = this._sparkPath(history);
+        const { pathD, minVal, maxVal, word } = this._sparkPath(history);
 
         // Update path
         const pathEl = card.querySelector('.chart-line');
@@ -1034,23 +1044,22 @@ Object.assign(JanitzaMonitor.prototype, {
         // Update current value
         const currentEl = card.querySelector('.chart-current');
         if (currentEl) {
-            const currentValue = history[history.length - 1]?.value;
-            const displayValue = this._fmtNum(currentValue, 2);
-            currentEl.innerHTML = `${displayValue} <span>${this._esc(reg.unit)}</span>`;
+            const last = history[history.length - 1];
+            currentEl.innerHTML = `${this._esc(last.text ?? this._fmtNum(last.value, 2))} <span>${this._esc(reg.unit)}</span>`;
         }
 
         // Update range
         const rangeEl = card.querySelector('.chart-range');
         if (rangeEl) {
-            rangeEl.innerHTML = `<span>${minVal.toFixed(1)}</span><span>${maxVal.toFixed(1)}</span>`;
+            rangeEl.innerHTML = [minVal, maxVal].map(v => `<span>${this._esc(word(v) ?? v.toFixed(1))}</span>`).join(' ');
         }
     },
 
     getChartContent(reg, history) {
-        const { pathD, minVal, maxVal } = this._sparkPath(history);
+        const { pathD, minVal, maxVal, word } = this._sparkPath(history);
 
-        const currentValue = history[history.length - 1]?.value;
-        const displayValue = this._fmtNum(currentValue, 2);
+        const last = history[history.length - 1];
+        const displayValue = this._esc(last.text ?? this._fmtNum(last.value, 2));
 
         return `
             <div class="chart-current">${displayValue} <span>${this._esc(reg.unit)}</span></div>
@@ -1058,8 +1067,8 @@ Object.assign(JanitzaMonitor.prototype, {
                 <path class="chart-line" d="${pathD}" />
             </svg>
             <div class="chart-range">
-                <span>${minVal.toFixed(1)}</span>
-                <span>${maxVal.toFixed(1)}</span>
+                <span>${this._esc(word(minVal) ?? minVal.toFixed(1))}</span>
+                <span>${this._esc(word(maxVal) ?? maxVal.toFixed(1))}</span>
             </div>
         `;
     },
@@ -1116,7 +1125,8 @@ Object.assign(JanitzaMonitor.prototype, {
         return reg.ui_config?.color || 'var(--accent)';
     },
 
-    renderGaugeWidget(reg, value) {
+    renderGaugeWidget(reg, entry) {
+        const value = this._liveNum(entry);
         const { min, max } = this.getGaugeRange(reg, value);
         const color = this.getGaugeColor(value, reg);
 
@@ -1132,9 +1142,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const offset = circumference - (percent / 100) * circumference;
 
         // Format display value with unit scaling
-        const fmt = this.formatValueWithUnit(value, reg.unit);
-        const displayValue = this._fmtNum(fmt.value, fmt.decimals, fmt.keep);
-        const displayUnit = fmt.unit;
+        const { text: displayValue, unit: displayUnit } = this._gaugeText(entry, reg);
 
         return `
             <div class="widget-gauge">
@@ -1146,7 +1154,7 @@ Object.assign(JanitzaMonitor.prototype, {
                           style="stroke: ${this._esc(color)}; stroke-dasharray: ${circumference}; stroke-dashoffset: ${offset};" />
                 </svg>
                 <div class="gauge-reading">
-                    <span class="gauge-number">${displayValue}</span>
+                    <span class="gauge-number">${this._esc(displayValue)}</span>
                     <span class="gauge-unit">${this._esc(displayUnit)}</span>
                 </div>
                 <div class="gauge-range">
@@ -1169,11 +1177,11 @@ Object.assign(JanitzaMonitor.prototype, {
             `;
         }
 
-        const { pathD, minVal, maxVal } = this._sparkPath(history);
+        const { pathD, minVal, maxVal, word } = this._sparkPath(history);
 
-        const currentValue = history[history.length - 1]?.value;
-        const fmt = this.formatValueWithUnit(currentValue, reg.unit);
-        const displayValue = this._fmtNum(fmt.value, fmt.decimals, fmt.keep);
+        const last = history[history.length - 1];
+        const fmt = this.formatValueWithUnit(last.value, reg.unit);
+        const displayValue = this._esc(last.text ?? this._fmtNum(fmt.value, fmt.decimals, fmt.keep));
         const fmtMin = this.formatValueWithUnit(minVal, reg.unit);
         const fmtMax = this.formatValueWithUnit(maxVal, reg.unit);
 
@@ -1184,8 +1192,8 @@ Object.assign(JanitzaMonitor.prototype, {
                     <path class="chart-line" d="${pathD}" />
                 </svg>
                 <div class="chart-range">
-                    <span>${typeof fmtMin.value === 'number' ? fmtMin.value.toFixed(fmtMin.decimals) : minVal.toFixed(1)} ${fmtMin.unit !== reg.unit ? fmtMin.unit : ''}</span>
-                    <span>${typeof fmtMax.value === 'number' ? fmtMax.value.toFixed(fmtMax.decimals) : maxVal.toFixed(1)} ${fmtMax.unit !== reg.unit ? fmtMax.unit : ''}</span>
+                    <span>${word(minVal) != null ? this._esc(word(minVal)) : typeof fmtMin.value === 'number' ? fmtMin.value.toFixed(fmtMin.decimals) : minVal.toFixed(1)} ${fmtMin.unit !== reg.unit ? fmtMin.unit : ''}</span>
+                    <span>${word(maxVal) != null ? this._esc(word(maxVal)) : typeof fmtMax.value === 'number' ? fmtMax.value.toFixed(fmtMax.decimals) : maxVal.toFixed(1)} ${fmtMax.unit !== reg.unit ? fmtMax.unit : ''}</span>
                 </div>
             </div>
         `;

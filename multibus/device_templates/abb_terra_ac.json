@@ -7,6 +7,7 @@
   "vendor": "ABB",
   "model": "Terra AC (firmware 1.8 and newer, models with Modbus)",
   "version": "0.1.0",
+  "maturity": "preview",
   "author": "",
   "description": "ABB Terra AC wallbox over Modbus TCP or RTU: charging state, error, socket, currents, voltages, power, session energy and the limits in force; charge at a current or pause in one command (charge_at, the one for rules). Switch Modbus on in the Terra Config app first. No command is enabled until you enable it on the device.",
   "source_document": "ABB Terra AC Charger Modbus Communication v1.11 (March 2025); error codes from the Terra AC user manual V004, section 6.2. Not checked on a charger.",

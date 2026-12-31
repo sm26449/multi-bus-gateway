@@ -10,6 +10,7 @@ are an explicit keyword constructor. Layer-clean intermediate in the api layer.
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import Dict, List
 
@@ -32,12 +33,14 @@ class ReloadService:
             to devices it does not have are said (in the answer and the event
             log), read from the files it just wrote."""
             from multibus.lifecycle.dependents import Sources, dangling
+            from multibus.control.drm import DrmStore
             from multibus.control.rules_runtime import RuleStore
             try:
                 rules = {str(r.get('id') or ''): r for r in RuleStore(config.config_path.parent / 'rules.yaml').load()}
                 store = getattr(app.state, 'sequence_store', None)
                 out = dangling(Sources(config=config, rules=lambda: rules,
-                                       sequences=(store.load if store is not None else list)))
+                                       sequences=(store.load if store is not None else list),
+                                       drm=DrmStore(config.config_path.parent / 'drm.yaml').load))
             except Exception:  # noqa: BLE001 — a report, never a failed import
                 logger.warning("%s: dangling references not judged", what, exc_info=True)
                 return []
@@ -82,9 +85,16 @@ class ReloadService:
                     _vbm.freeze("the configuration is being imported/restored")
                 except Exception:  # noqa: BLE001 — the reload must go on; the loop's gate still holds
                     logger.exception("virtual BMS freeze before reload")
+            _quick = getattr(app.state, "quick_actions", None)
             try:
-                return _reload_locked(apply, restore_identity, _before, _primary_before,
-                                      _gw_before, _old_devices)
+                # a timed quick action ends first, on the configuration that wrote its value: its
+                # definition and its safe value may be others in what was just written (QA-L3)
+                with (_quick.replacing("import or restore") if _quick is not None else contextlib.nullcontext([])) as _left:
+                    if _left:
+                        event_log.add("warn", "config", "import or restore: a quick action's safe value is not confirmed, "
+                                                        "the gateway keeps trying: " + '; '.join(_left))
+                    return _reload_locked(apply, restore_identity, _before, _primary_before,
+                                          _gw_before, _old_devices)
             finally:
                 if _vbm is not None:
                     # ALWAYS, also when the reload raised half-way: the instance set follows
@@ -224,6 +234,8 @@ class ReloadService:
             _disc = getattr(app.state, 'mqtt_discovery', None)
             for _what, _fn in (('rules', getattr(app.state, 'rules_reload', None)),
                                ('sequences MQTT', getattr(app.state, 'sequences_sync_mqtt', None)),
+                               ('quick actions MQTT', getattr(getattr(app.state, 'quick_mqtt', None), 'sync', None)),
+                               ("the grid operator's order", getattr(getattr(app.state, 'drm', None), 'reload', None)),
                                ('MQTT discovery', getattr(_disc, 'reload', None))):
                 if _fn is not None:
                     try:

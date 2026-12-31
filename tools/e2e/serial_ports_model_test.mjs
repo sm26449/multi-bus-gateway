@@ -17,7 +17,7 @@ const check = (name, cond, extra = '') => {
 };
 
 // what GET /api/serial-ports answers (the Pi 5 bench)
-const BY_ID = '/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_B0045K08-if00-port0';
+const BY_ID = '/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_B0012345-if00-port0';
 const ftdi = { name: 'ttyUSB1', dev: '/dev/ttyUSB1', path: '/dev/ttyUSB1', stable_path: BY_ID, by_id: [BY_ID],
   kind: 'usb', model: 'FT232R USB UART', state: 'free', polled_by: [], listened_by: [], processes: [], mapped: true };
 const sc0 = { name: 'ttySC0', dev: '/dev/ttySC0', path: '/dev/ttySC0', stable_path: '/dev/ttySC0', kind: 'hat',
@@ -79,14 +79,14 @@ c = SP.choice({ dev: '/dev/ttyUSB3' }, { role: 'poll' });
 check('an old answer (no state) is pickable', c.pickable, c);
 
 // production (review B1): the container has the Fronius adapter only as the
-// udev alias /dev/ttyFRONIUS; sysfs calls it ttyUSB0
-const fr = { name: 'ttyUSB0', dev: '/dev/ttyUSB0', path: '/dev/ttyUSB0', stable_path: '/dev/ttyFRONIUS',
-  aliases: ['/dev/ttyFRONIUS'], by_id: [], kind: 'usb', model: 'FT232R USB UART', state: 'polled',
+// udev alias /dev/ttyMETER; sysfs calls it ttyUSB0
+const fr = { name: 'ttyUSB0', dev: '/dev/ttyUSB0', path: '/dev/ttyUSB0', stable_path: '/dev/ttyMETER',
+  aliases: ['/dev/ttyMETER'], by_id: [], kind: 'usb', model: 'FT232R USB UART', state: 'polled',
   base_state: 'free', polled_by: ['fronius'], listened_by: [], mapped: true };
-check('an alias is what is stored', SP.value(fr) === '/dev/ttyFRONIUS');
-check('the stored alias marks the row current', SP.matches(fr, '/dev/ttyFRONIUS'));
+check('an alias is what is stored', SP.value(fr) === '/dev/ttyMETER');
+check('the stored alias marks the row current', SP.matches(fr, '/dev/ttyMETER'));
 check('an alias wins over an absent node even without stable_path',
-  SP.value({ ...fr, stable_path: '' }) === '/dev/ttyFRONIUS');
+  SP.value({ ...fr, stable_path: '' }) === '/dev/ttyMETER');
 c = SP.choice(fr, { role: 'poll', self: 'fronius' });
 check('editing the owner: pickable, free, through the alias', c.pickable && c.why === '', c);
 c = SP.choice({ ...fr, mapped: false, base_state: 'not_mapped', aliases: [] }, { role: 'poll', self: 'fronius' });

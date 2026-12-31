@@ -48,9 +48,11 @@ Modes::
 Idempotent: points land on exact minute boundaries keyed by
 (measurement, tagset, field, timestamp); re-running overwrites identically.
 
-Cron (host triggers the container every 10 min)::
+Cron (host triggers the container every 10 min). The container keeps its settings in
+``config.yaml``, not in its environment, so the variables above come from a file on the
+host, one ``NAME=value`` a line, readable by root only (it holds the token)::
 
-    */10 * * * * /opt/multi-bus-gateway/tools/run-backfill.sh >> /var/log/mbg-backfill.log 2>&1
+    */10 * * * * docker exec -u mbg --env-file /etc/mbg-backfill.env multi-bus-gateway python -m multibus.vendors.backfill >> /var/log/mbg-backfill.log 2>&1
 """
 from __future__ import annotations
 

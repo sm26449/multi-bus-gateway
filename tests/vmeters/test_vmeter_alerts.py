@@ -1,8 +1,8 @@
 # Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """VM-ALERT-1: a virtual meter that stops serving, serves held values, or loses
-its consumer raises an alert (and clears it) through the AlertManager — on
-2026-11-11 the GX lost its grid meter for 25 min and nothing alerted."""
+its consumer raises an alert (and clears it) through the AlertManager —
+before, a GX could lose its grid meter for 25 min and nothing alerted."""
 import time
 from types import SimpleNamespace
 
@@ -161,7 +161,7 @@ def test_sentinel_only_is_not_serving():
     assert vm.serving_mode() == "not_serving"
 
 
-# ── through the harvester, the way the 2026-11-11 outage ran ───────────────
+# ── through the harvester, the way such an outage runs ───────────────
 
 class _Script:
     """The harvester's stop event, scripted: before each pass it sets the clock

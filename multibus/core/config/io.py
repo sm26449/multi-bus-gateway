@@ -158,16 +158,18 @@ class IoMixin:
             self._parse_security(data)
             self._parse_removed_397(data)
             self._parse_opcua(data)
+            self._parse_ntp(data)
+            self._parse_updates(data)
             self._parse_polling(data)
             self._parse_output_sinks(data)
             self._parse_raw_entities(data)
 
-            # The Device Builder moved out of the gateway (MBG Pro): an
+            # The Device Builder moved out of the gateway (multi-bus-gateway-esphome): an
             # `esphome:` block left from an older version is
             # ignored (and dropped by the next save), never an error.
             if data.get('esphome'):
                 logger.info("config: the `esphome:` block is ignored — ESP firmware "
-                            "is available in MBG Pro")
+                            "is a separate project, multi-bus-gateway-esphome")
 
             _ix = data.get('influxdb')
             self._heartbeat_missing = 'heartbeat_interval' not in (_ix if isinstance(_ix, dict) else {})

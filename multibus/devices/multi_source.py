@@ -37,6 +37,16 @@ from .source_arbiter import FieldArbiter, field_of
 logger = logging.getLogger(__name__)
 
 
+_source_sleeper: Optional[Callable[[str, Any, Optional[float]], bool]] = None
+
+
+def set_source_sleeper(fn: Optional[Callable[[str, Any, Optional[float]], bool]]) -> None:
+    """How a unit learns that a source of its own sleeps with the sun: ``fn(device id, source,
+    seconds quiet or None)``. None: no source ever sleeps."""
+    global _source_sleeper
+    _source_sleeper = fn
+
+
 class MultiSourceClient:
     """A unit fed by an ordered list of sources."""
 
@@ -309,6 +319,33 @@ class MultiSourceClient:
                 out.append((src, {"status": "down"}))
         return out
 
+    def _sleeping(self, parts: List[Tuple[Any, Dict]], alone: bool = False) -> set:
+        """The sources that are quiet because the sun is down while another still answers.
+
+        A PV inverter in standby answers over SunSpec all evening and gives no phase values over
+        the Solar API: nothing is lost, there is nothing to read (NIGHT-SRC-1). With no source
+        left the unit itself is quiet, and the unit's own night rule says what that means. ``alone``: also then, for the event log:
+        a datalogger that wakes for a minute is no fault that comes and goes."""
+        drivers = {src.id: drv for src, drv in self.parts}
+        answers = any(h.get('status') not in ('down', 'idle') and getattr(drivers.get(src.id), 'connected', False)
+                      and (h.get('staleness_age_s') is not None or h.get('last_success_ts'))
+                      for src, h in parts)           # one that has read, not one that has just started
+        if _source_sleeper is None or not (answers or alone):
+            return set()
+        out = set()
+        for src, h in parts:
+            if h.get('status') != 'down':
+                continue
+            quiet = h.get('staleness_age_s')
+            if quiet is None and h.get('last_success_ts'):
+                quiet = max(0.0, time.time() - h['last_success_ts'])
+            try:
+                if _source_sleeper(self.device_id, src, quiet):
+                    out.add(src.id)
+            except Exception:  # noqa: BLE001 — not known: it does not sleep
+                continue
+        return out
+
     def data_health(self, *a, **kw) -> Dict:
         """The unit's verdict, and it does NOT hide a dead source.
 
@@ -329,7 +366,9 @@ class MultiSourceClient:
         # A source with nothing selected to read is idle: it is not broken, it
         # is not delivering either, so it does not vote. A unit whose every
         # source is idle is idle itself — never green.
-        voting = [(s, h) for s, h in parts if h.get('status') != 'idle']
+        # One asleep with the sun does not vote either: what it reads does not exist now.
+        sleeping = self._sleeping(parts)
+        voting = [(s, h) for s, h in parts if h.get('status') != 'idle' and s.id not in sleeping]
         if not voting:
             out = dict(parts[0][1])
             out.update({'status': 'idle',
@@ -349,12 +388,14 @@ class MultiSourceClient:
         # a cold start, and the unit row said "degraded" beside a green
         # source (QA-R1-12)
         drivers = {src.id: drv for src, drv in self.parts}
-        out['sources'] = {src.id: ('degraded' if h.get('status', 'down') == 'ok'
+        out['sources'] = {src.id: ('asleep' if src.id in sleeping else 'degraded' if h.get('status', 'down') == 'ok'
                                    and not getattr(drivers.get(src.id), 'connected', False)
                                    else h.get('status', 'down'))
                           for src, h in parts}
         out['sources_down'] = [src.id for src, h in parts
-                               if h.get('status') == 'down']
+                               if h.get('status') == 'down' and src.id not in sleeping]
+        if sleeping:
+            out['sources_asleep'] = sorted(sleeping)
         # the reason belongs to the source that fails, not to the best one
         out.pop('reason', None)
         if status != 'ok':
@@ -379,19 +420,20 @@ class MultiSourceClient:
         """
         parts = self._source_health()
         live = [s.id for s, h in parts if h.get('status') != 'down']
+        sleeping = self._sleeping(parts, alone=True)
         new_events = []
         # check-then-set under the lock: several API threads call get_stats()
         # concurrently and would otherwise both see the transition and log it
         with self._lock:
             for src, h in parts:
-                now = h.get('status', 'down')
+                now = 'asleep' if src.id in sleeping else h.get('status', 'down')
                 was = self._seen.get(src.id)
                 if was == now:
                     continue
                 self._seen[src.id] = now
                 if was is None:
                     continue      # first observation is not a transition
-                lvl = {'ok': 'info', 'degraded': 'warn'}.get(now, 'error')
+                lvl = {'ok': 'info', 'asleep': 'info', 'degraded': 'warn'}.get(now, 'error')
                 others = [x for x in live if x != src.id]
                 detail = (f"source {src.id} {was} -> {now}"
                           + (f"; still reading through {', '.join(others)}"

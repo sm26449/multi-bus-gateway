@@ -82,6 +82,9 @@ class Lifecycle:
                 _cmd_dispatch.cancel(reason=f"the gateway became {new} — nothing written")
 
             def run():
+                if not standby:                                 # what the partner counted today (ADR-0085)
+                    from multibus.devices import day_memory
+                    day_memory.recall_all(_pub.influx, registry.pairs())
                 for _dc, client in registry.pairs():
                     fn = getattr(client, 'standby' if standby else 'resume', None)
                     if fn is None:
@@ -137,7 +140,7 @@ class Lifecycle:
                     left_ms = int(max(0.0, float(m.get('remaining_s') or 0) - age) * 1000)
                     meta = {k: v for k, v in m.items() if k != 'remaining_s'}
                     if m.get('command'):
-                        rv = _make_command_lease_revert(m['device'], m['command'])
+                        rv = _make_command_lease_revert(m['device'], m['command'], meta)
                     else:
                         rv = _make_lease_revert(m['device'], m['register_type'], int(m['address']), m['data_type'],
                                                 float(m['scale']), m['safe_value'], off=float(m.get('offset', 0.0) or 0.0))
@@ -148,6 +151,9 @@ class Lifecycle:
                 except Exception as e:  # noqa: BLE001
                     logger.error("take-over: the partner's lease %r could not be re-armed: %s", m, e)
                     alert_mgr.fire('error', 'role:lease', 'gateway', f"a write lease of the partner could not be re-armed: {e}")
+            quick = getattr(app.state, 'quick_actions', None)
+            if quick is not None:
+                quick.tidy()                 # a pause of the partner's whose lease did not come along
             for run in pm.get('sequences') or []:
                 msg = (f"sequence {run.get('sequence')} was running on the partner (step {run.get('step')}, "
                        f"by {run.get('by')}) when this gateway took over: it is NOT resumed — check its devices")

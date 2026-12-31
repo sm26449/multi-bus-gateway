@@ -15,6 +15,7 @@
 import { chromium } from 'playwright';
 import { watchDialogs } from './lib/dialogs.mjs';
 import { openPage } from './lib/nav.mjs';
+import { ruleAction, ruleText } from './lib/rules.mjs';
 const BASE = process.env.MBG_URL || 'http://127.0.0.1:18090';
 const results = [];
 const check = (name, cond, extra = '') => { results.push({ name, ok: !!cond }); console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${extra ? ' — ' + extra : ''}`); };
@@ -53,14 +54,14 @@ try {
   await m.locator('[data-rule-save]').click(); await page.waitForTimeout(1500);
   const card = content.locator('[data-rule="vfd-trim"]');
   check('saved and listed in shadow', await card.count() === 1 && /shadow/i.test(await card.innerText()));
-  const txt = await card.innerText();
-  check('the card says the band, the step, the limits and off', /Raise while over 40/.test(txt) && /Lower while under 30/.test(txt)
+  const txt = await ruleText(page, 'vfd-trim', 'logic');
+  check('its page says the band, the step, the limits and off', /Raise while over 40/.test(txt) && /Lower while under 30/.test(txt)
         && /± 2/.test(txt) && /15…50/.test(txt) && /off 0/.test(txt), txt.slice(0, 300));
   const saved = (await (await page.request.get(BASE + '/api/rules/vfd-trim')).json());
   const r = saved.rule || saved;
   check('the API keeps every trim field', r.kind === 'trim' && r.above === 40 && r.below === 30 && r.step === 2
         && r.min === 15 && r.max === 50 && r.off_value === 0 && r.gain === undefined, JSON.stringify(r).slice(0, 300));
-  await card.locator('button[data-action="openRuleModal"]').click(); await page.waitForTimeout(800);
+  await ruleAction(page, 'vfd-trim', 'openRuleModal'); await page.waitForTimeout(800);
   check('editing brings the kind and the fields back', await m.locator('#rlKind').inputValue() === 'trim'
         && await m.locator('#rlTrimAbove').inputValue() === '40' && await m.locator('#rlTrimOff').inputValue() === '0'
         && await m.locator('#rlTrimGain').inputValue() === '');
@@ -77,8 +78,8 @@ try {
   await page.evaluate(() => { try { localStorage.setItem('mbg-lang', 'en'); } catch (e) {} });
   await m.locator('.modal-close').click(); await page.waitForTimeout(300);
   dlg.answers.push(true);
-  await content.locator('[data-rule="vfd-trim"] button[data-action="deleteRule"]').click(); await page.waitForTimeout(1500);
-  check('deleted', await content.locator('[data-rule="vfd-trim"]').count() === 0);
+  await ruleAction(page, 'vfd-trim', 'deleteRule'); await page.waitForTimeout(1500);
+  check('deleted', await page.locator('[data-rule="vfd-trim"]').count() === 0);
   check('no page errors', errs.length === 0, errs.slice(0, 2).join(' | '));
 } catch (e) { check('script ran to the end', false, String(e).slice(0, 300)); }
 finally { await browser.close(); const f = results.filter(r => !r.ok).length; console.log(`\n${results.length - f}/${results.length} passed`); process.exit(f ? 1 : 0); }

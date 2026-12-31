@@ -363,8 +363,7 @@ def test_saving_keeps_category_aggregates_and_ui(tmp_path):
     """CALC-SAVE-1: the save rebuilt each entry from a fixed field list and
     dropped `category` (the section a value is grouped under), `aggregates`
     (the endpoint fan-out) and `ui` (dashboard card) — one save from the UI
-    took every template-shipped calc out of its group (a Samsung heat pump,
-    2026-12-05)."""
+    took every template-shipped calc out of its group (seen on a heat pump)."""
     _cfg, client = make_app(tmp_path)
     body = {"calculated": [{
         "name": "battery_power", "expr": "1 + 1", "category": "compressor",
@@ -467,3 +466,17 @@ def test_seplos_tap_template_counts_match_the_collector_math():
     assert ex.evaluate(calcs['alarm_count']['expr'], look) == 2     # pack_low_v + soc_low
     assert ex.evaluate(calcs['protection_count']['expr'], look) == 1  # soc_prot
     assert ex.evaluate(calcs['failure_count']['expr'], look) == 1     # afe
+
+
+def test_the_recipe_for_a_factor_in_another_register():
+    """templates-advanced.md, "A scale that the device keeps in another register": its formulas, as written."""
+    from pathlib import Path
+    text = (Path(__file__).resolve().parents[2] / 'docs' / 'templates-advanced.md').read_text()
+    block = text.split('### A scale that the device keeps in another register')[1].split('```text\n')[1].split('```')[0]
+    forms = {ln.split()[0]: ln.split(None, 1)[1].rsplit(None, 1)[0].strip() for ln in block.strip().splitlines()}
+    here = {'power_raw': 57.5, 'ct_ratio': 40, 'current_l1_raw': 12}
+    assert ex.evaluate(forms['power_active_total'], here.get) == 2300
+    for code, amps in (0, 12), (1, 120), (2, 1200):
+        assert ex.evaluate(forms['current_l1'], dict(here, range_code=code).get) == amps
+    with pytest.raises(ex.MissingValue):
+        ex.evaluate(forms['power_active_total'], {'power_raw': 57.5}.get)

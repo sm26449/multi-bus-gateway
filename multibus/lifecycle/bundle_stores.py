@@ -13,6 +13,8 @@ An import adds rules and sequences to those that are here, and arms nothing:
 * a rule that is armed here is not replaced;
 * a sequence that is here with other steps is not replaced: it has no shadow, so it could be run at once;
 * a rule or a sequence that a save would refuse is left out and named;
+* a quick action that is here with another definition is not replaced, for the same reason; none is run;
+* the grid operator's inputs are taken only when none are set up here: armed rules may follow them;
 * what the backup does not hold stays as it is. A backup of an older version holds none, and says so.
 """
 from __future__ import annotations
@@ -28,9 +30,9 @@ import yaml
 BACKUP_VERSION = 2               # 2: the rules, the sequences and the MQTT finder's own rules
 # Not under their own names: a version before 2 would write them over the live files, an armed
 # rule included. It skips a name it does not know (as in ADR-0065).
-RULES, SEQUENCES = 'control/rules.yaml', 'control/sequences.yaml'
-CONTROL_NAMES = (RULES, SEQUENCES, 'rules.yaml', 'sequences.yaml')
-_ROOT_NAME = {RULES: 'rules.yaml', SEQUENCES: 'sequences.yaml'}
+RULES, SEQUENCES, QUICK, DRM = 'control/rules.yaml', 'control/sequences.yaml', 'control/quick_actions.yaml', 'control/drm.yaml'
+_ROOT_NAME = {RULES: 'rules.yaml', SEQUENCES: 'sequences.yaml', QUICK: 'quick_actions.yaml', DRM: 'drm.yaml'}
+CONTROL_NAMES = (*_ROOT_NAME, *_ROOT_NAME.values())
 
 
 class Store(NamedTuple):
@@ -51,6 +53,8 @@ STORES = (
     Store('virtual_meters.yaml', 'yes', True, "virtual meters"),
     Store('rules.yaml', 'yes', True, "rules"),
     Store('sequences.yaml', 'yes', True, "sequences"),
+    Store('quick_actions.yaml', 'yes', True, "quick actions"),
+    Store('drm.yaml', 'yes', True, "what the grid operator's inputs mean"),
     Store('calculated_templates.json', 'yes', True, "saved formulas"),
     Store('canonical_fields_user.json', 'yes', True, "your standard names"),
     Store('attributes.yaml', 'yes', True, "facts about the equipment and the site"),
@@ -71,7 +75,11 @@ STORES = (
     Store('sessions.json', 'no', False, "who is logged in"),
     Store('write_leases.json', 'no', False, "running write leases"),
     Store('rules_state.json', 'no', False, "where each rule is now"),
+    Store('rule_versions.json', 'no', False, "what each rule was before: a history of this machine"),
     Store('sequences_running.json', 'no', False, "the sequence that runs now"),
+    Store('quick_presses.json', 'no', False, "the last presses of the quick actions, so that one sent again is not run again"),
+    Store('drm_state.json', 'no', False, "the grid operator's last order and the log of them: a history of this machine"),
+    Store('updates.json', 'no', False, "the newest versions known, and which one is not to be said again"),
     Store('influx_buffer.jsonl', 'no', False, "measurements waiting for the database"),
     Store('mqtt_clears_owed.json', 'no', False, "topics still to clear on the broker"),
     Store('ha_discovery_cleared.json', 'no', False, "Home Assistant entities already taken back"),
@@ -117,6 +125,8 @@ def _definition(rule: Dict) -> Dict:
 def write_control(z: zipfile.ZipFile, cfg_dir: Path) -> Dict[str, Any]:
     """The rules, every one in shadow, and the sequences. Always written, also when there are
     none: that is how a backup says that it knows of them. Returns what the manifest adds."""
+    from multibus.control.drm import DrmStore
+    from multibus.control.quick_actions import QuickActionStore
     from multibus.control.rules_runtime import RuleStore
     from multibus.control.sequences import SequenceStore
     said: Dict[str, Any] = {'armed_rules': [], 'unreadable': []}
@@ -133,6 +143,18 @@ def write_control(z: zipfile.ZipFile, cfg_dir: Path) -> Dict[str, Any]:
         said['unreadable'].append('sequences.yaml')
     else:
         z.writestr(SEQUENCES, _dump('sequences', rows))
+    quick = QuickActionStore(Path(cfg_dir) / 'quick_actions.yaml')
+    rows = quick.load()
+    if quick.load_error:
+        said['unreadable'].append('quick_actions.yaml')
+    else:
+        z.writestr(QUICK, _dump('quick_actions', rows))
+    drm = DrmStore(Path(cfg_dir) / 'drm.yaml')
+    doc = drm.load()
+    if drm.load_error:
+        said['unreadable'].append('drm.yaml')
+    else:
+        z.writestr(DRM, yaml.safe_dump({'drm': doc}, sort_keys=False, allow_unicode=True))
     return said
 
 
@@ -193,6 +215,7 @@ class ControlPlan:
     ValueError when the backup, or the file here that it would be added to, cannot be read."""
 
     def __init__(self, zf: zipfile.ZipFile, cfg_dir: Path):
+        from multibus.control.quick_actions import QuickActionStore, validate_quick_action
         from multibus.control.rules_runtime import RuleStore
         from multibus.control.sequences import SequenceStore
         try:
@@ -214,6 +237,10 @@ class ControlPlan:
                                     and (r.get('mode') == 'armed' or str(r.get('id')) in armed)]
         self.sequences = self._plan(SequenceStore(Path(cfg_dir) / 'sequences.yaml'), 'sequences',
                                     _rows(zf, SEQUENCES, 'sequences'), _sequence_errors)
+        # which device it names is asked when it is shown and pressed
+        self.quick_actions = self._plan(QuickActionStore(Path(cfg_dir) / 'quick_actions.yaml'), 'quick_actions',
+                                        _rows(zf, QUICK, 'quick_actions'), validate_quick_action)
+        self.drm = self._plan_drm(zf, Path(cfg_dir) / 'drm.yaml')
 
     def _plan(self, store, key: str, incoming: Optional[List[Any]], errors_of) -> Dict[str, Any]:
         rows = store.load()
@@ -254,8 +281,28 @@ class ControlPlan:
             self.files[f'{key}.yaml'] = _dump(key, rows + list(getattr(store, 'skipped', None) or []))
         return out
 
+    def _plan_drm(self, zf: zipfile.ZipFile, path: Path) -> Dict[str, Any]:
+        """'added' | 'same' | 'kept' | 'refused' | 'none' (the backup holds no inputs)."""
+        from multibus.control.drm import DrmStore, validate_drm
+        n = member(zf, DRM)
+        try:
+            raw = ((yaml.safe_load(zf.read(n)) or {}).get('drm') if n else None) or {}
+        except (yaml.YAMLError, UnicodeDecodeError, AttributeError) as e:
+            raise ValueError(f"{n}: not valid YAML ({e})") from e
+        errs = validate_drm(raw)
+        if errs:
+            return {'result': 'refused', 'errors': errs}
+        if not raw.get('inputs'):
+            return {'result': 'none'}
+        store = DrmStore(path)
+        here = store.load()
+        if here['inputs'] or store.load_error:
+            return {'result': 'same' if here['inputs'] == raw['inputs'] and here['meter'] == raw.get('meter', '') else 'kept'}
+        self.files['drm.yaml'] = yaml.safe_dump({'drm': raw}, sort_keys=False, allow_unicode=True)
+        return {'result': 'added', 'inputs': len(raw['inputs'])}
+
     def said(self) -> Dict[str, Any]:
-        return {'rules': self.rules, 'sequences': self.sequences}
+        return {'rules': self.rules, 'sequences': self.sequences, 'quick_actions': self.quick_actions, 'drm': self.drm}
 
 
 def merge_mqtt_finder(live: Optional[bytes], incoming: bytes) -> bytes:

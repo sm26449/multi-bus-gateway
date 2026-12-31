@@ -129,7 +129,7 @@ def test_the_primary_saved_unchanged_is_not_reconnected(tmp_path, monkeypatch):
 @needs_tc
 def test_a_serial_path_is_never_a_network_host(tmp_path):
     cfg, client = make_app(tmp_path)
-    for host in ('/dev/ttySEPLOS', 'COM3', 'ttyUSB0'):
+    for host in ('/dev/ttyBANK', 'COM3', 'ttyUSB0'):
         r = client.post("/api/devices?dry_run=true", json={
             'id': 'bad-host', 'name': 'x', 'template': 'eastron_sdm630',
             'connection': {'protocol': 'tcp', 'host': host, 'port': 502, 'unit_id': 1}})
@@ -148,7 +148,7 @@ def test_a_serial_path_is_never_a_network_host(tmp_path):
 @needs_tc
 def test_real_hostnames_are_not_mistaken_for_serial_ports(tmp_path):
     from multibus.api import _is_serial_path
-    for serial in ('/dev/ttySEPLOS', '/dev/ttyUSB0', 'COM3', 'com12', r'\\.\COM10',
+    for serial in ('/dev/ttyBANK', '/dev/ttyUSB0', 'COM3', 'com12', r'\\.\COM10',
                    'ttyUSB0', 'ttyS1', 'ttyAMA0', 'ttyACM0'):
         assert _is_serial_path(serial), serial
     for host in ('tty-gateway.local', 'ttyrouter', 'com1.example.com', 'comrade.lan', '192.0.2.5',

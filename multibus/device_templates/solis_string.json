@@ -1,0 +1,904 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "solis_string",
+    "name": "Solis string inverter",
+    "vendor": "Solis (Ginlong)",
+    "model": "Solis single-phase 0.7-10K and three-phase 3-136K grid-connected inverters",
+    "kind": "inverter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Solis (Ginlong) grid-connected string inverters without battery, read-only (FC04 input registers): single phase 0.7-10K, three phase 3-50K, and 50K and larger with the extra MPPT rows. Connect to the inverter's RS485 (COM) port at 9600 8N1 through a serial gateway or adapter; the default unit ID is 1. The Wi-Fi or LAN data logger on the COM port is not a plain Modbus server on every version, so RS485 is the sure way; the logger and a gateway cannot both be masters on the same port. The document needs an offset of one: every row is read at the document number minus 1, except the type code 35000, read at its own number. 32-bit values are high word first (word order big). The maker asks for more than 300 ms between two requests and at most 50 registers in one read: set the endpoint minimum gap of the connection to 0.3 s. MPPT 1-4 are in the main block; MPPT 5-10 are a separate read for the large models. The grid rows need a Solis meter wired to the inverter: power_grid is + import, - export (inverted, the inverter says + to the grid). Solis hybrids have their own template (solis_hybrid).",
+    "source_document": "Ginlong Solis 'RS485_MODBUS Communication Protocol' Ver18 for PV grid-connected inverters, https://www.haiercondizionatori.it/media/12153/d-1/t-file/RS485_MODBUS-PV-Grid-Connected-Inverter.pdf ; cross-read against Pho3niX90/solis_modbus (https://github.com/Pho3niX90/solis_modbus) and evcc (https://github.com/evcc-io/evcc). Reference only, no code copied.",
+    "protocol": {
+      "line": {
+        "baudrate": 9600,
+        "parity": "N",
+        "bytesize": 8,
+        "stopbits": 1
+      },
+      "transports": [
+        "tcp",
+        "rtu"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 1,
+      "max_registers_per_read": 50,
+      "connect_settle_s": 2
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 10,
+        "description": "power, PV1-PV4, AC block"
+      },
+      "normal": {
+        "interval": 30,
+        "description": "status and temperature"
+      },
+      "pv_5_10": {
+        "interval": 30,
+        "description": "MPPT 5-10, 50K and larger only"
+      },
+      "meter": {
+        "interval": 10,
+        "description": "grid meter, only with a meter on the inverter"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "yield"
+      },
+      "meter_energy": {
+        "interval": 60,
+        "description": "import and export counters, only with a meter"
+      },
+      "static": {
+        "interval": 3600,
+        "description": "type and model codes"
+      }
+    },
+    "categories": {
+      "ac": {
+        "label": "AC output",
+        "order": 1
+      },
+      "pv": {
+        "label": "PV strings",
+        "order": 2
+      },
+      "grid": {
+        "label": "Grid and load",
+        "order": 3
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 4
+      },
+      "temperature": {
+        "label": "Temperatures",
+        "order": 5
+      },
+      "status": {
+        "label": "Status",
+        "order": 6
+      },
+      "identity": {
+        "label": "Device identity",
+        "order": 7
+      }
+    },
+    "canonical": false,
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the inverter's own display before you rely on them."
+      },
+      {
+        "level": "info",
+        "text": "Set the endpoint minimum gap of the connection to 0.3 s: the maker asks for more than 300 ms between two requests."
+      },
+      {
+        "level": "info",
+        "text": "The status codes are those of the current protocol; the first Solis generations use other meanings for some of them. If a read answers an illegal address error, this model or firmware does not have those rows: delete them or list the address in the illegal registers of the device.",
+        "fields": [
+          "vendor_state"
+        ]
+      },
+      {
+        "level": "info",
+        "text": "The meter must sit at the grid connection. If it is set up on the load side, the grid rows show the load instead.",
+        "fields": [
+          "power_grid"
+        ]
+      }
+    ],
+    "registers": [
+      {
+        "address": 2999,
+        "name": "model_id",
+        "label": "Product model code",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "Doc register 3000, read at 2999. Product model number, as the maker codes it.",
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 3002,
+        "name": "output_type",
+        "label": "Output type",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "Doc register 3003, read at 3002. AC output type: 0 single phase, 1 three-phase four-wire (phase voltages), 2 three-phase three-wire (line voltages), 3 three-phase three-wire or four-wire.",
+        "enum": {
+          "0": "Single phase",
+          "1": "3P4W",
+          "2": "3P3W",
+          "3": "3P3W or 3P4W"
+        },
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 3004,
+        "name": "power_active_total",
+        "label": "Active power",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "Doc register 3005, read at 3004. Active power fed out, 1 W."
+      },
+      {
+        "address": 3006,
+        "name": "power_pv",
+        "label": "PV power",
+        "unit": "W",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "description": "Doc register 3007, read at 3006. Total DC power, 1 W."
+      },
+      {
+        "address": 3008,
+        "name": "energy_lifetime",
+        "label": "Energy total",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.001,
+        "description": "Doc register 3009, read at 3008. Total energy, 1 kWh.",
+        "monotonic": true
+      },
+      {
+        "address": 3010,
+        "name": "energy_month",
+        "label": "Energy this month",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.001,
+        "description": "Doc register 3011, read at 3010. Energy of this month, 1 kWh."
+      },
+      {
+        "address": 3014,
+        "name": "energy_today",
+        "label": "Energy today",
+        "unit": "Wh",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.01,
+        "description": "Doc register 3015, read at 3014. Energy of today, 0.1 kWh.",
+        "daily": true
+      },
+      {
+        "address": 3016,
+        "name": "energy_year",
+        "label": "Energy this year",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "scale": 0.001,
+        "description": "Doc register 3017, read at 3016. Energy of this year, 1 kWh."
+      },
+      {
+        "address": 3021,
+        "name": "voltage_dc_mppt1",
+        "label": "PV1 voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "Doc register 3022, read at 3021. MPPT 1 voltage, 0.1 V."
+      },
+      {
+        "address": 3022,
+        "name": "current_dc_mppt1",
+        "label": "PV1 current",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "Doc register 3023, read at 3022. MPPT 1 current, 0.1 A."
+      },
+      {
+        "address": 3023,
+        "name": "voltage_dc_mppt2",
+        "label": "PV2 voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "Doc register 3024, read at 3023. MPPT 2 voltage, 0.1 V."
+      },
+      {
+        "address": 3024,
+        "name": "current_dc_mppt2",
+        "label": "PV2 current",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "Doc register 3025, read at 3024. MPPT 2 current, 0.1 A."
+      },
+      {
+        "address": 3025,
+        "name": "voltage_dc_mppt3",
+        "label": "PV3 voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "Doc register 3026, read at 3025. MPPT 3 voltage, 0.1 V. 0 when the model has fewer inputs."
+      },
+      {
+        "address": 3026,
+        "name": "current_dc_mppt3",
+        "label": "PV3 current",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "Doc register 3027, read at 3026. MPPT 3 current, 0.1 A. 0 when the model has fewer inputs."
+      },
+      {
+        "address": 3027,
+        "name": "voltage_dc_mppt4",
+        "label": "PV4 voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "Doc register 3028, read at 3027. MPPT 4 voltage, 0.1 V. 0 when the model has fewer inputs."
+      },
+      {
+        "address": 3028,
+        "name": "current_dc_mppt4",
+        "label": "PV4 current",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "Doc register 3029, read at 3028. MPPT 4 current, 0.1 A. 0 when the model has fewer inputs."
+      },
+      {
+        "address": 3033,
+        "name": "voltage_l1_n",
+        "label": "Voltage L1",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "Doc register 3034, read at 3033. Phase A voltage, 0.1 V; the line voltage A-B when output_type is 3P3W."
+      },
+      {
+        "address": 3034,
+        "name": "voltage_l2_n",
+        "label": "Voltage L2",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "Doc register 3035, read at 3034. Phase B voltage, 0.1 V; the line voltage B-C when output_type is 3P3W."
+      },
+      {
+        "address": 3035,
+        "name": "voltage_l3_n",
+        "label": "Voltage L3",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "Doc register 3036, read at 3035. Phase C voltage, 0.1 V; the line voltage C-A when output_type is 3P3W. The document puts the voltage of a single-phase model in this row, not in L1."
+      },
+      {
+        "address": 3036,
+        "name": "current_l1",
+        "label": "Current L1",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "Doc register 3037, read at 3036. Phase A current, 0.1 A."
+      },
+      {
+        "address": 3037,
+        "name": "current_l2",
+        "label": "Current L2",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "Doc register 3038, read at 3037. Phase B current, 0.1 A."
+      },
+      {
+        "address": 3038,
+        "name": "current_l3",
+        "label": "Current L3",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "Doc register 3039, read at 3038. Phase C current, 0.1 A."
+      },
+      {
+        "address": 3041,
+        "name": "temperature",
+        "label": "Inverter temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "temperature",
+        "poll_group": "normal",
+        "scale": 10,
+        "description": "Doc register 3042, read at 3041. Inverter temperature, 0.1 °C."
+      },
+      {
+        "address": 3042,
+        "name": "frequency",
+        "label": "Grid frequency",
+        "unit": "Hz",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "Doc register 3043, read at 3042. Grid frequency, 0.01 Hz."
+      },
+      {
+        "address": 3043,
+        "name": "vendor_state",
+        "label": "Inverter status code",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "normal",
+        "description": "Doc register 3044, read at 3043. Inverter status or fault code (hexadecimal in the document); decoded to words in status_text."
+      },
+      {
+        "address": 3250,
+        "name": "meter_voltage_l1",
+        "label": "Meter voltage L1",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "meter",
+        "scale": 10,
+        "description": "Doc register 3251, read at 3250. Meter voltage of phase A, 0.1 V. Needs a meter on the inverter."
+      },
+      {
+        "address": 3251,
+        "name": "meter_current_l1",
+        "label": "Meter current L1",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "meter",
+        "scale": 100,
+        "description": "Doc register 3252, read at 3251. Meter current of phase A, 0.01 A. Needs a meter on the inverter."
+      },
+      {
+        "address": 3252,
+        "name": "meter_voltage_l2",
+        "label": "Meter voltage L2",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "meter",
+        "scale": 10,
+        "description": "Doc register 3253, read at 3252. Meter voltage of phase B, 0.1 V. Needs a meter on the inverter."
+      },
+      {
+        "address": 3253,
+        "name": "meter_current_l2",
+        "label": "Meter current L2",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "meter",
+        "scale": 100,
+        "description": "Doc register 3254, read at 3253. Meter current of phase B, 0.01 A. Needs a meter on the inverter."
+      },
+      {
+        "address": 3254,
+        "name": "meter_voltage_l3",
+        "label": "Meter voltage L3",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "meter",
+        "scale": 10,
+        "description": "Doc register 3255, read at 3254. Meter voltage of phase C, 0.1 V. Needs a meter on the inverter."
+      },
+      {
+        "address": 3255,
+        "name": "meter_current_l3",
+        "label": "Meter current L3",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "meter",
+        "scale": 100,
+        "description": "Doc register 3256, read at 3255. Meter current of phase C, 0.01 A. Needs a meter on the inverter."
+      },
+      {
+        "address": 3256,
+        "name": "grid_power_l1",
+        "label": "Grid power L1",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "meter",
+        "scale": -1,
+        "description": "Doc register 3257, read at 3256. Meter active power of phase A, 0.001 kW. The inverter gives export as positive; inverted here to + import, - export."
+      },
+      {
+        "address": 3258,
+        "name": "grid_power_l2",
+        "label": "Grid power L2",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "meter",
+        "scale": -1,
+        "description": "Doc register 3259, read at 3258. Meter active power of phase B, 0.001 kW. The inverter gives export as positive; inverted here to + import, - export."
+      },
+      {
+        "address": 3260,
+        "name": "grid_power_l3",
+        "label": "Grid power L3",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "meter",
+        "scale": -1,
+        "description": "Doc register 3261, read at 3260. Meter active power of phase C, 0.001 kW. The inverter gives export as positive; inverted here to + import, - export."
+      },
+      {
+        "address": 3262,
+        "name": "power_grid",
+        "label": "Grid power",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "meter",
+        "scale": -1,
+        "description": "Doc register 3263, read at 3262. Meter total active power, 0.001 kW. The inverter gives export as positive; inverted here to + import, - export. Needs a meter on the inverter."
+      },
+      {
+        "address": 3280,
+        "name": "meter_power_factor",
+        "label": "Meter power factor",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "meter_energy",
+        "scale": 1000,
+        "description": "Doc register 3281, read at 3280. Meter power factor, 0.001, signed."
+      },
+      {
+        "address": 3281,
+        "name": "meter_frequency",
+        "label": "Meter frequency",
+        "unit": "Hz",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "grid",
+        "poll_group": "meter_energy",
+        "scale": 100,
+        "description": "Doc register 3282, read at 3281. Meter grid frequency, 0.01 Hz."
+      },
+      {
+        "address": 3282,
+        "name": "energy_active_import",
+        "label": "Grid import total",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "meter_energy",
+        "scale": 0.1,
+        "description": "Doc register 3283, read at 3282. Meter total energy taken from the grid, 0.01 kWh.",
+        "monotonic": true
+      },
+      {
+        "address": 3284,
+        "name": "energy_active_export",
+        "label": "Grid export total",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "meter_energy",
+        "scale": 0.1,
+        "description": "Doc register 3285, read at 3284. Meter total energy sent to the grid, 0.01 kWh.",
+        "monotonic": true
+      },
+      {
+        "address": 3503,
+        "name": "voltage_dc_mppt5",
+        "label": "PV5 voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "pv_5_10",
+        "scale": 10,
+        "description": "Doc register 3504, read at 3503. MPPT 5 voltage, 0.1 V. 50K and larger only."
+      },
+      {
+        "address": 3504,
+        "name": "voltage_dc_mppt6",
+        "label": "PV6 voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "pv_5_10",
+        "scale": 10,
+        "description": "Doc register 3505, read at 3504. MPPT 6 voltage, 0.1 V. 50K and larger only."
+      },
+      {
+        "address": 3505,
+        "name": "voltage_dc_mppt7",
+        "label": "PV7 voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "pv_5_10",
+        "scale": 10,
+        "description": "Doc register 3506, read at 3505. MPPT 7 voltage, 0.1 V. 50K and larger only."
+      },
+      {
+        "address": 3506,
+        "name": "voltage_dc_mppt8",
+        "label": "PV8 voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "pv_5_10",
+        "scale": 10,
+        "description": "Doc register 3507, read at 3506. MPPT 8 voltage, 0.1 V. 50K and larger only."
+      },
+      {
+        "address": 3507,
+        "name": "voltage_dc_mppt9",
+        "label": "PV9 voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "pv_5_10",
+        "scale": 10,
+        "description": "Doc register 3508, read at 3507. MPPT 9 voltage, 0.1 V. 50K and larger only."
+      },
+      {
+        "address": 3508,
+        "name": "voltage_dc_mppt10",
+        "label": "PV10 voltage",
+        "unit": "V",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "pv_5_10",
+        "scale": 10,
+        "description": "Doc register 3509, read at 3508. MPPT 10 voltage, 0.1 V. 50K and larger only."
+      },
+      {
+        "address": 3533,
+        "name": "current_dc_mppt5",
+        "label": "PV5 current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "pv_5_10",
+        "scale": 10,
+        "description": "Doc register 3534, read at 3533. MPPT 5 current, 0.1 A. 50K and larger only."
+      },
+      {
+        "address": 3534,
+        "name": "current_dc_mppt6",
+        "label": "PV6 current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "pv_5_10",
+        "scale": 10,
+        "description": "Doc register 3535, read at 3534. MPPT 6 current, 0.1 A. 50K and larger only."
+      },
+      {
+        "address": 3535,
+        "name": "current_dc_mppt7",
+        "label": "PV7 current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "pv_5_10",
+        "scale": 10,
+        "description": "Doc register 3536, read at 3535. MPPT 7 current, 0.1 A. 50K and larger only."
+      },
+      {
+        "address": 3536,
+        "name": "current_dc_mppt8",
+        "label": "PV8 current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "pv_5_10",
+        "scale": 10,
+        "description": "Doc register 3537, read at 3536. MPPT 8 current, 0.1 A. 50K and larger only."
+      },
+      {
+        "address": 3537,
+        "name": "current_dc_mppt9",
+        "label": "PV9 current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "pv_5_10",
+        "scale": 10,
+        "description": "Doc register 3538, read at 3537. MPPT 9 current, 0.1 A. 50K and larger only."
+      },
+      {
+        "address": 3538,
+        "name": "current_dc_mppt10",
+        "label": "PV10 current",
+        "unit": "A",
+        "data_type": "int16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "pv_5_10",
+        "scale": 10,
+        "description": "Doc register 3539, read at 3538. MPPT 10 current, 0.1 A. 50K and larger only."
+      },
+      {
+        "address": 35000,
+        "name": "inverter_type",
+        "label": "Inverter type code",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "input",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "Register 35000. Read at its own number, without the offset of the other rows. High byte: protocol version, low byte: machine type. The enum lists the types in the document.",
+        "enum": {
+          "4368": "Single-phase inverter",
+          "4369": "Single-phase micro inverter",
+          "4384": "Three-phase inverter",
+          "4385": "Three-phase inverter",
+          "4387": "Three-phase inverter (MAX/PRO)",
+          "4388": "Three-phase inverter (320K)"
+        },
+        "entity_category": "diagnostic"
+      }
+    ],
+    "calculated": [
+      {
+        "name": "status_text",
+        "label": "Running state",
+        "expr": "vendor_state",
+        "poll_group": "normal",
+        "topic": "status/text",
+        "influxdb": false,
+        "category": "status",
+        "enum": {
+          "0": "Waiting",
+          "1": "Open-loop run",
+          "2": "Soft run",
+          "3": "Generating",
+          "4112": "Grid overvoltage",
+          "4113": "Grid undervoltage",
+          "4114": "Grid overfrequency",
+          "4115": "Grid underfrequency",
+          "4116": "Grid reverse current",
+          "4117": "No grid",
+          "4118": "Grid unbalance",
+          "4119": "Grid frequency fluctuation",
+          "4120": "Grid overcurrent",
+          "4121": "Grid current tracking error",
+          "4122": "Grid phase abnormal",
+          "4128": "DC overvoltage",
+          "4129": "DC bus overvoltage",
+          "4130": "DC bus unbalance",
+          "4131": "DC bus undervoltage",
+          "4132": "DC bus unbalance 2",
+          "4133": "DC overcurrent, circuit A",
+          "4134": "DC overcurrent, circuit B",
+          "4135": "DC input interference",
+          "4136": "DC reverse connection",
+          "4144": "Grid interference",
+          "4145": "DSP initialization fault",
+          "4146": "Temperature protection",
+          "4147": "PV insulation fault",
+          "4148": "Leakage current protection",
+          "4149": "Relay check fault",
+          "4150": "DSP B fault",
+          "4151": "DC injection fault",
+          "4152": "12 V undervoltage",
+          "4153": "Leakage current self-check fault",
+          "4154": "Under-temperature protection",
+          "4160": "AFCI self-check fault",
+          "4161": "Arc fault",
+          "8208": "Fail safe",
+          "8209": "Fail safe",
+          "61456": "Grid surge warning",
+          "61457": "Fan warning",
+          "61459": "AC surge protector warning",
+          "61460": "DC surge protector warning",
+          "61461": "External fan warning",
+          "61462": "Fuse warning",
+          "61463": "AC phase to ground fault"
+        }
+      },
+      {
+        "name": "status_alarm",
+        "label": "Alarm",
+        "expr": "1 if (vendor_state >= 4096) else 0",
+        "poll_group": "normal",
+        "topic": "status/alarm",
+        "measurement": "status",
+        "category": "status"
+      },
+      {
+        "name": "status_active",
+        "label": "Generating",
+        "expr": "1 if (vendor_state == 3) else 0",
+        "poll_group": "normal",
+        "topic": "status/active",
+        "measurement": "status",
+        "category": "status"
+      },
+      {
+        "name": "power_dc_mppt1",
+        "label": "PV1 power",
+        "unit": "W",
+        "expr": "voltage_dc_mppt1 * current_dc_mppt1",
+        "poll_group": "fast",
+        "category": "pv",
+        "decimals": 0
+      },
+      {
+        "name": "power_dc_mppt2",
+        "label": "PV2 power",
+        "unit": "W",
+        "expr": "voltage_dc_mppt2 * current_dc_mppt2",
+        "poll_group": "fast",
+        "category": "pv",
+        "decimals": 0
+      }
+    ]
+  }
+}

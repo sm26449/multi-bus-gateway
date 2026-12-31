@@ -211,7 +211,8 @@ Everything between raw words and a published value is centralized:
   packed sub-field first) or `bits` (`{bit: name}` joined for each set
   bit). The value becomes a **string** and flows to every sink like the
   existing string registers; an unmapped code reads `"unknown (n)"`, never
-  a silent wrong label. HA typing recognizes the register as a text sensor.
+  a silent wrong label. `format: hhmm` shows hour × 100 + minute as `05:55` and
+  keeps the number beside the text for whoever counts with it. HA typing recognizes the register as a text sensor.
 - **Not-available sentinels** — a register may declare `nan` (True = the
   type's SunSpec not-implemented value such as `0x8000`/`0xFFFF`, or an
   explicit raw value / list); a match reads as *missing* rather than a
@@ -528,7 +529,8 @@ dashboard — into alert **events**, delivered over the existing alert path
 
 ESP32/ESP8266 firmware is outside this process. The **Device Builder** that
 used to generate, compile and flash ESPHome nodes from the gateway was moved
-out of the gateway, into a service available in **MBG Pro**: it flashes boards
+out of the gateway, into the separate project
+[multi-bus-gateway-esphome](https://github.com/sm26449/multi-bus-gateway-esphome): it flashes boards
 from the user's browser (Web Serial), drives its own ESPHome build engine,
 and lists the nodes that announce themselves over MQTT. The gateway's part
 is small and generic:

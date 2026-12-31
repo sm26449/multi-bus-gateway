@@ -44,3 +44,14 @@ def test_the_inverter_it_compares_with_is_a_warning_even_when_armed(tmp_path):
     cfg.virtual_bms[0]["packs"] = []
     d = client.get("/api/endpoints/pv/dependents").json()
     assert d["blocking"] == [] and [x["where"] for x in d["warnings"]] == ["inverter"]
+
+
+@needs_tc
+def test_a_value_the_bank_reads_is_named_as_the_pack_names_it(tmp_path):
+    """It compared the bank's own word (voltage) with the pack's (pack_voltage): never the same."""
+    from multibus.lifecycle.dependents import Sources, value_users
+    cfg, _app, _client = _plant(tmp_path, rule=False)
+    bank = {"id": "bank", "name": "Bank", "packs": ["em-hall"], "fields": {"em-hall": ["pack_voltage", "soc"]}}
+    src = Sources(config=cfg, vbms=lambda: [bank])
+    assert [u["id"] for u in value_users(src, "em-hall", ["pack_voltage"])] == ["bank"]
+    assert value_users(src, "em-hall", ["voltage"]) == [] == value_users(src, "other", ["pack_voltage"])

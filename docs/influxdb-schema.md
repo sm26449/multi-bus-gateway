@@ -56,7 +56,9 @@ raw code behind the label (from the register's enum map, else the trailing
 `(n)` the decoder appends, as in `unknown (7)`). It is absent when no code
 can be recovered (e.g. a `bits` value that lists several flags). The text
 field keeps its string type, so existing series and dashboards are
-unchanged; graph or alert on `<field>_code`. Non-finite numbers are skipped.
+unchanged; graph or alert on `<field>_code`. A number that is only
+shown as text (`format: hhmm`, `05:55`) is written as the number it is, 555, in both
+fields. Non-finite numbers are skipped.
 
 ```flux
 from(bucket: "battery")

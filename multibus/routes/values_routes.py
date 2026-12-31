@@ -23,12 +23,23 @@ time (rebindable via /api/config/apply).
 from __future__ import annotations
 
 import asyncio
-from typing import Dict, Optional
+import logging
+import threading
+from typing import Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 
-from multibus.devices import history_buckets
-from ._shared import device_influx, influx_failed
+from fastapi.responses import StreamingResponse
+
+from multibus.codec.value_decode import num_field, with_nums
+from multibus.core import clock
+from multibus.core.csv_cells import STYLES, attachment
+from multibus.core.cut_short import cut
+from multibus.outputs import history_csv, history_export
+from ._shared import history_db, history_source, influx_failed
+
+
+logger = logging.getLogger(__name__)
 
 
 def build(ctx) -> APIRouter:
@@ -46,7 +57,7 @@ def build(ctx) -> APIRouter:
         return {
             # snapshot: returning the live dict by reference lets a poller mutate
             # it mid-serialization ("dictionary changed size during iteration")
-            "values": dict(values),
+            "values": with_nums(values),
             "device": device or config.primary_id,
             "timestamp": last_update['timestamp'],
         }
@@ -55,7 +66,8 @@ def build(ctx) -> APIRouter:
     async def get_value(address: int):
         """Get current value for a specific register."""
         if address in current_values:
-            return current_values[address]
+            e = current_values[address]
+            return {**e, **num_field(e.get('value'))}
         raise HTTPException(status_code=404, detail=f"Register {address} not found")
 
     # ---- HTTP/JSON output sink (Solar-API style) -------------------------------
@@ -183,6 +195,9 @@ def build(ctx) -> APIRouter:
         """Registers with InfluxDB enabled — for the history view's picker.
         ``device`` selects a non-primary device's register set (Tier 2), or a
         ENDPOINT's aggregate series."""
+        return _history_registers(device)
+
+    def _history_registers(device: str) -> Dict:
         dev = config.get_device(device) if device else None
         if device and dev is None and hasattr(config, "get_raw_endpoint") \
                 and config.get_raw_endpoint(device) is not None:
@@ -223,24 +238,74 @@ def build(ctx) -> APIRouter:
         the first one, whose series carry no group tag).
         fn='all' returns mean/min/max series (for a band). ``device`` reads that
         device's bucket + tag (Tier 2)."""
-        influxdb_publisher = ctx.influxdb_publisher          # request-time (rebindable)
-        if influxdb_publisher is None or not influxdb_publisher.config.enabled:
-            raise HTTPException(status_code=503, detail="InfluxDB not enabled")
-        try:
-            bucket, device_tag = device_influx(config, device)
-        except ValueError as e:
-            raise HTTPException(status_code=404, detail=str(e))
-        # how long a value of this device stands with nothing after it (ADR-0078)
-        dev_cfg = config.get_device(device or config.primary_id) if (device or config.primary_id) else None
-        is_endpoint = bool(device) and dev_cfg is None
-        hold = (history_buckets.device_hold(config, dev_cfg) if dev_cfg is not None
-                else history_buckets.endpoint_hold(config, config.get_raw_endpoint(device) or {}))
+        influxdb_publisher = history_db(ctx)
+        src = history_source(config, device)
         # off the event loop: a slow/hung InfluxDB must not stall the whole API
         res = await asyncio.to_thread(influxdb_publisher.query_history,
                                       name, start, stop, every, fn, measurement,
-                                      bucket, device_tag, is_endpoint, group, hold)
+                                      src.bucket, src.device_tag, src.aggregate, group, src.hold)
         if "error" in res:
             raise influx_failed(res)
         return res
+
+    @r.get("/api/history.csv")
+    async def get_history_csv(request: Request, name: List[str] = Query(...), device: str = Query(default=""), group: str = Query(default=""),
+                              start: str = Query("-24h"), stop: str = Query("now()"), every: str = Query("5m"),
+                              fn: str = Query("mean"), format: str = Query("csv")):  # noqa: A002
+        """The same history as a file (ADR-0091): a row per interval, a column per ``name`` (repeat it, up to 20).
+        ``start`` / ``stop``: -6h, RFC 3339, or a plain date = that whole day of the installation. ``fn``: mean, min,
+        max, last, or all (mean, min and max). ``format``: csv (for programs), excel, excel_comma (decimal comma).
+        ``source`` in each row: points, or archive_5m. No row = nothing was recorded then."""
+        pub, src = history_db(ctx), history_source(config, device)
+        names = list(dict.fromkeys(name))
+        try:
+            if fn not in history_csv.VALUES:
+                raise history_csv.BadQuestion("fn", f"fn must be one of {', '.join(history_csv.VALUES)}")
+            if format not in STYLES:
+                raise history_csv.BadQuestion("format", f"format must be one of {', '.join(STYLES)}")
+            if len(names) > history_csv.MAX_NAMES:
+                raise history_csv.BadQuestion("names", f"{history_csv.MAX_NAMES} measurements at most", limit=history_csv.MAX_NAMES)
+            asked = history_csv.ask(start, stop, every, clock.zone(), clock.now())
+            known = {x["name"]: x for x in _history_registers(device)["registers"]}
+            missing = [n for n in names if n not in known]
+            if missing:
+                raise history_csv.BadQuestion("unknown", f"no history is kept of: {', '.join(missing)[:200]}", names=missing[:5])
+        except history_csv.BadQuestion as e:
+            raise HTTPException(status_code=422, detail={"errors": [str(e)], "code": e.code, **e.more})
+        style, tz = STYLES[format], clock.zone()
+        columns = [history_csv.Column(n, known[n].get("label") or n, known[n].get("unit") or "") for n in names]
+
+        stop_ = threading.Event()                        # nobody waits any more: the worker leaves off
+        source = pub.history_export(src.bucket, src.device_tag, src.aggregate, group, asked.every, src.hold, stop_)
+
+        async def run(what, *args):
+            return await asyncio.get_running_loop().run_in_executor(history_export.WORKER, what, *args)
+        try:                                              # what is wrong is said before a file begins
+            cut_at, points = await run(source.plan, names, asked.start, asked.stop)
+        except history_export.NotRead as e:
+            raise influx_failed(e.res)
+        except asyncio.CancelledError:
+            stop_.set()
+            raise
+        if points > history_export.MAX_POINTS:
+            raise HTTPException(status_code=422, detail={"code": "too_much", "points": points, "limit": history_export.MAX_POINTS, "errors": [
+                f"{points} stored points to read, {history_export.MAX_POINTS} at most: ask for a shorter range or fewer measurements"]})
+
+        def piece(a: float, b: float) -> str:
+            rows = history_csv.table(lambda n, x, y: source.rows(n, x, y, cut_at), names, a, b, cut_at)
+            return history_csv.lines(style, tz, asked, fn, rows)
+
+        async def body():
+            try:
+                yield history_csv.header(style, columns, fn)
+                for a, b in history_csv.stretches(asked, points):
+                    yield await run(piece, a, b)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("history export of %s broke off: %s", device or config.primary_id, e)
+                cut(request)                             # a short file must not pass for a whole one
+            finally:
+                stop_.set()
+        return StreamingResponse(body(), media_type="text/csv; charset=utf-8", headers=attachment(
+            "history", device or config.primary_id, *dict.fromkeys(clock.local(t).strftime("%Y-%m-%d") for t in (asked.start, asked.stop - 1)), asked.text))
 
     return r

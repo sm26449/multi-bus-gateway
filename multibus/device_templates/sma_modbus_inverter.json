@@ -1,0 +1,738 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "sma_modbus_inverter",
+    "name": "SMA inverter (SMA Modbus profile)",
+    "vendor": "SMA",
+    "model": "Sunny Boy and Sunny Tripower PV inverters",
+    "kind": "inverter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "SMA Sunny Boy or Sunny Tripower PV inverter with the SMA Modbus profile, read-only: condition, grid relay, derating, AC power, voltages and currents per phase, reactive and apparent power, two DC inputs, total and daily yield, temperature, insulation. Addresses are the numbers printed by SMA, used unchanged as the protocol address (the minus-one rule applies only to SMA's separate SunSpec map). Function code 3 (4 works as well), big-endian. Connection: Modbus TCP on port 502, unit ID 3; turn it on as installer: Device Parameters, External Communication, Modbus, TCP Server, Yes. SMA asks for at least ten seconds between reads. A value that does not exist on a model answers SMA's 'not available' number and stays empty, so one map can cover many models. Sunny Boy models are single phase: L2 and L3 stay empty. Larger models have more DC inputs than the two read here. Inverters with a battery have their own templates (sma_hybrid, sma_sunny_boy_storage).",
+    "source_document": "SMA 'SMA Modbus Interface for Sunny Boy / Sunny Tripower', SMA_Modbus-TI-en-14, version 1.4 (copy: https://googlegroups.com/group/pymodbus/attach/fd700275e6565/SMA_Modbus-TI-en-14.pdf?part=0.1); cross-read against SMA's Modbus list for STP 5000TL-20 to 12000TL-20 (copy: https://forum.iobroker.net/assets/uploads/files/1674653341904-sma_modbus-stp-nn000tl-20-pkg-2.56.pdf), StefanLSA/py-sma-modbus2 (https://github.com/StefanLSA/py-sma-modbus2) and evcc template sma-inverter-modbus (https://github.com/evcc-io/evcc). Connection: Technical information 'SMA and SunSpec Modbus interface' version 1.0 (https://files.sma.de/downloads/SMA-Modbus-general-TI-en-10.pdf). Not yet tried on a device.",
+    "protocol": {
+      "transports": [
+        "tcp"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 3,
+      "max_registers_per_read": 64
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 10,
+        "description": "AC power, voltages, DC input 1, grid and battery power"
+      },
+      "fast2": {
+        "interval": 10,
+        "description": "phase currents and DC input 2"
+      },
+      "normal": {
+        "interval": 30,
+        "description": "condition, temperature, battery details"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy counters"
+      },
+      "static": {
+        "interval": 3600,
+        "description": "identity"
+      }
+    },
+    "categories": {
+      "ac": {
+        "label": "AC measurements",
+        "order": 1
+      },
+      "pv": {
+        "label": "PV strings",
+        "order": 2
+      },
+      "dc": {
+        "label": "DC side",
+        "order": 3
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 4
+      },
+      "limits": {
+        "label": "Limits",
+        "order": 5
+      },
+      "temperature": {
+        "label": "Temperatures",
+        "order": 6
+      },
+      "status": {
+        "label": "Status",
+        "order": 7
+      },
+      "alarms": {
+        "label": "Alarms",
+        "order": 8
+      },
+      "identity": {
+        "label": "Device identity",
+        "order": 9
+      }
+    },
+    "canonical": false,
+    "identify": {
+      "registers": [
+        {
+          "address": 30051,
+          "register_type": "holding",
+          "data_type": "uint32",
+          "equals": 8001
+        }
+      ]
+    },
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the inverter's own display before you rely on them."
+      },
+      {
+        "level": "info",
+        "text": "Setup, as installer: Device Parameters, External Communication, Modbus, TCP Server, Yes. Port 502, unit ID 3. SMA asks for ten seconds or more between reads; do not poll faster. The same document advises at most five values per inverter; this template reads more, so if the inverter becomes slow or drops the connection, lengthen the intervals or switch off rows you do not need."
+      },
+      {
+        "level": "info",
+        "text": "At night the inverter answers 'not available' for the AC and DC values or does not answer at all: values stay empty until sunrise."
+      },
+      {
+        "level": "info",
+        "text": "If a read answers 'illegal data address' (a register this model or firmware does not have), set the device's max gap to 0 or list the address in its illegal registers: the other values keep reading."
+      }
+    ],
+    "registers": [
+      {
+        "address": 30051,
+        "name": "device_class",
+        "label": "Device class",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "30051. Device class. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "enum": {
+          "8001": "Solar inverter"
+        },
+        "nan": [
+          16777213,
+          4294967295
+        ],
+        "entity_category": "diagnostic"
+      },
+      {
+        "address": 30053,
+        "name": "device_type",
+        "label": "Device type code",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "30053. Device type, SMA tag number. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "entity_category": "diagnostic",
+        "nan": true
+      },
+      {
+        "address": 30057,
+        "name": "serial",
+        "label": "Serial number",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "30057. Serial number. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "entity_category": "diagnostic",
+        "nan": true
+      },
+      {
+        "address": 30201,
+        "name": "condition",
+        "label": "Condition",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "normal",
+        "description": "30201. Condition (text in status_text). Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": [
+          16777213,
+          4294967295
+        ]
+      },
+      {
+        "address": 30217,
+        "name": "grid_relay",
+        "label": "Grid relay",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "normal",
+        "description": "30217. Grid relay/contactor. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "enum": {
+          "51": "Closed",
+          "311": "Open"
+        },
+        "nan": [
+          16777213,
+          4294967295
+        ]
+      },
+      {
+        "address": 30219,
+        "name": "derating",
+        "label": "Derating",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "normal",
+        "description": "30219. Reason of a power reduction. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "enum": {
+          "302": "No derating",
+          "557": "Temperature derating",
+          "884": "Not active",
+          "1704": "WMAX derating",
+          "1705": "Frequency derating",
+          "1706": "Derating due to PV current limitation",
+          "3520": "Voltage deviation"
+        },
+        "nan": [
+          16777213,
+          4294967295
+        ]
+      },
+      {
+        "address": 30225,
+        "name": "insulation_resistance",
+        "label": "Insulation resistance",
+        "unit": "Ohm",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "normal",
+        "description": "30225. Insulation resistance. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30231,
+        "name": "rated_power",
+        "label": "Maximum active power",
+        "unit": "W",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "identity",
+        "poll_group": "static",
+        "description": "30231. Maximum active power of the device. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "entity_category": "diagnostic",
+        "nan": true
+      },
+      {
+        "address": 30233,
+        "name": "max_active_power",
+        "label": "Set active power limit",
+        "unit": "W",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "limits",
+        "poll_group": "normal",
+        "description": "30233. Set active power limit. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30247,
+        "name": "event_number",
+        "label": "Current event number",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "alarms",
+        "poll_group": "normal",
+        "description": "30247. Current event number for the manufacturer. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30529,
+        "name": "energy_active_generated",
+        "label": "Total yield",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "30529. Total yield, 32 bit counter. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "monotonic": true,
+        "nan": true
+      },
+      {
+        "address": 30535,
+        "name": "energy_today",
+        "label": "Yield today",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "30535. Daily yield. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "daily": true,
+        "nan": true
+      },
+      {
+        "address": 30521,
+        "name": "uptime",
+        "label": "Operating time",
+        "unit": "s",
+        "data_type": "uint64",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "status",
+        "poll_group": "energy",
+        "description": "30521. Operating time. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30769,
+        "name": "current_dc_mppt1",
+        "label": "DC1 current",
+        "unit": "A",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 1000,
+        "description": "30769. DC current input 1, 0.001 A. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30771,
+        "name": "voltage_dc_mppt1",
+        "label": "DC1 voltage",
+        "unit": "V",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "30771. DC voltage input 1, 0.01 V. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30773,
+        "name": "power_dc_mppt1",
+        "label": "DC1 power",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast",
+        "description": "30773. DC power input 1. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30957,
+        "name": "current_dc_mppt2",
+        "label": "DC2 current",
+        "unit": "A",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast2",
+        "scale": 1000,
+        "description": "30957. DC current input 2, 0.001 A. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30959,
+        "name": "voltage_dc_mppt2",
+        "label": "DC2 voltage",
+        "unit": "V",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast2",
+        "scale": 100,
+        "description": "30959. DC voltage input 2, 0.01 V. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30961,
+        "name": "power_dc_mppt2",
+        "label": "DC2 power",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "pv",
+        "poll_group": "fast2",
+        "description": "30961. DC power input 2. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30775,
+        "name": "power_active_total",
+        "label": "Active power",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30775. W. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30777,
+        "name": "power_active_l1",
+        "label": "L1 active power",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30777. Power L1. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30779,
+        "name": "power_active_l2",
+        "label": "L2 active power",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30779. Power L2. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30781,
+        "name": "power_active_l3",
+        "label": "L3 active power",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30781. Power L3. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30783,
+        "name": "voltage_l1_n",
+        "label": "L1-N voltage",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "30783. Grid voltage phase L1, 0.01 V. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30785,
+        "name": "voltage_l2_n",
+        "label": "L2-N voltage",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "30785. Grid voltage phase L2, 0.01 V. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30787,
+        "name": "voltage_l3_n",
+        "label": "L3-N voltage",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "30787. Grid voltage phase L3, 0.01 V. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30789,
+        "name": "voltage_l1_l2",
+        "label": "L1-L2 voltage",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "30789. Grid voltage L1-L2, 0.01 V. Not on every model. Source: SMA_Modbus-TI-en-14, cross-read against SMA's Tripower Smart Energy parameter list.",
+        "nan": true
+      },
+      {
+        "address": 30791,
+        "name": "voltage_l2_l3",
+        "label": "L2-L3 voltage",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "30791. Grid voltage L2-L3, 0.01 V. Not on every model. Source: SMA_Modbus-TI-en-14, cross-read against SMA's Tripower Smart Energy parameter list.",
+        "nan": true
+      },
+      {
+        "address": 30793,
+        "name": "voltage_l3_l1",
+        "label": "L3-L1 voltage",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "30793. Grid voltage L3-L1, 0.01 V. Not on every model. Source: SMA_Modbus-TI-en-14, cross-read against SMA's Tripower Smart Energy parameter list.",
+        "nan": true
+      },
+      {
+        "address": 30795,
+        "name": "current_total",
+        "label": "Grid current",
+        "unit": "A",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 1000,
+        "description": "30795. Grid current, 0.001 A. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30803,
+        "name": "frequency",
+        "label": "Grid frequency",
+        "unit": "Hz",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "scale": 100,
+        "description": "30803. Grid frequency, 0.01 Hz. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30805,
+        "name": "power_reactive_total",
+        "label": "Reactive power",
+        "unit": "var",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30805. Reactive power. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30807,
+        "name": "power_reactive_l1",
+        "label": "L1 reactive power",
+        "unit": "var",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30807. Reactive power L1. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30809,
+        "name": "power_reactive_l2",
+        "label": "L2 reactive power",
+        "unit": "var",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30809. Reactive power L2. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30811,
+        "name": "power_reactive_l3",
+        "label": "L3 reactive power",
+        "unit": "var",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30811. Reactive power L3. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30813,
+        "name": "power_apparent_total",
+        "label": "Apparent power",
+        "unit": "VA",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast",
+        "description": "30813. Apparent power. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30949,
+        "name": "power_factor_total",
+        "label": "Displacement power factor",
+        "unit": "",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "normal",
+        "scale": 1000,
+        "description": "30949. Displacement power factor, 0.001. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30953,
+        "name": "temperature",
+        "label": "Internal temperature",
+        "unit": "°C",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "temperature",
+        "poll_group": "normal",
+        "scale": 10,
+        "description": "30953. Internal temperature, 0.1 C. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30977,
+        "name": "current_l1",
+        "label": "L1 current",
+        "unit": "A",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast2",
+        "scale": 1000,
+        "description": "30977. Grid current phase L1, 0.001 A. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30979,
+        "name": "current_l2",
+        "label": "L2 current",
+        "unit": "A",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast2",
+        "scale": 1000,
+        "description": "30979. Grid current phase L2, 0.001 A. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30981,
+        "name": "current_l3",
+        "label": "L3 current",
+        "unit": "A",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "ac",
+        "poll_group": "fast2",
+        "scale": 1000,
+        "description": "30981. Grid current phase L3, 0.001 A. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      },
+      {
+        "address": 30975,
+        "name": "voltage_dc",
+        "label": "DC link voltage",
+        "unit": "V",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "category": "dc",
+        "poll_group": "fast2",
+        "scale": 100,
+        "description": "30975. Intermediate circuit voltage, 0.01 V. Source: SMA_Modbus-TI-en-14, cross-read against SMA's STP 5000TL-12000TL-20 Modbus list.",
+        "nan": true
+      }
+    ],
+    "calculated": [
+      {
+        "name": "status_text",
+        "label": "Status",
+        "expr": "condition",
+        "poll_group": "normal",
+        "topic": "status/text",
+        "influxdb": false,
+        "category": "status",
+        "enum": {
+          "35": "Fault",
+          "303": "Off",
+          "307": "Ok",
+          "455": "Warning"
+        }
+      },
+      {
+        "name": "status_alarm",
+        "label": "Alarm",
+        "expr": "1 if (condition == 35 or condition == 455) else 0",
+        "poll_group": "normal",
+        "topic": "status/alarm",
+        "measurement": "status",
+        "category": "status"
+      }
+    ]
+  }
+}

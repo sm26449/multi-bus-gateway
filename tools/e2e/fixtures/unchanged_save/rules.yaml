@@ -1,5 +1,5 @@
 rules:
-- id: ov-u1
+- id: ov-inv1
   label: Over-voltage protection · inverter 1
   enabled: true
   mode: armed

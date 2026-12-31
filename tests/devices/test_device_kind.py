@@ -317,7 +317,8 @@ NEW_DEVICE_KEYS = {"kind", "kind_source", "meters", "meter_options", "meter_opti
                    "writable_registers",
                    # its template declares components (L3.10 review m4)
                    "components_declared"}
-NEW_TEMPLATE_KEYS = {"device_kind", "device_kind_source", "used_by_count", "types",
+NEW_TEMPLATE_KEYS = {"maturity",          # ADR-0092
+                     "device_kind", "device_kind_source", "used_by_count", "types",
                      # what connecting to it takes (ADR-0031 §5)
                      "speaks", "listen_only", "transports", "default_unit_id", "setup", "identify",
                      "ports", "line", "http_path", "master_hint"}
@@ -351,7 +352,8 @@ CHANGED_TEMPLATE_VALUES["schneider_iem3000"] = {"version": "1.1.0", "registers":
 # iEM3000 1.1.1: an iEM3150 in the field — 11 registers per read, not-available counters (TPL-IEM3155-1)
 CHANGED_TEMPLATE_VALUES["schneider_iem3000"].update(version="1.1.1", model="iEM3150 / iEM3155 / iEM3255 / iEM3455 / iEM3555")
 # Fronius SunSpec inverter 2.3.1: its "Restore full power" asks before it writes (CMD-RESTORE-ASK-1)
-CHANGED_TEMPLATE_VALUES["fronius_sunspec_inverter"] = {"version": "2.3.1"}
+# 2.3.2: the first string's energy is a part of the total (CNT-PART-1)
+CHANGED_TEMPLATE_VALUES["fronius_sunspec_inverter"] = {"version": "2.3.2"}
 # ADR-0027 (L2): every bundled template declares its kind — the four that did
 # not now say what their device kind always was (generic maps: other)
 for _tid, _k in (("delta_vfd_el", "drive"), ("samsung_mim_b19n", "heat_pump"),
@@ -392,7 +394,7 @@ def test_the_lists_keep_every_value_they_had_and_add_only_what_is_named(tmp_path
     for name, url, new in (("devices", "/api/devices", NEW_DEVICE_KEYS),
                            ("templates", "/api/device-templates", NEW_TEMPLATE_KEYS)):
         now = [x for x in _norm(client.get(url).json()[name], tmp_path)
-               if name != "templates" or x["id"] not in NEW_TEMPLATE_IDS]
+               if name != "templates" or (x["id"] not in NEW_TEMPLATE_IDS and x.get("maturity") != "preview")]
         assert [x["id"] for x in now] == [x["id"] for x in golden[name]]
         for old, cur in zip(golden[name], now):
             assert set(cur) - set(old) <= new, (name, cur["id"], set(cur) - set(old))

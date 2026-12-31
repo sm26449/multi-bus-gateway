@@ -1,0 +1,351 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "victron_evcs",
+    "kind": "charger",
+    "name": "Victron EV Charging Station",
+    "vendor": "Victron Energy",
+    "model": "EV Charging Station and EV Charging Station NS (AC22, AC22E, AC22NS, 32A V2, 32A NS V2)",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Victron EV Charging Station over Modbus TCP: port 502, unit id 1, function 3, the register numbers of the maker's list used as they are. This is the charger itself, at its own address; a charger seen through a GX device has other registers.\n\nSwitch Modbus TCP on in the charger's web interface and, if a list of allowed addresses is there, add the gateway to it. Firmware before 1.21 answers only for registers 5000 to 5049. The serial number and the name are left out: the charger stores their letters in swapped byte order.",
+    "source_document": "Victron EVCS Modbus TCP register list v3.9 (https://www.victronenergy.com/upload/documents/EVCS-Modbus-TCP-register-list-v3.9.xlsx); cross-read with the maker's own GX driver, ev_charger.py (https://github.com/victronenergy/dbus-modbus-client/blob/master/ev_charger.py), and evcc charger/victron.go (https://github.com/evcc-io/evcc/blob/master/charger/victron.go)",
+    "protocol": {
+      "transports": [
+        "tcp"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 1,
+      "max_registers_per_read": 50
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 5,
+        "description": "state, power, current, session"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "total energy"
+      },
+      "identity": {
+        "interval": 3600,
+        "description": "product and settings"
+      }
+    },
+    "categories": {
+      "status": {
+        "label": "Status",
+        "order": 1
+      },
+      "measure": {
+        "label": "Measurements",
+        "order": 2
+      },
+      "settings": {
+        "label": "Settings",
+        "order": 3
+      },
+      "identity": {
+        "label": "Identity",
+        "order": 4
+      }
+    },
+    "canonical": false,
+    "display": {
+      "icon": "ev-station",
+      "glance": [
+        "ev_status",
+        "ev_power",
+        "ev_energy_session"
+      ],
+      "hero": [
+        "ev_power",
+        "ev_status"
+      ]
+    },
+    "registers": [
+      {
+        "address": 5015,
+        "name": "ev_status",
+        "label": "Charging state",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "status",
+        "poll_group": "fast",
+        "enum": {
+          "0": "Disconnected",
+          "1": "Connected",
+          "2": "Charging",
+          "3": "Charged",
+          "4": "Waiting for sun",
+          "5": "Waiting for RFID",
+          "6": "Waiting for start",
+          "7": "Low battery",
+          "8": "Ground test error",
+          "9": "Welded contacts error",
+          "10": "CP input shorted",
+          "11": "Residual current detected",
+          "12": "Undervoltage",
+          "13": "Overvoltage",
+          "14": "Overheating",
+          "20": "Charging limit reached",
+          "21": "Starting to charge",
+          "22": "Switching to three phases",
+          "23": "Switching to one phase",
+          "24": "Stopping charging"
+        },
+        "description": "Register 5015. Code 20 is only in the maker's list",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 5009,
+        "name": "charge_mode",
+        "label": "Mode",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "status",
+        "poll_group": "fast",
+        "enum": {
+          "0": "Manual",
+          "1": "Automatic",
+          "2": "Scheduled"
+        },
+        "description": "Register 5009",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 5010,
+        "name": "charging_enabled",
+        "label": "Start / stop",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "status",
+        "poll_group": "fast",
+        "enum": {
+          "0": "Stopped",
+          "1": "Started"
+        },
+        "description": "Register 5010"
+      },
+      {
+        "address": 5014,
+        "name": "ev_power",
+        "label": "Charging power",
+        "unit": "W",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "description": "Register 5014, all phases",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 5011,
+        "name": "power_active_l1",
+        "label": "Power L1",
+        "unit": "W",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "description": "Register 5011"
+      },
+      {
+        "address": 5012,
+        "name": "power_active_l2",
+        "label": "Power L2",
+        "unit": "W",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "description": "Register 5012"
+      },
+      {
+        "address": 5013,
+        "name": "power_active_l3",
+        "label": "Power L3",
+        "unit": "W",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "description": "Register 5013"
+      },
+      {
+        "address": 5018,
+        "name": "current_actual",
+        "label": "Charging current",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "scale": 10,
+        "description": "Register 5018, in 0.1 A",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 5016,
+        "name": "ev_current_limit",
+        "label": "Charging current set",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "fast",
+        "description": "Register 5016, in A",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 5017,
+        "name": "current_max",
+        "label": "Highest charging current",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "fast",
+        "description": "Register 5017, in A"
+      },
+      {
+        "address": 5019,
+        "name": "session_time",
+        "label": "Time of this session",
+        "unit": "s",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "description": "Registers 5019 and 5020, high word first"
+      },
+      {
+        "address": 5021,
+        "name": "ev_energy_session",
+        "label": "Energy of this session",
+        "unit": "Wh",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "fast",
+        "scale": 0.1,
+        "description": "Register 5021, in 0.01 kWh",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 5023,
+        "name": "ev_energy_total",
+        "label": "Total energy charged",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "category": "measure",
+        "poll_group": "energy",
+        "scale": 0.1,
+        "monotonic": true,
+        "description": "Registers 5023 and 5024, in 0.01 kWh, high word first. From firmware 1.28",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        },
+        "nan": true
+      },
+      {
+        "address": 5026,
+        "name": "position",
+        "label": "Place in the installation",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "identity",
+        "enum": {
+          "0": "Inverter AC output",
+          "1": "Inverter AC input"
+        },
+        "description": "Register 5026: on which side of the inverter the charger is"
+      },
+      {
+        "address": 5049,
+        "name": "autostart",
+        "label": "Start by itself",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "identity",
+        "enum": {
+          "0": "Off",
+          "1": "On"
+        },
+        "description": "Register 5049"
+      },
+      {
+        "address": 5062,
+        "name": "current_min",
+        "label": "Lowest charging current",
+        "unit": "A",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "identity",
+        "description": "Register 5062, in A. From firmware 1.22; an older one refuses the read",
+        "nan": true
+      },
+      {
+        "address": 5000,
+        "name": "product_id",
+        "label": "Product",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "identity",
+        "poll_group": "identity",
+        "entity_category": "diagnostic",
+        "enum": {
+          "49187": "EVCS 32A V2",
+          "49188": "EV Charging Station AC22",
+          "49189": "EV Charging Station AC22E",
+          "49190": "EV Charging Station AC22 NS",
+          "49191": "EVCS 32A NS V2"
+        },
+        "description": "Register 5000"
+      }
+    ],
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the charger's own web page before you rely on them."
+      }
+    ]
+  }
+}

@@ -221,7 +221,7 @@ devices:
 
 @needs_tc
 def test_security_save_reissues_the_callers_session(tmp_path):
-    """The live incident (2026-08-15): admin disables login, re-enables it
+    """A live incident: admin disables login, re-enables it
     while setting passwords → revoke_all_sessions() killed the CALLER's
     session too, the next write 401'd and the UI dead-ended asking for an
     API key that did not exist. The save must hand the caller a fresh admin

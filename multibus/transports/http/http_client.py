@@ -38,10 +38,11 @@ import urllib.request
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
-from multibus.codec.counter_filter import DailyCounterFilter, MonotonicFilter
+from multibus.codec.counter_filter import DailyCounterFilter, MonotonicFilter, known_of
 from multibus.core import why as _why
 from multibus.core.redact import redact_url
 from multibus.codec.value_decode import apply_corrections
+from multibus.transports.driver import prepared
 from multibus.transports.health import age_s, health
 
 logger = logging.getLogger(__name__)
@@ -375,7 +376,8 @@ class _JsonPoller(threading.Thread):
                         if getattr(reg, 'daily', False):
                             _df = self._daily_filters.get(reg.address)
                             if _df is None:
-                                _df = self._daily_filters[reg.address] = DailyCounterFilter()
+                                _df = self._daily_filters[reg.address] = DailyCounterFilter(
+                                    known=known_of(self._owner, reg), wait=True)
                         val = apply_corrections(val, reg, counter_filter=_cf, daily_filter=_df)
                         if val is None:
                             continue          # sentinel/decode/filter → hold last-good
@@ -565,6 +567,7 @@ class HttpClient:
     def update_registers(self, registers: list, poll_groups: dict = None):
         """Swap the register set + poll groups and live-restart the pollers.
         ``None`` poll groups keeps the current ones (ADR-0033 common contract)."""
+        registers = prepared(self, registers)
         with self._lifecycle_lock:
             self.registers = registers
             if poll_groups is not None:

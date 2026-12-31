@@ -71,7 +71,10 @@ address,name,label,unit,type,scale,category,json_path
 The **Import CSV** dialog has a *download example* link with this content
 (canonical names — see [canonical-fields.md](canonical-fields.md)).
 
-> Per-register decode options (`nan`, `monotonic`, `enum`/`bits`, `offset`)
+> A `format` column beside a type column gives the row's display format
+> (`hhmm`: 555 is shown as 05:55); alone it is read as the type.
+>
+> Other decode options (`nan`, `monotonic`, `enum`/`bits`, `offset`)
 > have no CSV column — use the richer **YAML import**
 > ([yaml-import.md](yaml-import.md)) or set them in the template editor
 > after import.

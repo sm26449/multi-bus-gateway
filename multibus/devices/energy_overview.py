@@ -197,11 +197,14 @@ class Reader:
             return False
         return bool(self.night is not None and self.night(dev, self.quiet_for(dev)))
 
-    def makes_nothing(self, dev) -> bool:
+    def makes_nothing(self, dev, quiet: Optional[float] = None, known: bool = False) -> bool:
         """A solar source with no recent power that is known to make 0 W: it is asleep, or it is
         the installation's own totals while every inverter under them is asleep (the datalogger
-        wakes for a minute at night and gives no power then)."""
+        wakes for a minute at night and gives no power then), or it still answers with no power in
+        it since the sun got low (an inverter in standby: ``quiet``, how old its power is)."""
         if self.asleep(dev):
+            return True
+        if known and self.night is not None and self.night(dev, quiet):
             return True
         ep = getattr(dev, 'endpoint_id', '') or ''
         if not ep or not role_is(dev, 'site'):
@@ -227,14 +230,17 @@ class Reader:
             e = entry_of(self.store(dev), src['power'])
             there = there or e is not None
             if e is not None and _num(e.get('value')) and is_fresh(e):
-                factor = POWER.get(str(e.get('unit') or 'W').strip().lower())
+                unit = str(e.get('unit') or 'W').strip()
+                factor = None if unit == 'mW' else POWER.get(unit.lower())    # milliwatts are not megawatts
                 if factor is None:
                     said = 'unit'
                     continue
                 total += float(e['value']) * factor
                 got += 1
                 ages.append(age_of(e))
-            elif role == 'solar' and self.makes_nothing(dev):
+            elif role == 'solar' and self.makes_nothing(
+                    dev, age_of(e) if e is not None else None,
+                    known=e is not None or src['power'] in _fields(self.config, self.registry, dev)):
                 asleep += 1
             elif e is not None and age_of(e) is not None:
                 ages.append(age_of(e))
@@ -413,7 +419,8 @@ def items(config, registry, night, cfg: Dict[str, Any], midnight: float,
                 for dev in units or []:
                     e = entry_of(reader.store(dev), field)
                     asleep = role == 'solar' and reader.asleep(dev)
-                    unit = str((e or {}).get('unit') or '').strip().lower()
+                    # asleep since before a restart: nothing read yet, its map still knows the unit (EO-NIGHT-4)
+                    unit = str((e or {}).get('unit') or _unit_of(config, dev, field)).strip().lower()
                     seen = (e or {}).get('ts')
                     live = float(e['value']) if e is not None and _num(e.get('value')) else None
                     quiet = e is not None and _num(seen) and not is_fresh(e)

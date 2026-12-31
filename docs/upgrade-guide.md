@@ -9,7 +9,7 @@ An upgrade is just a new image over the same mounted config:
 
 ```bash
 # published image (default): pin the release in .env, pull it, restart on it
-sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.102.1' >> .env
+sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.120.0' >> .env
 docker compose pull multi-bus-gateway
 docker compose up -d multi-bus-gateway
 
@@ -191,7 +191,7 @@ they are ignored with one log line and dropped by the next save.
 ## 3.92 — the Device Builder moved out (breaking)
 
 - ESP flashing, ESPHome builds and the node list moved out of the gateway;
-  they are available in **MBG Pro**. The Builder card, `/api/builder/*`,
+  they are the separate project [multi-bus-gateway-esphome](https://github.com/sm26449/multi-bus-gateway-esphome). The Builder card, `/api/builder/*`,
   the USB flasher and the `ESPHOME_*` variables are gone.
 - The bundled compose no longer starts an `esphome` container. If you keep
   your own copy of `docker-compose.yml`, its `esphome` service and
@@ -307,6 +307,39 @@ Migration, in order:
 
 Rolling back to 3.80.x restores anonymous access to the broker as before —
 remove the credentials from the other clients only if you go back.
+
+## From 3.105.1 to 3.120.0
+
+**Before:** stop the sequences that run and wait for commands held for a time to end. Copy the whole `config` directory, with the
+gateway stopped, and keep the 3.105.1 image. A backup export is not enough here: imported rules arrive in shadow mode.
+
+**After:** look at *Automations → Rules* (each rule armed or in shadow as it was), at *Status*, and, if you have one, at the preview of
+the Virtual BMS before you arm it.
+
+**What changes for a script or another program:**
+
+| Where | Before | Now |
+|---|---|---|
+| `mbg/sequences/<id>/run` | any message started it, also an empty one or `START` | only a JSON object: `{}` or `{"params": {…}}` |
+| The topic of a command | an empty message ran it | an empty message is ignored; `{}`, the value (`70`) or the parameters (`{"value": 70}`) run it, as before |
+| A device with several sources | the map of a switched-off source could describe a write | the first enabled Modbus source writes, with its own map; if it does not run, 409 and nothing is written |
+| A time of day (`format: hhmm`, after *Review and apply*) | `555` | `"05:55"`, with `num: 555` beside it in the API |
+| `live.units[…].actual` of a rule, its MQTT event, `rule_event` in InfluxDB | the raw register | the value of the command; a text when the register holds none of its values, and then InfluxDB gets no `actual` |
+| `POST …/mode`, `…/enable`, `…/force` of a rule with `If-Match` | the header was not read | 412 when the rule was changed since; read it again |
+| State of charge of a Virtual BMS | a pack without a capacity hardly counted | a plain average when a pack has no capacity |
+
+**A device or an installation called `drm`:** its formulas go on reading it. The grid operator's order has the same name in formulas, so the DRM
+page refuses inputs until the device is added again under another id.
+
+**Going back to 3.105.1:**
+
+1. With no order of the grid operator in force, put the rules that follow DRM in shadow. Then, while 3.120.0 still runs with the broker
+   connected, remove the DRM inputs and take the quick actions off MQTT and Home Assistant: the older version cannot take their
+   retained topics away (`mbg/actions/…`, `mbg/drm/state` and their discovery topics). Look in the broker that they are gone.
+2. Stop the gateway and put back the `config` directory from before the update. **Do not start 3.105.1 on the directory of 3.120.0:** a
+   rule with *Do not stop while…* would stay armed without that protection, a rule or a sequence that uses `state_is()` fails, a
+   sequence perhaps after its first commands, and the first save drops the newer settings.
+3. Start 3.105.1 and look at the rules before you arm anything.
 
 ## Downgrade warning
 

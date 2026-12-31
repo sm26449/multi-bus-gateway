@@ -111,7 +111,7 @@ Object.assign(JanitzaMonitor.prototype, {
             confirmLabel: t('seq.runGo', 'Run'),
         };
         if (fields.length) await this.askValues({ ...ask, fields, submit: v => run(this._seqParamValues(v)) });
-        else await this.confirmAction({ ...ask, submit: () => run({}) });
+        else await this.confirmAction({ ...ask, careful: true, submit: () => run({}) });
         this._loadSequences();
     },
 
@@ -159,6 +159,7 @@ Object.assign(JanitzaMonitor.prototype, {
     async openSequenceModal(id) {
         const t = (k, d) => this.t(k, d);
         this._seqEdit = id || '';
+        const mine = this._turn('seqModal');
         let text = `id: start-pump
 label: Open the valve, then start the pump
 params:
@@ -177,6 +178,7 @@ on_abort:
         if (id) {
             try { text = (await this._getJson(`/api/sequences/${encodeURIComponent(id)}/yaml`)).yaml; }
             catch (e) { this._opError(t('seq.edit', 'Edit sequence'), e); return; }
+            if (!mine()) return;
         }
         document.getElementById('seqModalTitle').textContent = id ? `${t('seq.edit', 'Edit sequence')} · ${id}` : t('seq.add', 'Add sequence');
         document.getElementById('seqText').value = text;
@@ -186,12 +188,12 @@ on_abort:
 
     async saveSequence() {
         const fb = document.getElementById('seqFeedback');
-        const body = { yaml: document.getElementById('seqText').value };
+        const body = { yaml: document.getElementById('seqText').value }, mine = this._here('seqModal');
         try {
             if (this._seqEdit) await this._ruleOp(`/api/sequences/${encodeURIComponent(this._seqEdit)}`, body, 'PUT');
             else await this._ruleOp('/api/sequences', body);
-        } catch (e) { fb.textContent = e.message; return; }
-        this.closeModal('seqModal');
+        } catch (e) { if (mine()) fb.textContent = e.message; else this._opError(this.t('seq.edit', 'Edit sequence'), e); return; }
+        if (mine()) this.closeModal('seqModal');
         this._loadSequences();
     },
 });

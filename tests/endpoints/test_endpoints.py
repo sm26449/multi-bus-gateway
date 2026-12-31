@@ -709,8 +709,8 @@ def test_a_group_carries_its_own_sources(tmp_path):
 @needs_tc
 def test_settings_only_update_preserves_connection_and_aggregate_prefix(tmp_path):
     """The endpoint settings dialog sends only the fields it knows. A save
-    like that wiped connection.serial_port out from under 8 running rtu_tap
-    units and dropped mqtt.aggregate_prefix (seplos cutover, 2026-10-07) —
+    like that wiped connection.serial_port out from under the running rtu_tap
+    units and dropped mqtt.aggregate_prefix —
     both must survive an edit that does not speak of them."""
     from tests.devices.test_devices import write_config
     cfg = write_config(tmp_path, extra_yaml="""
@@ -1102,10 +1102,10 @@ devices:
     assert _json.loads(emptied.read_text())["registers"] == []
 
 
-# ── 2026-10-20: a flat bank turned into one group lost its serial port ──
+# ── a flat bank turned into one group lost its serial port ──
 # The editor wrote the inherited connection back as the group's own, with the
 # serial port as a TCP host and without the baud: the tap dialled
-# "/dev/ttySEPLOS:502" and eight batteries went dark.
+# "/dev/ttyBANK:502" and the batteries went dark.
 
 GROUPED_BANK_YAML = """
 endpoints:

@@ -33,8 +33,8 @@ VALUES_BY_ADDR = {
     40096: 50.01,                                        # Hz
     40098: -20000.0,                                     # W total
     40100: -6659.0, 40102: -6716.0, 40104: -6656.0,      # W L1-3
-    40130: 27922776.0,                                   # TotWhExp
-    40138: 88052.0,                                      # TotWhImp
+    40130: 31500040.0,                                   # TotWhExp
+    40138: 76004.0,                                      # TotWhImp
 }
 
 
@@ -69,7 +69,7 @@ def test_sunspec_conformance():
         assert abs(got['V_L1'] - 235.9) < 0.1           # float — exact
         assert abs(got['Hz'] - 50.01) < 0.01
         assert abs(got['W_total'] - (-20000)) < 1       # float — exact
-        assert abs(got['Wh_export'] - 27922776) < 4     # float32 precision at 2.8e7
-        assert abs(got['Wh_import'] - 88052) < 1
+        assert abs(got['Wh_export'] - 31500040) < 4     # float32 precision at 3.2e7
+        assert abs(got['Wh_import'] - 76004) < 1
     finally:
         vm.stop()

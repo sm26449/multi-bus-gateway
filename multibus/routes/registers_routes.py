@@ -111,7 +111,7 @@ def build(ctx) -> APIRouter:
                 'category_declared': bool(str(e.get('category') or '').strip()),
                 'json_path': '', 'topic': '', 'scale': 1.0, 'offset': 0.0,
                 'scale_from': '', 'nan': None, 'monotonic': False,
-                'enum': e.get('enum'), 'bits': None, 'mask': None, 'shift': None,
+                'enum': e.get('enum'), 'bits': None, 'mask': None, 'shift': None, 'format': None,
                 'device_class': '', 'state_class': '', 'entity_category': '',
                 'enabled_by_default': None, 'icon': '',
                 'suggested_display_precision': e.get('decimals'),
@@ -176,7 +176,7 @@ def build(ctx) -> APIRouter:
     # a scale of 1 or a holding table written by omission changes every reading (AUD-UI-2)
     # (and so for what Home Assistant is told about it)
     _DECODING = frozenset(('data_type', 'register_type', 'scale', 'offset', 'scale_from', 'json_path', 'topic',
-                           'nan', 'monotonic', 'enum', 'bits', 'mask', 'shift',
+                           'nan', 'monotonic', 'enum', 'bits', 'mask', 'shift', 'format',
                            'device_class', 'state_class', 'entity_category', 'enabled_by_default', 'icon',
                            'suggested_display_precision'))
 
@@ -225,7 +225,7 @@ def build(ctx) -> APIRouter:
                     row[k] = copy.deepcopy(seed[k])
             if 'aggregates' in seed and 'aggregates' not in row:      # its part in the installation's totals
                 row['aggregates'] = copy.deepcopy(seed['aggregates'])
-            for k in ('enum', 'bits', 'mask', 'shift', 'nan'):
+            for k in ('enum', 'bits', 'mask', 'shift', 'format', 'nan'):
                 tv = getattr(t, k, None)
                 if row.get(k) in (None, '', {}) and tv not in (None, '', {}):
                     row[k] = copy.deepcopy(tv)
@@ -284,6 +284,7 @@ def build(ctx) -> APIRouter:
             "bits": getattr(x, "bits", None),
             "mask": getattr(x, "mask", None),
             "shift": getattr(x, "shift", None),
+            "format": getattr(x, "format", None),
             "device_class": getattr(x, "device_class", ""),
             "state_class": getattr(x, "state_class", ""),
             "entity_category": getattr(x, "entity_category", ""),
@@ -349,6 +350,8 @@ def build(ctx) -> APIRouter:
                 "description": x.description or x.label,
                 "data_type": x.data_type, "access": x.access,
                 "json_path": x.json_path, "topic": getattr(x, "topic", ""), "scale": x.scale,
+                # what else is done to the raw value, said only where the map says it
+                **{k: getattr(x, k) for k in ("offset", "scale_from", "enum", "bits", "format") if getattr(x, k, None)},
                 "nan": getattr(x, "nan", None),
                 "register_type": getattr(x, 'register_type', 'holding'),
                 "poll_group": x.poll_group,
@@ -608,6 +611,7 @@ def build(ctx) -> APIRouter:
                     "bits": getattr(x, "bits", None),
                     "mask": getattr(x, "mask", None),
                     "shift": getattr(x, "shift", None),
+                    "format": getattr(x, "format", None),
                     "device_class": getattr(x, "device_class", ""),
                     "state_class": getattr(x, "state_class", ""),
                     "entity_category": getattr(x, "entity_category", ""),

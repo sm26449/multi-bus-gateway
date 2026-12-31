@@ -1,0 +1,727 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "nibe_s_series_air",
+    "kind": "heat_pump",
+    "name": "NIBE S-series air/water heat pump with indoor module",
+    "vendor": "NIBE",
+    "model": "VVM S320, VVM S325, S320, S325, S330, S332 with an outdoor unit F2040, F2120, S2125",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "NIBE S-series indoor modules with one air/water outdoor unit, over the Modbus TCP server built into the control: port 502, unit id 1. Switch it on in menu 7.5.9; software 2.2.1 or newer is needed. Ground source models use nibe_s_series; the older F-series has other registers and needs the MODBUS 40 accessory.\n\nThe addresses are the ids of the maker's list, used as they are (community lists that write 30001 or 40001 plus the id mean the same register). Values are input registers (function 4), settings holding registers (function 3). 32-bit values come low word first. One-byte values fill a whole register.\n\nThe control takes at most 20 registers in one request and 100 registers per second. Which rows a model has depends on its accessories: the control can export its own list to a USB memory in menu 7.5.9. A row that your model does not have stays empty or is refused: remove it.\n\nThis map is for outdoor unit 1 (EB101). The S330 and S332 were read only in the second source, not in the maker's document.",
+    "source_document": "NIBE, Technical information MODBUS S-series, M12676EN, TIF EN 2349 (https://headless.nibe.eu/download/18.3bd9d98318c457ffd811678/1703680919076/M12676EN2.pdf) and the older TIF EN 2118; cross-read with the yozik04/nibe register lists (https://github.com/yozik04/nibe) and evcc nibe-s-series.yaml (https://github.com/evcc-io/evcc/blob/master/templates/definition/charger/nibe-s-series.yaml)",
+    "protocol": {
+      "transports": [
+        "tcp"
+      ],
+      "byte_order": "little",
+      "default_unit_id": 1,
+      "max_registers_per_read": 20
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 10,
+        "description": "state and temperatures"
+      },
+      "slow": {
+        "interval": 60,
+        "description": "counters and settings"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy"
+      }
+    },
+    "categories": {
+      "status": {
+        "label": "Status",
+        "order": 1
+      },
+      "temperature": {
+        "label": "Temperatures",
+        "order": 2
+      },
+      "water": {
+        "label": "Water circuit",
+        "order": 3
+      },
+      "dhw": {
+        "label": "Domestic hot water",
+        "order": 4
+      },
+      "outdoor": {
+        "label": "Outdoor unit",
+        "order": 5
+      },
+      "compressor": {
+        "label": "Compressor and refrigerant",
+        "order": 6
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 7
+      },
+      "settings": {
+        "label": "Settings",
+        "order": 8
+      }
+    },
+    "canonical": false,
+    "display": {
+      "glance": [
+        "priority",
+        "outdoor_temp",
+        "supply_temp",
+        "dhw_top_temp"
+      ],
+      "alarms": [
+        {
+          "field": "alarm_number",
+          "severity": "danger"
+        }
+      ]
+    },
+    "registers": [
+      {
+        "address": 1028,
+        "name": "priority",
+        "label": "Works on now",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "status",
+        "poll_group": "fast",
+        "nan": [
+          255,
+          65408,
+          65535
+        ],
+        "enum": {
+          "10": "Off",
+          "20": "Hot water",
+          "30": "Heating",
+          "40": "Pool",
+          "60": "Cooling"
+        },
+        "description": "Input register 1028, operating prioritisation",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1975,
+        "name": "alarm_number",
+        "label": "Alarm number",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "status",
+        "poll_group": "slow",
+        "nan": true,
+        "description": "Input register 1975, 0 = no alarm"
+      },
+      {
+        "address": 1029,
+        "name": "additional_heat_step",
+        "label": "Additional heat step",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "status",
+        "poll_group": "fast",
+        "nan": [
+          255,
+          65535
+        ],
+        "description": "Input register 1029, step of the electric additional heat, 0 = off"
+      },
+      {
+        "address": 1,
+        "name": "outdoor_temp",
+        "label": "Outdoor temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "temperature",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": true,
+        "description": "Input register 1, BT1",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 26,
+        "name": "room_temp",
+        "label": "Room temperature 1",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "temperature",
+        "poll_group": "slow",
+        "scale": 10,
+        "nan": true,
+        "description": "Input register 26, BT50, when a room sensor is connected"
+      },
+      {
+        "address": 5,
+        "name": "supply_temp",
+        "label": "Supply temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": true,
+        "description": "Input register 5, BT2",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 7,
+        "name": "return_temp",
+        "label": "Return temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": true,
+        "description": "Input register 7, BT3",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1017,
+        "name": "calculated_supply_temp",
+        "label": "Calculated supply temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": true,
+        "description": "Input register 1017, what the heating curve asks for, climate system 1"
+      },
+      {
+        "address": 40,
+        "name": "flow",
+        "label": "Water flow",
+        "unit": "l/min",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "nan": true,
+        "scale": 10,
+        "description": "Input register 40, BF1 flow sensor, only when it is there"
+      },
+      {
+        "address": 8,
+        "name": "dhw_top_temp",
+        "label": "Hot water top",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "dhw",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": true,
+        "description": "Input register 8, BT7",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 9,
+        "name": "dhw_charging_temp",
+        "label": "Hot water charging",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "dhw",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": true,
+        "description": "Input register 9, BT6",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1805,
+        "name": "defrost",
+        "label": "Defrost",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "outdoor",
+        "poll_group": "fast",
+        "nan": [
+          255,
+          65535
+        ],
+        "enum": {
+          "0": "Off",
+          "1": "Active",
+          "2": "Passive"
+        },
+        "description": "Input register 1805, defrost of the outdoor unit",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1621,
+        "name": "outdoor_unit_air_temp",
+        "label": "Air temperature at the outdoor unit",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "outdoor",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": true,
+        "description": "Input register 1621, BT28"
+      },
+      {
+        "address": 1622,
+        "name": "evaporator_temp",
+        "label": "Evaporator",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "outdoor",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": true,
+        "description": "Input register 1622, BT16"
+      },
+      {
+        "address": 1636,
+        "name": "heating_pump_speed",
+        "label": "Heating medium pump speed",
+        "unit": "%",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "water",
+        "poll_group": "fast",
+        "nan": [
+          255,
+          65535
+        ],
+        "description": "Input register 1636, GP1 on the indoor module (the same id is the charge pump GP12 on an SMO S40)"
+      },
+      {
+        "address": 1475,
+        "name": "outdoor_unit_return_temp",
+        "label": "Outdoor unit return",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "outdoor",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": true,
+        "description": "Input register 1475, EB101-BT3"
+      },
+      {
+        "address": 1478,
+        "name": "condenser_temp",
+        "label": "Condenser supply",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "compressor",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": true,
+        "description": "Input register 1478, EB101-BT12"
+      },
+      {
+        "address": 1479,
+        "name": "discharge_temp",
+        "label": "Discharge gas",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "compressor",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": true,
+        "description": "Input register 1479, EB101-BT14"
+      },
+      {
+        "address": 1480,
+        "name": "liquid_line_temp",
+        "label": "Liquid line",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "compressor",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": true,
+        "description": "Input register 1480, EB101-BT15"
+      },
+      {
+        "address": 1481,
+        "name": "suction_gas_temp",
+        "label": "Suction gas",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "compressor",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": true,
+        "description": "Input register 1481, EB101-BT17"
+      },
+      {
+        "address": 550,
+        "name": "low_pressure_temp",
+        "label": "Low pressure as temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "compressor",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": true,
+        "description": "Input register 550, BP8, given as saturation temperature; not on the F2040"
+      },
+      {
+        "address": 551,
+        "name": "high_pressure_temp",
+        "label": "High pressure as temperature",
+        "unit": "°C",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "compressor",
+        "poll_group": "fast",
+        "scale": 10,
+        "nan": true,
+        "description": "Input register 551, BP9, given as saturation temperature; not on the F2040"
+      },
+      {
+        "address": 1803,
+        "name": "compressor_frequency",
+        "label": "Compressor frequency",
+        "unit": "Hz",
+        "data_type": "int16",
+        "register_type": "input",
+        "category": "compressor",
+        "poll_group": "fast",
+        "nan": true,
+        "scale": 10,
+        "description": "Input register 1803, current frequency",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1489,
+        "name": "compressor_starts",
+        "label": "Compressor starts",
+        "unit": "",
+        "data_type": "int32",
+        "register_type": "input",
+        "category": "compressor",
+        "poll_group": "slow",
+        "nan": true,
+        "monotonic": true,
+        "description": "Input register 1489, counter"
+      },
+      {
+        "address": 400,
+        "name": "outdoor_alarm_number",
+        "label": "Outdoor unit alarm number",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "input",
+        "category": "outdoor",
+        "poll_group": "slow",
+        "nan": true,
+        "description": "Input register 400, 0 = no alarm"
+      },
+      {
+        "address": 50,
+        "name": "current_l1",
+        "label": "Current sensor BE1",
+        "unit": "A",
+        "data_type": "uint32",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "fast",
+        "nan": true,
+        "scale": 10,
+        "description": "Input register 50, BE1: the current of the house on this phase, only with the current sensors connected"
+      },
+      {
+        "address": 48,
+        "name": "current_l2",
+        "label": "Current sensor BE2",
+        "unit": "A",
+        "data_type": "uint32",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "fast",
+        "nan": true,
+        "scale": 10,
+        "description": "Input register 48, BE2: the current of the house on this phase, only with the current sensors connected"
+      },
+      {
+        "address": 46,
+        "name": "current_l3",
+        "label": "Current sensor BE3",
+        "unit": "A",
+        "data_type": "uint32",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "fast",
+        "nan": true,
+        "scale": 10,
+        "description": "Input register 46, BE3: the current of the house on this phase, only with the current sensors connected"
+      },
+      {
+        "address": 1577,
+        "name": "heat_energy_heating",
+        "label": "Heat made for heating",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": true,
+        "scale": 0.01,
+        "monotonic": true,
+        "description": "Input register 1577, 0.1 kWh of heat made, not electricity. Needs the flow measurement; with the additional heat",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1575,
+        "name": "heat_energy_dhw",
+        "label": "Heat made for hot water",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": true,
+        "scale": 0.01,
+        "monotonic": true,
+        "description": "Input register 1575, 0.1 kWh of heat made, not electricity. Needs the flow measurement; with the additional heat",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1585,
+        "name": "heat_energy_heating_compressor",
+        "label": "Heat for heating, compressor only",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": true,
+        "scale": 0.01,
+        "monotonic": true,
+        "description": "Input register 1585, 0.1 kWh of heat made, not electricity. Needs the flow measurement"
+      },
+      {
+        "address": 1583,
+        "name": "heat_energy_dhw_compressor",
+        "label": "Heat for hot water, compressor only",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": true,
+        "scale": 0.01,
+        "monotonic": true,
+        "description": "Input register 1583, 0.1 kWh of heat made, not electricity. Needs the flow measurement"
+      },
+      {
+        "address": 2305,
+        "name": "power_consumption",
+        "label": "Electric power used",
+        "unit": "W",
+        "data_type": "uint32",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "fast",
+        "nan": true,
+        "scale": 0.1,
+        "description": "Input register 2305, 0.01 kW, from the energy log. Not in the maker's document, only in the two community sources, which agree; newer software only",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 3823,
+        "name": "energy_consumption",
+        "label": "Electric energy used",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": true,
+        "scale": 0.01,
+        "monotonic": true,
+        "description": "Input register 3823, 0.1 kWh, from the energy log. Not in the maker's document, only in the two community sources, which agree; newer software only",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 1025,
+        "name": "additional_heat_hours",
+        "label": "Additional heat running time",
+        "unit": "h",
+        "data_type": "int32",
+        "register_type": "input",
+        "category": "energy",
+        "poll_group": "energy",
+        "nan": true,
+        "scale": 10,
+        "monotonic": true,
+        "description": "Input register 1025, total running time"
+      },
+      {
+        "address": 18,
+        "name": "degree_minutes",
+        "label": "Degree minutes",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "fast",
+        "nan": true,
+        "scale": 10,
+        "description": "Holding register 18, what decides when the compressor starts"
+      },
+      {
+        "address": 237,
+        "name": "operating_mode",
+        "label": "Operating mode",
+        "unit": "",
+        "data_type": "uint16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          255,
+          65535
+        ],
+        "enum": {
+          "0": "Automatic",
+          "1": "Manual",
+          "2": "Additional heat only"
+        },
+        "description": "Holding register 237, operating mode"
+      },
+      {
+        "address": 56,
+        "name": "dhw_demand",
+        "label": "Hot water demand",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          -128,
+          -32768
+        ],
+        "enum": {
+          "0": "Small",
+          "1": "Medium",
+          "2": "Large",
+          "3": "3 (older software: smart control)",
+          "4": "Smart control"
+        },
+        "description": "Holding register 56, hot water demand. Code 3 was smart control in the 2021 document and is not in use in the 2023 one"
+      },
+      {
+        "address": 26,
+        "name": "heating_curve",
+        "label": "Heating curve",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          -128,
+          -32768
+        ],
+        "description": "Holding register 26, curve number, climate system 1"
+      },
+      {
+        "address": 30,
+        "name": "heating_offset",
+        "label": "Heating curve offset",
+        "unit": "",
+        "data_type": "int16",
+        "register_type": "holding",
+        "category": "settings",
+        "poll_group": "slow",
+        "nan": [
+          -128,
+          -32768
+        ],
+        "description": "Holding register 30, climate system 1"
+      }
+    ],
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the heat pump's own display (menu 3.1, operating info) before you rely on them."
+      },
+      {
+        "level": "info",
+        "text": "The list is sparse. If the control refuses reads, set max_gap to 0 in the advanced connection settings, so that no register outside this list is asked for."
+      },
+      {
+        "level": "info",
+        "text": "Left out because the sources disagree on the scale: used power 2166, requested compressor frequency 301 and outdoor unit running time 1491."
+      }
+    ]
+  }
+}

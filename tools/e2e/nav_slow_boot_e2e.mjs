@@ -26,18 +26,35 @@ try {
     await new Promise(r => setTimeout(r, 4000));
     await route.continue();
   });
+  const t0 = Date.now();                     // the list is asked for from the head of the page
   await page.goto(BASE + '/');
   await page.waitForLoadState('load');
   check('right after load the app is not wired yet',
         await page.evaluate(() => document.documentElement.dataset.uiWired !== 'true'));
-  const t0 = Date.now();
+  await page.click('#navAssets', { timeout: 2000 });
+  check('a menu opens all the same (NAV-DEAD-1)', await page.locator('#navAssetsMenu').isVisible() && await page.evaluate(() => document.documentElement.dataset.uiWired !== 'true'));
+  await page.keyboard.press('Escape');
   await openPage(page, 'templates');
   check('openPage waits for the app and opens a page inside a submenu',
         (location => location.startsWith('#/templates'))(await page.evaluate(() => location.hash)),
         await page.evaluate(() => location.hash));
   check('it waited for the slow boot (≥ 3.5 s)', Date.now() - t0 >= 3500, `${Date.now() - t0} ms`);
+  await openPage(page, 'diagnostics');
+  check('a page of a second submenu opens too', (await page.evaluate(() => location.hash)).startsWith('#/diagnostics'));
   await openPage(page, 'rules');
-  check('a second submenu page opens too', (await page.evaluate(() => location.hash)).startsWith('#/rules'));
+  check('a top-level page opens too', (await page.evaluate(() => location.hash)).startsWith('#/rules'));
+  await page.dblclick('#navAssets');
+  check('a double click leaves the menu open', await page.locator('#navAssetsMenu').isVisible());
+  await page.waitForTimeout(700);
+  await page.click('#navAssets');
+  check('one more click closes it', !(await page.locator('#navAssetsMenu').isVisible()));
+  await page.route('**/api/auth/status', () => {});
+  await page.reload();
+  await page.waitForLoadState('load');
+  await page.click('#navSys', { timeout: 2000 });
+  check('and with a request that is never answered', await page.locator('#navSysMenu').isVisible());
+  await page.waitForFunction(() => document.documentElement.dataset.uiWired === 'true', null, { timeout: 20000 });
+  check('which does not hold the page for ever', true);
   check('no page errors', errs.length === 0, errs.join(' | '));
 } catch (e) {
   check('script ran to the end', false, String(e).split('\n')[0]);

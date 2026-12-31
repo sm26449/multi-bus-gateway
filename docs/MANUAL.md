@@ -6,9 +6,11 @@ A step-by-step guide for the technician/integrator: from a fresh install to a
 multi-device gateway with virtual meters, diagnostics and hardened access.
 Companion documents:
 
+- **[UI-GUIDE.md](UI-GUIDE.md)** — the visual guide: every page of the interface, in pictures.
 - **[architecture.md](architecture.md)** — how the engine works (diagrams).
 - **[API.md](API.md)** — full REST endpoint reference with required roles.
 - **[api-examples.md](api-examples.md)** — the API by example: commands, rules, MQTT, a Python client.
+- **[api-contract.md](api-contract.md)** — what a program may rely on in the API, and the number it pins.
 - **[virtual-meter-spec.md](virtual-meter-spec.md)** — the wire-level contract
   of a virtual meter (staleness policies, quality block at 61440).
 - **[device-catalog.md](device-catalog.md)** — every bundled register map and
@@ -147,8 +149,9 @@ The optional env variables:
 | `API_KEY` | require `X-API-Key` on mutating requests | — |
 | `VMETER_PORT_START` / `VMETER_PORT_END` | virtual-meter port range | `1502` / `1512` |
 
-The status dots in the UI top bar (Modbus / MQTT / InfluxDB) turn green as
-each pipeline connects — click one for details.
+**Status** in the menu carries a red or amber number while something needs
+attention, and nothing when all is well; its *Outputs* tab says whether MQTT
+and InfluxDB are connected.
 
 ---
 
@@ -156,16 +159,22 @@ each pipeline connects — click one for details.
 
 Open `http://<host>:8080`. The top navigation is one row:
 
-**Dashboard** · **Analysis ▾** (Energy, History, Alarms) · **Assets ▾** (Devices, Virtual Meters, Virtual BMS
-*Experimental*, Point list) · **Configuration ▾** (Rules, Templates) · **System ▾**
-(Diagnostics, Settings) · **Status**.
+**Dashboard** · **Actions** · **Analysis ▾** (Energy, History, Alarms) · **Assets ▾** (Devices, Virtual Meters, Virtual BMS
+*Experimental*, DRM, Point list, Installation check, Templates) · **Automations** (Rules, Sequences) · **System ▾**
+(Diagnostics, Settings) · **Status** · **Help** (the **?** at the end of the row).
 
 A group opens a small menu; its button is lit while one of its pages is
 open. On a phone the row folds into one **Navigation** button (Esc closes
-it). Each page has its own address (`#/devices`, `#/rules`, `#/config`…), so
+it) and the status sign stays beside it. Each page has its own address (`#/devices`, `#/rules`, `#/config`…), so
 Back, Forward, a reload and a bookmark land on the same view; a device's
 dashboard view is `#/dashboard/<device>`. The pages:
 
+- **Actions** — one press for what the plant is told most often (charge now, no export): a button runs one
+  command or one sequence, for the duration you chose, then the safe value comes back. An administrator
+  adds and arranges them there (**Add action**, **Manage**), an operator presses them, a viewer sees their
+  state. Open `#/actions` on a phone and add it to the home screen. The dashboard has a line with the time
+  left and **Stop** while one is active, and the button itself only when the action says **Show on the
+  dashboard too**. See [rules.md §6](rules.md#6-actions-one-press).
 - **Dashboard** — the **energy overview** once an administrator has set it up
   (**Set up** on the dashboard): solar, grid, battery and consumption now, two
   bars that say where the power comes from and where it goes, and the energy of
@@ -361,10 +370,15 @@ dashboard view is `#/dashboard/<device>`. The pages:
   print and sign. *OK* in the report means that the point is being read, not that its value is right: that is
   what the *Compared* column is for. *TO CHECK* marks a value that is unlikely (wrong type, scale or byte order);
   a value whose device does not answer now is *NOK*, with the device's state and the value's age.
-- **Configuration → Rules** — the declarative controller: one card per rule
-  with its state, want → actual, decisions, Arm / To shadow (see §14c).
-- **Configuration → Templates** — the catalog behind your devices, in four
-  tabs: **Device maps** (how a real device is read), **Meter emulations**
+- **Assets → DRM** — what each contact of the grid operator's equipment asks of the whole plant, the export allowed now, and
+  what was asked until now (see §5.8).
+- **Assets → Installation check** — what the values say about the wiring: clamps on the wrong phase or turned round, wrong
+  scales, counters that do not follow the power, solar + grid + battery that do not add up (see §5.7).
+- **Automations** — **Rules**, the declarative controller: one row per rule, grouped by what they drive, with what they ask for and
+  what the device has; those in shadow are folded. Each rule has its own page: Now, History, Logic, Versions (see §14c).
+  **Sequences** is the second tab.
+- **Assets → Templates** — the catalog behind your devices, in four
+  tabs: **Device templates** (how a real device is read), **Meter emulations**
   (the virtual-meter templates of §11) — bundled, uploaded, imported from
   CSV/YAML, edited — **Canonical fields** and **Device types** (§5c).
   *Canonical fields* is the gateway's dictionary of standard names (§6.1):
@@ -387,7 +401,14 @@ dashboard view is `#/dashboard/<device>`. The pages:
   companion service is set up, *Modules*.
 - **Status** — the gateway's verdict, a summary per area, what needs
   attention, and tabs for devices, installations, outputs, automation, the
-  gateway process and events (see §17).
+  gateway process and events (see §17). Its menu entry carries the sign of the
+  whole gateway: the number of problems, red when one is critical; a crossed-out
+  antenna when the gateway does not answer; `?` or a `+` after the number when a
+  part of it did not answer.
+- **Help** — this manual, inside the gateway: it works without the internet. Search it by what you want to do or by
+  the message on the screen; **Step by step** has guides whose steps you tick, and *Show me where* opens the page and
+  rings the button; **Something is wrong** lists the known problems and alarms. The **?** beside a page's title opens the
+  help for that page at its side, and the page stays where it is.
 
 When the gateway is updated while a page is open, a bar says so: **Reload**
 loads the new version, **Later** hides the bar until the next update. The
@@ -446,7 +467,9 @@ way; **Esc**, ✕ and **Cancel** ask before dropping them.
    chips; pick the model card (↑/↓ move, Space picks, Enter picks and goes
    on). A card shows the ports the model has and its marks: *Only listens*,
    *Needs setup writes*, *Has parts*, *Note* (its notes are shown under the
-   list when you pick it). The bundled maps are in
+   list when you pick it). *Preview, untested* means made from published register
+   maps, not yet tried on a device: it only reads; compare the first values, and
+   the sign of power first, with the device's own display. The bundled maps are in
    [device-catalog.md](device-catalog.md); to write your own from the
    manufacturer's register list follow **[device-templates.md](device-templates.md)**.
    **Upload template**, **New template**, and for the model picked **Duplicate
@@ -896,6 +919,49 @@ devices:
 The full guide — the protocol, the virtual register map, the modes, the
 wiring and the inter-pack tap: [seplos-v2.md](seplos-v2.md).
 
+### 5.7 Is it wired right? — the installation check
+
+**Assets → Installation check** holds the values the gateway already has against each other. It asks no device anything and
+changes nothing. Open it when a meter is new, **under load**: once at noon, once in the evening.
+
+| What it holds together | What it finds |
+|---|---|
+| phase voltages, and the voltages between phases | a fuse of a voltage input, two inputs on one phase, a loose neutral |
+| power against voltage × current, on each phase | more power than possible: a wrong scale or transformer ratio. Little power for much current, from 5 A up: a clamp on another phase than its voltage |
+| the signs of the three phases (meters) | a clamp put on the wrong way round |
+| the total against its phases | a wrong register or scale |
+| the energy counters against the power, over the last 24 hours: meters, and inverters without a battery (needs InfluxDB) | import and export changed over, Wh taken for kWh, a counter that stands still |
+| solar + grid − battery (as set on the dashboard) | a wrong sign, a meter missing or counted twice |
+
+*Something is wrong* cannot be so on a healthy installation. *To look at* may be right: each line says when. *Fits* was
+checked at this moment, not for ever. What it cannot see: a clamp on the wrong phase when nothing runs, and a scale that
+is wrong in the same way for voltage, power and energy; for that, compare one value with the meter's own display.
+
+### 5.8 The grid operator's order — DRM
+
+The grid operator's equipment has a few outputs, usually four, that close one at a time. Instead of wiring them to every
+inverter, wire them to **one** board with optically isolated inputs that the gateway reads: a KinCony KC868 (ESP32), flashed from the [ESP nodes](#11b-esp-nodes--a-separate-service) page, or a
+Waveshare Modbus RTU Relay (D) over RS485. **Assets → DRM** says what each contact means; without such a board the page only says what to add.
+
+1. The meter at the grid connection has its **largest export allowed**: the meter's page, *Attributes*, *Grid connection*. Every percent is of that number; the page shows what it comes to in kW, and follows when you change it.
+2. **Add input** for each contact: the board, the input, and what it asks. Only boards with digital inputs are offered, and only those inputs, not relays or the values of an inverter.
+   A board with a template of your own shows its inputs when they are in the category `inputs` and have two states, 0 and 1.
+
+| It asks | Export allowed |
+|---|---|
+| *Reduce the export by* 25 % | 75 % of your connection limit |
+| *Export at most* 25 % | 25 % of your connection limit |
+| *Stop the plant* | the inverters go to zero, until you end it on the page |
+| *Leave the grid* | the same, and half a minute later the contactor opens |
+
+3. **Create the export rule**, watch it in shadow, then arm it. It keeps the connection limit when nothing is asked and the
+   order when something is, with or without a battery. The two stops need [a rule each](rules.md#316-one-order-for-the-whole-plant-drm).
+
+There is no fixed number of inputs: two receivers with four contacts give eight steps. When several are active, the smallest
+limit holds. On a simulated plant the way from full power to a quarter took about two minutes. If the board goes silent or the gateway restarts, the last order stands, and an alert says so after two minutes.
+
+**This is not an emergency stop.** That one is a wired button that opens the contactor with no program between them.
+
 ---
 
 ## 5b. Installations — one datalogger, many units
@@ -1187,7 +1253,7 @@ the InfluxDB field is the flat canonical name. The full list is in
   auto-fills the MQTT topic, the InfluxDB measurement, the **unit** and the
   **category** when the name is canonical — each only while it is empty or
   still what the dictionary put there; what you typed stays.
-- **In the template editor** (Templates → *New map* / *Edit*), each row's name
+- **In the template editor** (Templates → *New template* / *Edit*), each row's name
   is checked live, a "**N/M canonical**" summary is shown, and **Auto-canonicalize**
   infers canonical names for a cryptic imported map from each row's label/unit.
   It is deliberately conservative — anything it isn't sure about is left amber
@@ -1302,6 +1368,7 @@ live values. Examples:
   - arithmetic — `min max avg abs round sqrt pow floor ceil clamp popcount`,
     `pi e`, comparisons, `a if cond else b`;
   - values that may be missing — `first fresh count_fresh age absent`;
+  - states decoded to text — `state_is(x, "State")`;
   - change over time — `prev dt ema hysteresis steps`;
   - the place and the clock — `sun_elevation sun_azimuth is_day`,
     `hour minute weekday day month between`;
@@ -1459,6 +1526,18 @@ day, a counter that started again (a replaced meter; both sides are counted), or
 energy counted while nothing was recorded. **Day by day, as numbers** opens the
 same days as a table; `*` marks a day known only in part.
 
+**CSV** on both pages saves the figures as a file. For the history choose the days
+(or leave them empty for the period on the chart), one row every how much, and
+whether you want the average, the lowest and highest too, or the last value read.
+For the energy choose the month day by day, or the year day by day or month by
+month. *Spreadsheet* opens in Excel or LibreOffice with a double click; *For
+programs* has ISO times. In the file, `source` says where a row comes from:
+`points`, or `archive_5m`, the 5-minute archive: it is read for steps of 5 minutes
+and more, and for what is older than the raw points, which has a row every 5 minutes. An empty cell means not known, never zero; a time with nothing
+recorded has no row. A file holds up to 1,000,000 rows and 20 measurements.
+A long one takes minutes, because measuring comes first; **Cancel** stops it. In the
+energy file, `note` says what is known only in part, and what was counted in no day.
+
 ---
 
 ## 10. REST push & the HTTP/JSON feed
@@ -1615,7 +1694,8 @@ deleting a source device is blocked while a meter uses it.
 ## 11b. ESP nodes — a separate service
 
 Flashing ESP32/ESP8266 boards and keeping track of them is not done inside
-the gateway any more: it is available in **MBG Pro** (it replaced the
+the gateway any more: it is the separate open project
+[multi-bus-gateway-esphome](https://github.com/sm26449/multi-bus-gateway-esphome) (it replaced the
 Device Builder).
 From a browser on the computer the board is plugged into, it identifies the
 chip over USB (Web Serial), writes a basic image, a full ESPHome
@@ -1630,8 +1710,14 @@ gateway's login then covers it, with the same users and roles. Set
 answers and an Open button (or declare it in `modules:`, with a description).
 
 A node that publishes over MQTT is added here like any other MQTT device;
-the **ESPHome scan** under Discover devices (§ above) still finds ESPHome
+the **ESPHome scan** under Discover devices (above) still finds ESPHome
 nodes on the LAN.
+
+**From the grid to a generator and back.** The [ESP nodes project](https://github.com/sm26449/multi-bus-gateway-esphome) prepares an example, *generator-transfer*: a board that
+opens the grid contactor, starts a generator and moves the load to it when the grid goes, and back. It decides on its own, without
+the network and without this gateway. Here it is watched, and a test run asked for: **Add device**, template *Generator transfer
+(ESP32)*, topic `generator/transfer/#`. **Preview: compiled and simulated, never run on a
+panel. The two contactors must be interlocked mechanically and electrically.**
 
 ## 11c. Power Quality — the PQ event recorder (Janitza)
 
@@ -1788,6 +1874,15 @@ login), and the instance publishes what it sends on
 cannot be commanded. Without a measured temperature from the batteries
 nothing is sent as live: a missing one would read 0 °C on the inverter
 (`temps_missing` in the status).
+
+Each pack is read by the names of its own template, so packs of two models
+can be in one bank; its own charge and discharge limits are read too, and a
+pack that says 0 A is obeyed. A pack is **not counted** when its SOC, voltage,
+temperatures or current are not read, when it reports that its sensors fail,
+or when it is itself a bank of several modules beside other packs. **Show
+aggregation** says why, and what else a pack does not give (*Not read from …*):
+select that measurement on the pack or, for a template with other names, write
+a `field_map` (pack field → bank field) in the instance.
 
 **Arming.** **Arm…** (it asks first) needs, in this order of checks:
 
@@ -2158,8 +2253,8 @@ both from their group.
 
 A binding with its own `writes` is an inline recipe, validated like a
 template's. Expressions are deliberately tiny — literals, `${param}`, one
-`if`, one arithmetic operator; anything more is a controller's job. Design
-and grammar: [commands-design.md](commands-design.md).
+`if`, one arithmetic operator; anything more is a controller's job. The
+fields are in [device-templates.md](device-templates.md).
 
 ### 14b.3 What a run does, and what you see
 
@@ -2370,7 +2465,7 @@ relaxes a limit).
 
 1. The target must offer an **enabled command** (§14b.1); only such targets
    are listed.
-2. **Configuration → Rules** → **Add rule**. Kind first: *Steps* (thresholds → value),
+2. **Automations** → **New rule**. Kind first: *Steps* (thresholds → value),
    *Condition* (true / false) or *Trim* (nudge up / down until the signal
    sits in a band). Target: a unit, or a whole group (the
    command fans out per unit). Signal: an expression over live values
@@ -2407,7 +2502,7 @@ and the API, included in snapshots and backups (§15).
 
 ```yaml
 rules:
-  - id: ov-u1
+  - id: ov-inv1
     label: Over-voltage protection · inverter 1
     enabled: true
     mode: shadow                                 # shadow | armed
@@ -2449,8 +2544,8 @@ Defaults and bounds: `every_s` 2 (0.5–3600), `debounce` 3 (1–100 samples),
 `min_interval_s` 30, `reassert_s` 120 (0 = never), `stale_after_s` 60,
 `on_stale: hold`, `on_disable: safe`, `mode: shadow`. `release_below` must
 sit at or under the first step; `normal` is required. The read-back
-tolerance is the command's `verify` tolerance. Design:
-[rules-design.md](rules-design.md).
+tolerance is the command's `verify` tolerance. More:
+[rules.md](rules.md).
 
 ### 14c.3 How one evaluation goes, and what you see
 
@@ -2480,7 +2575,9 @@ input's), reads the target's read-back from the store, and asks for one
    rules' counters (`run_today_h("id")`, `starts_today("id")`). The timers
    are `for_s`, `off_for_s` (the same wait, before switching off), `min_on_s`, `min_off_s`, `max_on_s` (with a rest) and
    `max_starts_per_h`. They hold a start or a stop, never the stale-safe
-   path ([rules.md §1](rules.md#1-before-you-write-one)).
+   path ([rules.md §1](rules.md#1-before-you-write-one)). *Do not stop while*
+   (`keep_on_while`) holds a stop while a condition is true, 20 minutes at
+   most unless you say otherwise: a heat pump finishes its defrost.
    `schedule`: the last entry `{days, at, value}` already reached (up to a
    week back), or `off_value` while its optional `when` is false
    ([rules.md §1](rules.md#1-before-you-write-one)). A **force** (`POST
@@ -2499,7 +2596,9 @@ input's), reads the target's read-back from the store, and asks for one
    fails or the run is cancelled; run from the card, the API or MQTT
    `mbg/sequences/<id>/run` ([rules.md §3.10](rules.md#310-sequences-commands-in-order)).
    Then the **clamp** folds in
-   (`want = min(want, clamp)`; it never expires *into* a step).
+   (`want = min(want, clamp)`; it never expires *into* a step). A value the
+   rule already holds, or waits to send, keeps to a new clamp from the next
+   evaluation on.
 3. **Debounce** — a new desired needs `debounce` consecutive agreeing
    **samples** (distinct readings, not ticks); `fast` steps skip it.
 4. **Send** — if the read-back already matches, nothing is sent; less than
@@ -2508,11 +2607,12 @@ input's), reads the target's read-back from the store, and asks for one
    same gates, audit and `…/cmd/result`). **Shadow**: *shadow (would run …)*.
    **Asked again at the bus.** Just before an armed rule's write goes out,
    under the bus lock, the gateway asks once more whether it still stands:
-   **paused** since (an `override_s` writer or an operator), **yielded**
+   **paused** since (an `override_s` writer or an operator), **capped** (over
+   a clamp set meanwhile), **yielded**
    (another rule won the channel meanwhile — a force, a new want, a lower
    limit), or **held** (the channel was written since — a refresh, a
    dead-man revert, another rule — and its pace holds it). Such a write ends
-   `cancelled` (`dropped: paused|yielded|held`), is audited, counts as no
+   `cancelled` (`dropped: paused|capped|yielded|held`), is audited, counts as no
    failure, and the decision log reads *cancelled — held: …*; the rule sends
    it again when it may. Urgent wants are never yielded or held; a release
    write is never asked.
@@ -2591,7 +2691,7 @@ publish on your broker can do these, so keep the broker authenticated.
 | Node-RED / HA commands now return 409 | an armed rule owns the target — pass `override_s`, use *Pause…*, or put the rule back in shadow |
 | Arm is refused | `security.allow_writes` off, no login / `API_KEY`, or the rule cannot run (the reason is on its card) |
 | *reassert* every couple of minutes | the device does not hold the want (its own revert timer, a second writer) — read `…/cmd/result` and the Decisions log |
-| Decisions read *cancelled — held / yielded / paused* | the write was asked again at the bus and no longer stood (§14c.3 step 4); the rule sends it again when it may — nothing to fix unless it repeats |
+| Decisions read *cancelled — held / yielded / capped / paused* | the write was asked again at the bus and no longer stood (§14c.3 step 4); the rule sends it again when it may — nothing to fix unless it repeats |
 | *drift seen — <channel>: …* and the correction waits | the channel's pace (`min_interval_s`, `min_off_s`, starts per hour) holds it; the Status page names a rule held over 5 minutes |
 | Alert *rule … cannot apply …* | three failures in a row: writes off, unit write-locked, guard failing (model 123 / scale factor), no Modbus source — run the command by hand from the unit's Commands tab to see the reason |
 
@@ -2865,7 +2965,13 @@ written. View/filter it on the Status page (admin), or export CSV via
     Disabled*), **Installations**, **Outputs** (MQTT, InfluxDB, the alert
     channels with **Test**, the Klopot destination and its last delivery,
     where data goes), **Automation** (rules, sequences, command lanes),
-    **Gateway** (CPU, memory, threads, file descriptors, connections, buses)
+    **Gateway** (CPU, memory, threads, file descriptors, connections, buses,
+    and the **clock** against an NTP server's when one is set in Settings →
+    General: amber over 2 s, or after an hour without an answer; one time server
+    for all devices: [install.md](install.md#i-the-same-clock-on-every-device-ntp);
+    the **versions**: what runs and, with *Say when a new version is out* on in
+    Settings → General, the latest release. A new one is also said above the
+    tabs, until you update or press **Not now**)
     and **Events** (the event log, searchable, by source and severity).
   Values that stopped updating are marked as such; a failed refresh says
   so in words and keeps polling.
@@ -2883,7 +2989,8 @@ written. View/filter it on the Status page (admin), or export CSV via
   `gateway_vmeter_up/requests_total/request_rate/errors_total/connections/
   quality`, the gateway's own `process_resident_memory_bytes` and
   `process_cpu_seconds_total`, and a listen-only bus's counters once per bus as
-  `gateway_bus_*_total`. `gateway_device_up` is 1 while the device gives
+  `gateway_bus_*_total`; with an NTP server set, `gateway_clock_offset_seconds` and
+  `gateway_clock_answer_age_seconds`. `gateway_device_up` is 1 while the device gives
   data (or sleeps with the sun), 0 once it is silent, even with the
   connection still open. Scrape example:
 

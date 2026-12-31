@@ -51,11 +51,13 @@ Object.assign(JanitzaMonitor.prototype, {
     async openTemplateUpdate(kind, id) {
         const t = (k, d, p) => this.t(k, d, p);
         const base = kind === 'endpoint' ? '/api/endpoints/' : '/api/devices/';
-        this._tplUpdate = { kind, id, base };
+        const st = this._tplUpdate = { kind, id, base };
+        const mine = this._turn('tplUpdateModal');
         const body = document.getElementById('tplUpdateBody');
         const fb = document.getElementById('tplUpdateFeedback');
         const apply = document.getElementById('tplUpdateApply');
         if (fb) fb.textContent = '';
+        if (apply) apply.disabled = true;               // until what it would apply is known
         body.innerHTML = `<p class="field-hint">${this._esc(t('common.loading', 'Loading…'))}</p>`;
         this.openModal('tplUpdateModal');
         let plan;
@@ -64,11 +66,11 @@ Object.assign(JanitzaMonitor.prototype, {
             plan = await r.json();
             if (!r.ok) throw new Error(plan.detail || r.statusText);
         } catch (e) {
-            body.innerHTML = `<p class="field-hint">${this._esc(String(e.message || e))}</p>`;
-            if (apply) apply.disabled = true;
+            if (mine()) body.innerHTML = `<p class="field-hint">${this._esc(String(e.message || e))}</p>`;
             return;
         }
-        this._tplUpdate.plan = plan;
+        if (!mine()) return;
+        st.plan = plan;
         if (apply) apply.disabled = !plan.pending;
         body.innerHTML = this._tplUpdateHtml(plan, kind);
     },
@@ -108,7 +110,7 @@ Object.assign(JanitzaMonitor.prototype, {
             description: t('tplu.k.description', 'Description'), category: t('tplu.k.category', 'Section'),
             aggregates: t('tplu.k.aggregates', 'Installation totals'),
             address: t('tplu.k.address', 'Address'), register_type: t('tplu.k.registerType', 'Register table'),
-            data_type: t('tplu.k.dataType', 'Data type'), scale: t('tplu.k.scale', 'Scale'),
+            data_type: t('tplu.k.dataType', 'Data type'), scale: t('tplu.k.scale', 'Divide by'),
             offset: t('tplu.k.offset', 'Offset'), scale_from: t('tplu.k.scaleFrom', 'Scale factor from'),
         };
         const show = v => {
@@ -171,7 +173,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const btn = document.getElementById('tplUpdateApply');
         const fb = document.getElementById('tplUpdateFeedback');
         const addNew = !!document.getElementById('tplUpdateAddNew')?.checked;
-        const orig = btn ? btn.innerHTML : '';
+        const orig = btn ? btn.innerHTML : '', mine = this._here('tplUpdateModal');
         if (btn) { btn.disabled = true; btn.innerHTML = '<span class="btn-spinner"></span> …'; }
         try {
             const e = encodeURIComponent(st.id), qs = addNew ? '?add_new=true' : '';
@@ -194,7 +196,7 @@ Object.assign(JanitzaMonitor.prototype, {
             }
             const list = d.units || [d];
             const sum = k => list.reduce((a, u) => a + (u[k] || 0), 0);
-            this.closeModal('tplUpdateModal');
+            if (mine()) this.closeModal('tplUpdateModal');
             this.showToast('success', t('tplu.done', 'Template update applied'),
                 t('tplu.doneDetail', '{c} field(s) updated, {a} added, on {u} unit(s)',
                   { c: sum('registers') + sum('calculated'), a: sum('added'), u: list.length }));
@@ -203,9 +205,11 @@ Object.assign(JanitzaMonitor.prototype, {
             else if (st.kind === 'endpoint') this._refreshEndpointDetail?.(st.id);
             else this.openDeviceDetail?.(st.id);
         } catch (e) {
-            if (fb) fb.textContent = String(e.message || e);
+            if (fb && mine()) fb.textContent = String(e.message || e);
+            else this.showToast('error', t('tplu.failed', 'Template update not applied'), String(e.message || e));
         } finally {
             if (btn) { btn.disabled = false; btn.innerHTML = orig; }
+            if (!mine()) this._tplUpdateSync();
         }
     },
 });

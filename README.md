@@ -54,6 +54,7 @@ single meter behind it. See [History](#history) for where it came from.
 📖 **[User Manual](docs/MANUAL.md)** ·
 🏗️ **[Architecture (diagrams)](docs/architecture.md)** ·
 🔌 **[API Reference](docs/API.md)** ·
+🤝 **[API contract](docs/api-contract.md)** ·
 🧪 **[API by example](docs/api-examples.md)** ·
 📡 **[Virtual meter spec](docs/virtual-meter-spec.md)** ·
 🏭 **[OPC UA server](docs/opcua.md)** ·
@@ -64,7 +65,7 @@ single meter behind it. See [History](#history) for where it came from.
 🔌 **[RS-485 over the network (bridges)](docs/rtu-over-network.md)** ·
 🧠 **[Rules: guide & recipes](docs/rules.md)** ·
 ⚙️ **[A Delta VFD-EL drive: read and control](docs/delta-vfd-el.md)** ·
-🖼️ **[Visual UI guide](docs/GHID-UI.md)** (RO notes) ·
+🖼️ **[Visual UI guide](docs/UI-GUIDE.md)** ([în română](docs/GHID-UI.md)) ·
 🛡️ **[Reliability & fail-safety](docs/reliability.md)** ·
 ⚙️ **[Config reference](docs/config-reference.md)** ·
 ⬆️ **[Upgrade guide](docs/upgrade-guide.md)** ·
@@ -123,8 +124,9 @@ all the same. No vendor lock-in, no per-box cost.
 - **MQTT-in** — subscribe to a broker; value from the JSON payload
   (`json_path`) or the bare payload; per-register topics with `+`/`#`
   wildcards.
-- **Device templates** — the register map as a portable JSON file; 35
-  bundled maps with documented provenance
+- **Device templates** — the register map as a portable JSON file; 84
+  bundled maps with documented provenance, those not yet tried on a device
+  marked *preview, untested*
   ([catalog](docs/device-catalog.md)): Janitza UMG 512-PRO (4,126
   registers), ABB B21/B23, Carlo Gavazzi EM24, Eastron SDM120/SDM630,
   Schneider iEM3000, Fronius Smart Meter 65A-3, Fronius SunSpec inverter
@@ -264,7 +266,8 @@ all the same. No vendor lock-in, no per-box cost.
   consumer's fail-safe engages).
 
 **ESP nodes** — flashing ESP32/ESP8266 boards from the browser and the node
-list are available in **MBG Pro**, behind the gateway's own login
+list are a separate open project, [multi-bus-gateway-esphome](https://github.com/sm26449/multi-bus-gateway-esphome),
+behind the gateway's own login
 (`/api/auth/forward`) and linked from Devices (`ui.nodes_url`). A node
 publishing over MQTT is an ordinary MQTT device here.
 
@@ -399,7 +402,7 @@ from the first boot) and InfluxDB self-configures. Want minimal?
 `docker compose up -d multi-bus-gateway mosquitto`. Your own broker or
 Influx? Repoint the gateway from the UI whenever you like — the bundled
 ones are ordinary containers. Pin a release with `MBG_VERSION=<version>`
-(e.g. `3.102.1`) in `.env`; every install path in detail: [docs/install.md](docs/install.md),
+(e.g. `3.120.0`) in `.env`; every install path in detail: [docs/install.md](docs/install.md),
 day-two operations: [docs/operations.md](docs/operations.md). One page each:
 [what an alarm means](docs/alarms.md) · [the disk is full](docs/disk-full.md) ·
 [replacing a broken device](docs/replace-device.md) · [handing over a site](docs/handover.md).
@@ -434,7 +437,7 @@ With compose the same image is the default: `docker-compose.yml` names
 `ghcr.io/sm26449/multi-bus-gateway:${MBG_VERSION:-latest}`, so
 
 ```bash
-sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.102.1' >> .env
+sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.120.0' >> .env
 docker compose pull && docker compose up -d
 ```
 

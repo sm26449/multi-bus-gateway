@@ -36,6 +36,9 @@ const check = (name, got, want = true) => {
 const guard = (name, fn) => { try { fn(); } catch (e) { check(`${name}: ${e}`, false); } };
 const text = h => h.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
 
+// a menu entry quoted at the end of a sentence: its own ellipsis and the full stop read as four dots
+for (const l of ['en', 'ro']) check(`${l}: no text has an ellipsis and a full stop together`, Object.keys(DICT[l]).filter(k => String(DICT[l][k]).includes('….')), []);
+
 const els = {};
 ctx.document.getElementById = id => els[id] || null;
 
@@ -228,8 +231,8 @@ guard('point list', () => {
 });
 guard('energy', () => {
   const a = app('ro');
-  const d = { totals: [{ name: 'energy_active_import', label: 'Active energy import (total)' }], daily: [{ name: 'energy_active_import', label: 'Active energy import (total)', unit: 'kWh', days: [{ date: '2026-12-01', delta: 1 }] }, { name: 'energy_active_export', label: 'Vecinul', unit: 'kWh', days: [{ date: '2026-12-01', delta: 1 }] }] };
-  check('the legends of the Energy page are in the page\'s language, a label somebody gave stays', a._energyPlots(d)[0].series.map(s => s.label), ['Energie activă importată (total)', 'Vecinul']);
+  const d = { totals: [{ name: 'energy_active_import', label: 'Active energy import (total)' }], daily: [{ name: 'energy_active_import', label: 'Active energy import (total)', unit: 'kWh', days: [{ date: '2026-12-01', delta: 1 }] }, { name: 'energy_active_export', label: 'Atelierul', unit: 'kWh', days: [{ date: '2026-12-01', delta: 1 }] }] };
+  check('the legends of the Energy page are in the page\'s language, a label somebody gave stays', a._energyPlots(d)[0].series.map(s => s.label), ['Energie activă importată (total)', 'Atelierul']);
 });
 guard('look', () => {
   check('the parts of the Measurements editor have no browser button border (REL-4)', /\.ddv-editparts \.seg-btn \{[^}]*border: 0/.test(read('css/config.css')));

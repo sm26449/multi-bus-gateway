@@ -40,7 +40,7 @@ from multibus.devices.meter_links import links_of
 logger = logging.getLogger(__name__)
 
 # the expressions a rule reads its inputs through (rules_runtime._INPUT_KEYS)
-RULE_INPUT_KEYS = ('signal', 'when', 'release')
+RULE_INPUT_KEYS = ('signal', 'when', 'release', 'keep_on_while')
 # the expressions a sequence step reads
 SEQUENCE_EXPR_KEYS = ('wait_until', 'check')
 # a template formula's own device
@@ -74,6 +74,8 @@ class Sources:
     attributes: Callable[[], Dict[str, Any]] = field(default=lambda: {})
     # {id, name, packs, inverter, fields: [the pack values it reads], armed}
     vbms: Callable[[], Iterable[Dict[str, Any]]] = field(default=lambda: ())
+    # {meter, inputs: [{device, field, …}]}: what the grid operator's order is read from (ADR-0099)
+    drm: Callable[[], Dict[str, Any]] = field(default=lambda: {})
     # device id -> its calculated rows; raises when its file cannot be read
     calculated: Optional[Callable[[str], List[Dict]]] = None
     # sources that report they could not be read ("rules.yaml: …")
@@ -132,6 +134,15 @@ def named_in(expr: Any, ids: Set[str]) -> Set[str]:
     return names_in(expr, set(ids))
 
 
+def _drm_refs(src: Sources) -> Iterable[Tuple[Dict[str, Any], str, str]]:
+    """(entry, device, field): each input, and the meter at the connection."""
+    raw = src.drm() or {}
+    for r in raw.get('inputs') or []:
+        yield _dep('drm_input', 'drm', 'DRM', str(r.get('label') or r.get('field') or ''), 'drm', 'drm'), str(r.get('device')), str(r.get('field'))
+    if raw.get('meter'):
+        yield _dep('drm_input', 'drm', 'DRM', 'meter', 'drm', 'drm'), str(raw['meter']), ''
+
+
 # ── the index ────────────────────────────────────────────────────────────────
 
 @dataclass
@@ -162,6 +173,8 @@ class Index:
         self._meter_links()
         problems += self._vmeters()
         self._vbms()
+        for dep, name, _value in _drm_refs(src):
+            self._add(dep, {name} & self.known)
         self._overview()
         self._template_formulas()
         if problems:
@@ -578,8 +591,11 @@ def value_users(src: Sources, device: str, names: Iterable[str], commands: Itera
         add(found, 'virtual_meter', tid, tid, 'source', 'virtual_meter', tid)
     for v in src.vbms() or ():
         if device in (v.get('packs') or []):
-            add(set(v.get('fields') or []) & names, 'virtual_bms', v['id'], v.get('name') or v['id'], 'packs',
+            add(set((v.get('fields') or {}).get(device) or []) & names, 'virtual_bms', v['id'], v.get('name') or v['id'], 'packs',
                 'virtual_bms', v['id'])
+    for dep, dev_, value in _drm_refs(src):
+        if dev_ == device and value in names:
+            out.append({**dep, 'of': value})
     for role, s in _overview_refs(config, device):
         add({v for k, v in s.items() if k not in ('device', 'positive_is')} & names,
             'energy_overview', role, role, role, 'energy_overview', role)
@@ -621,7 +637,7 @@ def dangling(src: Sources, known: Optional[Set[str]] = None) -> List[Dict]:
     config = src.config
     if known is None:
         known = {d.id for d in getattr(config, 'devices', None) or []} | {
-            str(p.get('id')) for p in getattr(config, 'endpoints', None) or [] if p.get('id')}
+            str(p.get('id')) for p in getattr(config, 'endpoints', None) or [] if p.get('id')} | {'drm'}
     out: List[Dict] = []
     for rid, raw in (src.rules() or {}).items():
         if not isinstance(raw, dict):
@@ -658,6 +674,9 @@ def dangling(src: Sources, known: Optional[Set[str]] = None) -> List[Dict]:
                 if v and v not in known:
                     out.append({'type': 'sequence_step', 'id': sid, 'where': f"{part}[{i}].command",
                                 'missing': v, 'ref': {'type': 'sequence', 'id': sid}})
+    for _dep_, dev_, value in _drm_refs(src):
+        if dev_ not in known:
+            out.append({'type': 'drm_input', 'id': 'drm', 'where': value or 'meter', 'missing': dev_, 'ref': {'type': 'drm', 'id': 'drm'}})
     uniq, seen = [], set()
     for d in out:
         k = (d['type'], d['id'], d['where'], d['missing'])

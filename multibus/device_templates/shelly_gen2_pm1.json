@@ -1,0 +1,197 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "shelly_gen2_pm1",
+    "kind": "meter",
+    "name": "Shelly PM Mini single-phase meter (HTTP)",
+    "vendor": "Shelly",
+    "model": "Plus PM Mini, PM Mini Gen3 and other devices with a PM1 component",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Shelly inline power meters without a relay (PM1 component), read over their local HTTP RPC: GET /rpc/PM1.GetStatus?id=N on port 80; the device id asked for when you add it is the channel, 0 on the one-channel models. No cloud account is needed.\n\nLocal access must be without a password: this source does not do the digest authentication of these devices.\n\nThe addresses are only row numbers; what is read is the JSON path.",
+    "source_document": "Shelly Gen2+ device API documentation, version 1.0, read 2026-12-31, PM1 (https://shelly-api-docs.shelly.cloud/gen2/ComponentsAndServices/PM1); cross-read with the Home Assistant shelly integration (https://github.com/home-assistant/core/blob/dev/homeassistant/components/shelly/sensor.py) and evcc (https://github.com/evcc-io/evcc/blob/master/meter/shelly/gen2.go)",
+    "protocol": {
+      "transports": [
+        "http"
+      ],
+      "http": {
+        "path": "/rpc/PM1.GetStatus?id=${unit_id}"
+      },
+      "default_unit_id": 0
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 5,
+        "description": "everything, in one request"
+      }
+    },
+    "categories": {
+      "power_active": {
+        "label": "Active power",
+        "order": 1
+      },
+      "current": {
+        "label": "Current",
+        "order": 2
+      },
+      "voltage": {
+        "label": "Voltage",
+        "order": 3
+      },
+      "energy_active": {
+        "label": "Active energy",
+        "order": 4
+      },
+      "power_factor": {
+        "label": "Power factor",
+        "order": 5
+      },
+      "frequency": {
+        "label": "Frequency",
+        "order": 6
+      }
+    },
+    "canonical": true,
+    "display": {
+      "glance": [
+        "power_active_total",
+        "energy_active_total"
+      ],
+      "hero": [
+        "power_active_total"
+      ]
+    },
+    "registers": [
+      {
+        "address": 1,
+        "name": "power_active_total",
+        "label": "Active power",
+        "unit": "W",
+        "data_type": "float",
+        "category": "power_active",
+        "poll_group": "fast",
+        "json_path": "apower",
+        "description": "apower; minus when energy flows back",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 2,
+        "name": "voltage_l1_n",
+        "label": "Voltage",
+        "unit": "V",
+        "data_type": "float",
+        "category": "voltage",
+        "poll_group": "fast",
+        "json_path": "voltage",
+        "description": "voltage",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 3,
+        "name": "current_l1",
+        "label": "Current",
+        "unit": "A",
+        "data_type": "float",
+        "category": "current",
+        "poll_group": "fast",
+        "json_path": "current",
+        "description": "current",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 4,
+        "name": "power_factor_total",
+        "label": "Power factor",
+        "unit": "",
+        "data_type": "float",
+        "category": "power_factor",
+        "poll_group": "fast",
+        "json_path": "pf",
+        "description": "pf; not on every model"
+      },
+      {
+        "address": 5,
+        "name": "frequency",
+        "label": "Frequency",
+        "unit": "Hz",
+        "data_type": "float",
+        "category": "frequency",
+        "poll_group": "fast",
+        "json_path": "freq",
+        "description": "freq; not on every model"
+      },
+      {
+        "address": 6,
+        "name": "energy_active_total",
+        "label": "Active energy, both directions",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "aenergy.total",
+        "monotonic": true,
+        "description": "aenergy.total. The maker adds returned energy to this counter too",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      },
+      {
+        "address": 7,
+        "name": "energy_active_export",
+        "label": "Active energy returned",
+        "unit": "Wh",
+        "data_type": "float",
+        "category": "energy_active",
+        "poll_group": "fast",
+        "json_path": "ret_aenergy.total",
+        "monotonic": true,
+        "description": "ret_aenergy.total",
+        "defaults": {
+          "ui": {
+            "show_on_dashboard": true
+          }
+        }
+      }
+    ],
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published API and not yet tried on a device. Compare the first values with the device's own web page or app before you rely on them."
+      },
+      {
+        "level": "warning",
+        "text": "The device must answer without a password: Gen2 and newer devices use digest authentication, which this HTTP source does not send. With a password set, nothing is read."
+      },
+      {
+        "level": "info",
+        "text": "Import alone is the energy of both directions minus the returned energy.",
+        "fields": [
+          "energy_active_total",
+          "energy_active_export"
+        ]
+      },
+      {
+        "level": "info",
+        "text": "The energy counters can be reset in the app and start from zero after it.",
+        "fields": [
+          "energy_active_total"
+        ]
+      }
+    ]
+  }
+}

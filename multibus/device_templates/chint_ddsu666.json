@@ -1,0 +1,201 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "chint_ddsu666",
+    "name": "Chint DDSU666 (1-phase, stand-alone)",
+    "vendor": "Chint",
+    "model": "DDSU666 with RS485",
+    "kind": "meter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Chint DDSU666 single-phase energy meter with RS485, bought as a stand-alone meter. HOLDING registers (FC03), 32-bit floats, high word first; the maker gives the addresses in hexadecimal as sent on the bus, so nothing is converted. The meter keeps power in kW and kvar and energy in kWh, given here in W, var and Wh. Connection: RS485, terminals 24 (A) and 25 (B), 9600 baud, no parity, 1 stop bit; the address is shown on the display of the meter: the manual gives 3 as the factory value, some integrations use 1. The protocol on the meter must be Modbus, not DL/T 645. Reads are at most 10 registers, so that the export counter is read on its own: older meters do not have it. NOT for the DDSU666-H and other versions made for one inverter brand: their registers differ. Read-only.",
+    "source_document": "Chint, DDSU666 User Manual ZTY0.464.1413, March 2021 (https://chint.it/wp-content/uploads/product-docs/iStoragE/Manuali/iStoragE%20Meter%20DDSU666%20User%20Manual%20EN.pdf); cross-read against wuwentao/chint-ddsu (https://github.com/wuwentao/chint-ddsu) for every register, OpenEMS MeterChintDdsu666Impl for voltage, current, power, frequency and import, and https://episensor.com/devices/chint-ddsu666.",
+    "protocol": {
+      "line": {
+        "baudrate": 9600,
+        "parity": "N",
+        "bytesize": 8,
+        "stopbits": 1
+      },
+      "transports": [
+        "rtu",
+        "tcp"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 3,
+      "max_registers_per_read": 10,
+      "master_hint": "Often the grid meter of an inverter or a battery system, which then polls it: if one does, add this meter Listen-only."
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 5,
+        "description": "voltage, current, active power, frequency"
+      },
+      "normal": {
+        "interval": 10,
+        "description": "the other measured values"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy counters"
+      }
+    },
+    "categories": {
+      "voltage": {
+        "label": "Voltage",
+        "order": 1
+      },
+      "current": {
+        "label": "Current",
+        "order": 2
+      },
+      "power": {
+        "label": "Power",
+        "order": 3
+      },
+      "power_factor": {
+        "label": "Power factor",
+        "order": 4
+      },
+      "frequency": {
+        "label": "Frequency",
+        "order": 5
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 6
+      }
+    },
+    "canonical": true,
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: made from the maker's published register map and not yet tried on a device. Compare the first values with the meter's own display before you rely on them."
+      },
+      {
+        "level": "warning",
+        "text": "DDSU666-CT (with an external current transformer): the meter gives the values of the secondary side. Multiply current, power and energy by the transformer ratio, on the scale of the rows of the device. The direct-connected meter needs nothing."
+      },
+      {
+        "level": "info",
+        "text": "No answer: check on the display that the protocol is Modbus and not DL/T 645, then the address and the baud rate."
+      },
+      {
+        "level": "info",
+        "text": "If the export counter is refused, the meter counts import only: take the row off the device.",
+        "fields": [
+          "energy_active_export"
+        ]
+      }
+    ],
+    "registers": [
+      {
+        "address": 8192,
+        "name": "voltage_l1_n",
+        "label": "Voltage L1-N",
+        "unit": "V",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 0x2000. Voltage."
+      },
+      {
+        "address": 8194,
+        "name": "current_l1",
+        "label": "Current L1",
+        "unit": "A",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 0x2002. Current."
+      },
+      {
+        "address": 8196,
+        "name": "power_active_total",
+        "label": "Active power total",
+        "unit": "W",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 0x2004. Active power, kW on the meter, + = imported, - = exported."
+      },
+      {
+        "address": 8198,
+        "name": "power_reactive_total",
+        "label": "Reactive power total",
+        "unit": "var",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 0x2006. Reactive power, kvar on the meter."
+      },
+      {
+        "address": 8202,
+        "name": "power_factor_total",
+        "label": "Power factor total",
+        "unit": "",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 0x200A. Power factor."
+      },
+      {
+        "address": 8206,
+        "name": "frequency",
+        "label": "Frequency",
+        "unit": "Hz",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1,
+        "category": "frequency",
+        "poll_group": "fast",
+        "description": "Register 0x200E. Frequency."
+      },
+      {
+        "address": 16384,
+        "name": "energy_active_import",
+        "label": "Active energy import",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 0x4000. Imported active energy, kWh on the meter.",
+        "monotonic": true
+      },
+      {
+        "address": 16394,
+        "name": "energy_active_export",
+        "label": "Active energy export",
+        "unit": "Wh",
+        "data_type": "float",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 0x400A. Exported active energy, kWh on the meter.",
+        "monotonic": true
+      }
+    ]
+  }
+}

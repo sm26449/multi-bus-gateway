@@ -54,7 +54,7 @@ token. Same-host deployments behave as before.
 Each port has a stable key (`stable_id`):
 
 - a USB adapter: its USB serial number when it has one (FTDI, CP210x), e.g.
-  `B0045K08`;
+  `B0012345`;
 - otherwise `vendor:product@usb-port-path`, e.g. `1a86:7523@1-1`. Cheap
   CH340 adapters use this form. The key stays the same as long as the cable
   stays in the same USB port;
@@ -151,7 +151,7 @@ Returns the live inventory.
 | `rs485` | `true` when the kernel's RS-485 mode is on for this port (see below). |
 | `kind` | `usb` or `board` (a UART of the board itself, a HAT channel included). |
 | `driver` | The kernel driver behind the port (`ftdi_sio`, `ch341-uart`, `sc16is7xx`, `uart-pl011`…), when sysfs names one. |
-| `label` | What the port is, in words: `SC16IS752 ch0 (spi0.0)`, `FT232R (B0045K08)`. |
+| `label` | What the port is, in words: `SC16IS752 ch0 (spi0.0)`, `FT232R (B0012345)`. |
 | `dev_num` | The node's `major:minor`, e.g. `509:0`. |
 | `status` | Whether the bridge can serve the port, see the table below. |
 | `reason` | Why the port is not served (empty for `ok`). |
@@ -292,7 +292,7 @@ One port's health and its last 50 events. Behind the token.
 
 ```json
 {
-  "stable_id": "B0045K08", "tcp_port": 7001, "available": true,
+  "stable_id": "B0012345", "tcp_port": 7001, "available": true,
   "stats": {
     "sampled_ts": 1761400000.1, "interval_s": 5,
     "source": {"transport": "ser2net-admin", "line": "TIOCGICOUNT"},
@@ -305,7 +305,7 @@ One port's health and its last 50 events. Behind the token.
              "rx": 918233, "tx": 402112},
     "line_as_of": 1761400000.1, "line_note": "", "line_verified": true
   },
-  "events": [{"seq": 12, "ts": 1761399970.0, "kind": "line_errors", "key": "B0045K08",
+  "events": [{"seq": 12, "ts": 1761399970.0, "kind": "line_errors", "key": "B0012345",
               "tcp_port": 7001, "message": "line errors: frame +12, parity +1",
               "data": {"frame": 12, "parity": 1}}],
   "diagnostics": {"interval_s": 5, "boot": "9f3c1a20", "started": 1761300000.0,
@@ -394,7 +394,7 @@ volume).
 
 ```json
 {
- "B0045K08": 7002,
+ "B0012345": 7002,
  "1a86:7523@1-1": 7001,
  "__serial__": {
   "1a86:7523@1-1": {"baud": 19200, "parity": "E", "databits": 8, "stopbits": 1},

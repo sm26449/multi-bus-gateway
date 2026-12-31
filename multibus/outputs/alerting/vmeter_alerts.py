@@ -2,8 +2,8 @@
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """Virtual-meter alerts (VM-ALERT-1).
 
-On 2026-11-11 the primary meter delivered nothing for 25 minutes, the virtual
-meter the Victron GX reads stopped answering after its hold window, and nothing
+When the meter behind it delivers nothing for minutes, the virtual
+meter a Victron GX reads stops answering after its hold window. Before, nothing
 alerted — the harvester only copied the meter's last error into the event log.
 
 Three conditions per running virtual meter, each fired once when it has lasted

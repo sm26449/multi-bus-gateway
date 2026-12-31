@@ -15,6 +15,7 @@
 import { chromium } from 'playwright';
 import { watchDialogs } from './lib/dialogs.mjs';
 import { openPage } from './lib/nav.mjs';
+import { ruleAction, ruleText } from './lib/rules.mjs';
 const BASE = process.env.MBG_URL || 'http://127.0.0.1:18090';
 const results = [];
 const check = (name, cond, extra = '') => { results.push({ name, ok: !!cond }); console.log(`${cond ? 'PASS' : 'FAIL'} ${name}${extra ? ' — ' + extra : ''}`); };
@@ -49,37 +50,49 @@ try {
   check('a maximum run without a rest is refused in words', /min_off_s/.test(await m.locator('#ruleFeedback').innerText()),
         await m.locator('#ruleFeedback').innerText());
   await m.locator('#rlMinOff').fill('120'); await m.locator('#rlMinOn').fill('300'); await m.locator('#rlMaxStarts').fill('4');
+  await m.locator('#rlKeepOn').fill('hour() > 30'); await m.locator('#rlKeepMax').fill('30');
+  await m.locator('[data-rule-save]').click(); await page.waitForTimeout(800);
+  check('a hold without a sane limit is refused at its own field', /Hold the stop at most.*60\.\.7200/s.test(await m.locator('#ruleFeedback').innerText()),
+        await m.locator('#ruleFeedback').innerText());
+  await m.locator('#rlKeepMax').fill('900');
   await m.locator('button:has-text("Preview")').click(); await page.waitForTimeout(1500);
-  check('the preview of a clock rule is not stale', /→ true/.test(await m.locator('#rlPreview').innerText()) && !/stale/.test(await m.locator('#rlPreview').innerText()),
+  check('the preview of a clock rule is not stale', /→ in effect/.test(await m.locator('#rlPreview').innerText()) && !/stale/.test(await m.locator('#rlPreview').innerText()),
         await m.locator('#rlPreview').innerText());
   await m.locator('[data-rule-save]').click(); await page.waitForTimeout(1500);
   const card = content.locator('[data-rule="day-pump"]');
   check('saved in shadow', await card.count() === 1 && /shadow/i.test(await card.innerText()));
-  await page.waitForTimeout(5000); await page.click('#rulesRefreshBtn'); await page.waitForTimeout(1200);
-  const txt = await content.locator('[data-rule="day-pump"]').innerText();
-  check('it decides on the clock alone: true, not stale', /State: true/.test(txt) && !/stale/.test(txt), txt.slice(0, 260));
-  check('the card counts the start shadow would have made, today', /Today/i.test(txt) && /0 min · 1×/.test(txt), txt.slice(0, 400));
+  await page.waitForTimeout(5000); await page.evaluate(() => app._loadRules());
+  const row = await card.innerText(), txt = await ruleText(page, 'day-pump', 'now');
+  check('it decides on the clock alone: true, not stale', /In effect/.test(row) && /it would ask for 20 Hz/.test(txt) && !/stale|no reading/.test(row + txt), row + ' | ' + txt.slice(0, 260));
+  check('its page counts the start shadow would have made, today', /Today\s+0 min\s+1 start/i.test(txt), txt.slice(0, 500));
+  const logic = await ruleText(page, 'day-pump', 'logic');
+  check('its page says the timers', /at least 5 min on/.test(logic) && /at least 2 min of rest/.test(logic) && /at most 10 min on/.test(logic)
+        && /at most 4 starts an hour/.test(logic) && /A stop waits while\s+hour\(\) > 30, at most 15 min/.test(logic), logic.slice(0, 900));
   const r = (await (await page.request.get(BASE + '/api/rules/day-pump')).json());
   const raw = r.rule || r;
   check('the API keeps the timers and the off value', raw.timing.min_on_s === 300 && raw.timing.min_off_s === 120
         && raw.timing.max_on_s === 600 && raw.timing.max_starts_per_h === 4 && raw.timing.for_s === undefined,
         JSON.stringify(raw.timing));
-  await content.locator('[data-rule="day-pump"] button[data-action="openRuleModal"]').click(); await page.waitForTimeout(800);
+  check('the API keeps what the stop waits for', raw.keep_on_while === 'hour() > 30' && raw.timing.keep_on_max_s === 900, JSON.stringify(raw.keep_on_while));
+  await ruleAction(page, 'day-pump', 'openRuleModal'); await page.waitForTimeout(800);
   check('editing opens the timers with their values', await m.locator('details:has(#rlMinOn)').getAttribute('open') !== null
-        && await m.locator('#rlMinOn').inputValue() === '300' && await m.locator('#rlMaxStarts').inputValue() === '4');
+        && await m.locator('#rlMinOn').inputValue() === '300' && await m.locator('#rlMaxStarts').inputValue() === '4'
+        && await m.locator('#rlKeepOn').inputValue() === 'hour() > 30' && await m.locator('#rlKeepMax').inputValue() === '900');
+  await m.locator('#ruleModal details:has(#rlKeepOn), details:has(#rlKeepOn)').first().scrollIntoViewIfNeeded();
+  if (process.env.SHOT) await m.locator('details:has(#rlKeepOn)').screenshot({ path: process.env.SHOT });
   await m.locator('.modal-close').click(); await page.waitForTimeout(300);
   await page.evaluate(() => { try { localStorage.setItem('mbg-lang', 'ro'); } catch (e) {} });
   await page.reload(); await page.waitForLoadState('networkidle');
   await openPage(page, 'rules'); await page.waitForTimeout(1200);
-  const ro = await content.locator('[data-rule="day-pump"]').innerText();
-  await content.locator('[data-rule="day-pump"] button[data-action="openRuleModal"]').click(); await page.waitForTimeout(800);
+  const ro = await ruleText(page, 'day-pump', 'logic', 'now');
+  await ruleAction(page, 'day-pump', 'openRuleModal'); await page.waitForTimeout(800);
   const rom = await m.innerText();
-  check('in Romanian: the Today column and the timers', /Azi/i.test(ro) && /Funcționare minimă/.test(rom) && !/rules\.(timers|minOn|today)/.test(rom + ro));
+  check('in Romanian: the Today column and the timers', /Azi/i.test(ro) && /cel puțin 5 min pornită/.test(ro) && /Funcționare minimă/.test(rom) && !/rules\.(timers|minOn|today|p|pr|now)/.test(rom + ro));
   await m.locator('.modal-close').click(); await page.waitForTimeout(300);
   await page.evaluate(() => { try { localStorage.setItem('mbg-lang', 'en'); } catch (e) {} });
   dlg.answers.push(true);
-  await content.locator('[data-rule="day-pump"] button[data-action="deleteRule"]').click(); await page.waitForTimeout(1500);
-  check('deleted', await content.locator('[data-rule="day-pump"]').count() === 0);
+  await ruleAction(page, 'day-pump', 'deleteRule'); await page.waitForTimeout(1500);
+  check('deleted', await page.locator('[data-rule="day-pump"]').count() === 0);
   check('no page errors', errs.length === 0, errs.slice(0, 2).join(' | '));
 } catch (e) { check('script ran to the end', false, String(e).slice(0, 300)); }
 finally { await browser.close(); const f = results.filter(r => !r.ok).length; console.log(`\n${results.length - f}/${results.length} passed`); process.exit(f ? 1 : 0); }

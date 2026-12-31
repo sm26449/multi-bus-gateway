@@ -424,7 +424,7 @@
    },
    "body": {
     "id": "gx-plain",
-    "name": "GX as prod stores it (no username, no tls)",
+    "name": "GX as it is stored (no username, no tls)",
     "template": "victron_gx_mqtt",
     "enabled": false,
     "connection": {
@@ -876,7 +876,7 @@
   },
   "tap-local": {
    "protocol": "rtu_tap",
-   "serial_port": "/dev/ttySEPLOS",
+   "serial_port": "/dev/ttyBANK",
    "baudrate": 19200,
    "parity": "N",
    "stopbits": 1,
@@ -965,7 +965,7 @@
   },
   "gx-plain": {
    "id": "gx-plain",
-   "name": "GX as prod stores it (no username, no tls)",
+   "name": "GX as it is stored (no username, no tls)",
    "template": "victron_gx_mqtt",
    "enabled": false,
    "connection": {},

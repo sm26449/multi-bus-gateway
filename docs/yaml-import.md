@@ -56,7 +56,7 @@ warning.
 This is what makes YAML higher-fidelity than CSV — when present on a register,
 these are copied through untouched and validated at save time:
 
-`enum`, `bits`, `mask`, `shift`, `offset`, `monotonic`, `nan`,
+`enum`, `bits`, `mask`, `shift`, `format`, `offset`, `monotonic`, `nan`,
 `writable`, `write_min`, `write_max`, `write_safe`, `thresholds`, `topic`,
 `device_class`, `state_class`, `entity_category`, `enabled_by_default`,
 `icon`, `suggested_display_precision`

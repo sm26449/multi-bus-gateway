@@ -1,0 +1,492 @@
+{
+  "device_template": {
+    "schema_version": 1,
+    "id": "socomec_countis_e",
+    "name": "Socomec COUNTIS E33 / E34 / E43 / E44 (3-phase)",
+    "vendor": "Socomec",
+    "model": "COUNTIS E33, E34, E43, E44 with RS485 Modbus",
+    "kind": "meter",
+    "version": "0.1.0",
+    "maturity": "preview",
+    "author": "Stefan Maldaianu",
+    "description": "Socomec COUNTIS E three-phase energy meters with RS485 Modbus: E33 and E34, E43 and E44 (with current transformers). HOLDING registers (FC03), 32-bit integers, high word first. The register numbers of Socomec are the addresses sent on the bus: nothing is converted (50520 is 0xC558). The rows are the block behind the current transformers, so primary values, and the energy totals that cannot be reset, in whole kWh and kvarh, given in Wh and varh. Power moves in steps of 10 W. Connection: RS485; the address, baud rate, parity and stop bits are set and shown in the SETUP menu of the meter, take them from there. The COUNTIS E23, E24, E27, E28, E47, E48 and E53 have other tables and are not covered. Socomec's own table could not be opened for this template: the registers come from other published sources, two transcriptions of it and an independent open source driver. Read-only.",
+    "source_document": "Socomec, COUNTIS E44 communication table CMT201250, version 201.255, through its transcriptions at https://episensor.com/devices/socomec-countis-e44 and https://www.aggsoft.com/serial-data-logger/tutorials/modbus-data-logging/socomec-countis-e34-countis-e44.htm; cross-read, every register, against volkszaehler/mbmd meters/rs485/socomec.go (https://github.com/volkszaehler/mbmd/blob/master/meters/rs485/socomec.go) and, for the measured values, OpenEMS MeterSocomecThreephaseImpl.",
+    "protocol": {
+      "transports": [
+        "rtu",
+        "tcp"
+      ],
+      "byte_order": "big",
+      "default_unit_id": 1,
+      "max_registers_per_read": 60,
+      "master_hint": "Often the grid meter of an inverter or a battery system, which then polls it: if one does, add this meter Listen-only."
+    },
+    "poll_groups": {
+      "fast": {
+        "interval": 5,
+        "description": "voltage, current, active power, frequency"
+      },
+      "normal": {
+        "interval": 10,
+        "description": "the other measured values"
+      },
+      "energy": {
+        "interval": 60,
+        "description": "energy counters"
+      }
+    },
+    "categories": {
+      "voltage": {
+        "label": "Voltage",
+        "order": 1
+      },
+      "current": {
+        "label": "Current",
+        "order": 2
+      },
+      "power": {
+        "label": "Power",
+        "order": 3
+      },
+      "power_factor": {
+        "label": "Power factor",
+        "order": 4
+      },
+      "frequency": {
+        "label": "Frequency",
+        "order": 5
+      },
+      "energy": {
+        "label": "Energy",
+        "order": 6
+      }
+    },
+    "canonical": true,
+    "notes": [
+      {
+        "level": "warning",
+        "text": "Preview: the register table of the maker could not be opened. The registers come from other published sources (transcriptions of that table and an open source driver). Not yet tried on a device. Compare the first values with the meter's own display before you rely on them."
+      },
+      {
+        "level": "info",
+        "text": "Energy moves in whole kWh: short intervals on a small load show steps.",
+        "fields": [
+          "energy_active_import",
+          "energy_active_export",
+          "energy_reactive_import"
+        ]
+      }
+    ],
+    "registers": [
+      {
+        "address": 50514,
+        "name": "voltage_l1_l2",
+        "label": "Voltage L1-L2",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 100,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Register 50514 (0xC552). Line voltage, 0.01 V.",
+        "nan": 4294967295
+      },
+      {
+        "address": 50516,
+        "name": "voltage_l2_l3",
+        "label": "Voltage L2-L3",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 100,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Register 50516 (0xC554). Line voltage, 0.01 V.",
+        "nan": 4294967295
+      },
+      {
+        "address": 50518,
+        "name": "voltage_l3_l1",
+        "label": "Voltage L3-L1",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 100,
+        "category": "voltage",
+        "poll_group": "normal",
+        "description": "Register 50518 (0xC556). Line voltage, 0.01 V.",
+        "nan": 4294967295
+      },
+      {
+        "address": 50520,
+        "name": "voltage_l1_n",
+        "label": "Voltage L1-N",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 100,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 50520 (0xC558). Phase to neutral voltage, 0.01 V.",
+        "nan": 4294967295
+      },
+      {
+        "address": 50522,
+        "name": "voltage_l2_n",
+        "label": "Voltage L2-N",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 100,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 50522 (0xC55A). Phase to neutral voltage, 0.01 V.",
+        "nan": 4294967295
+      },
+      {
+        "address": 50524,
+        "name": "voltage_l3_n",
+        "label": "Voltage L3-N",
+        "unit": "V",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 100,
+        "category": "voltage",
+        "poll_group": "fast",
+        "description": "Register 50524 (0xC55C). Phase to neutral voltage, 0.01 V.",
+        "nan": 4294967295
+      },
+      {
+        "address": 50526,
+        "name": "frequency",
+        "label": "Frequency",
+        "unit": "Hz",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 100,
+        "category": "frequency",
+        "poll_group": "fast",
+        "description": "Register 50526 (0xC55E). Frequency, 0.01 Hz.",
+        "nan": 4294967295
+      },
+      {
+        "address": 50528,
+        "name": "current_l1",
+        "label": "Current L1",
+        "unit": "A",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 50528 (0xC560). Phase current, mA.",
+        "nan": 4294967295
+      },
+      {
+        "address": 50530,
+        "name": "current_l2",
+        "label": "Current L2",
+        "unit": "A",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 50530 (0xC562). Phase current, mA.",
+        "nan": 4294967295
+      },
+      {
+        "address": 50532,
+        "name": "current_l3",
+        "label": "Current L3",
+        "unit": "A",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "current",
+        "poll_group": "fast",
+        "description": "Register 50532 (0xC564). Phase current, mA.",
+        "nan": 4294967295
+      },
+      {
+        "address": 50536,
+        "name": "power_active_total",
+        "label": "Active power total",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 50536 (0xC568). Total active power, 10 W per count, + = imported, - = exported.",
+        "nan": 2147483647
+      },
+      {
+        "address": 50538,
+        "name": "power_reactive_total",
+        "label": "Reactive power total",
+        "unit": "var",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 50538 (0xC56A). Total reactive power, 10 var per count.",
+        "nan": 2147483647
+      },
+      {
+        "address": 50540,
+        "name": "power_apparent_total",
+        "label": "Apparent power total",
+        "unit": "VA",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 50540 (0xC56C). Total apparent power, 10 VA per count.",
+        "nan": 4294967295
+      },
+      {
+        "address": 50542,
+        "name": "power_factor_total",
+        "label": "Power factor total",
+        "unit": "",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 50542 (0xC56E). Total power factor, 0.001; negative = leading, positive = lagging.",
+        "nan": 2147483647
+      },
+      {
+        "address": 50544,
+        "name": "power_active_l1",
+        "label": "Active power L1",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 50544 (0xC570). Phase active power, 10 W per count, + = imported, - = exported.",
+        "nan": 2147483647
+      },
+      {
+        "address": 50546,
+        "name": "power_active_l2",
+        "label": "Active power L2",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 50546 (0xC572). Phase active power, 10 W per count, + = imported, - = exported.",
+        "nan": 2147483647
+      },
+      {
+        "address": 50548,
+        "name": "power_active_l3",
+        "label": "Active power L3",
+        "unit": "W",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.1,
+        "category": "power",
+        "poll_group": "fast",
+        "description": "Register 50548 (0xC574). Phase active power, 10 W per count, + = imported, - = exported.",
+        "nan": 2147483647
+      },
+      {
+        "address": 50550,
+        "name": "power_reactive_l1",
+        "label": "Reactive power L1",
+        "unit": "var",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 50550 (0xC576). Phase reactive power, 10 var per count.",
+        "nan": 2147483647
+      },
+      {
+        "address": 50552,
+        "name": "power_reactive_l2",
+        "label": "Reactive power L2",
+        "unit": "var",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 50552 (0xC578). Phase reactive power, 10 var per count.",
+        "nan": 2147483647
+      },
+      {
+        "address": 50554,
+        "name": "power_reactive_l3",
+        "label": "Reactive power L3",
+        "unit": "var",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 50554 (0xC57A). Phase reactive power, 10 var per count.",
+        "nan": 2147483647
+      },
+      {
+        "address": 50556,
+        "name": "power_apparent_l1",
+        "label": "Apparent power L1",
+        "unit": "VA",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 50556 (0xC57C). Phase apparent power, 10 VA per count.",
+        "nan": 4294967295
+      },
+      {
+        "address": 50558,
+        "name": "power_apparent_l2",
+        "label": "Apparent power L2",
+        "unit": "VA",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 50558 (0xC57E). Phase apparent power, 10 VA per count.",
+        "nan": 4294967295
+      },
+      {
+        "address": 50560,
+        "name": "power_apparent_l3",
+        "label": "Apparent power L3",
+        "unit": "VA",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.1,
+        "category": "power",
+        "poll_group": "normal",
+        "description": "Register 50560 (0xC580). Phase apparent power, 10 VA per count.",
+        "nan": 4294967295
+      },
+      {
+        "address": 50562,
+        "name": "power_factor_l1",
+        "label": "Power factor L1",
+        "unit": "",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 50562 (0xC582). Phase power factor, 0.001; negative = leading, positive = lagging.",
+        "nan": 2147483647
+      },
+      {
+        "address": 50564,
+        "name": "power_factor_l2",
+        "label": "Power factor L2",
+        "unit": "",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 50564 (0xC584). Phase power factor, 0.001; negative = leading, positive = lagging.",
+        "nan": 2147483647
+      },
+      {
+        "address": 50566,
+        "name": "power_factor_l3",
+        "label": "Power factor L3",
+        "unit": "",
+        "data_type": "int32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 1000,
+        "category": "power_factor",
+        "poll_group": "normal",
+        "description": "Register 50566 (0xC586). Phase power factor, 0.001; negative = leading, positive = lagging.",
+        "nan": 2147483647
+      },
+      {
+        "address": 50770,
+        "name": "energy_active_import",
+        "label": "Active energy import",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 50770 (0xC652). Total imported active energy (Ea+, not resettable), kWh on the meter.",
+        "monotonic": true,
+        "nan": 4294967295
+      },
+      {
+        "address": 50772,
+        "name": "energy_reactive_import",
+        "label": "Reactive energy import",
+        "unit": "varh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 50772 (0xC654). Total imported reactive energy (Er+, not resettable), kvarh on the meter.",
+        "monotonic": true,
+        "nan": 4294967295
+      },
+      {
+        "address": 50776,
+        "name": "energy_active_export",
+        "label": "Active energy export",
+        "unit": "Wh",
+        "data_type": "uint32",
+        "register_type": "holding",
+        "access": "RD",
+        "scale": 0.001,
+        "category": "energy",
+        "poll_group": "energy",
+        "description": "Register 50776 (0xC658). Total exported active energy (Ea-, not resettable), kWh on the meter.",
+        "monotonic": true,
+        "nan": 4294967295
+      }
+    ]
+  }
+}

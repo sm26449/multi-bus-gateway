@@ -21,10 +21,10 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!this._points) el.innerHTML = `<p class="field-hint">${this._esc(this.t('common.loading', 'Loading…'))}</p>`;
         try { this._points = await this._getJson('/api/points', 60000); }
         catch (e) {
-            if (this._points && el.querySelector('table')) this._markOld(el, e);
+            if (this._points && el.querySelector('details[data-dev]')) this._markOld(el, e);
             else el.innerHTML = this._loadFailed(this.t('points.loadFailed', 'The point list could not be loaded'), e,
                 `<button type="button" class="btn btn-ghost btn-sm" ${this._act('loadPoints', [])}>${this._esc(this.t('common.retry', 'Try again'))}</button>`);
-            return;
+            return false;
         }
         const sel = document.getElementById('pointsDevice'), was = sel.value;
         const devs = new Map(this._points.points.map(p => [p.device, p.device_name]));
@@ -32,6 +32,7 @@ Object.assign(JanitzaMonitor.prototype, {
             + [...devs].map(([id, name]) => `<option value="${this._esc(id)}">${this._esc(name)}</option>`).join('');
         sel.value = devs.has(was) ? was : '';
         this._paintPoints();
+        return true;
     },
 
     _pointsShown() {
@@ -88,20 +89,77 @@ Object.assign(JanitzaMonitor.prototype, {
         if (csv) csv.href = '/api/points.csv' + (dev ? '?device=' + encodeURIComponent(dev) : '');
         const lost = this._points.failed || [];
         el.innerHTML = `${lost.length ? `<div class="settings-card" role="alert" style="padding:10px 14px;border-left:3px solid var(--danger);">${t('points.failed', 'Could not be listed: {list}', { list: lost.join(', ') })}</div>` : ''}
-            <p class="field-hint" role="status">${t('points.count', '{n} of {all} points', { n: list.length, all: this._points.points.length })} · ${this._esc(this._pointWhen(this._points.ts))}</p>
+            <div class="points-head"><p class="field-hint" role="status">${t('points.count', '{n} of {all} points', { n: list.length, all: this._points.points.length })} · ${this._esc(this._pointWhen(this._points.ts))}</p>
+                ${new Set(list.map(p => p.device)).size > 1 ? `<button type="button" class="btn btn-ghost btn-sm" id="pointsAll" ${this._act('pointsToggleAll', [])}></button>` : ''}</div>
             ${!list.length ? this._emptyState({ icon: 'bi-list-columns', title: this.t('points.none', 'No points'),
                 body: this.t('points.noneBody', 'No device reads anything that matches.') })
-              : `<div class="st-scroll"><table class="st-table points-table"><thead><tr>
+              : this._pointGroups(list)}`;
+        el.querySelectorAll('details[data-dev]').forEach(d => {
+            this._fillPoints(d, list);
+            d.addEventListener('toggle', () => {
+                this._pointsOpen.set(d.dataset.dev, d.open);
+                this._fillPoints(d, list);
+                this._pointsAllWord();
+            });
+        });
+        this._pointsAllWord();
+    },
+
+    // one fold per device, its rows drawn when it is opened: a plant has thousands of points
+    // and a page of 260 screens says nothing (LOOK-3)
+    _pointGroups(list) {
+        const t = (k, d, p) => this._esc(this.t(k, d, p)), by = new Map();
+        list.forEach(p => { if (!by.has(p.device)) by.set(p.device, []); by.get(p.device).push(p); });
+        // what was asked for is shown: a search, a quality or one device opens what it finds
+        const asked = ['pointsDevice', 'pointsQuality', 'pointsSearch'].map(id => document.getElementById(id).value.trim()).join('|');
+        if (asked !== this._pointsAsked) { this._pointsAsked = asked; this._pointsOpen = new Map(); }
+        this._pointsOpen = this._pointsOpen || new Map();
+        const open = dev => this._pointsOpen.get(dev) ?? (by.size === 1 || (asked !== '||' && list.length <= 200));
+        return `${[...by].map(([dev, ps]) => {
+                // asleep with the sun, whole or by one of its sources: what it does not give now is no doubt
+                const sleeps = (this._points.asleep || []).includes(dev);
+                const doubt = ps.filter(p => p.verify || !['good', 'off', ...(sleeps ? ['old', 'missing'] : [])].includes(p.quality)).length;
+                return `<details class="dev-section points-dev" data-dev="${this._esc(dev)}"${open(dev) ? ' open' : ''}>
+                    <summary><i aria-hidden="true" class="bi bi-chevron-right"></i> <span class="points-name">${this._esc(ps[0].device_name)}</span>
+                        <span class="dev-sec-count">${t('points.nPoints', '{n} points', { n: ps.length })}</span>
+                        ${doubt ? `<span class="st-badge st-warn">${t('points.nAttention', '{n} to check', { n: doubt })}</span>` : ''}
+                        ${sleeps ? `<span class="st-badge st-info"><i aria-hidden="true" class="bi ${window.DeviceState.icon('asleep')}"></i> ${this._esc(window.DeviceState.word('asleep', (k, d) => this.t(k, d)))}</span>` : ''}</summary>
+                    <div class="points-rows"></div></details>`;
+            }).join('')}`;
+    },
+
+    _fillPoints(d, list) {
+        const box = d.querySelector('.points-rows');
+        if (d.open && !box.firstChild) box.innerHTML = this._pointsTable(list.filter(p => p.device === d.dataset.dev));
+        else if (!d.open) box.replaceChildren();
+    },
+
+    _pointsAllWord() {
+        const b = document.getElementById('pointsAll');
+        if (!b) return;
+        const all = [...document.querySelectorAll('#pointsContent details[data-dev]')].every(d => d.open);
+        b.dataset.all = all ? '1' : '';
+        b.textContent = all ? this.t('points.closeAll', 'Close all') : this.t('points.openAll', 'Open all');
+    },
+
+    pointsToggleAll() {
+        const open = !document.getElementById('pointsAll').dataset.all;
+        document.querySelectorAll('#pointsContent details[data-dev]').forEach(d => { d.open = open; });
+    },
+
+    _pointsTable(list) {
+        const t = (k, d, p) => this._esc(this.t(k, d, p));
+        return `<div class="st-scroll"><table class="st-table points-table"><thead><tr>
                 <th scope="col">${t('points.tag', 'Tag')}</th><th scope="col">${t('points.what', 'Measurement')}</th><th scope="col">${t('points.from', 'Read from')}</th>
                 <th scope="col">${t('points.access', 'Access')}</th><th scope="col">${t('points.out', 'Goes out as')}</th><th scope="col">${t('points.value', 'Value')}</th>
                 <th scope="col">${t('points.quality', 'Quality')}</th></tr></thead><tbody>${list.map(p => `<tr>
-                <td class="mono">${this._esc(p.tag)}</td><td>${this._esc(this._labelWord(p.label, p.name))}<div class="field-hint">${this._esc(p.device_name)}</div></td>
-                <td class="mono">${this._pointFrom(p)}<div class="field-hint">${this._esc(p.type)}${p.scale !== 1 ? ` · ÷${this._esc(p.scale)}` : ''}${p.scale_from ? ` · ×10^${this._esc(p.scale_from)}` : ''}</div></td>
+                <td class="mono">${this._esc(p.tag)}</td><td>${this._esc(this._labelWord(p.label, p.name))}</td>
+                <td class="mono">${this._pointFrom(p)}<div class="field-hint">${this._esc([p.type, this._conversion(p)].filter(Boolean).join(' · '))}</div></td>
                 <td>${p.access !== 'R' ? (p.access === 'RW' ? t('points.rw', 'read, write') : t('points.cmd', 'read; written by a command')) + (p.min != null || p.max != null ? `<div class="field-hint">${this._esc(`${p.min ?? '…'} – ${p.max ?? '…'}`)}</div>` : '') : t('points.r', 'read')}</td>
                 <td class="mono points-out">${[p.mqtt_topic && `MQTT ${p.mqtt_topic}`, p.influx_measurement && `InfluxDB ${p.influx_measurement}`, p.opcua_node && `OPC UA ${p.opcua_node}`]
                     .filter(Boolean).map(x => `<div>${this._esc(x)}</div>`).join('') || '—'}</td>
                 <td class="num">${this._pointValue(p)}</td><td>${this._pointQuality(p)}<div class="field-hint">${this._esc(this._pointWhen(p.read_at))}</div></td>
-                </tr>`).join('')}</tbody></table></div>`}`;
+                </tr>`).join('')}</tbody></table></div>`;
     },
 
     // ── the acceptance report: what was read at one moment, to be signed ──
@@ -116,8 +174,7 @@ Object.assign(JanitzaMonitor.prototype, {
         });
         if (!meta) return;
         try { localStorage.setItem('mbg_report_site', meta.site); } catch (e) { /* private window */ }
-        await this.loadPoints();
-        if (document.querySelector('#pointsContent > .load-old')) {
+        if (!await this.loadPoints()) {
             this.showToast('error', this.t('points.report', 'Acceptance report'), this.t('points.notFresh', 'The values could not be read again: no report was made.'));
             return;
         }

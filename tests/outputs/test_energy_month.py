@@ -48,7 +48,7 @@ def test_one_day_only():
     assert got['days'] == {'2026-12-01': pytest.approx(47.5)}
 
 
-@pytest.mark.parametrize('starts_at', [0, 88512])
+@pytest.mark.parametrize('starts_at', [0, 78655])
 def test_a_replaced_meter_counts_on_both_sides(starts_at):
     old, new = steady(1, 2, 1000, 1), steady(3, 4, starts_at, 1)
     got = month(old + new, (START - 600, 1000), marks=[at(3, 0, 5)] if starts_at else ())
@@ -59,7 +59,7 @@ def test_a_replaced_meter_counts_on_both_sides(starts_at):
 
 
 def test_a_step_back_of_a_resync_is_no_reset():
-    got = month([(at(1, 1), 491475.4), (at(1, 2), 491473.1), (at(1, 3), 491480.4)], (START - 600, 491470.4))
+    got = month([(at(1, 1), 250375.4), (at(1, 2), 250373.1), (at(1, 3), 250380.4)], (START - 600, 250370.4))
     assert got['total'] == pytest.approx(10) and not got['resets']
 
 

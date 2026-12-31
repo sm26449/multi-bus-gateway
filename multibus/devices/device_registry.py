@@ -50,7 +50,9 @@ _KEEP = object()          # sentinel: replace() keeps the running client
 
 
 def _maps(dev) -> tuple:
-    return (dev.template or '', tuple(sorted(str(getattr(s, 'template', '') or '') for s in (dev.sources or []))))
+    # the writer's map by itself: two sources that exchange their templates keep the same list (WRITE-SRC-2)
+    from multibus.core.config.models import writing_template
+    return (dev.template or '', writing_template(dev), tuple(sorted(str(getattr(s, 'template', '') or '') for s in (dev.sources or []))))
 
 
 def lease_ends(old, new) -> bool:
@@ -326,7 +328,7 @@ def health_verdict(hv: Optional[dict], connected) -> Tuple[str, Optional[str]]:
 
     def _w(v):
         return str((v.get('status') if isinstance(v, dict) else v) or 'idle')
-    words = [w for w in (_w(v) for v in (hv.get('sources') or {}).values()) if w != 'idle']
+    words = [w for w in (_w(v) for v in (hv.get('sources') or {}).values()) if w not in ('idle', 'asleep')]
     # a source lost, or one fine beside one that is not (a Modbus side
     # reconnecting while HTTP still delivers): only part of it is collected
     if any(w in ('down', 'stale') for w in words) or ('ok' in words and any(w != 'ok' for w in words)):

@@ -320,6 +320,58 @@ def test_a_value_declared_as_a_number_that_reads_as_text_changes_type_in_place(t
         srv.stop()
 
 
+@pytest.mark.parametrize("first,then", [((555.0, 'Double'), ('05:55', 'String')), (('05:55', 'String'), (555.0, 'Double'))],
+                         ids=["format-added", "format-removed"])
+def test_a_served_value_that_becomes_a_time_keeps_its_node_and_is_read(tmp_path, first, then):
+    """HHMM-4: a node kept the type it was born with, so "05:55" on a Double was
+    BadTypeMismatch until the server was started again."""
+    from asyncua import ua
+
+    from multibus.codec.value_decode import decode_hhmm
+    said = {'type': first[1]}
+    plant = _Restarted()
+    plant.devices = lambda: iter([('meter1', 'Inverter', True, 'ok', plant.store, {},
+                                   [('slot', 'Slot', '', said['type'])], None)])
+
+    def reads(kind):
+        plant.store['slot'] = {'name': 'slot', 'label': 'Slot', 'unit': '', 'value': decode_hhmm(555) if kind == 'String' else 555,
+                               'ts': time.time(), 'mono': time.monotonic(), 'interval': 1.0}
+
+    reads(first[1])
+    srv = _start(tmp_path, plant)
+    try:
+        url = srv.endpoint.replace('0.0.0.0', '127.0.0.1')
+
+        async def scenario():
+            got = []
+
+            class Handler:
+                def datachange_notification(self, node, val, data):
+                    got.append((val, data.monitored_item.Value.StatusCode.value))
+
+            async with _client(url) as c:
+                idx = await c.get_namespace_index('urn:multi-bus-gateway')
+                node = c.get_node(f"ns={idx};s=Devices/meter1/slot")
+                before = (await node.read_value(), (await node.read_data_type_as_variant_type()).name)
+                sub = await c.create_subscription(100, Handler())
+                await sub.subscribe_data_change(node)
+                reads(then[1])                           # the value first: the declared list is up to 30 s old
+                await asyncio.sleep(0.6)
+                said['type'] = then[1]
+                for _ in range(40):
+                    if got and got[-1] == (then[0], ua.StatusCodes.Good):
+                        break
+                    await asyncio.sleep(0.1)
+                return before, got, (await node.read_value(), (await node.read_data_type_as_variant_type()).name)
+
+        before, got, after = _run(scenario())
+        assert before == first and after == then
+        assert got[-1] == (then[0], ua.StatusCodes.Good), got
+        assert all(s == ua.StatusCodes.Good for _v, s in got), got
+    finally:
+        srv.stop()
+
+
 def test_only_the_devices_and_values_chosen_for_opc_ua_are_served(tmp_path):
     plant = _Restarted(devices=('meter1', 'meter2'), chosen={'power_active_total'})
     srv = _start(tmp_path, plant)
@@ -626,7 +678,7 @@ class _WithAttributes(_Restarted):
     """A device that carries asset attributes (docs/attributes.md)."""
     def __init__(self):
         super().__init__(devices=('meter1',), chosen={'power_active_total'})
-        self.attrs = {'grid_connection.max_export_kw': 45, 'grid_connection.role': 'connection_point',
+        self.attrs = {'grid_connection.max_export_kw': 100, 'grid_connection.role': 'connection_point',
                       'pv_input.2.tilt_deg': 40.0}
 
     def devices(self):
@@ -655,7 +707,7 @@ def test_asset_attributes_are_served_and_follow_their_edits(tmp_path):
         while time.time() < deadline and len(got) < 3:
             got = _run(attrs())
             time.sleep(0.2)
-        assert got == {'Attributes.grid_connection.max_export_kw': 45.0,
+        assert got == {'Attributes.grid_connection.max_export_kw': 100.0,
                        'Attributes.grid_connection.role': 'connection_point',
                        'Attributes.pv_input.2.tilt_deg': 40.0}
         # served whatever values are chosen; an edit is followed, a removal too

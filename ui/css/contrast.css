@@ -1,0 +1,29 @@
+/* Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
+   Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later */
+/* A system in high contrast (Windows: Contrast themes) paints every background, border and
+   shadow in its own few colours. What this interface says with a background alone (the open
+   tab, a switch that is on, a pressed choice) or with a shadow (where the keyboard is, the edge
+   of a dialog) is said here with those colours. Nothing here applies without it. */
+@media (forced-colors: active) {
+    :is(#hc, *):focus-visible { outline: 3px solid Highlight !important; outline-offset: 2px !important; }
+
+    :is(.btn, .btn-action, .modal-close, .seg-btn, .st-seg button, .config-main-tab, .config-tab, .st-tab, .find-chip, .nav-tab,
+        .nav-disclosure, .lang-select, .theme-toggle, .logout-btn, .status-sign, .device-switcher-btn, .rl-fold, .disclose-btn, .cbx-btn) { border: 1px solid ButtonBorder; }
+    :is(.btn, .btn-action):disabled { color: GrayText; border-color: GrayText; }
+    .btn.btn-primary { border: 2px solid Highlight; }
+
+    :is(#hc, [role="tab"], [role="option"])[aria-selected="true"], [aria-pressed="true"], .nav-tab[aria-current="page"],
+    :is(#hc, .config-main-tab, .config-tab, .seg-btn, .outputs-nav-item, .dev-shell-tab).active, .seg-btn:has(input:checked), .bridge-type.on {
+        forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; border-color: Highlight !important;
+    }
+    :is([role="tab"][aria-selected="true"], [aria-pressed="true"], .nav-tab[aria-current="page"], .config-main-tab.active, .seg-btn.active) :is(i, span, small) { color: HighlightText !important; background: transparent !important; }
+
+    .toggle-slider { forced-color-adjust: none; background: Canvas !important; border: 2px solid CanvasText !important; }
+    .toggle-slider::before { background: CanvasText !important; }
+    input:checked + .toggle-slider { background: Highlight !important; border-color: Highlight !important; }
+    input:checked + .toggle-slider::before { background: HighlightText !important; }
+    input:focus-visible + .toggle-slider { outline: 3px solid CanvasText; outline-offset: 2px; }
+    input:disabled + .toggle-slider { border-color: GrayText !important; }
+
+    .modal-content, .mbg-menu, .cbx-pop, .toast, .help-panel, [data-tip]::after, .tap-tip { border: 2px solid CanvasText !important; }
+}

@@ -3,7 +3,7 @@
 """Saving from the Measurements page keeps what that page does not edit, and
 a value nobody publishes any more does not stay on the broker.
 
-Found on a heat pump (2026-10-08): unticking a few rows from Measurements
+Found on a heat pump: unticking a few rows from Measurements
 dropped every row's template section, so temperatures and pressures fell
 into InfluxDB's catch-all measurement, and the unticked rows kept their last
 value retained on the broker, read by every subscriber as live."""

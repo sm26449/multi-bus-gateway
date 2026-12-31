@@ -7,7 +7,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Multi-Bus Gateway</title>
+    <script src="/static/js/boot-guard.js?v=0"></script>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1">
+    <link rel="apple-touch-icon" href="/static/icons/icon-180.png?v=0">
+    <link rel="manifest" href="/static/manifest.webmanifest?v=0">
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f4f7f9">
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#111a20">
 
     <!-- Bootstrap Icons -->
     <link href="/static/vendor/bootstrap-icons/bootstrap-icons.css" rel="stylesheet">
@@ -19,6 +24,10 @@
     <link rel="stylesheet" href="/static/css/registers.css?v=vm10">
     <link rel="stylesheet" href="/static/css/config.css?v=vm12">
     <link rel="stylesheet" href="/static/css/status.css?v=0">
+    <link rel="stylesheet" href="/static/css/rules.css?v=0">
+    <link rel="stylesheet" href="/static/css/help.css?v=0">
+    <link rel="stylesheet" href="/static/css/contrast.css?v=0">
+    <link rel="stylesheet" href="/static/css/touch.css?v=0">
 </head>
 <body>
     <!-- Keyboard users skip the 9-tab titlebar straight to the page content -->
@@ -52,6 +61,7 @@
                 </button>
                 <nav class="nav-tabs" id="mainNav" aria-label="Main navigation" data-i18n-aria="a11y.mainNav">
                     <a class="nav-tab active" href="#/dashboard" data-page="dashboard" aria-current="page"><i class="bi bi-grid-1x2-fill" aria-hidden="true"></i> <span data-i18n="nav.dashboard">Dashboard</span></a>
+                    <a class="nav-tab" href="#/actions" data-page="actions"><i class="bi bi-hand-index-thumb" aria-hidden="true"></i> <span data-i18n="nav.actions">Actions</span></a>
                     <span class="mbg-menu-wrap nav-submenu-wrap">
                         <button type="button" class="nav-tab nav-submenu-btn" id="navData" aria-haspopup="menu" aria-expanded="false" aria-controls="navDataMenu" data-action="_menuToggle" data-with-el>
                             <i class="bi bi-graph-up" aria-hidden="true"></i> <span class="nav-group-label" data-i18n="nav.group.data">Analysis</span> <i class="bi bi-chevron-down nav-disclosure-caret" aria-hidden="true"></i>
@@ -70,18 +80,13 @@
                             <a role="menuitem" class="nav-tab" href="#/devices" data-page="devices" title="Physical hardware devices" data-i18n-title="nav.devices.desc"><i class="bi bi-cpu" aria-hidden="true"></i> <span data-i18n="nav.devices">Devices</span></a>
                             <a role="menuitem" class="nav-tab" href="#/vmeters" data-page="vmeters" title="Virtual meters / consumption aggregates" data-i18n-title="nav.vmeters.desc"><i class="bi bi-hdd-network" aria-hidden="true"></i> <span data-i18n="nav.vmeters">Virtual Meters</span></a>
                             <a role="menuitem" class="nav-tab" href="#/vbms" data-page="vbms" title="Virtual battery management systems" data-i18n-title="nav.vbms.desc"><i class="bi bi-battery-charging" aria-hidden="true"></i> <span data-i18n="nav.vbms">Virtual BMS</span> <span class="badge-exp" data-i18n="vbms.experimental">Experimental</span></a>
+                            <a role="menuitem" class="nav-tab" href="#/drm" data-page="drm" title="The grid operator's order for the whole plant" data-i18n-title="nav.drm.desc"><i class="bi bi-toggles" aria-hidden="true"></i> <span data-i18n="nav.drm">DRM</span></a>
                             <a role="menuitem" class="nav-tab" href="#/points" data-page="points"><i class="bi bi-list-columns" aria-hidden="true"></i> <span data-i18n="nav.points">Point list</span></a>
-                        </div>
-                    </span>
-                    <span class="mbg-menu-wrap nav-submenu-wrap">
-                        <button type="button" class="nav-tab nav-submenu-btn" id="navCfg" aria-haspopup="menu" aria-expanded="false" aria-controls="navCfgMenu" data-action="_menuToggle" data-with-el>
-                            <i class="bi bi-sliders2" aria-hidden="true"></i> <span class="nav-group-label" data-i18n="nav.group.config">Configuration</span> <i class="bi bi-chevron-down nav-disclosure-caret" aria-hidden="true"></i>
-                        </button>
-                        <div class="mbg-menu nav-submenu" role="menu" id="navCfgMenu" aria-labelledby="navCfg" hidden>
-                            <a role="menuitem" class="nav-tab" href="#/rules" data-page="rules"><i class="bi bi-sliders2" aria-hidden="true"></i> <span data-i18n="nav.rules">Rules</span></a>
+                            <a role="menuitem" class="nav-tab" href="#/check" data-page="check"><i class="bi bi-clipboard-check" aria-hidden="true"></i> <span data-i18n="nav.check">Installation check</span></a>
                             <a role="menuitem" class="nav-tab" href="#/templates" data-page="templates"><i class="bi bi-collection" aria-hidden="true"></i> <span data-i18n="nav.templates">Templates</span></a>
                         </div>
                     </span>
+                    <a class="nav-tab" href="#/rules" data-page="rules"><i class="bi bi-sliders2" aria-hidden="true"></i> <span data-i18n="nav.automations">Automations</span></a>
                     <span class="mbg-menu-wrap nav-submenu-wrap">
                         <button type="button" class="nav-tab nav-submenu-btn" id="navSys" aria-haspopup="menu" aria-expanded="false" aria-controls="navSysMenu" data-action="_menuToggle" data-with-el>
                             <i class="bi bi-gear" aria-hidden="true"></i> <span class="nav-group-label" data-i18n="nav.group.system">System</span> <i class="bi bi-chevron-down nav-disclosure-caret" aria-hidden="true"></i>
@@ -91,39 +96,17 @@
                             <a role="menuitem" class="nav-tab" href="#/config" data-page="config"><i class="bi bi-gear" aria-hidden="true"></i> <span data-i18n="nav.config">Settings</span></a>
                         </div>
                     </span>
-                    <a class="nav-tab" href="#/status" data-page="status"><i class="bi bi-activity" aria-hidden="true"></i> <span data-i18n="nav.status">Status</span></a>
+                    <a class="nav-tab" href="#/status" data-page="status" data-status-sign><i class="bi bi-activity" aria-hidden="true"></i> <span data-i18n="nav.status">Status</span><span class="sign-badge" hidden></span></a>
+                    <a class="nav-tab nav-help" href="#/help" data-page="help" title="Help" data-i18n-title="nav.help" aria-label="Help" data-i18n-aria="nav.help"><i class="bi bi-question-circle" aria-hidden="true"></i> <span data-i18n="nav.help">Help</span></a>
                 </nav>
             </div>
 
             <!-- Status Indicators / utilities -->
             <div class="titlebar-right">
-                <div class="status-indicators">
-                    <button class="status-item clickable" id="statusAll" aria-label="Status" data-i18n-aria="nav.status" data-action="navigateTo" data-args='["status"]'>
-                        <span class="status-dot"></span>
-                        <i class="bi bi-activity" aria-hidden="true"></i>
-                    </button>
-                    <button class="status-item clickable" id="statusDevices" title="Devices online / total — click to open" data-i18n-title="status.devicesTip" aria-label="Devices online" data-i18n-aria="a11y.devicesOnline">
-                        <span class="status-dot"></span>
-                        <span class="status-label"><span class="status-word" data-i18n="status.devices">Devices</span><span class="status-abbr" data-i18n="status.devicesShort">Dev</span> <span id="devicesOnlineCount">0/0</span></span>
-                        <span class="state-badge st-lv-critical" id="devicesDownCount" hidden aria-hidden="true"><i class="bi bi-x-octagon-fill"></i><span></span></span>
-                    </button>
-                    <button class="status-item clickable" id="statusAlarms" hidden>
-                        <span class="status-dot"></span>
-                        <span class="status-label"><span class="status-word" data-i18n="nav.alarms">Alarms</span><span class="status-abbr"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i></span> <span id="alarmsCount">0</span></span>
-                    </button>
-                    <button class="status-item clickable" id="statusMqtt" title="MQTT — click for details" data-i18n-title="a11y.mqttTip" aria-label="MQTT status" data-i18n-aria="a11y.mqttStatus">
-                        <span class="status-dot"></span>
-                        <span class="status-label" data-i18n="status.mqtt">MQTT</span>
-                    </button>
-                    <button class="status-item clickable" id="statusInflux" title="InfluxDB — click for details" data-i18n-title="a11y.influxTip" aria-label="InfluxDB status" data-i18n-aria="a11y.influxStatus">
-                        <span class="status-dot"></span>
-                        <span class="status-label"><span class="status-word" data-i18n="status.influxdb">InfluxDB</span><span class="status-abbr" data-i18n="status.influxShort">DB</span></span>
-                    </button>
-                    <button class="status-item clickable" id="statusVmeter" title="Virtual meters online / total — click to open" data-i18n-title="a11y.vmetersTip" aria-label="Virtual meters" data-i18n-aria="status.vmeters" hidden>
-                        <span class="status-dot"></span>
-                        <span class="status-label"><span class="status-word" data-i18n="status.vmeter">vMeter</span><span class="status-abbr" data-i18n="status.vmeterShort">VM</span> <span id="vmeterCount">0/0</span></span>
-                    </button>
-                </div>
+                <!-- the menu's sign again, for when the menu is folded (ADR-0080) -->
+                <button type="button" class="status-sign" id="statusAll" aria-label="Status" data-i18n-aria="nav.status" data-action="openAttention" data-status-sign>
+                    <i aria-hidden="true" class="bi bi-activity"></i><span class="sign-badge" hidden></span>
+                </button>
                 <select class="lang-select" id="langSelect" title="Language" data-i18n-title="tip.language" aria-label="Language" data-i18n-aria="tip.language"></select>
                 <div class="theme-toggle" id="themeToggle" title="Toggle theme" data-i18n-title="tip.theme" aria-label="Toggle theme" data-i18n-aria="tip.theme">
                     <i aria-hidden="true" class="bi bi-moon-fill"></i>
@@ -138,6 +121,8 @@
         <main class="content" id="mainContent">
             <div id="roleBanner" class="role-banner" role="status" hidden></div>
             <div id="buildBanner" class="role-banner build-banner" role="status" hidden></div>
+            <!-- what an action came to, on whichever page: outside the pages, so it is heard -->
+            <div class="sr-only" id="quickLive" role="status" aria-live="polite"></div>
             <!-- Dashboard Page -->
             <div class="page active" id="dashboardPage" tabindex="0">
                 <!-- Site strip: the ENERGY story first — one card per
@@ -145,6 +130,7 @@
                      overview. The gateway's own pipeline numbers live on the
                      Status page, where the gateway is operated. -->
                 <section class="energy-overview" id="energyOverview" aria-label="Energy overview" data-i18n-aria="eo.title" hidden></section>
+                <section class="quick-actions" id="quickDash" aria-label="Actions" data-i18n-aria="nav.actions" hidden></section>
                 <div class="site-strip" id="siteStrip" hidden>
                     <!-- Populated by JavaScript -->
                 </div>
@@ -213,6 +199,7 @@
 
             <!-- Monitor Page -->
             <div class="page" id="monitorPage">
+                <h2 class="sr-only" data-i18n="nav.monitor">Monitor</h2>
                 <div class="monitor-layout">
                     <!-- Left Panel - Available Values -->
                     <div class="monitor-panel monitor-sidebar">
@@ -322,6 +309,7 @@
                                     </select>
                                 </div>
                                 <div class="graph-actions">
+                                    <button class="btn btn-ghost btn-sm" id="histCsv" data-action="openHistoryCsv" data-i18n-title="csv.histTip" title="Save the chosen measurements as a table"><i aria-hidden="true" class="bi bi-download"></i> CSV</button>
                                     <button class="btn btn-ghost btn-sm" id="histClear"><i aria-hidden="true" class="bi bi-x-circle"></i> <span data-i18n="common.clear">Clear</span></button>
                                     <button class="btn btn-ghost btn-sm" id="histRefresh"><i aria-hidden="true" class="bi bi-arrow-clockwise"></i> <span data-i18n="common.refresh">Refresh</span></button>
                                 </div>
@@ -398,6 +386,7 @@
                         <select id="energyViewDevice" class="input view-device-sel" aria-label="Device" data-i18n-aria="a11y.device" data-i18n-title="devices.selector" title="Device" style="display:none;"></select>
                         <input type="month" id="energyMonth" class="input" aria-label="Month" data-i18n-aria="energy.month" data-i18n-title="energy.month" title="Month">
                         <button class="btn btn-ghost" data-admin id="energyFieldsBtn" data-action="openEnergyFields" data-i18n-title="energy.fieldsTip" title="Choose which counters to total"><i aria-hidden="true" class="bi bi-sliders"></i> <span data-i18n="energy.fields">Fields</span></button>
+                        <button class="btn btn-ghost" id="energyCsv" data-action="openEnergyCsv" data-i18n-title="csv.energyTip" title="Save the energy per day or per month as a table"><i aria-hidden="true" class="bi bi-download"></i> CSV</button>
                         <button class="btn btn-ghost" id="energyRefresh"><i aria-hidden="true" class="bi bi-arrow-clockwise"></i> <span data-i18n="common.refresh">Refresh</span></button>
                     </div>
                 </div>
@@ -659,6 +648,15 @@
                                         <datalist id="tzList"></datalist>
                                         <span class="field-hint" data-i18n="general.timezoneHint">IANA name (e.g. Europe/Bucharest). Sets the month boundaries for the Energy report — applies immediately, no restart.</span>
                                     </div>
+                                    <div class="form-group flex-2">
+                                        <label class="form-label" for="cfgNtpServer" data-i18n="general.ntpServer">NTP server for the clock check</label>
+                                        <input type="text" id="cfgNtpServer" class="input" placeholder="192.0.2.1" autocomplete="off" spellcheck="false" aria-describedby="cfgNtpServerHint">
+                                        <span class="field-hint" id="cfgNtpServerHint" data-i18n="general.ntpServerHint">Name or IP address, usually your router's. The gateway asks it every 15 minutes and the Status page says how far apart the clocks are; it never sets a clock. Empty = off.</span>
+                                    </div>
+                                </div>
+                                <div class="form-group">
+                                    <label class="form-label" style="display:flex;gap:8px;align-items:center;"><input type="checkbox" id="cfgUpdatesCheck" aria-describedby="cfgUpdatesCheckHint"> <span data-i18n="general.updatesCheck">Say when a new version is out</span></label>
+                                    <span class="field-hint" id="cfgUpdatesCheckHint" data-i18n="general.updatesCheckHint">Once a day the gateway asks GitHub (api.github.com) for the latest release of Multi-Bus Gateway, and of the ESP nodes service where it is used. Nothing about this installation is sent, and nothing is installed by itself. The Status page says what is new.</span>
                                 </div>
                                 <div class="form-section" style="margin-top:14px;">
                                     <h4 style="margin:0 0 8px;"><i aria-hidden="true" class="bi bi-palette"></i> <span data-i18n="general.defaultColors">Default widget colors</span></h4>
@@ -1136,7 +1134,7 @@
 
                                 <div class="settings-subsection">
                                     <h4 data-i18n="security.nodes.title">ESP nodes service</h4>
-                                    <p class="field-hint" data-i18n="security.nodes.hint">Address of the ESP nodes service (available in MBG Pro), e.g. /nodes/ on the same host. When set, it is listed in Settings → Modules. Empty = not listed.</p>
+                                    <p class="field-hint" data-i18n="security.nodes.hint">Address of the ESP nodes service (the separate project multi-bus-gateway-esphome), e.g. /nodes/ on the same host. When set, it is listed in Settings → Modules. Empty = not listed.</p>
                                     <input type="text" id="cfgNodesUrl" class="input" placeholder="/nodes/" aria-label="ESP nodes service address" data-i18n-aria="a11y.espAddress">
                                 </div>
 
@@ -1420,6 +1418,20 @@
             </div>
 
             <!-- Virtual Meters page -->
+            <div class="page" id="actionsPage" tabindex="0">
+                <div class="section-header page-head">
+                    <div>
+                        <h2 tabindex="-1"><i aria-hidden="true" class="bi bi-hand-index-thumb"></i> <span data-i18n="nav.actions">Actions</span></h2>
+                        <p class="page-lead" id="actionsLead" data-i18n="qa.intro">What the plant is told most often, one press away. An action that has a duration ends by itself, with the safe value of its command.</p>
+                    </div>
+                    <div class="header-actions">
+                        <button type="button" class="btn btn-ghost" id="actionsManage" data-action="openQuickActions" hidden><i aria-hidden="true" class="bi bi-sliders"></i> <span data-i18n="qa.manage">Manage</span></button>
+                        <button type="button" class="btn btn-primary" id="actionsAdd" data-action="openQuickActions" data-args='[true]' hidden><i aria-hidden="true" class="bi bi-plus-lg"></i> <span data-i18n="qa.add">Add action</span></button>
+                    </div>
+                </div>
+                <div class="quick-actions" id="quickActions"></div>
+            </div>
+
             <div class="page" id="alarmsPage" tabindex="0">
                 <div class="section-header page-head">
                     <div>
@@ -1461,36 +1473,66 @@
                 <div id="pointsContent" style="padding-bottom:24px;"></div>
             </div>
 
-            <div class="page" id="rulesPage" tabindex="0">
+            <div class="page" id="drmPage" tabindex="0">
                 <div class="section-header page-head">
                     <div>
-                        <h2 tabindex="-1"><i aria-hidden="true" class="bi bi-sliders2"></i> <span data-i18n="nav.rules">Rules</span></h2>
-                        <p class="page-lead" data-i18n="rules.intro">
-                            A rule decides when a command runs: it watches live values, waits for them to settle, and asks a
-                            device for what it wants. A new rule runs in shadow — it decides and says so, but writes nothing —
-                            until you arm it.</p>
+                        <h2 tabindex="-1"><i aria-hidden="true" class="bi bi-toggles"></i> <span data-i18n="nav.drm">DRM</span></h2>
+                        <p class="page-lead" data-i18n="drm.intro">The grid operator's equipment closes contacts; here you say what each one means. The gateway makes one export limit of them, for the whole plant, and the rules keep it.</p>
+                    </div>
+                </div>
+                <div id="drmContent" style="padding-bottom:24px;"></div>
+            </div>
+
+            <div class="page" id="checkPage" tabindex="0">
+                <div class="section-header page-head">
+                    <div>
+                        <h2 tabindex="-1"><i aria-hidden="true" class="bi bi-clipboard-check"></i> <span data-i18n="nav.check">Installation check</span></h2>
+                        <p class="page-lead" data-i18n="icheck.intro">Finds clamps on the wrong phase or turned round, wrong scales and signs, from the values the gateway already has. It asks no device anything and changes nothing. Best under load, once at noon and once in the evening.</p>
                     </div>
                     <div class="header-actions">
-                        <button data-admin class="btn btn-primary btn-sm" id="rulesAddBtn"><i aria-hidden="true" class="bi bi-plus-lg"></i> <span data-i18n="rules.add">Add rule</span></button>
-                        <a class="btn btn-ghost btn-sm" href="/api/rules/export" download id="rulesExportBtn"><i aria-hidden="true" class="bi bi-download"></i> <span data-i18n="rules.export">Export</span></a>
-                        <button data-admin class="btn btn-ghost btn-sm" id="rulesImportBtn"><i aria-hidden="true" class="bi bi-upload"></i> <span data-i18n="rules.import">Import</span></button>
-                        <button class="btn btn-ghost btn-sm" id="rulesRefreshBtn"><i aria-hidden="true" class="bi bi-arrow-clockwise"></i> <span data-i18n="common.refresh">Refresh</span></button>
+                        <button class="btn btn-ghost btn-sm" data-action="loadInstallCheck"><i aria-hidden="true" class="bi bi-arrow-clockwise"></i> <span data-i18n="icheck.again">Check again</span></button>
                     </div>
                 </div>
-                <div id="rulesContent" style="padding-bottom:24px;"></div>
-                <div class="section-header page-head" style="padding-top:8px;border-top:1px solid var(--border,#e5e7eb);">
-                    <div>
-                        <h3 style="margin:8px 0 0;"><i aria-hidden="true" class="bi bi-list-ol"></i> <span data-i18n="seq.title">Sequences</span></h3>
-                        <p style="margin:6px 0 0;color:var(--text-secondary);font-size:13px;max-width:720px;" data-i18n="seq.intro">
-                            Commands in order, with waits and checks — undone in reverse when a step fails or you cancel.
-                            Each command meets every gate of a command; a safety rule holding a device still stops it.</p>
-                    </div>
-                    <div class="header-actions" style="margin-top:8px;">
-                        <button data-admin class="btn btn-ghost btn-sm" id="seqAddBtn"><i aria-hidden="true" class="bi bi-plus-lg"></i> <span data-i18n="seq.add">Add sequence</span></button>
-                    </div>
-                </div>
-                <div id="sequencesContent" style="padding-bottom:24px;"></div>
+                <p class="field-hint" id="installCheckNow" role="status"></p>
+                <div id="installCheckContent" style="padding-bottom:24px;"></div>
             </div>
+
+            <div class="page" id="rulesPage" tabindex="0">
+                <div id="automationsHead">
+                    <div class="section-header page-head">
+                        <div>
+                            <h2 tabindex="-1"><i aria-hidden="true" class="bi bi-sliders2"></i> <span data-i18n="nav.automations">Automations</span></h2>
+                        </div>
+                        <div class="header-actions">
+                            <button data-admin class="btn btn-primary btn-sm" id="rulesAddBtn"><i aria-hidden="true" class="bi bi-plus-lg"></i> <span data-i18n="rules.add">New rule</span></button>
+                            <button data-admin class="btn btn-primary btn-sm" id="seqAddBtn" hidden><i aria-hidden="true" class="bi bi-plus-lg"></i> <span data-i18n="seq.add">New sequence</span></button>
+                            <div class="mbg-menu-wrap" id="rulesMoreWrap">
+                                <button type="button" class="btn btn-secondary btn-sm" id="rulesMoreBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="rulesMoreMenu" aria-label="More actions" data-i18n-aria="rules.p.more" data-action="_menuToggle" data-with-el><i aria-hidden="true" class="bi bi-three-dots"></i></button>
+                                <div class="mbg-menu" role="menu" id="rulesMoreMenu" hidden>
+                                    <button role="menuitem" data-admin type="button" id="rulesImportBtn"><i aria-hidden="true" class="bi bi-upload"></i> <span data-i18n="rules.importAll">Import rules…</span></button>
+                                    <a role="menuitem" class="mbg-menu-link" href="/api/rules/export" download id="rulesExportBtn"><i aria-hidden="true" class="bi bi-download"></i> <span data-i18n="rules.exportAll">Export all the rules (YAML)</span></a>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="st-tabs" role="tablist" id="automationTabs" aria-label="Automations" data-i18n-aria="nav.automations"></div>
+                </div>
+                <div id="rulesListView" role="tabpanel" aria-labelledby="autoTab-rules">
+                    <p class="page-lead" data-i18n="rules.intro">A rule watches live values and asks a device for what it wants. A new one starts in shadow: it decides and says so, and writes nothing until you arm it.</p>
+                    <div class="rl-tools" id="rulesTools" hidden>
+                        <input type="search" class="input" id="rulesSearch" autocomplete="off" placeholder="Search a rule or a device" data-i18n-placeholder="rules.search" aria-label="Search a rule or a device" data-i18n-aria="rules.search">
+                        <div class="st-seg" role="group" id="rulesFilter" aria-label="Which rules" data-i18n-aria="rules.f.which"></div>
+                    </div>
+                    <div id="rulesContent"></div>
+                </div>
+                <div id="sequencesView" role="tabpanel" aria-labelledby="autoTab-sequences" hidden>
+                    <p class="page-lead" data-i18n="seq.intro">Commands in order, with waits and checks, undone in reverse when a step fails or you cancel. Each command meets every gate of a command; a safety rule holding a device still stops it.</p>
+                    <div id="sequencesContent"></div>
+                </div>
+                <div id="rulePageView" hidden><div id="rulePage"></div></div>
+            </div>
+            <!-- Help: the manual, searchable (app-help.js; ADR-0090) -->
+            <div class="page" id="helpPage" tabindex="0"><div id="helpBox"></div></div>
             <div class="page" id="vmetersPage" tabindex="0">
                 <div class="section-header page-head">
                     <div>
@@ -1526,10 +1568,7 @@
                 <div class="section-header page-head">
                     <div>
                         <h2 tabindex="-1"><i aria-hidden="true" class="bi bi-collection"></i> <span data-i18n="templates.title">Templates</span></h2>
-                        <p class="page-lead" data-i18n-html="templates.subtitle">
-                            The catalog behind your devices. <b>Device maps</b> tell the gateway how to read a real meter
-                            (register addresses, function code, byte order). <b>Meter emulations</b> re-serve live values as a
-                            standard Modbus meter. Bundle, upload, import from CSV, edit and share them here.</p>
+                        <p class="page-lead" data-i18n-html="templates.subtitle"><b>Device templates</b> tell the gateway how to read and control a device. <b>Meter emulations</b> serve live values as a standard Modbus meter.</p>
                     </div>
                     <div class="header-actions"><button class="btn btn-ghost btn-sm" id="tmRefreshBtn"><i aria-hidden="true" class="bi bi-arrow-clockwise"></i> <span data-i18n="common.refresh">Refresh</span></button></div>
                 </div>
@@ -1954,7 +1993,7 @@
     <div class="modal" id="tmViewModal">
         <div class="modal-content" style="max-width:860px;">
             <div class="modal-header">
-                <h3><i aria-hidden="true" class="bi bi-table"></i> <span id="tmViewTitle" data-i18n="templates.viewTitle">Device map</span></h3>
+                <h3><i aria-hidden="true" class="bi bi-table"></i> <span id="tmViewTitle" data-i18n="templates.viewTitle">Device template</span></h3>
                 <button class="modal-close" aria-label="Close" data-i18n-aria="common.close" data-action="closeModal" data-args='["tmViewModal"]'>&times;</button>
             </div>
             <div class="modal-body" id="tmViewBody" style="max-height:70vh;overflow:auto;"></div>
@@ -2332,6 +2371,24 @@
         </div>
     </div>
 
+    <!-- Actions: the list and one action (app-quick.js) -->
+    <div class="modal" id="quickModal">
+        <div class="modal-content modal-lg">
+            <div class="modal-header">
+                <h3><i aria-hidden="true" class="bi bi-lightning"></i> <span id="quickModalTitle" data-i18n="nav.actions">Actions</span></h3>
+                <button class="modal-close" aria-label="Close" data-i18n-aria="common.close" data-action="closeQuickActions">&times;</button>
+            </div>
+            <div class="modal-body" id="quickBody"></div>
+            <div class="modal-footer">
+                <span id="quickFeedback" class="eo-say" role="alert"></span>
+                <button class="btn btn-primary" id="quickAdd" data-action="quickEdit"><i aria-hidden="true" class="bi bi-plus-lg"></i> <span data-i18n="qa.add">Add action</span></button>
+                <button class="btn btn-ghost" id="quickDelete" data-action="deleteQuickAction" data-i18n="common.delete" hidden>Delete</button>
+                <button class="btn btn-ghost" id="quickBack" data-action="quickBack" data-i18n="common.back" hidden>Back</button>
+                <button class="btn btn-primary" id="quickSave" data-action="saveQuickAction" data-i18n="common.save" hidden>Save</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Customize Dashboard Modal -->
     <!-- Site card personalization: which metric a pinned device shows -->
     <div class="modal" id="siteCardModal">
@@ -2370,7 +2427,7 @@
                 <button class="modal-close" aria-label="Close" data-i18n-aria="common.close" data-action="closeCustomizeDashModal">&times;</button>
             </div>
             <div class="modal-body">
-                <p class="hint-text" data-i18n="dash.customizeHint">Drag to reorder widgets. Configure visibility, type, and size.</p>
+                <p class="hint-text" data-i18n="dash.customizeHint">Drag a row or use the arrows to change the order. Choose what is shown, its type and its size.</p>
                 <p class="hint-text" id="customizeCount" role="status"></p>
                 <div class="customize-list" id="customizeList"></div>
             </div>
@@ -2379,19 +2436,6 @@
                     <i aria-hidden="true" class="bi bi-palette"></i> <span data-i18n="dash.reapplyColors">Reapply default colors</span></button>
                 <button class="btn btn-ghost" data-action="_dismissModal" data-args='["customizeDashModal"]' data-i18n="common.cancel">Cancel</button>
                 <button data-admin class="btn btn-primary" id="customizeDashSave" data-i18n="common.save">Save</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Status Detail Modal -->
-    <div class="modal" id="statusDetailModal">
-        <div class="modal-content modal-sm">
-            <div class="modal-header">
-                <h3 id="statusDetailTitle"><i aria-hidden="true" class="bi bi-info-circle"></i> Status</h3>
-                <button class="modal-close" aria-label="Close" data-i18n-aria="common.close" data-action="closeStatusDetailModal">&times;</button>
-            </div>
-            <div class="modal-body" id="statusDetailBody">
-                <!-- Populated by JavaScript -->
             </div>
         </div>
     </div>
@@ -2594,7 +2638,7 @@
                     <label class="form-label" for="seqText">YAML</label>
                     <textarea id="seqText" class="input" rows="18" spellcheck="false" style="font-family:var(--font-mono,monospace);font-size:12px;"></textarea>
                 </div>
-                <div id="seqFeedback" class="field-hint" role="alert" style="color:var(--danger,#c0392b);"></div>
+                <div id="seqFeedback" class="field-hint" role="alert" style="color:var(--danger-text);"></div>
             </div>
             <div class="modal-footer">
                 <button class="btn btn-secondary btn-sm" data-action="closeModal" data-args='["seqModal"]'><span data-i18n="common.cancel">Cancel</span></button>
@@ -2616,7 +2660,7 @@
                 <div class="form-group">
                     <div class="form-label"><label for="rulesImportText">YAML</label> · <label for="rulesImportFile" style="display:inline;cursor:pointer;color:var(--accent-text);font-size:12px;" data-i18n="rules.import.open">open a .yaml file</label>
                         <input type="file" id="rulesImportFile" accept=".yaml,.yml,text/yaml" style="display:none;"></div>
-                    <textarea id="rulesImportText" class="input" rows="10" spellcheck="false" style="font-family:var(--font-mono,monospace);font-size:12px;" placeholder="rules:&#10;  - id: ov-u1&#10;    kind: stepped&#10;    ..."></textarea>
+                    <textarea id="rulesImportText" class="input" rows="10" spellcheck="false" style="font-family:var(--font-mono,monospace);font-size:12px;" placeholder="rules:&#10;  - id: ov-inv1&#10;    kind: stepped&#10;    ..."></textarea>
                 </div>
                 <label class="checkbox-label"><input type="checkbox" id="rulesImportReplace"> <span data-i18n="rules.import.replaceLabel">Replace rules that already exist here (never an armed one)</span></label>
                 <div id="rulesImportResult" style="margin-top:10px;"></div>
@@ -2671,7 +2715,7 @@
 
     <!-- Device Template editor (Tier 2) -->
     <!-- Template editor: one row's details (everything beyond address and type) -->
-    <div class="modal" id="tplRowModal">
+    <div class="modal" id="tplRowModal" data-no-dirty-guard>
         <div class="modal-content">
             <div class="modal-header">
                 <h3><i aria-hidden="true" class="bi bi-sliders"></i> <span id="tplRowTitle"></span></h3>
@@ -2717,6 +2761,7 @@
     <script src="/static/js/app-dashboard.js?v=0"></script>
     <script src="/static/js/app-fleet.js?v=0"></script>
     <script src="/static/js/app-overview.js?v=0"></script>
+    <script src="/static/js/app-quick.js?v=0"></script>
     <script src="/static/js/status-model.js?v=0"></script>
     <script src="/static/js/security-model.js?v=0"></script>
     <script src="/static/js/app-status.js?v=0"></script>
@@ -2725,9 +2770,12 @@
     <script src="/static/js/app-tpl-advanced.js?v=0"></script>
     <script src="/static/js/app-vmeters.js?v=0"></script>
     <script src="/static/js/app-rules.js?v=0"></script>
+    <script src="/static/js/app-rule-page.js?v=0"></script>
     <script src="/static/js/app-sequences.js?v=0"></script>
     <script src="/static/js/app-alarms.js?v=0"></script>
     <script src="/static/js/app-points.js?v=0"></script>
+    <script src="/static/js/app-install-check.js?v=0"></script>
+    <script src="/static/js/app-drm.js?v=0"></script>
     <script src="/static/js/app-attributes.js?v=0"></script>
     <script src="/static/js/app-history.js?v=0"></script>
     <script src="/static/js/app-powerquality.js?v=0"></script>
@@ -2764,6 +2812,8 @@
     <script src="/static/js/app-preview.js?v=0"></script>
     <script src="/static/js/app-add-device.js?v=0"></script>
     <script src="/static/js/app-add-many.js?v=0"></script>
+    <script src="/static/js/app-help.js?v=0"></script>
+    <script src="/static/js/app-csv.js?v=0"></script>
     <script src="/static/js/app-router.js?v=0"></script>
     <script src="/static/js/app-boot.js?v=0"></script>
     <datalist id="identityColors">

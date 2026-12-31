@@ -47,3 +47,41 @@ def test_a_total_without_a_name_is_said_in_words(tmp_path):
     _cfg, _a, client = _app(tmp_path, {'pv-u1': _Inverter(sf=-2)})
     r = client.put("/api/endpoints/pv", json={"totals": {"": {"op": "sum", "from": ["x"]}}})
     assert r.status_code == 422 and r.json()["detail"]["errors"] == ["totals: a total needs a name"]
+
+
+@needs_tc
+def test_a_unit_taken_out_by_an_edit_takes_its_values_with_it(tmp_path):
+    """MQTT-LEFT-1: only a delete of the whole installation did; the last values and "online" stayed retained."""
+    from tests.commands.test_commands_api import _Mqtt
+    mq, cleared = _Mqtt(), set()
+    mq.clear_topics = cleared.update
+    mq.register_topics = lambda regs, prefix: {f'{prefix}/{r.name}' for r in regs}
+    cfg, _a, client = _app(tmp_path, {'pv-u1': _Inverter(sf=-2)}, mqtt=mq)
+    units = {d.id: d.mqtt_topic_prefix for d in cfg.endpoint_devices("pv")}
+    raw = copy.deepcopy(cfg.get_raw_endpoint("pv"))
+    holder = raw if raw.get("units") else next(g for g in raw["groups"] if len(g.get("units") or []) > 1)
+    assert len(holder["units"]) > 1
+    holder["units"].pop()
+    r = client.put("/api/endpoints/pv?force=true", json=raw)
+    assert r.status_code == 200, r.text
+    left = {d.id for d in cfg.endpoint_devices("pv")}
+    gone, = set(units) - left
+    assert cleared and all(t.startswith(units[gone] + '/') for t in cleared)
+    assert units[gone] + '/availability' in cleared
+
+
+@needs_tc
+def test_a_unit_that_only_got_another_id_keeps_its_topics(tmp_path):
+    from tests.commands.test_commands_api import _Mqtt
+    mq, cleared = _Mqtt(), set()
+    mq.clear_topics = cleared.update
+    mq.register_topics = lambda regs, prefix: {f'{prefix}/{r.name}' for r in regs}
+    cfg, _a, client = _app(tmp_path, {'pv-u1': _Inverter(sf=-2)}, mqtt=mq)
+    raw = copy.deepcopy(cfg.get_raw_endpoint("pv"))
+    raw["groups"][0]["units"] = [1, {"unit_id": 2, "id": "east"}]      # its topics are named by its number
+    before = {d.id: d.mqtt_topic_prefix for d in cfg.endpoint_devices("pv")}
+    r = client.put("/api/endpoints/pv?force=true", json=raw)
+    assert r.status_code == 200, r.text
+    after = {d.id: d.mqtt_topic_prefix for d in cfg.endpoint_devices("pv")}
+    assert set(after) == {"pv-u1", "east"} and after["east"] == before["pv-u2"]
+    assert not cleared
