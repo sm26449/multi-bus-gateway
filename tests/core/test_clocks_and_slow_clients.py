@@ -25,7 +25,8 @@ def test_a_repeated_alert_waits_real_seconds(monkeypatch):
 
 def test_the_process_is_never_younger_than_nothing(monkeypatch):
     from multibus.api import resources
-    mono = [resources._APP_START_MONO + 5]
+    monkeypatch.setattr(resources, '_APP_START_MONO', 1000.0)   # whole seconds: start + 5 + 295 - start is 299.99… for some
+    mono = [1005.0]
     monkeypatch.setattr(resources, 'time', SimpleNamespace(monotonic=lambda: mono[0], time=lambda: 0.0))
     resources._read_self_resources()
     mono[0] += 295
