@@ -73,7 +73,7 @@ try {
   // an entry of its own since 3.108.0: an empty value ends nothing
   await ruleAction(page, 'week-pump', 'endRuleForce'); await page.waitForTimeout(2700);
   now = await ruleText(page, 'week-pump', 'now');
-  check('End the force ends it', !/forced to 30/i.test(now) && !(await page.locator('#rpMenu [data-action="endRuleForce"]').count()), now.slice(0, 300));
+  check('End the force ends it', !/forced to 30/i.test(now) && !(await page.locator('#rulePage [data-action="endRuleForce"]').count()), now.slice(0, 300));
   // the Romanian page: translated days on the card, the field keeps Mon-Fri
   await page.evaluate(() => { try { localStorage.setItem('mbg-lang', 'ro'); } catch (e) {} });
   await page.reload(); await page.waitForLoadState('networkidle');

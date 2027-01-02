@@ -106,6 +106,8 @@ try {
   const ids = await chipIds(page);
   for (const id of ids) {
     const n = await chipCount(page, id);
+    // a type with nothing in it is not offered while one searches
+    if (!await page.locator(`#adChips [data-ad-type="${id}"]`).isVisible()) { check(`3: "eastron": chip ${id} is hidden, with 0`, n === 0); continue; }
     await page.click(`#adChips [data-ad-type="${id}"]`);
     await page.waitForTimeout(150);
     const shown = await visibleCards(page);

@@ -245,7 +245,7 @@ try {
   dlg.seen.length = 0;
   await page.evaluate(() => window.app.setRuleMode('ov-inv1', 'shadow'));
   await page.waitForTimeout(400);
-  check('rule: leaving armed asks first and names the safe values', said().some(m => /value=100/.test(m)), said().join(' | '));
+  check('rule: leaving armed asks first and names the safe values', said().some(m => /safe values now: 100 %/.test(m)), said().join(' | '));
   check('rule: a "no" keeps it armed', (await rules())['ov-inv1'].mode === 'armed');
   dlg.answer = true;
 

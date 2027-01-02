@@ -228,6 +228,6 @@ def test_payload_sample_route_guards(tmp_path):
     client = _mk_app(tmp_path)
     r = client.post("/api/devices/nope/payload-sample", json={})
     assert r.status_code == 404
-    # umg512 e Modbus → 400 (sampling e doar MQTT/HTTP)
+    # umg512 is Modbus → 400 (sampling is for MQTT and HTTP only)
     r = client.post("/api/devices/umg512/payload-sample", json={})
     assert r.status_code == 400

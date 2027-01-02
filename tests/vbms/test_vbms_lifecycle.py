@@ -320,6 +320,38 @@ def test_an_instance_deleted_while_the_gateway_was_down_is_withdrawn_at_the_next
     assert json.loads(inv.read_text())["retained"] == {}        # and nothing is owed any more
 
 
+def test_the_topics_of_an_earlier_pattern_are_withdrawn_when_it_changed(tmp_path):
+    """The pattern (or the gateway's id in it) changed between two starts: the old topics are ours too."""
+    import json
+
+    from tests.vbms.test_vbms_manager import STORE
+    inv, broker = tmp_path / "vbms_retained.json", _FlakyBroker()
+    m = VbmsManager(copy.deepcopy(CONFIG), lambda d, f: STORE.get((d, f)), _load)
+    _publisher(m, broker, inv, topic_pattern="mbg/gw-a/devices/{device}").publish_once()
+    new = {"topic_pattern": "mbg/gw-b/devices/{device}"}
+    broker.connected = False
+    _publisher(m, broker, inv, **new).publish_once()                        # the broker is away: still owed
+    assert len(json.loads(inv.read_text())["patterns"]) == 2
+    broker.connected = True
+    sp = _publisher(m, broker, inv, **new)
+    sp.publish_once()
+    sp.publish_once()
+    assert "mbg/gw-b/devices/deye-vbms/soc" in broker.retained
+    assert not [t for t in broker.retained if t.startswith("mbg/gw-a/")]
+    assert json.loads(inv.read_text())["patterns"] == ["mbg/gw-b/devices/{device}"]     # nothing left under it
+
+
+def test_a_topic_of_an_earlier_pattern_under_a_device_of_today_is_left_alone(tmp_path):
+    from tests.vbms.test_vbms_manager import STORE
+    inv, broker = tmp_path / "vbms_retained.json", _Broker()
+    m = VbmsManager(copy.deepcopy(CONFIG), lambda d, f: STORE.get((d, f)), _load)
+    _publisher(m, broker, inv, topic_pattern="old/{device}").publish_once()
+    m.remove("deye-vbms")
+    held = dict(broker.retained)
+    _publisher(m, broker, inv, topic_pattern="new/{device}", device_ids=lambda: ["deye-vbms"]).publish_once()
+    assert broker.retained == held
+
+
 def test_a_withdrawal_still_owed_at_shutdown_is_owed_after_the_restart(tmp_path):
     from tests.vbms.test_vbms_manager import STORE
     inv = tmp_path / "vbms_retained.json"

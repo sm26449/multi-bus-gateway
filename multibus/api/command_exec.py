@@ -212,6 +212,11 @@ class CommandExec:
             _rng = _Enc.int_range(data_type)
             if _rng is not None:
                 try:
+                    value = _Enc.value_within(value, data_type, scale, offset, rule.write_min, rule.write_max)
+                except ValueError as e:
+                    return refuse(f"{value:g} cannot be written within the register's bounds: {e}",
+                                  "MQTT write REJECTED (%s, bounds: %s): device=%s addr=%s", value, e, device_id, addr)
+                try:
                     _raw = int(round((float(value) - offset) * scale))
                 except (TypeError, ValueError):
                     _raw = None

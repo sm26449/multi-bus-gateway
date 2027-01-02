@@ -377,7 +377,7 @@ Object.assign(JanitzaMonitor.prototype, {
     _adWhy(why) {
         const t = (k, d) => this.t(k, d);
         return ({
-            pick: t('adddev.why.pick', 'Pick a model, or one of the three other ways above the list.'),
+            pick: t('adddev.why.pick', 'Pick a model, or one of the three other ways.'),
             kind: t('adddev.why.kind', 'Say what it is.'),
             meters: t('adddev.why.meters', 'Name at least one meter.'),
             later: t('adddev.why.later', 'Many of the same on one bus comes with the bus scan: add them one at a time with Create another like this.'),
@@ -407,6 +407,7 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         const tally = c.batch ? M.batchTally((s.batch || {}).rows || []) : null;
         const label = c.batch ? (tally.total && !tally.left ? t('common.done', 'Done') : this.tn('am.createN', tally.left || ((s.batch || {}).units || []).length, 'Create {n} device(s)'))
+            : s.path === 'many' && s.step === 'many' && this._amStopsScan() ? t('am.stopAdd', 'Stop and add found units')
             : M.nextLabel(s, t);
         sh.setNext(label, { disabled, why });
         let line = '';
@@ -443,7 +444,7 @@ Object.assign(JanitzaMonitor.prototype, {
             return this._adShow(M.go(s, +1).step);
         }
         if (c.batch) return this._amCreate();                           // many of the same (L3.7)
-        if (s.path === 'many' && s.step === 'many') { this._amLeaveConn(); return this._adShow(M.go(s, +1).step); }
+        if (s.path === 'many' && s.step === 'many') return this._amLeaveConn() && this._adShow(M.go(s, +1).step);
         if (s.step === 'connection' && !await this._adCheckConn()) return;
         // the model chosen after the connection: the gateway judges the two together
         if (s.step === 'what' && s.path === 'connection' && !await this._adCheckConn()) return;
@@ -475,7 +476,7 @@ Object.assign(JanitzaMonitor.prototype, {
             placeholder="${this._esc(t('adddev.searchPh', 'Model, brand or type — e.g. SDM630, Deye, Seplos, heat pump'))}"
             aria-describedby="adWhatHint" aria-controls="adResults">
         <div class="ad-chips" role="radiogroup" id="adChips" aria-label="${this._esc(t('adddev.typeGroup', 'Type'))}">${chips.map(chip).join('')}</div>
-        ${more.length ? `<p class="field-hint ad-more">${this._esc(t('adddev.noModelTypes', 'No model yet for: {list}. Equipment that does not communicate is added with "It doesn\'t communicate" above.',
+        ${more.length ? `<p class="field-hint ad-more">${this._esc(t('adddev.noModelTypes', 'No model yet for: {list}. Equipment that does not communicate is added with "It doesn\'t communicate".',
             { list: more.map(c => this._kindLabel(c.id)).join(', ') }))}</p>` : ''}
         ${fromConn ? '' : `<div class="ad-ways" role="group" aria-label="${this._esc(t('adddev.ways', 'Other ways'))}">
             <button type="button" class="ad-way" data-ad-way="connection"><i aria-hidden="true" class="bi bi-ethernet"></i>
@@ -488,11 +489,24 @@ Object.assign(JanitzaMonitor.prototype, {
                 <span><b>${t('adddev.way.many', 'Many of the same on one bus')}</b>
                 <span>${t('adddev.way.manyHint', 'Scan the bus, tick the units, add them in one go.')}</span></span></button>
         </div>`}
+        <div id="adModels">
         <p class="ad-count" id="adCount"></p>
         <div class="ad-results" role="listbox" id="adResults" aria-label="${this._esc(t('adddev.models', 'Models'))}" aria-describedby="adCount"></div>
         <div class="ad-tpl-acts" id="adTplActs">${this._adTplActsHtml()}</div>
         <div class="ad-tpl-notes" id="adTplNotes" aria-live="polite">${this._tplNotesHtml(((this._adTpl() || {}).notes) || [])}</div>
+        </div>
 `;
+    },
+
+    // while one searches, the models stand right under the field, for the eye, the keyboard and a screen
+    // reader alike: the block itself is moved, and goes back under the other ways when the search is emptied
+    _adPlaceModels(searching) {
+        const box = document.getElementById('adModels'), q = document.getElementById('adQ');
+        if (!box || !q) return;
+        if (searching === (q.nextElementSibling === box)) return;
+        const at = document.activeElement, held = at && box.contains(at);
+        if (searching) q.after(box); else box.parentElement.append(box);
+        if (held) at.focus({ preventScroll: true });
     },
 
     _adPortWord(p) {
@@ -507,7 +521,7 @@ Object.assign(JanitzaMonitor.prototype, {
                         parts: t('adddev.badge.parts', 'Has parts'), note: t('adddev.badge.note', 'Note') })[b] || b;
         const M = window.AddDevModel;
         const warn = b === 'note' && M.noteWarn(tpl);
-        const tip = b === 'note' ? M.noteText(tpl)
+        const tip = b === 'note' ? M.noteText(tpl, x => this._saidText(x))
             : b === 'setup' ? this.t('adddev.badge.setupTip', '{n} setup writes before every value is read; an admin unlocks them from its ⋯ → Unlock writes… after creation', { n: (tpl.setup || {}).count || 0 })
             : b === 'parts' ? (tpl.components || []).map(c => c.name || c.type).join(', ')
             : b === 'preview' ? t('templates.previewTip', 'Made from published register maps, not yet tried on a device')
@@ -547,18 +561,24 @@ Object.assign(JanitzaMonitor.prototype, {
         // by connection: the models that speak what it chose — in the list and
         // in every chip's count (a chip and its list always agree, L3-UX-12)
         const cls = s.path === 'connection' ? this._adConnClass() : '';
-        const mctx = { catalog: this._deviceTypes, kindWords: this._KIND_WORDS };
+        // found by what its card shows too: the type and the ways in, in the page's language
+        const mctx = { catalog: this._deviceTypes, kindWords: this._KIND_WORDS,
+                       said: x => [this._kindLabel(x.device_kind || x.kind || 'other'), ...M.ports(x).map(p => this._adPortWord(p.id))] };
         const list = M.filter(ad.templates, { type: s.type, q: s.q, transport: cls || '' }, mctx);
         const fit = document.getElementById('adConnFit');
         if (cls && fit) fit.textContent = this.t('adddev.connFit', 'The models that speak {proto}, as the connection chose.', { proto: this._PROTO_LABEL?.[cls] || cls });
+        const searching = !!(s.q || '').trim();
+        this._adPlaceModels(searching);
         const counts = M.chipCounts(ad.templates, { q: s.q, transport: cls || '' }, mctx);
         document.querySelectorAll('#adChips [role="radio"]').forEach(b => {
             const n = b.querySelector('.find-chip-n');
             if (n && counts[b.dataset.adType] !== undefined) n.textContent = String(counts[b.dataset.adType]);
+            // a type the search leaves empty is no choice; the chosen one stays, or its filter would act unseen
+            b.hidden = searching && !!b.dataset.adType && b.dataset.adType !== s.type && counts[b.dataset.adType] === 0;
         });
         ad.list = list;
         box.innerHTML = list.length ? list.map(x => this._adCardHtml(x)).join('')
-            : `<p class="ad-empty">${this._esc(this.t('adddev.none', 'No model matches. Try another word, Any type, or one of the other ways above.'))}</p>`;
+            : `<p class="ad-empty">${this._esc(this.t('adddev.none', 'No model matches. Try another word, Any type, or one of the other ways.'))}</p>`;
         const stop = box.querySelector('[aria-selected="true"]') || box.querySelector('[role="option"]');
         if (stop) stop.tabIndex = 0;
         const count = this.tn('adddev.count', list.length, '{n} models');
@@ -667,7 +687,7 @@ Object.assign(JanitzaMonitor.prototype, {
         };
         // the type chips: a radiogroup, the choice follows the arrow
         if (el.closest && el.closest('#adChips')) {
-            roving('#adChips [role="radio"]', b => this._adPickType(b.dataset.adType, true));
+            roving('#adChips [role="radio"]:not([hidden])', b => this._adPickType(b.dataset.adType, true));
             return;
         }
         // the models: a listbox; the arrows move, Space picks, Enter picks and goes on

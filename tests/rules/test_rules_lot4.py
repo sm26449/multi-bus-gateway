@@ -234,6 +234,15 @@ def test_the_channel_view_shows_the_rule_timers_in_force(tmp_path):
     assert motor.get('rule_timers', {}).get('min_on_s') == {'value': 600, 'rule': 'hi'}, motor
 
 
+@needs_tc
+def test_the_channel_view_says_which_command_a_rule_gives(tmp_path):
+    """UI-CHAN-CMD-1: a channel holds several commands; a value is named from its own."""
+    app, client, rt, drive, ck = _two(tmp_path)
+    motor = next(c for c in client.get("/api/channels/vfd1").json()['channels'] if c['channel'] == 'motor')
+    assert motor['rules'] and {r['rule']: r['command'] for r in motor['rules']} == {
+        r['rule']: rt.rules[r['rule']].target['command'] for r in motor['rules']}
+
+
 def test_the_heat_pump_power_command_says_what_on_is():
     import json
     from pathlib import Path

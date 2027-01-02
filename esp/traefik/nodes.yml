@@ -1,0 +1,40 @@
+# The gateway at /, its ESP nodes page at /nodes/, both on one host name: the browser then sends
+# the gateway's session cookie to both. Used by the "esp-proxy" profile of docker-compose.esp.yml;
+# with a Traefik of your own, put the name and the address in place of the env parts.
+http:
+  routers:
+    mbg-nodes:
+      rule: Host(`{{ env "GATEWAY_HOST" }}`) && (Path(`/nodes`) || PathPrefix(`/nodes/`))
+      priority: 100
+      entryPoints: [websecure]
+      middlewares: [mbg-login, mbg-proxy-secret]
+      service: mbg-esphome
+      tls: {}
+    mbg-gateway:
+      rule: Host(`{{ env "GATEWAY_HOST" }}`)
+      priority: 10
+      entryPoints: [websecure]
+      service: multi-bus-gateway
+      tls: {}
+
+  middlewares:
+    mbg-login:
+      forwardAuth:
+        address: '{{ env "MBG_URL" }}/api/auth/forward'
+        # These two REPLACE what the client sent. Without this list the service
+        # would believe a forged header: never remove it.
+        authResponseHeaders: [X-Mbg-User, X-Mbg-Role]
+    # says the request came through this proxy: the service refuses it otherwise.
+    # The same PROXY_SECRET as the service's; on no other router.
+    mbg-proxy-secret:
+      headers:
+        customRequestHeaders:
+          X-Mbg-Proxy-Secret: '{{ env "PROXY_SECRET" }}'
+
+  services:
+    mbg-esphome:
+      loadBalancer:
+        servers: [{url: "http://mbg-esphome:8090"}]
+    multi-bus-gateway:
+      loadBalancer:
+        servers: [{url: '{{ env "MBG_URL" }}'}]

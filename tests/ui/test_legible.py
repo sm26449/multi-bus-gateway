@@ -203,7 +203,7 @@ def _touch(prop):
 
 
 @pytest.mark.parametrize('control', ['.btn', '.btn-sm', '.btn-action', '.input', '.form-input', '.form-select', '.modal-close',
-                                     '.config-main-tab', '.st-tab', '.seg-btn', '.st-seg button', '.st-search',
+                                     '.config-main-tab', '.config-tab', '.component-toggle', '.st-tab', '.seg-btn', '.st-seg button', '.st-search',
                                      '.find-search input', '.find-chip', '.nav-disclosure', '.lang-select', '.theme-toggle',
                                      '.logout-btn', '.monitor-item', '.monitor-category-header', '.hint-banner-dismiss',
                                      '.fleet-pin', '.site-card-edit', '.widget-edit-btn', 'summary',
@@ -265,3 +265,19 @@ def test_what_the_browser_draws_follows_the_theme(theme, scheme):
     assert _decl(':root' if theme == 'dark' else ':root[data-theme="light"]', 'color-scheme') == scheme
     assert contrast('var(--scroll-thumb)', theme, PAGE) >= 2
     assert _decl('*', 'scrollbar-width') == 'thin' and _decl('.content', 'scrollbar-gutter') == 'stable'
+
+
+def test_the_icon_picker_fits_a_finger():
+    for part in ('.qe-color', '.qe-icon'):
+        for side in ('width', 'height'):
+            assert _px(_decl(part, side, 'pointer: coarse')) >= 44
+
+
+def test_a_table_loses_its_second_column_only_in_the_update_dialog():
+    """UI-SCAN-UNIT-1: on a phone the scan's list lost its Unit, the units' list its name."""
+    hid = [s for m, sels, d in RULES for s in sels if 'nth-child(2)' in s and 'tplu-table' in s and d.get('display') == 'none']
+    assert hid and all(s.startswith('#tplUpdateModal ') for s in hid), hid
+
+
+def test_an_action_nobody_can_press_does_not_look_live():
+    assert 'dashed' in _decl('.qa-tile.qa-shut', 'border')

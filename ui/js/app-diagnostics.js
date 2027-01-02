@@ -117,6 +117,7 @@ Object.assign(JanitzaMonitor.prototype, {
             }
             this._pickDevice('diagDeviceFilter');
             this._pickDevice('probeDevice');
+            this._probeGone();                        // the device it was about may be gone from the list
         } catch (_) { /* filter stays generic */ }
     },
 
@@ -127,14 +128,42 @@ Object.assign(JanitzaMonitor.prototype, {
         document.getElementById('probeAddr')?.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') this._runProbe();
         });
+        ['probeDevice', 'probeUnit', 'probeAddr', 'probeType', 'probeCount'].forEach(id =>
+            ['input', 'change'].forEach(ev => document.getElementById(id)?.addEventListener(ev, () => this._probeGone())));
         return true;
+    },
+
+    _probeAsked() {
+        const val = id => document.getElementById(id)?.value ?? '';
+        return [val('probeDevice'), val('probeUnit'), val('probeAddr'), val('probeType') || 'holding', val('probeCount') || '2'].join('|');
+    },
+
+    // another device or register is asked for: the answer of the one before, and its buttons, go (F08)
+    _probeGone() {
+        if (!this._probed || this._probed.asked === this._probeAsked()) return;
+        this._probed = null;
+        document.getElementById('probeResult').innerHTML = '';
+        document.getElementById('probeBtn').disabled = false;
+    },
+
+    // the template a device is read with, and its revision
+    async _probeTemplate(devId) {
+        const devs = (await this._getJson('/api/devices', 8000)).devices || [];
+        const dev = devs.find(d => d.id === devId) || {};
+        const tid = dev.template || ((dev.sources || []).find(sx => sx.template) || {}).template || '';
+        if (!tid) return { devs, dev, tid, tpl: {}, tag: null };
+        const r = await fetch(`/api/device-templates/${encodeURIComponent(tid)}`);
+        if (!r.ok) throw new Error(r.statusText);
+        return { devs, dev, tid, tpl: (await r.json()).device_template || {}, tag: r.headers.get('ETag') };
     },
 
     async _runProbe() {
         const host = document.getElementById('probeResult');
         const btn = document.getElementById('probeBtn');
+        if (btn.disabled) return;                 // Enter in the address as well: one read at a time (B04)
         const addr = document.getElementById('probeAddr')?.value;
         if (addr === '' || addr == null) {
+            this._probed = null;
             host.innerHTML = `<div class="field-hint">${this._esc(this.t('probe.needAddr', 'Enter a register address.'))}</div>`;
             return;
         }
@@ -146,21 +175,36 @@ Object.assign(JanitzaMonitor.prototype, {
         };
         const unit = document.getElementById('probeUnit')?.value;
         if (unit !== '' && unit != null) body.unit_id = Number(unit);
+        const mine = this._probed = { asked: this._probeAsked(), body };
         btn.disabled = true;
         host.innerHTML = `<div class="field-hint">${this._esc(this.t('probe.reading', 'Reading… (a failed read retries a few times before giving up)'))}</div>`;
         try {
+            // what the order would be written to, as it was when this was read
+            const tpl = this._probeTemplate(body.device).catch(() => ({}));
             const r = await fetch('/api/diagnostics/probe', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
             });
             const data = await r.json();
             if (!r.ok) throw new Error(data.detail || r.statusText);
-            host.innerHTML = this._probeResultHtml(data);
+            mine.at = Date.now();
+            const { tid, tag, dev } = await tpl;
+            // another unit of the same line is another device: its order is not this one's template's.
+            // An order is offered only for the unit, the template and the revision known now (B02)
+            Object.assign(mine, { tid, tag, unit: dev?.unit_id, known: !!(dev?.id && tid && tag), name: dev?.name, other: body.unit_id != null && body.unit_id !== Number(dev?.unit_id) });
+            if (this._probed === mine) host.innerHTML = this._probeWhatHtml(mine) + this._probeResultHtml(data, mine);
         } catch (e) {
-            host.innerHTML = `<div class="diag-exc"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(String(e.message || e))}</div>`;
+            if (this._probed === mine) host.innerHTML = `<div class="diag-exc"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(String(e.message || e))}</div>`;
         } finally {
-            btn.disabled = false;
+            if (this._probed === mine) btn.disabled = false;
         }
+    },
+
+    _probeWhatHtml(p) {
+        const b = p.body, table = { holding: 'FC3', input: 'FC4', coil: 'FC1', discrete: 'FC2' }[b.register_type] || b.register_type;
+        const unit = b.unit_id == null ? '' : this.t('probe.whatUnit', 'unit {n}', { n: b.unit_id });
+        return `<p class="field-hint">${this._esc([p.name || b.device, unit, `${table} · ${b.address} × ${b.count}`,
+            this.t('probe.whatAt', 'read at {time}', { time: new Date(p.at).toLocaleTimeString(this._loc()) })].filter(Boolean).join(' · '))}</p>`;
     },
 
     // an exception is an answer: the device is reached, the request is what it refuses
@@ -184,7 +228,7 @@ Object.assign(JanitzaMonitor.prototype, {
         return this.t('probe.noAnswer', 'The read ended without a valid answer. The bus monitor above shows the frames while it captures.');
     },
 
-    _probeResultHtml(d) {
+    _probeResultHtml(d, p = {}) {
         if (!d.ok) {
             return `<div class="diag-exc" role="alert"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(this._probeFailText(d))}</div>`;
         }
@@ -226,26 +270,23 @@ Object.assign(JanitzaMonitor.prototype, {
                 </table>
             </div>
             <p class="field-hint">${this._esc(this.t('probe.hint', 'The column that yields a plausible value is the device\'s word order — set it as byte_order in the device template.'))}</p>
-            <div class="probe-apply">
+            ${p.other ? `<p class="field-hint">${this._esc(this.t('probe.otherUnit', 'Unit {n} was read, which is not {name}. To keep an order, choose the device with this unit above and read again.', { n: p.body.unit_id, name: p.name || p.body.device }))}</p>` : !p.known ? `<p class="field-hint">${this._esc(this.t('probe.tplUnknown', 'The template of this device was not known when this was read, so no order can be kept. Read the register again.'))}</p>` : `<div class="probe-apply">
                 <span class="field-hint">${this._esc(this.t('probe.applyLead', 'Use this order on the device\'s template:'))}</span>
                 ${[['big', 'ABCD'], ['little', 'CDAB'], ['badc', 'BADC'], ['dcba', 'DCBA']].map(([v, l]) =>
                     `<button data-admin class="btn btn-ghost btn-sm" ${this._act('applyProbeOrder', [v])}>${l}</button>`).join('')}
-            </div>`;
+            </div>`}`;
     },
 
     // the probe found the order that reads sanely: write it into the template
     // the device reads with (its devices restart and read with it at once)
     async applyProbeOrder(order) {
         const t = (k, d, p) => this.t(k, d, p);
-        const devId = document.getElementById('probeDevice')?.value;
+        const was = this._probed;
+        if (!was || was.other || !was.known) return;
         try {
-            const devs = (await (await fetch('/api/devices')).json()).devices || [];
-            const dev = devs.find(d => d.id === devId) || {};
-            const tid = dev.template || ((dev.sources || []).find(sx => sx.template) || {}).template;
+            const { devs, dev, tid, tpl, tag } = await this._probeTemplate(was.body.device);
             if (!tid) throw new Error(t('probe.noTemplate', 'This device has no template to change.'));
-            const r = await fetch(`/api/device-templates/${encodeURIComponent(tid)}`);
-            const full = await r.json();
-            const tpl = full.device_template || {};
+            if (was.tid !== tid || was.tag !== tag || was.unit !== dev.unit_id) throw new Error(t('probe.tplChanged', 'The device’s template changed since this was read. Read the register again, then choose the order.'));
             if (tpl.builtin) {
                 this.showToast('info', t('probe.builtinTitle', 'Built-in map'),
                     t('probe.builtinMsg', '{tpl} is built in and read-only: on Templates, Duplicate it, set the order there, and point the device at the copy.', { tpl: tid }));
@@ -267,13 +308,14 @@ Object.assign(JanitzaMonitor.prototype, {
             })) return;
             delete tpl.builtin;
             tpl.protocol = { ...(tpl.protocol || {}), byte_order: order };
-            const tag = r.headers.get('ETag');
             const s = await fetch('/api/device-templates', {
                 method: 'POST', headers: { 'Content-Type': 'application/json', ...(tag ? { 'If-Match': tag } : {}) },
                 body: JSON.stringify({ device_template: tpl }) });
             const res = await s.json();
             if (s.status === 412) throw new Error(t('conflict.template', 'This template was changed elsewhere since you opened it.'));
             if (!s.ok) throw new Error((res.detail?.errors || [s.statusText]).slice(0, 3).join(' · '));
+            // the words read stand, and another order may still be tried on them
+            this._probeTemplate(was.body.device).then(x => Object.assign(was, { tid: x.tid, tag: x.tag }), () => {});
             const primary = users.filter(d => (res.needs_gateway_restart || []).includes(d.id));
             this.showToast(primary.length ? 'warning' : 'success', t('probe.applied', 'Word order saved on {tpl}', { tpl: tid }),
                 [(res.restarted || []).length
@@ -388,7 +430,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <td><span class="diag-fc mono" title="${this._esc(r.fc_name || '')}">${r.fc ?? '—'}</span></td>
                 <td class="mono">${req}</td>
                 <td>${this._diagResultBadge(r.result, r.exc)}</td>
-                <td class="mono">${r.latency_ms != null ? r.latency_ms.toFixed(1) : '—'}</td>
+                <td class="mono">${r.latency_ms != null ? this._fixed(r.latency_ms, 1) : '—'}</td>
                 <td class="mono diag-proto">${r.proto}</td>
             </tr>`;
         }).join('');
@@ -422,7 +464,7 @@ Object.assign(JanitzaMonitor.prototype, {
             ${excLine}
             <div class="diag-frame"><span class="diag-dir">TX →</span>${this._diagHexFmt(r.tx, r.proto, true)}</div>
             <div class="diag-frame"><span class="diag-dir">RX ←</span>${this._diagHexFmt(r.rx, r.proto, false)}</div>
-            <div class="diag-meta">${this._esc(r.fc_name || '')}${r.tid != null ? ` · TID ${r.tid}` : ''}${r.latency_ms != null ? ` · ${r.latency_ms.toFixed(1)} ms` : ''}</div>
+            <div class="diag-meta">${this._esc(r.fc_name || '')}${r.tid != null ? ` · TID ${r.tid}` : ''}${r.latency_ms != null ? ` · ${this._fixed(r.latency_ms, 1)} ms` : ''}</div>
         </td></tr>`;
     },
 
@@ -440,6 +482,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const host = document.getElementById('ssHost')?.value?.trim();
         const out = document.getElementById('ssResult');
         const btn = document.getElementById('ssBtn');
+        if (btn.disabled) return;
         if (!host) {
             out.innerHTML = `<div class="field-hint">${this._esc(this.t('ss.needHost', 'Enter the device IP or hostname.'))}</div>`;
             return;

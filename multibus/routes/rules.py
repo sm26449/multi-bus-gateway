@@ -9,10 +9,12 @@ from __future__ import annotations
 import re
 import threading
 from contextlib import contextmanager
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 from multibus.core import prerequisites as prereq
+from multibus.core import why as _why
+from multibus.control.rules_runtime import HoldChanged
 from multibus.core.config.models import ConfigSaveBlocked
 
 from multibus import write_guard
@@ -106,8 +108,33 @@ def build(ctx) -> APIRouter:
 
     def _release_warning(rt, rule_id: str) -> Dict:
         # a rule that left armed but could send nothing back to safe says why
+        # (release_why: the same with its codes, for a page in another language)
         w = rt.__dict__.setdefault('release_warnings', {}).pop(rule_id, None)
-        return {"release_warning": w} if w else {}
+        codes = [_why.wire(x) for x in rt.__dict__.setdefault('release_whys', {}).pop(rule_id, [])]
+        return {"release_warning": w, **({"release_why": codes} if codes else {})} if w else {}
+
+    # a force set or ended here and not evaluated yet: what the rule asks for is then not what
+    # it last decided. Only said, never read by the engine.
+    turns: Dict[str, Any] = {}
+
+    def _turn(rt, d: Dict) -> Dict:
+        """``turn``: force / end_force until the first evaluation that began after it, else null;
+        ``next_in_s``: when the next one is due, null for a rule that is not evaluated."""
+        lv = d.get('live') or {}
+        last, runs = rt.last_tick_mono, d.get('enabled') is not False and not lv.get('error')
+        if not runs or last is None:
+            return {"turn": None, "next_in_s": None}
+        what, at = turns.get(d['id'], (None, 0.0))
+        if what and (lv.get('last_tick') or 0) > at:
+            turns.pop(d['id'], None)
+            what = None
+        return {"turn": what, "next_in_s": round(max(0.0, last + rt._period() - rt._mono()), 1)}
+
+    def _turned(rule_id: str, what: str) -> Dict:
+        rt = _rt()
+        turns[rule_id] = (what, rt._clock())
+        d = rt.get(rule_id) or {}
+        return {"status": "ok", "rule": {**d, **_turn(rt, d)} if d else None}
 
     @r.get("/api/rule-presets")
     def rule_presets():
@@ -174,6 +201,27 @@ def build(ctx) -> APIRouter:
     _rule_write = write_guard.guarded('own-rev', check=_rule_check, tag=lambda kw: _rule_rev(kw.get("rule_id")),
                                       lock=lambda kw: edit_lock)
 
+    @contextmanager
+    def _still_so():
+        """What a person was shown (``seen``, ``ceiling``) is another by now: 409 with what stands."""
+        try:
+            yield
+        except HoldChanged as e:
+            raise HTTPException(status_code=409, detail={"errors": [str(e)], **e.now})
+
+    def _ceiling_of(payload: Dict) -> Dict:
+        """The ceiling a person was shown (null: none), or {} when it is not named."""
+        if 'ceiling' not in payload:
+            return {}
+        try:
+            return {'ceiling': None if payload['ceiling'] is None else float(payload['ceiling'])}
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=422, detail={"errors": ["ceiling: a number, or null"]})
+
+    def _seen_of(given: Dict) -> Optional[str]:
+        """Which one a person ends: '' when they were shown none, None when it is not named."""
+        return str(given['seen'] or '') if 'seen' in given else None
+
     def _force_seen(rule_id: str, payload: Dict) -> None:
         """`forced_until`: the force a person was shown before arming or enabling
         (0: none). Another by now would go out at once, unseen: 409."""
@@ -188,6 +236,18 @@ def build(ctx) -> APIRouter:
                    if r_ == rule_id and st.forced and st.forced['until'] > rt._clock()], default=0.0)
         if now and abs(now - seen) > 1:
             raise HTTPException(status_code=409, detail={"errors": ["the rule was forced meanwhile — look at it again"]})
+
+    def _ceiling_seen(rule_id: str, payload: Dict) -> None:
+        """`ceiling`: the one a person was shown before arming or enabling (null: none). It cuts what goes
+        out, a force too, so another by now is another write than the one confirmed: 409 (F05)."""
+        if 'ceiling' not in payload:
+            return
+        seen, rt = _ceiling_of(payload)['ceiling'], _rt()
+        sts = [st for (r_, _d), st in list(rt.states.items()) if r_ == rule_id]
+        # one whose time is up is still listed until the next evaluation: either way of showing it is right
+        now = {st.ceiling(rt._clock()) for st in sts} | {st.clamp['max'] for st in sts if st.clamp}
+        if sts and seen not in now:
+            raise HTTPException(status_code=409, detail={"errors": ["the rule's ceiling changed meanwhile — look at it again"]})
 
     @contextmanager
     def _as_confirmed(request: Request, rule_id: str, starts: bool):
@@ -207,7 +267,8 @@ def build(ctx) -> APIRouter:
         """Every rule with its live picture: state in words, signal, per-unit
         want / commanded / clamp, the last decision and its reason; its
         ``etag`` is what ``If-Match`` names on the PUT."""
-        return {"rules": [{**d, "etag": write_guard.rev(d.get("raw"))} for d in _rt().list()]}
+        rt = _rt()
+        return {"rules": [{**d, "etag": write_guard.rev(d.get("raw")), **_turn(rt, d)} for d in rt.list()]}
     feeds_status(ctx, "rules", list_rules)
 
     # ── the editor's YAML view (ADR-0051): state-free helpers ──────────────
@@ -350,7 +411,7 @@ def build(ctx) -> APIRouter:
         if d is None:
             raise HTTPException(status_code=404, detail="rule not found")
         response.headers["ETag"] = write_guard.rev(d.get("raw"))
-        return d
+        return {**d, **_turn(_rt(), d)}
 
     @r.post("/api/rules")
     @write_guard.guarded('own-rev', tag=lambda kw: _rule_rev(str(kw["payload"].get("id", ""))), lock=lambda kw: edit_lock)
@@ -440,6 +501,7 @@ def build(ctx) -> APIRouter:
         with _as_confirmed(request, rule_id, payload.get('mode') == 'armed'):
             if payload.get('mode') == 'armed':
                 _force_seen(rule_id, payload)
+                _ceiling_seen(rule_id, payload)
             _errs(rt.set_mode(rule_id, str(payload.get('mode', '')), who=who, via='api'))
         # the safe writes run in the background: say which units, the event log says how
         return {"status": "ok", "rule": rt.get(rule_id), "releasing": released.pop(rule_id, []),
@@ -457,6 +519,7 @@ def build(ctx) -> APIRouter:
         with _as_confirmed(request, rule_id, on):
             if on:
                 _force_seen(rule_id, payload)
+                _ceiling_seen(rule_id, payload)
             _errs(rt.set_enabled(rule_id, on, who=who, via='api'))
         return {"status": "ok", "rule": _rt().get(rule_id), "releasing": released.pop(rule_id, []),
                 **_release_warning(rt, rule_id)}
@@ -483,31 +546,38 @@ def build(ctx) -> APIRouter:
     @r.post("/api/rules/{rule_id}/override")
     def override(rule_id: str, request: Request, payload: Dict = Body(...)):
         """`{seconds: 900}` — pause the rule so another face may command its
-        target; 0 lifts the pause."""
+        target; 0 lifts the pause (with `seen`, only that one: the rule's
+        `live.pause_id`; another by now is a 409)."""
         who = _gate(request)
         try:
             secs = float(payload.get('seconds', 0))
         except (TypeError, ValueError):
             raise HTTPException(status_code=422, detail={"errors": ["seconds: a number"]})
-        _errs(_rt().override(rule_id, secs, who=who, via='api'))
+        with _still_so():
+            _errs(_rt().override(rule_id, secs, who=who, via='api', seen=_seen_of(payload)))
         return {"status": "ok", "rule": _rt().get(rule_id)}
 
     @r.post("/api/rules/{rule_id}/force")
     def force(rule_id: str, request: Request, payload: Dict = Body(...)):
         """`{value: 30, seconds: 3600}` (or `params: {...}`) — the rule asks
         for this for so long, whatever its signal says, then decides again;
-        `seconds: 0` ends it. Armed, it writes; in shadow, it says it would."""
+        `seconds: 0` ends it. Armed, it writes; in shadow, it says it would.
+        `ceiling` (optional): the one the person was shown, null for none; another
+        by now is a 409 with `ceiling` and `effective`, what would go out."""
         who = _gate(request)
         params = payload.get('params') if isinstance(payload.get('params'), dict) else None
-        with _as_confirmed(request, rule_id, bool(payload.get('seconds'))):
-            _errs(_rt().force(rule_id, params, payload.get('seconds'), value=payload.get('value'), who=who, via='api'))
-        return {"status": "ok", "rule": _rt().get(rule_id)}
+        with _as_confirmed(request, rule_id, bool(payload.get('seconds'))), _still_so():
+            _errs(_rt().force(rule_id, params, payload.get('seconds'), value=payload.get('value'), who=who, via='api',
+                              seen=_seen_of(payload), **_ceiling_of(payload)))
+        return _turned(rule_id, 'force' if payload.get('seconds') else 'end_force')
 
     @r.delete("/api/rules/{rule_id}/force")
-    def end_force(rule_id: str, request: Request):
+    def end_force(rule_id: str, request: Request, seen: Optional[str] = None):
+        """`seen` (optional): the force to end, the rule's `live.force_id`; another by now is a 409."""
         who = _gate(request)
-        _errs(_rt().force(rule_id, None, 0, who=who, via='api'))
-        return {"status": "ok", "rule": _rt().get(rule_id)}
+        with _still_so():
+            _errs(_rt().force(rule_id, None, 0, who=who, via='api', seen=seen))
+        return _turned(rule_id, 'end_force')
 
     @r.get("/api/channels/{device_id}")
     def channels(device_id: str):

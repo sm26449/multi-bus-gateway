@@ -2,13 +2,17 @@
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """Quick actions (ADR-0080 B): one press is one run of an existing command or sequence, active is
 what the lease says, and what cannot be kept true is refused at the save."""
+import json
 import threading
 import time
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
 from multibus.control import quick_actions as qa
+from multibus.control.commands import parse_command_def
 from tests.commands.test_commands import _Inverter
 from tests.commands.test_commands_api import _app, needs_tc
 from tests.rules.test_rules_arbiter import ALWAYS, _drive_app, _freqs, _rule
@@ -471,3 +475,101 @@ def test_an_administrator_defines_an_operator_presses_a_viewer_looks(tmp_path):
         assert c.viewer.post(f'{URL}/x/{what}', json={}).status_code == 403
     assert c.op.post(f'{URL}/x/stop').status_code == 404       # past the role: there is no such action
     assert c.op.post(f'{URL}/x/dry-run').status_code == 404
+
+
+# ── what it came to: what the device has, never what was sent ────────────────
+
+def _reads(app, value, age):
+    """The next reading of the limit, ``age`` seconds old."""
+    for at, name, v in ((RAW, 'power_limit_pct', value), (RAW + 4, 'power_limit_enabled', int(value < 100))):      # the command is checked by both
+        app.state.registry.ensure_store('pv-u1')[at] = {'value': v, 'name': name, 'timestamp': 'x', 'ts': time.time() - age,
+                                                        'mono': time.monotonic() - age, 'interval': 5}
+
+
+def _later(app, s):
+    """As if the last press, stop or end had been ``s`` seconds earlier."""
+    a = app.state.quick_actions
+    for x in a._last.values():
+        x['at'] -= s
+    for k in a._ended:
+        a._ended[k] -= s
+
+
+@needs_tc
+def test_after_a_stop_it_says_when_and_what_the_device_was_read_to_have(tmp_path):
+    inv, app, client = _plant(tmp_path)
+    aid = _make(client)
+    assert _one(client, aid)['readback'] is None
+    client.post(f'{URL}/{aid}/run', json={})
+    _reads(app, 0, 1)
+    _later(app, 20)
+    rb = _one(client, aid)['readback']
+    assert rb['what'] == 'active' and rb['units'][0]['ok'] is True and rb['units'][0]['params'][0]['value'] == 0
+    client.post(f'{URL}/{aid}/stop')
+    rb = _one(client, aid)['readback']                           # the last reading is from before the stop
+    assert (rb['what'], rb['units'][0]['ok'], rb['units'][0]['why']) == ('stopped', None, 'wait')
+    _later(app, 20)
+    _reads(app, 100, 1)
+    rb = _one(client, aid)['readback']
+    assert rb['units'][0]['ok'] is True and rb['units'][0]['value'] == 100 and abs(rb['at'] - (time.time() - 20)) < 5
+    _reads(app, 40, 1)
+    rb = _one(client, aid)['readback']
+    assert (rb['units'][0]['ok'], rb['units'][0]['value'], rb['units'][0]['plain']) == (False, 40, True)
+    _later(app, 80)
+    _reads(app, 100, 200)
+    assert _one(client, aid)['readback']['units'][0]['why'] == 'silent'
+    _later(app, 600)
+    assert _one(client, aid)['readback'] is None
+
+
+@needs_tc
+def test_one_whose_time_is_over_says_so_and_a_new_press_starts_again(tmp_path):
+    inv, app, client = _plant(tmp_path)
+    aid = _make(client)
+    client.post(f'{URL}/{aid}/run', json={})
+    lease, = app.state.lease_manager._leases.values()
+    lease['expiry'] = 0
+    app.state.lease_manager._sweep()
+    assert _one(client, aid)['readback']['what'] == 'ended'
+    client.post(f'{URL}/{aid}/run', json={})
+    assert _one(client, aid)['readback']['what'] == 'active'
+
+
+@needs_tc
+def test_one_without_an_end_says_when_it_was_sent(tmp_path):
+    inv, app, client = _plant(tmp_path)
+    aid = _make(client, target={**LIMIT, 'params': {'value': 100, 'revert_s': 0}}, duration_s=0)
+    client.post(f'{URL}/{aid}/run', json={})
+    rb = _one(client, aid)['readback']
+    assert rb['what'] == 'sent' and rb['units'][0]['params'][0]['value'] == 100
+
+
+@needs_tc
+def test_what_was_confirmed_at_the_press_is_not_what_the_device_has(tmp_path):
+    """Q01: once its readings are old, the press speaks with its own time and gives no value."""
+    inv, app, client = _plant(tmp_path)
+    aid = _make(client, duration_s=900)
+    client.post(f'{URL}/{aid}/run', json={})
+    u, = _one(client, aid)['readback']['units']
+    assert (u['ok'], u['why'], u['value']) == (None, 'wait', None) and abs(u['confirmed_at'] - time.time()) < 5
+    _later(app, 300)
+    _reads(app, 40, 1)
+    u, = _one(client, aid)['readback']['units']
+    assert (u['ok'], u['value']) == (False, 40)
+    _reads(app, 40, 200)
+    u, = _one(client, aid)['readback']['units']
+    assert (u['ok'], u['why'], u['value'], u['age_s']) == (None, 'silent', None, None) and abs(u['confirmed_at'] - (time.time() - 300)) < 5
+
+
+@pytest.mark.parametrize('freq, word, ok, why, value', [
+    ((34.96, 1), (6, 1), True, None, 34.96), ((34.96, 99), (6, 1), None, 'silent', None), ((35, 1), (None, None), None, 'silent', 35),
+    ((35, 1), (1, 1), False, None, 1), ((42, 1), (6, 99), False, None, 42), ((35, 99), (6, 99), None, 'silent', None)])
+def test_every_reading_of_the_check_counts(freq, word, ok, why, value):
+    """Q01: the Delta's run_at is checked by two readings; one that is missing or old makes it not known,
+    while a fresh one that does not agree is still said."""
+    spec = json.loads((Path(qa.__file__).parents[1] / 'device_templates' / 'delta_vfd_el.json').read_text())['device_template']['commands']['run_at']
+    cmd = parse_command_def('run_at', spec)
+    got = {'frequency_command': freq, 'command_word': word}
+    a = qa.QuickActions(SimpleNamespace(read=lambda _d, f: (*got[f], 30)))
+    row = a._has(qa.Unit(SimpleNamespace(id='pump'), None, {'def': cmd}, {'def': cmd}, {'value': 35}, {}), {'value': 35}, 600)
+    assert (row['ok'], row['why'], row['value']) == (ok, why, value)

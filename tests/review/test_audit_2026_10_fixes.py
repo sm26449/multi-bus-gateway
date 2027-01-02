@@ -104,6 +104,7 @@ def test_same_mono_stamp_is_one_sample_for_the_plausibility_guard():
     from multibus.rules import RuleState
     st = RuleState(_steps_rule())
     st.evaluate(10.0, 252.0, 0.5, sample_ts=1000.0)          # a sane baseline
+    st.evaluate(98.0, 252.0, 0.5, sample_ts=1048.0)          # and a recent one (GUARD-1: a refused reading keeps nothing fresh)
     d = st.evaluate(100.0, 273.0, 0.5, sample_ts=1050.0)     # the artefact
     assert d.action == 'ignored'                              # held, not acted on
     # ticks 2..5 re-see the SAME store value (same mono stamp)

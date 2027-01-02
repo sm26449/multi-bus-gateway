@@ -22,6 +22,7 @@ import json
 import logging
 import math
 import os
+import re
 import threading
 import time
 from collections import deque
@@ -41,8 +42,11 @@ logger = logging.getLogger(__name__)
 MAX_STEPS = 50
 MAX_DURATION_S = 3600.0
 MAX_WAIT_S = 3600.0
-_ID = __import__('re').compile(r'^[a-z][a-z0-9_-]{0,47}$')
+_ID = re.compile(r'^[a-z][a-z0-9_-]{0,47}$')
 STEP_KINDS = ('command', 'wait_s', 'wait_until', 'check')
+# a command whose read-back did not answer: no command after it until a condition on its device comes
+# true ('stop', the default), or the sequence goes on all the same ('continue')
+UNVERIFIED = ('stop', 'continue')
 
 
 # ── definitions ──────────────────────────────────────────────────────────────
@@ -75,6 +79,10 @@ def parse_sequence(raw: Dict[str, Any]) -> SequenceDef:
                        steps=[dict(s) for s in raw.get('steps') or [] if isinstance(s, dict)],
                        on_abort=[dict(s) for s in raw.get('on_abort') or [] if isinstance(s, dict)],
                        max_duration_s=float(raw.get('max_duration_s', 600) or 600))
+
+
+def _reads(expr: str, device: str) -> bool:
+    return re.search(r'(?<![\w.-])' + re.escape(device) + r'\.', expr) is not None
 
 
 def _num(v) -> Optional[float]:
@@ -128,6 +136,8 @@ def validate_sequence(raw: Any, *, devices: Callable[[str], Optional[List[str]]]
             if not isinstance(c, dict) or not c.get('device') or not c.get('name'):
                 errs.append(f"{where}.command: {{device, name, params}}")
                 return
+            if s.get('unverified', 'stop') not in UNVERIFIED:
+                errs.append(f"{where}.unverified: {' or '.join(UNVERIFIED)}")
             offered = devices(str(c['device']))
             if offered is None:
                 errs.append(f"{where}.command: no device '{c['device']}'")
@@ -322,16 +332,16 @@ class SequenceRunner:
         if not dry_run:
             if not gateway_role.wire_allowed():
                 return 503, {'status': 'rejected', 'reason': 'standby gateway: sequences run on the active one'}
-            why = self.busy_with(seq)
-            if why:
-                return 409, {'status': 'rejected', 'reason': why}
         run = {'sequence': seq.id, 'params': norm, 'by': who, 'via': via, 'dry_run': dry_run,
-               'status': 'running', 'started': round(self._clock(), 3), 'step': 0, 'steps': [],
+               'status': 'running', 'started': round(self._clock(), 3), 'step': 0, 'steps': [], 'warnings': [],
                'devices': seq.devices(), **({'source': source} if source else {}), '_cancel': threading.Event(), '_deadline': self._mono() + seq.max_duration_s}
         if dry_run:
             self._execute(seq, run)
             return 200, self._public(run)
-        with self._lock:
+        with self._lock:                 # asked and taken in one breath: two starts cannot both find it free
+            why = self.busy_with(seq)
+            if why:
+                return 409, {'status': 'rejected', 'reason': why}
             self.running[seq.id] = run
             self._save_running()
         self._publish(seq.id, run)
@@ -344,10 +354,10 @@ class SequenceRunner:
     def cancel(self, sid: str, *, who: str) -> bool:
         with self._lock:
             run = self.running.get(sid)
-        if run is None:
-            return False
-        run['cancelled_by'] = who
-        run['_cancel'].set()
+            if run is None or run['status'] == 'done':       # its last step is over: nothing left to cancel
+                return False
+            run['cancelled_by'] = who
+            run['_cancel'].set()
         return True
 
     def view(self, sid: str) -> Dict[str, Any]:
@@ -397,12 +407,13 @@ class SequenceRunner:
         except expressions.MissingValue:
             return None
 
-    def _command(self, seq: SequenceDef, run: Dict, step: Dict) -> Tuple[bool, str]:
+    def _command(self, seq: SequenceDef, run: Dict, step: Dict) -> Tuple[Optional[str], str]:
+        """(status, what is noted). The status is None when nothing was asked of the device."""
         c = step['command']
         try:
             params = {k: evaluate(v, run['params']) for k, v in (c.get('params') or {}).items()}
         except (ExprError, TypeError) as e:
-            return False, f"params: {e}"
+            return None, f"params: {e}"
         override = max(1, int(min(self._left(run), MAX_DURATION_S))) if not run['dry_run'] else 0
         if override:
             params['override_s'] = override
@@ -410,12 +421,34 @@ class SequenceRunner:
                                       who=f"sequence {seq.id} ({run['by']})", via=f"sequence:{seq.id}",
                                       dry_run=run['dry_run'])
         status = (res or {}).get('status')
-        ok = status in ('success', 'unverified', 'dry_run')
+        if status == 'success' and not (res or {}).get('after'):
+            status = 'sent'                          # the command has no read-back: nothing can confirm it
         detail = f"{c['device']} {c['name']} {params if not override else {k: v for k, v in params.items() if k != 'override_s'}}"
-        return ok, detail + f" · {status}" + (f" · {res.get('reason')}" if res.get('reason') else '')
+        return status, (detail + f" · {'sent, it has no read-back' if status == 'sent' else status}"
+                        + (f" · {res.get('reason')}" if res.get('reason') else ''))
+
+    @staticmethod
+    def _warn(run: Dict, text: str) -> None:
+        """What the run went on with and did not see: it stays beside its status."""
+        run['warnings'].append(text)
+
+    def _close(self, run: Dict) -> None:
+        """The last step returned: done, unless it was cancelled or ran out of time meanwhile."""
+        with self._lock:
+            if run['_cancel'].is_set():
+                raise Cancelled()
+            if self._left(run) < 0:
+                raise TimeoutError('the sequence ran past max_duration_s')
+            run['status'] = 'done'
+
+    @staticmethod
+    def _confirmed(unsure: Dict[str, str], expr: str) -> None:
+        """A condition that reads the device came true: that is what its command was waiting for."""
+        for dev in [d for d in unsure if _reads(expr, d)]:
+            del unsure[dev]
 
     def _execute(self, seq: SequenceDef, run: Dict) -> None:
-        reason = ''
+        reason, unsure = '', {}                                   # device → its command that nothing confirmed yet
         try:
             for i, step in enumerate(seq.steps):
                 run['step'] = i
@@ -427,9 +460,18 @@ class SequenceRunner:
                 if self._left(run) <= 0:
                     raise TimeoutError('the sequence ran past max_duration_s')
                 if 'command' in step:
-                    ok, detail = self._command(seq, run, step)
-                    self._note(run, 'command', ok, detail)
-                    if not ok:
+                    if unsure:
+                        raise RuntimeError(f"step {i + 1} was not run: {'; '.join(unsure.values())}. Add a wait_until or a check "
+                                           f"on that device, or 'unverified: continue' to its step")
+                    status, detail = self._command(seq, run, step)
+                    self._note(run, 'command', status in ('success', 'sent', 'dry_run'), detail)
+                    if status == 'unverified':
+                        self._warn(run, f"step {i + 1}: {detail}")
+                        if step.get('unverified', 'stop') == 'stop':
+                            unsure[str(step['command']['device'])] = f"step {i + 1} is not confirmed ({detail})"
+                    elif status == 'sent':
+                        self._warn(run, f"step {i + 1}: {detail}")
+                    elif status not in ('success', 'dry_run'):
                         raise RuntimeError(f"step {i + 1}: {detail}")
                 elif 'wait_s' in step:
                     if not run['dry_run']:
@@ -440,19 +482,31 @@ class SequenceRunner:
                         self._note(run, 'wait_until', True, f"{step['wait_until']} (now: {self._truth(step['wait_until'])})")
                         continue
                     end = self._mono() + float(step['timeout_s'])
-                    while self._truth(step['wait_until']) is not True:
-                        if self._mono() >= end:
-                            if step.get('else', 'abort') == 'continue':
-                                break
-                            raise RuntimeError(f"step {i + 1}: {step['wait_until']} not true after {step['timeout_s']} s")
+                    while (truth := self._truth(step['wait_until'])) is not True and self._mono() < end:
                         self._wait(run, min(1.0, max(0.0, end - self._mono())))
-                    self._note(run, 'wait_until', True, step['wait_until'])
+                    if truth is True:
+                        self._note(run, 'wait_until', True, step['wait_until'])
+                        self._confirmed(unsure, step['wait_until'])
+                        continue
+                    late = f"{step['wait_until']} not true after {step['timeout_s']} s"
+                    if step.get('else', 'abort') != 'continue':
+                        raise RuntimeError(f"step {i + 1}: {late}")
+                    late += f" (last seen: {'not known' if truth is None else 'not true'}); continued, as the step says"
+                    self._note(run, 'wait_until', False, late)
+                    self._warn(run, f"step {i + 1}: {late}")
                 else:
                     truth = self._truth(step['check'])
                     self._note(run, 'check', bool(truth), f"{step['check']} → {truth}")
-                    if truth is not True and step.get('else', 'abort') == 'abort' and not run['dry_run']:
-                        raise RuntimeError(f"step {i + 1}: {step['check']} is not true")
-            run['status'] = 'dry_run' if run['dry_run'] else 'done'
+                    if truth is True:
+                        self._confirmed(unsure, step['check'])
+                    elif not run['dry_run']:
+                        if step.get('else', 'abort') == 'abort':
+                            raise RuntimeError(f"step {i + 1}: {step['check']} is not true")
+                        self._warn(run, f"step {i + 1}: {step['check']} is not true; continued, as the step says")
+            if run['dry_run']:
+                run['status'] = 'dry_run'
+            else:
+                self._close(run)
         except Cancelled:
             run['status'], reason = 'cancelled', f"cancelled by {run.get('cancelled_by', '?')}"
         except (RuntimeError, TimeoutError) as e:
@@ -464,8 +518,10 @@ class SequenceRunner:
             final, run['status'], run['reason'] = run['status'], 'undoing', reason   # still running, undoing
             self._publish(seq.id, run)
             for step in seq.on_abort:                         # undo, best effort, every step tried
-                ok, detail = self._command(seq, {**run, '_deadline': self._mono() + 120}, step)
-                self._note(run, 'on_abort', ok, detail)
+                status, detail = self._command(seq, {**run, '_deadline': self._mono() + 120}, step)
+                self._note(run, 'on_abort', status in ('success', 'sent'), detail)
+                if status != 'success':
+                    self._warn(run, f"on_abort: {detail}")
             run['status'] = final
         run['reason'] = reason
         run['ended'] = round(self._clock(), 3)
@@ -485,7 +541,7 @@ class SequenceRunner:
         if not m or not getattr(m, 'connected', False):
             return
         try:
-            body = {k: run.get(k) for k in ('status', 'step', 'started', 'ended', 'reason', 'by', 'via')}
+            body = {k: run.get(k) for k in ('status', 'step', 'started', 'ended', 'reason', 'warnings', 'by', 'via')}
             m.client.publish(f"mbg/sequences/{sid}/state", json.dumps(body, default=str), qos=1, retain=True)
         except Exception:  # noqa: BLE001
             pass

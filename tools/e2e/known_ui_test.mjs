@@ -10,9 +10,11 @@
 import { readFileSync } from 'fs';
 import vm from 'vm';
 import { bundledLabels, tableText, TABLE } from './template_labels.mjs';
+import { bare, build, fold, sentences, shown, spoken, templates, termsFile, termsText } from './label_terms.mjs';
 
 const UI = new URL('../../ui/', import.meta.url);
 const read = p => readFileSync(new URL(p, UI), 'utf8');
+const TERMS = JSON.parse(readFileSync(termsFile('ro'), 'utf8')), HAND = JSON.parse(readFileSync(new URL('./labels/ro.json', import.meta.url), 'utf8'));
 const DICT = { en: JSON.parse(read('languages/en.json')), ro: JSON.parse(read('languages/ro.json')) };
 const strip = { innerHTML: '', style: {}, classList: { toggle() {}, add() {}, remove() {} } };
 const ctx = {
@@ -25,7 +27,7 @@ vm.createContext(ctx);
 for (const f of ['device-state', 'template-labels', 'connform-model', 'device-view-model', 'status-model', 'app-core', 'app-dashboard', 'app-devices', 'app-fleet', 'app-dialogs', 'app-history', 'app-status', 'app-bridges', 'app-endpoints', 'app-registers', 'app-rules', 'app-settings', 'app-monitor', 'app-alarms', 'app-points', 'adddev-model', 'app-add-device'])
   vm.runInContext(read(`js/${f}.js`), ctx, { filename: f });
 vm.runInContext('this.JM = JanitzaMonitor', ctx);
-const app = lang => Object.assign(Object.create(ctx.JM.prototype), { _t: { ...DICT.en, ...DICT[lang] }, _tEn: DICT.en, _lang: lang });
+const app = lang => Object.assign(Object.create(ctx.JM.prototype), { _t: { ...DICT.en, ...DICT[lang], ...(lang === 'ro' ? { _terms: TERMS } : {}) }, _tEn: DICT.en, _lang: lang });
 
 let failed = 0, n = 0;
 const check = (name, got, want = true) => {
@@ -110,6 +112,77 @@ guard('labels', () => {
   check('another bracket, unit or sign than the dictionary\'s: the original', ['Power (+ export)', 'Power (kW)', 'Power %', '- Power', 'Power (+ charging, W)', 'Total power (+ charging)'].map(x => ro._termWord('mw.', x)), ['', '', '', '', '', '']);
   check('template-labels.js is current (node tools/e2e/template_labels.mjs --write)', tableText(l => ro._labelHas(l)) === readFileSync(TABLE, 'utf8'));
 });
+guard('what the templates say', () => {
+  const ro = app('ro'), en = app('en'), all = shown();
+  const minus = s => s.replace(/[−–—]/g, '-');
+  const signs = s => (minus(s).match(/(?<=^|[\s(])[+-](?=[\s\p{L}\d])/gu) || []).join('');
+  const nums = s => (s.match(/\d+/g) || []).join(' ');
+  const phases = s => (minus(s).match(/\b(?:IL|UL|L)[1-4](?:-?N|-L[1-4])?\b/g) || []).join(' ');
+  const WORDS = [[/\bimport/i, /import/i], [/\bexport(?!-)/i, /export/i], [/\bdischarg(?!e (?:gas|temperature|superheat|over|runs)|ed? so far)/i, /descărc|refular/i], [/\bcharg(?!er|ing point)/i, /înc[ăa]rc/i],
+    [/\bmin(imum|\.)? (?!in)/i, /minim|min\b/i], [/\bmax(imum|\.)? /i, /maxim/i], [/\breactive\b|\breaktive\b/i, /reactiv/i], [/\bapparent\b/i, /aparent/i], [/\b(?:real|active) (?:power|energy)\b/i, /activ/i],
+    [/\bvoltage\b/i, /tensi|volt/i], [/\bcurrent\b(?! (?:battery capacity|step|state|session|tariff|flicker))/i, /curen|momentan/i], [/\bnegative sequence\b/i, /inversă/], [/\bpositive sequence\b/i, /directă/], [/\bover difference\b/i, /supra/i], [/\bunder difference\b/i, /sub/i],
+    [/\beven year\b/, /an par/], [/\buneven year\b/, /an impar/], [/\bfault(?! action)/i, /defect/i], [/\bwarning/i, /avertisment/i]];
+  const wrong = [], typed = [], left = [];
+  let said = 0;
+  for (const [l, names] of all) for (const n of names) {
+    const w = ro._labelWord(l, n);
+    if (en._labelWord(l, n) !== l) wrong.push(['English changed', l]);
+    if (w === l) { if (![l, fold(l)].some(x => Object.hasOwn(HAND.labels, x)) && !ro._labelHas(l) && !Object.values(ro._CATS_GIVEN).includes(l) && !/^_/.test(l)) left.push(l); continue; }
+    said++;
+    if (signs(l) !== signs(w) || nums(l) !== nums(w) || phases(l) !== phases(w) || WORDS.some(([e, r]) => e.test(l) && !r.test(w))) wrong.push([l, w]);
+    if (ro._labelWord(l, 'my_' + n) !== l && !names.has('my_' + n)) typed.push(l);
+  }
+  check(`every name of a template keeps its signs, numbers, phases and meaning in Romanian (${said})`, wrong.slice(0, 40), []);
+  check('the same words on a measurement that somebody named are left as typed', typed.slice(0, 5), []);
+  check('and no name is left in English, but what the maker calls a register', left.slice(0, 20), []);
+  check('only the letters of the language', [...new Set(JSON.stringify([HAND, TERMS]).match(/[^\x00-\x7FăâîșțĂÂÎȘȚ°φ·√×÷Δ→↔₂₄−–—…„”’²³µ§±]/gu) || [])], []);
+  check('a name with its numbers', [['Backup current L2', 'backup_current_l2'], ['Max. value, crest factor, I L3', '_ILN_CF_MAX[2]'], ['Backup current L2', 'mine'], ['Backup current L2', 'backup_current_l3']].map(x => ro._labelWord(...x)),
+    ['Curent backup L2', 'Valoare maximă, factor de creastă, curent L3', 'Backup current L2', 'Backup current L2']);
+  check('a standard field says what it is', [ro._labelWord('L1–N RMS voltage', 'voltage_l1_n'), en._labelWord('L1–N RMS voltage', 'voltage_l1_n'), ro._labelWord('My COP', 'cop_mine')], ['Tensiune L1–N', 'L1–N RMS voltage', 'My COP']);
+  check('bits that are set, each in words; one that nobody knows leaves the text as it came',
+    [ro._valueWord('Grid overvoltage, Fan warning'), ro._valueWord('F12, Grid overvoltage'), ro._valueWord('Grid overvoltage, my pump'), ro._valueWord('a, b'), en._valueWord('Grid overvoltage, Fan warning')],
+    ['Supratensiune în rețea, Avertisment: ventilator', 'F12, Supratensiune în rețea', 'Grid overvoltage, my pump', 'a, b', 'Grid overvoltage, Fan warning']);
+  check('a sentence of a template is said, one that somebody wrote is not', [ro._saidText('Energy counters'), ro._saidText('My own note'), en._saidText('Energy counters'), ro._saidText(null)], ['Contoare de energie', 'My own note', 'Energy counters', '']);
+  check('each translated sentence is found by its English', Object.entries(HAND.texts).filter(([a, b]) => ro._saidText(a) !== b).map(x => x[0]), []);
+  const about = JSON.parse(readFileSync(new URL('./labels/about/ro.json', import.meta.url), 'utf8')), T = templates();
+  check('the description of each template and of each rule example is said in Romanian, in English as written',
+    [...T.map(t => t.description), ...T.flatMap(t => (t.rules || []).map(r => r.description))].filter(d => d && (ro._saidText(d) === d || en._saidText(d) !== d)).map(d => d.slice(0, 60)), []);
+  const parts = new Set([...spoken().texts].flatMap(sentences));
+  check('no sentence of a description is left over', Object.keys(about).filter(s => !parts.has(s)), []);
+  check('the numbers of a description are the same', Object.entries(about).filter(([a, b]) => { const d = s => (s.match(/\d{2,}/g) || []).sort().join(); return d(a) !== d(b); }).map(x => x[0].slice(0, 80)), []);
+  check('the name of a rule example', ro._labelWord('Stop charging at a SOC ceiling (MBG-controlled)', 'charge_soc_ceiling'), 'Oprește încărcarea la un SOC maxim (comandat de MBG)');
+  check('the unit in an address, only the one the server added', [{ address: '192.0.2.1:502 · unit 3', unit: 3 }, { address: 'plant · unit 3' }].map(r => [ro._addrSaid(r), en._addrSaid(r)]),
+    [['192.0.2.1:502 · unitatea 3', '192.0.2.1:502 · unit 3'], ['plant · unit 3', 'plant · unit 3']]);
+  check('a sentence with its code; one without stays', ro._codedSaid(['the scan ran out of time — it stopped', 'x'], [{ code: 'scan_deadline' }, null]), [DICT.ro['why.scan_deadline'], 'x']);
+  check('a sentence inside a sentence is said too', ro._codedSaid(['x'], [{ code: 'pv_skipped', n: 2, reasons: [{ text: 'a', code: 'pv_skip_bits' }, 'b'] }]), ['măsurători necitite la verificare: 2 (' + DICT.ro['why.pv_skip_bits'] + '; b)']);
+  const toasts = []; ro.showToast = (...a) => toasts.push(a[2]);
+  ro._toastReleasing({ id: 'r' }, [], 'a; b', false, [{ code: 'rel_left', device: 'u1', rule: 'x' }, { code: 'rel_override', device: 'u2', until: '10:00' }]);
+  ro._toastReleasing({ id: 'r' }, [], 'as the API says it');
+  check('what a rule left behind is said in the page\'s language', [/^u1 rămâne la regula x .*; u2 rămâne/.test(toasts[0]), toasts[1]], [true, 'as the API says it']);
+  check('numbers: one decimal mark per language', [ro._fixed(1234.5, 1), en._fixed(1234.5, 1), ro._endpointValue(1534, 'W'), en._endpointValue(0.25, 'A')], ['1234,5', '1234.5', '1,53 kW', '0.25 A']);
+  const files = ['status-model', ...['devices', 'diagnostics', 'endpoints', 'monitor', 'plant-wizard', 'powerquality', 'registers', 'settings', 'status'].map(x => 'app-' + x)];
+  check('no number is written past it', files.flatMap(x => (read(`js/${x}.js`).match(/^.*toFixed\([1-9]\).*$/gm) || []).filter(l => !/one = v|points|pts|%"/.test(l)).map(l => x + ': ' + l.trim().slice(0, 80))), []);
+  check('one word for a warning', Object.entries(DICT.ro).filter(([k, v]) => /avertiz[ăa]r/i.test(v) && k !== 'qa.f.iconWords').map(x => x[0]), []);
+  const made = build('ro', l => ro._labelHas(l) || Object.values(ro._CATS_GIVEN).includes(l), v => ro._termWord('vw.', v));
+  check('ui/languages/terms/ro.json is current (node tools/e2e/template_labels.mjs --write)', termsText(made.terms) === readFileSync(termsFile('ro'), 'utf8'));
+  check('no hand line is left over', made.spare, []);
+});
+guard('legends', () => {
+  const a = app('ro');
+  const cut = { 'Mode (0 Auto, 1 Cool, 4 Heat)': 'Mode', '0 off, 1 on': '', '0 selling first, 1 zero export to load, 2 zero export to CT': '', 'Current (under 6 A = pause)': 'Current (under 6 A = pause)',
+    'Limit (%, 0 = none)': 'Limit (%, 0 = none)', 'Frequency (0 = stop)': 'Frequency (0 = stop)', 'IGBT running hot (80 °C or more)': 'IGBT running hot (80 °C or more)', 'PV1 voltage': 'PV1 voltage', 'House load (1 h average)': 'House load (1 h average)' };
+  check('only a list of values is cut from a label', Object.keys(cut).map(l => a._legendCut(l)), Object.values(cut));
+  check('the page and the generator cut the same', [...shown().keys()].filter(l => a._legendCut(l) !== bare(l)), []);
+  check('no name is half of another', Object.keys(TERMS.labels).filter(l => /\(under\)/.test(l)), []);
+});
+guard('categories', () => {
+  const ro = app('ro'), en = app('en'), cats = templates().find(t => t.id === 'janitza_umg512_pro').categories;
+  check('each label the template gives in Romanian is known', Object.entries(ro._CATS_GIVEN).filter(([k, l]) => cats[k]?.label !== l), []);
+  check('a category in each language', ['current_phase', 'quality_crest_factor', 'power_active', 'voltage_line_neutral'].map(k => [ro._catName(k, cats[k].label), en._catName(k, cats[k].label)]),
+    [['Pe fază', 'Per phase'], ['Factor de creastă', 'Crest factor'], ['Activă P (W)', 'Active P (W)'], ['Linie-Neutru (L-N)', 'Line–neutral (L-N)']]);
+  check('no Romanian word is left on the English page', Object.entries(cats).map(([k, c]) => en._catName(k, c.label)).filter(l => /linie|faz|suma|secven|activa|aparen|distorsi|cresta|varf|valori|altele|simetrie|inter?armonice|transformator/i.test(l)), []);
+  check('a label somebody gave stays', [en._catName('current_phase', 'Atelier'), ro._catName('mine', 'Per faza')], ['Atelier', 'Per faza']);
+});
 guard('rules', () => {
   const a = app('ro');
   check('what a rule decided is said in words; an unknown one as the API gives it', [a._ruleAct('idle'), a._ruleAct('mystery'), a._ruleWhy('PV — read-back already matches, nothing to send')],
@@ -163,7 +236,7 @@ guard('alarm texts', () => {
   const say = (key, message, x = {}) => a._alarmText({ key, message, ...x });
   check('a known alarm is said in the page\'s language', [say('alarm:s1:alarm_low_battery', 'Sensor battery low: Warning'), say('archive:janitza', 'janitza: 2 rows of the archive were refused by InfluxDB'),
     say('thr:em1:19000', 'Frequency = 51 Hz — above danger limit 50.5 Hz'), say('dev:em1:down', 'down — connection refused by 10.0.0.9: x', { device: 'em1' })],
-    ['Bateria senzorului este slabă', 'janitza: InfluxDB a refuzat 2 rânduri din arhivă. Verificați arhiva.', 'Frecvență = 51 Hz, peste limita de 50.5 Hz', `nu răspunde — ${DICT.ro['why.refused'].replace('{where}', '10.0.0.9')}`]);
+    ['Bateria senzorului este slabă', 'janitza: InfluxDB a refuzat 2 rânduri din arhivă. Verificați arhiva.', 'Frecvență = 51 Hz, peste limita de 50,5 Hz', `nu răspunde — ${DICT.ro['why.refused'].replace('{where}', '10.0.0.9')}`]);
   check('one not known is shown as it came', [say('svc:x', 'whatever: Warning'), say('buffer', 'something new')], ['whatever: Warning', 'something new']);
   check('and in English it reads as English', app('en')._alarmText({ key: 'buffer', message: 'store-and-forward buffer 9 points exceeds 5' }), '9 points wait to be written, over the limit of 5');
 });
@@ -265,5 +338,28 @@ guard('add device', () => {
   check('the check takes the timeout of the device that reads the bus before it asks', M.knownLine(conn, holder({})), { holder: 'em1', line: { timeout: 1 } });
   check('nothing to take: same values, another bus, a device not connected', [M.knownLine({ ...conn, timeout: 1 }, holder({})), M.knownLine({ ...conn, port: 4197 }, holder({})), M.knownLine(conn, holder({ connected: false }))], [null, null, null]);
 });
+// the words of the templates come after the first numbers (app-core.js _termsLate)
+for (const [name, answer, want] of [
+  ['they come: the page is drawn once more', { ok: true, json: async () => TERMS }, [1, 'Curent backup L2']],
+  ['they do not come: nothing is drawn, the names stay English', { ok: false }, [0, 'Backup current L2']],
+  ['the gateway does not answer: the same', null, [0, 'Backup current L2']]]) {
+  const a = app('ro'); let drawn = 0;
+  a._t = { ...DICT.en, ...DICT.ro, _hasTerms: true }; a._langSeq = 1; a._stSave = () => {};
+  Object.assign(ctx.document, { querySelector: () => null, addEventListener() {}, removeEventListener() {} });
+  a._fetchT = async url => { if (!answer) throw new Error('away'); if (url !== '/api/languages/ro/terms') throw new Error(url); return answer; };
+  a._namesAgain = async () => { drawn++; }; a._onPage = w => w.includes('Backup current L2');
+  a._termsWatch();
+  a._labelWord('Backup current L2', 'backup_current_l2');
+  await a._termsLate(); await a._termsLate();
+  check(`the template words: ${name}`, [drawn, a._labelWord('Backup current L2', 'backup_current_l2')], want);
+}
+{
+  const a = app('ro'); let drawn = 0;
+  a._t = { ...DICT.en, ...DICT.ro, _hasTerms: true }; a._langSeq = 1; a._stSave = () => {};
+  a._fetchT = async () => ({ ok: true, json: async () => TERMS }); a._namesAgain = async () => { drawn++; }; a._onPage = w => w.includes('Backup current L2');
+  a._termsWatch(); a._labelWord('My pump', 'x');
+  await a._termsLate();
+  check('the template words: nothing on screen changes with them, nothing is drawn', drawn, 0);
+}
 console.log(`${n - failed}/${n}`);
 process.exit(failed ? 1 : 0);

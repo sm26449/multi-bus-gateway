@@ -91,7 +91,7 @@ def test_a_coil_takes_only_on_or_off():
 
 def test_a_reason_the_gateway_gave_is_shown():
     js = _js("app-registers.js")
-    for name in ("queryRegisterNow", "queryRegister"):
+    for name in ("_queryRegisterNow", "queryRegister"):
         assert "this._respError(response, data)" in _method(js, name)
     assert "'Query failed'" not in js
     assert "loadErrors[k]" in _js("app-templates.js")

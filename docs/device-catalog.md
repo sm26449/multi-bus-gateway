@@ -2963,9 +2963,11 @@ The addresses are only row numbers; what is read is the topic.
 
 ## Seplos BMS V2 pack (ASCII protocol, read-only)
 
-**id** `seplos_bms_v2` · **vendor** Seplos · **model** BMS V2 · **version** 0.1.0 · **registers** 107
+**id** `seplos_bms_v2` · **vendor** Seplos · **model** BMS V2 · **version** 0.1.1 · **registers** 107
 
+- **Preview, untested:** made from published register maps, not yet tried on a device
 - **Transport:** Seplos V2 ASCII protocol (read-only; poll or listen) — rows read the driver's fixed virtual input map · byte order **big-endian, high word first (ABCD)**
+- **Source / provenance:** Seplos 'BMS communication protocol V2.0' (RS485, ASCII): commands 0x42, 0x44 and 0x51, and the community decoders built on it.
 
 > One Seplos V2 battery pack read over its RS485 ASCII protocol (CID1 0x46), protocol seplos_v2 (a serial port on this host) or seplos_v2-tcp (a serial bridge's raw TCP port). READ-ONLY: the driver only encodes the read commands 0x42 (telemetry), 0x44 (alarms) and 0x51 (identity); nothing on the pack can be changed. NOT YET VERIFIED ON HARDWARE — built from the published V2.0 protocol; the bench confirms or corrects it. Set unit_id to the pack address (ADR, the pack's DIP switch). connection.mode: poll (the gateway is the master and asks this pack) or listen (passive: it decodes a master pack's exchanges and never transmits). NEVER POLL A BUS WHERE A MASTER PACK ALREADY POLLS (the inter-pack bus of a multi-pack bank): listen there. Rows read the driver's fixed virtual map, so one template serves 15- and 16-cell packs; a value the pack does not report stays absent. Field names follow seplos_bms_v3_rtu_tap wherever the meaning is the same, so dashboards carry over.
 

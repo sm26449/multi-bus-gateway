@@ -14,6 +14,7 @@
 import json
 from types import SimpleNamespace
 
+from multibus.core import why
 from tests.bus.test_bus_scan import _wait
 from tests.bus.test_bus_scan_review import _serial_holder, _serial_scan
 from tests.devices.test_devices_api import needs_tc
@@ -35,6 +36,10 @@ def test_a_shared_scan_says_how_much_it_slows_the_bus(tmp_path, slave, monkeypat
         assert d["slow"]["devices"] == ["rs1"] and d["slow"]["per_read_s"] == 1.3
         assert d["slow"]["reads_per_cycle"] >= 1 and d["slow"]["rules"] == []
         assert any("may wait up to 1.3 s" in w for w in d["warnings"]), d
+        # each sentence with its code beside it, for a page in another language (QA-S-22)
+        assert [c and c["code"] for c in d["warning_codes"]].count("scan_slow") == 1, d
+        assert [why.TEXTS[c["code"]].format(**c) for c in d["warning_codes"] if c] == \
+            [w for w, c in zip(d["warnings"], d["warning_codes"]) if c]
         _wait(client, d["job"])
     finally:
         running.disconnect()

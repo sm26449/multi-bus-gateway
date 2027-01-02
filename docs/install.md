@@ -62,7 +62,7 @@ can also write your own with `nano .env` (the broker refuses the placeholder). T
 `GF_SECURITY_ADMIN_PASSWORD`, the broker's `MQTT_PASSWORD`, both readable in `.env`.
 
 This is the newest release. To stay on one, put `MBG_VERSION=<version>` in `.env` — a version
-(`3.120.0`) or a minor line (`3.120`); this page describes the newest, an older one may start
+(`3.120.1`) or a minor line (`3.120`); this page describes the newest, an older one may start
 differently.
 
 The banner in the log reads `FIRST RUN — generated admin credentials (shown
@@ -121,9 +121,8 @@ They then start only with `docker compose --profile extras up -d`. Deleting
 the service blocks from your copy of `docker-compose.yml` works too.
 
 **ESP boards** (flashing from the browser, the node list) are the separate project
-[multi-bus-gateway-esphome](https://github.com/sm26449/multi-bus-gateway-esphome), which brings its own ESPHome build engine. Run it behind the same host name (e.g. under `/nodes`, with the
-proxy asking `/api/auth/forward` so the gateway's login covers it) and set
-`ui.nodes_url` (or a `modules:` entry) to list it in Settings → Modules.
+[multi-bus-gateway-esphome](https://github.com/sm26449/multi-bus-gateway-esphome), which brings its own ESPHome build engine.
+`docker-compose.esp.yml` starts it next to the gateway: section J.
 
 **Connection settings** (Modbus, MQTT, InfluxDB) are made in the UI and
 persisted to `config/config.yaml`, applied without a restart. The `.env`
@@ -501,6 +500,72 @@ clock check*: the same address, or `ntp` for the service above. The gateway asks
 it every 15 minutes; *Status → Gateway → Clock* shows the difference, and Status
 warns when it is over 2 seconds or when nobody has answered for an hour. Empty
 turns it off.
+
+---
+
+## J. ESP nodes: boards installed from the browser
+
+Optional. One more file, `docker-compose.esp.yml`, adds the page that installs ESP32 and ESP8266 boards from the
+browser, names their inputs and outputs, and updates them over the network. It is a separate open project with its own
+versions; [its README](https://github.com/sm26449/multi-bus-gateway-esphome#what-was-tested-and-what-was-not) says which
+boards were tried on a real one. You need the gateway with its login on (the default), Chrome or Edge for the USB steps,
+and several GB of disk: the first build downloads a toolchain.
+
+**Without a clone** (you downloaded only the three files of the quick start), fetch the files this section uses first, in
+the gateway's folder:
+
+```bash
+for f in docker-compose.esp.yml esp/broker-accounts.sh esp/traefik/nodes.yml esp/traefik/tls.yml.example; do
+  curl -fsSL --create-dirs "https://raw.githubusercontent.com/sm26449/multi-bus-gateway/main/$f" -o "$f" || echo "NOT downloaded: $f"
+done
+mkdir -p esp/certs
+```
+
+**1. Secrets and settings.** In the gateway's folder; running it twice changes nothing:
+
+```bash
+for v in ESP_COMPILER_TOKEN ESP_PROXY_SECRET ESP_MQTT_PASSWORD ESP_NODE_MQTT_PASSWORD; do
+  grep -q "^$v=." .env || { sed -i "/^#* *$v=/d" .env; echo "$v=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')" >> .env; }
+done
+grep -q '^COMPOSE_FILE=' .env || echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.esp.yml' >> .env
+```
+
+Then set by hand in `.env`:
+
+- `ESP_NODE_MQTT_HOST`: the address the boards reach the broker at, this machine's on your network. It is built into
+  every board, so give the machine a fixed address first. `STACK_BIND=127.0.0.1` would hide the broker from them.
+- **No HTTPS proxy of your own:** `COMPOSE_PROFILES=esp-proxy` and `GATEWAY_HOST`, the name you open the gateway at.
+  It must resolve to this machine.
+- **A proxy of your own** (section G): add the `/nodes` route from `esp/traefik/nodes.yml`, or the one for
+  [Caddy](https://github.com/sm26449/multi-bus-gateway-esphome/blob/main/docs/reverse-proxy.md), and give the proxy the
+  value of `ESP_PROXY_SECRET`.
+
+If you already use `COMPOSE_FILE` or `COMPOSE_PROFILES`, add to them (`:` between files, `,` between profiles).
+
+**2. Start.** The gateway and the page start together from now on:
+
+```bash
+docker compose pull
+docker compose up -d
+docker compose ps
+```
+
+The bundled broker restarts once. It makes two accounts, `mbg-esphome` for the page and `mbg-node` for the boards, and
+limits them to `mbg/nodes/`: the boards' password can be read from any board. Every other account keeps its access; one
+you add later with `mosquitto_passwd` gets it at the broker's next restart. A broker of your own needs
+[the two accounts and their limits](https://github.com/sm26449/multi-bus-gateway-esphome/blob/main/examples/mosquitto/acl.example)
+made by hand, and `ESP_MQTT_HOST`.
+
+**3. Open** `https://<your gateway's name>/nodes/` and log in as in the gateway. The certificate of `esp-proxy` is
+self-signed until you give it yours (`esp/traefik/tls.yml.example`), so the browser warns. In the gateway, set
+**Settings → Security → ESP nodes service** to `/nodes/`: the page is then listed in Settings → Modules.
+
+**4. Send boards to the gateway** as devices: make a service token (Settings → Security → Service tokens, role admin), put
+it in `.env` as `ESP_MBG_TOKEN` and run `docker compose up -d` again.
+
+**Keep it closed.** Port 8090 is never published, and `ESP_PROXY_SECRET` stays between the proxy and the page: with it,
+whoever reaches that port is an administrator. Turning the gateway's login off would open the page too; `esp-proxy` does
+not start then. Only port 8091 is open, for the boards' updates, at random addresses that live 15 minutes.
 
 ---
 

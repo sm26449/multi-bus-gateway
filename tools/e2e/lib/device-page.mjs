@@ -81,6 +81,8 @@ export async function openDeviceEditor(page, item) {
 
 // the Edit modal: show a section (model | connection | polling | identity | outputs)
 export async function editorSection(page, sec) {
+  // the modal itself: with an editing bar on the page already, that one answered the wait for an editor
+  await page.waitForFunction(s => [`devEditTab-${s}`, 'devEditRailSel'].some(id => document.getElementById(id)?.offsetWidth), sec);
   if (await page.locator(`#devEditTab-${sec}`).isVisible()) await page.click(`#devEditTab-${sec}`);
   else await page.selectOption('#devEditRailSel', sec);
   await page.waitForSelector(`#devEditPanel-${sec}:not([hidden])`);

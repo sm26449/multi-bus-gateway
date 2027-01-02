@@ -27,6 +27,7 @@ class Candidate:
     prio: int
     value: Optional[float]
     forced: bool = False
+    param: str = ''                                # the parameter ``value`` is of
 
 
 def winner(cands: List[Candidate], combine: str) -> Optional[Candidate]:
@@ -67,6 +68,9 @@ class ChannelState:
         # decided. None = never stamped here (new, loaded, or a partner's copy)
         # — it never equals a captured number, so the hold is asked.
         self.seq: Optional[int] = None
+        # what a write that is going out now would leave; on disk before its first frame, so a
+        # process that dies in between knows it does not know (CMD-CHAN-2)
+        self.pending: Optional[bool] = None
 
     def starts_last_h(self, now: float) -> int:
         while self.starts and now - self.starts[0] >= 3600:
@@ -113,10 +117,7 @@ class ChannelState:
         if turns_on is None or self.on is not None:
             return False
         self.on = turns_on
-        if turns_on:
-            self.on_since = now
-        else:
-            self.off_since = now
+        self.on_since, self.off_since = (now, None) if turns_on else (None, now)
         return True
 
     def found_stopped(self, since: float) -> bool:
@@ -151,12 +152,23 @@ class ChannelState:
         self.on = turns_on
         self.by_itself, self.ran_since = False, None
 
+    def note_unsure(self, turns_on: Optional[bool], now: float) -> None:
+        """A write that may or may not have arrived (CMD-CHAN-1). A start is taken for one: it counts.
+        A stop is taken for one as if it had been read back: the next start waits and counts, and a
+        device that reads on afterwards has run all along (``found_running``)."""
+        if turns_on is False and (self.on is True or self.by_itself):
+            self.found_stopped(now)
+            self.off_since = self.last_write = now
+        else:
+            self.note(turns_on, now)
+
     # ── to a partner gateway (high availability): the monotonic clock is this
     #    process's own, so instants travel as ages (seconds before `now`) ──
     def export_mirror(self, now: float) -> Dict[str, Any]:
         age = (lambda t: None if t is None else now - t)
         return {'on': self.on, 'on_since': age(self.on_since), 'off_since': age(self.off_since),
                 'last_write': age(self.last_write), 'by_itself': self.by_itself, 'ran_since': age(self.ran_since),
+                'pending': self.pending,
                 # a copy first: a writer thread may stamp the channel meanwhile
                 'starts': [now - t for t in list(self.starts)]}
 
@@ -168,6 +180,8 @@ class ChannelState:
         c.on_since, c.off_since, c.last_write = at(d.get('on_since')), at(d.get('off_since')), at(d.get('last_write'))
         c.by_itself, c.ran_since = c.on is False and d.get('by_itself') is True, at(d.get('ran_since'))
         c.starts = deque(now - float(a) for a in (d.get('starts') or []))
+        if d.get('pending') in (True, False):
+            c.note_unsure(d['pending'], now)             # nobody told how that write ended
         return c
 
     def snapshot(self, now: float) -> Dict[str, Any]:

@@ -38,6 +38,11 @@ class FrameValueError(ValueError):
     bits can hold. The encoder would otherwise mask it into a DIFFERENT number (WK7-SAFE-3)."""
 
 
+# a limit the inverter obeys is rounded to the safe side: a maximum down, the lowest discharge voltage up
+_INWARD = {"charge_current_limit": -1, "discharge_current_limit": -1, "charge_voltage_limit": -1,
+           "discharge_voltage_limit": 1}
+
+
 def encode_value(buf: bytearray, row: Any, value: Any) -> None:
     """Place one canonical ``value`` into ``buf`` for ``row`` — the inverse of the decode
     pipeline: apply the row's scale (a divisor on read → a multiplier on write), then
@@ -60,10 +65,17 @@ def encode_value(buf: bytearray, row: Any, value: Any) -> None:
     if not math.isfinite(number):
         raise FrameValueError(f"{name}: {value!r} is not finite")
     raw = value - offset
+    inward = _INWARD.get(name)
     if dt.startswith("float"):
         encode_signal(buf, row, raw * scale if scale else raw)
         return
-    if scale:
+    if inward:
+        # to the frame's own unit, and never past the limit: 20.06 A in tenths is 20.0, not 20.1. The
+        # small allowance is for 56.3 × 10, which is 562.9999… in binary
+        exact = raw * (scale or 1)
+        up = (inward > 0) != ((scale or 1) < 0)
+        raw = math.ceil(exact - 1e-6) if up else math.floor(exact + 1e-6)
+    elif scale:
         raw = round(raw * scale)
     raw = int(raw)
     bits = int(_get(row, "bit_length"))

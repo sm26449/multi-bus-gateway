@@ -1077,8 +1077,12 @@ class EndpointService:
                     # judged against the map its units will write by (EP-SAFE-1)
                     _ctpl = _commands_template(g if g.get('connection') or g.get('sources') else payload, gt)
                     # (the installation's bindings are those of a group that names none)
+                    # what is stored was accepted for the map it had: a new group, or another map, is judged (EP-SAFE-2)
+                    _was = None if sg is None else _commands_template(
+                        sg if sg.get('connection') or sg.get('sources') else prev or {}, str(sg.get('template', '') or stored_template))
                     validate_commands(g.get('commands') or payload.get('commands'), errors, prefix=w + '.', tpl=_ctpl,
-                                      stored=(sg or {}).get('commands') or (prev or {}).get('commands'))
+                                      stored=(sg.get('commands') or (prev or {}).get('commands'))
+                                      if sg is not None and _was is _ctpl else None)
                     validate_channels(g.get('channels'), errors, prefix=w + '.', tpl=_ctpl,
                                       stored=(sg or {}).get('channels'),
                                       units=[u['id'] for u in (gunits or []) if isinstance(u, dict) and u.get('id')],
@@ -1089,7 +1093,8 @@ class EndpointService:
             _flat_tpl = _commands_template(payload, template_id)
             validate_commands(payload.get('commands'), errors,
                               tpl=_flat_tpl,
-                              stored=(prev or {}).get('commands'))
+                              stored=(prev or {}).get('commands')
+                              if prev and _commands_template(prev, str(prev.get('template', '') or '').strip()) is _flat_tpl else None)
             # an installation without groups: its units' channel overrides live on
             # it, as their bindings do (CR2-4)
             validate_channels(payload.get('channels'), errors,

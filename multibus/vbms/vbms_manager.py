@@ -423,8 +423,9 @@ class VbmsManager:
             if v is None:
                 p.not_read.append(field)
         # a pack's own limit: the lowest of its mapped readings, and none at all unless every
-        # one of them is there and is a number — absent means 0 (``derate``), and is said
-        p.update({k: min(vs) for k, vs in limits.items() if None not in vs})
+        # one of them is there and is a number — absent means 0 (``derate``), and is said. One that
+        # reads 0 is a "no" whatever the others say
+        p.update({k: 0.0 if 0 in vs else min(vs) for k, vs in limits.items() if 0 in vs or None not in vs})
         for f in pm.faults:
             v = self.read_value(dev, f)
             if v is None:
@@ -463,6 +464,14 @@ class VbmsManager:
             self._persist()
         return state, [by_dev[d] for d in admitted], now
 
+    @staticmethod
+    def _vetoes(by_dev: Dict[str, Dict[str, Any]], admitted: List[Dict[str, Any]]) -> Dict[str, List[str]]:
+        """``{limit: [packs]}``: packs that are not counted and still say "0 A". A pack that lost another
+        of its readings is not known to have left the bus, so its "no" stands (ADR-0097, amended)."""
+        out = {field: [d for d, p in by_dev.items() if p.get(key) == 0 and not any(p is a for a in admitted)]
+               for field, key in CURRENT_LIMITS}
+        return {f: ds for f, ds in out.items() if ds}
+
     def _compose(self, inst: VbmsInstance, by_dev: Dict[str, Dict[str, Any]],
                  admitted: List[Dict[str, Any]], data_state: str = "ok") -> Dict[str, Any]:
         """Measured fields of the ADMITTED packs + the resolved (clamped, fresh-or-floor)
@@ -476,6 +485,7 @@ class VbmsManager:
             control.update(_NO_FLOW)
         else:
             derate(control, admitted, len(inst.packs), inst.pack_limits)
+            control.update({f: 0 for f in self._vetoes(by_dev, admitted) if control.get(f) is not None})
         measured = aggregate_bank([{k: v for k, v in p.items() if k not in _FLAGS}
                                    for p in admitted])
         for field in _FLAGS:
@@ -530,6 +540,7 @@ class VbmsManager:
         ``transmitting`` (whole sets reach the CAN interface; whether the inverter took them is not
         known), ``last_error`` (why the last cycle sent nothing — also after the executor ended) and
         ``limits_missing`` (packs whose own mapped limit is absent: that side is held at 0) and
+        ``limits_vetoed`` (packs not counted that still say 0 A: that side is 0 for the bank too) and
         ``left_out`` (packs that may not be counted, each with every reason) and ``temps_missing`` (those
         of them that do not give a temperature sent to the inverter)."""
         rt = inst.runtime
@@ -544,6 +555,7 @@ class VbmsManager:
                                      and ago <= max(LOST_AFTER_S, 3 * inst.period_s)),
                 "sent_ago_s": ago, "last_error": error,
                 "limits_missing": {f: ds for f, ds in missing.items() if ds},
+                "limits_vetoed": VbmsManager._vetoes(by_dev, admitted),
                 "left_out": {d: why for d in inst.packs for why in [inst.left_out(by_dev[d])] if why},
                 "temps_missing": {d: gone for d in inst.packs if by_dev[d]
                                   for gone in [inst.missing_temps(by_dev[d])] if gone}}
@@ -793,5 +805,5 @@ class VbmsManager:
                         "packs": [p for p in packs if isinstance(p, str)] if isinstance(packs, list) else [],
                         "packs_live": 0, "admission": {}, "min_packs": None, "data_state": "silent",
                         "transmitting": False, "sent_ago_s": None, "last_error": None,
-                        "limits_missing": {}, "temps_missing": {}, "left_out": {}, "not_built": why}
+                        "limits_missing": {}, "limits_vetoed": {}, "temps_missing": {}, "left_out": {}, "not_built": why}
         return out

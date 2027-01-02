@@ -3,7 +3,7 @@
 🇬🇧 **English** | [🇷🇴 Română](README.ro.md)
 
 [![Release](https://img.shields.io/github/v/release/sm26449/multi-bus-gateway?sort=semver)](https://github.com/sm26449/multi-bus-gateway/releases)
-[![Container](https://img.shields.io/badge/container-ghcr.io-2496ED?logo=docker&logoColor=white)](https://github.com/sm26449/multi-bus-gateway/pkgs/container/multi-bus-gateway)
+[![Container](https://img.shields.io/badge/container-ghcr.io-2496ED?logo=docker&logoColor=white)](https://github.com/sm26449/multi-bus-gateway/releases/latest)
 ![Modbus → MQTT](https://img.shields.io/badge/Modbus-MQTT-6f42c1)
 ![Home Assistant](https://img.shields.io/badge/Home%20Assistant-autodiscovery-41BDF5?logo=homeassistant&logoColor=white)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
@@ -85,9 +85,9 @@ same job in software you own and can extend — on hardware you already have,
 or on a ~€50 Raspberry Pi with a USB/HAT RS-485 adapter, DIN-rail-mountable
 all the same. No vendor lock-in, no per-box cost.
 
-- ⚡ **Configurable sub-second polling** — tunable per poll-group with no
-  fixed floor (we run 250 ms on the realtime group); fixed-function
-  gateways typically stop at ~5 s.
+- ⚡ **Configurable sub-second polling** — per poll-group, from 50 ms up (we
+  run 250 ms on the realtime group). What a device really gives depends on
+  its line and its map; the device page shows the time a sweep takes.
 - ♾️ **No device / value caps** — bounded only by your host.
 - 🪞 **Virtual meters** — a read-only gateway can't re-serve data as
   emulated devices; this one can.
@@ -362,6 +362,12 @@ value can mislead a control loop):
 | `sentinel` | **SunSpec N/A**: float→NaN, int16→0x8000, uint16→0xFFFF… | sentinel-aware consumers |
 | `hold` | last value up to `max_hold_s`, then like `fail` | tolerant displays |
 
+One exception: a **cumulative energy counter** of a redundant meter stays at its
+last value for as long as its source is away, under every policy and without
+the `max_hold_s` limit. It is still true ("delivered so far") and does not jump
+to another meter's total, but it is not moving: do not bill from it while the
+source is down.
+
 Sums take the quality of their **worst** member — never partial totals.
 Optionally, the **in-band quality block at 61440** puts the data quality on
 the Modbus connection itself ([spec](docs/virtual-meter-spec.md)).
@@ -402,7 +408,7 @@ from the first boot) and InfluxDB self-configures. Want minimal?
 `docker compose up -d multi-bus-gateway mosquitto`. Your own broker or
 Influx? Repoint the gateway from the UI whenever you like — the bundled
 ones are ordinary containers. Pin a release with `MBG_VERSION=<version>`
-(e.g. `3.120.0`) in `.env`; every install path in detail: [docs/install.md](docs/install.md),
+(e.g. `3.120.1`) in `.env`; every install path in detail: [docs/install.md](docs/install.md),
 day-two operations: [docs/operations.md](docs/operations.md). One page each:
 [what an alarm means](docs/alarms.md) · [the disk is full](docs/disk-full.md) ·
 [replacing a broken device](docs/replace-device.md) · [handing over a site](docs/handover.md).
@@ -437,7 +443,7 @@ With compose the same image is the default: `docker-compose.yml` names
 `ghcr.io/sm26449/multi-bus-gateway:${MBG_VERSION:-latest}`, so
 
 ```bash
-sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.120.0' >> .env
+sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.120.1' >> .env
 docker compose pull && docker compose up -d
 ```
 
@@ -573,7 +579,7 @@ multi-bus-gateway/
 ├── mosquitto/config/          # Bundled broker config
 ├── serial-bridge/             # ser2net companion (rtu-bridge profile)
 ├── scripts/                   # Access to serial ports
-├── Dockerfile · docker-compose.yml · docker-compose.external-network.yml
+├── Dockerfile · docker-compose.yml · docker-compose.external-network.yml · docker-compose.esp.yml
 └── CHANGELOG.md
 ```
 
@@ -631,7 +637,9 @@ release since is in the [changelog](CHANGELOG.md).
 ## Authors
 
 Built by **Stefan Maldaianu** ([stefan@multibus.dev](mailto:stefan@multibus.dev)),
-with development assistance from Claude (Anthropic).
+with development assistance from Claude (Anthropic). The code, the control logic and the
+interface were also audited by Codex (OpenAI) and DeepSeek; what they found and we could
+confirm is corrected in the releases.
 
 ## License
 
@@ -647,8 +655,9 @@ source code** available to those users, under the same license. Full terms in
 [LICENSE](LICENSE) · <https://www.gnu.org/licenses/agpl-3.0.html>
 
 The bundled device register maps are factual interoperability data
-transcribed from each manufacturer's publicly available Modbus
-documentation — provenance and licensing position in
+transcribed from the manufacturers' publicly available Modbus documentation
+or, where there is none, from community implementations; each map names its
+sources — provenance and licensing position in
 [docs/VENDOR-DATA.md](docs/VENDOR-DATA.md).
 
 ---

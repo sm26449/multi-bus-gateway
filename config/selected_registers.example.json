@@ -1717,7 +1717,7 @@
             "address": 4009,
             "name": "_PHASE_SEQ",
             "description": "Rotation field: 1=right, 0=none, -1=left",
-            "label": "Secventa Faze",
+            "label": "Phase sequence",
             "unit": "",
             "data_type": "float",
             "poll_group": "slow",

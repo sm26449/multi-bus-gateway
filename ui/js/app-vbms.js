@@ -68,9 +68,10 @@ Object.assign(JanitzaMonitor.prototype, {
         // a pack that answers and still may not be counted; one that is simply silent is said below
         const out = Object.entries(s.left_out || {}).filter(([, why]) => why.some(w => w.why !== 'not_read' || !w.fields.includes('soc')));
         if (s.running && s.data_state !== 'ok' && out.length) return { dot: 'var(--warning,#b7791f)', pill: 'warn', text: t('vbms.status.armedLeftOut', 'Armed · a pack is left out'), tip: out.map(([d, why]) => `${d}: ${this._vbmsWhyOut(why)}`).join('; ') };
-        const missing = Object.entries(s.limits_missing || {});
+        const missing = Object.entries(s.limits_missing || {}), vetoed = Object.entries(s.limits_vetoed || {});
+        const side = f => (f === 'charge_current_limit' ? t('vbms.sideCharge', 'charge') : t('vbms.sideDischarge', 'discharge'));
+        if (s.running && s.data_state === 'ok' && vetoed.length) return { dot: 'var(--warning,#b7791f)', pill: 'warn', text: t('vbms.status.armedVeto', 'Armed · a pack allows no current'), tip: t('vbms.status.armedVetoTip', 'A pack that is not counted now still says 0 A, so that limit is sent as 0: {packs}', { packs: vetoed.map(([f, ds]) => `${side(f)}: ${ds.join(', ')}`).join('; ') }) };
         if (s.running && s.data_state === 'ok' && missing.length) {
-            const side = f => (f === 'charge_current_limit' ? t('vbms.sideCharge', 'charge') : t('vbms.sideDischarge', 'discharge'));
             return { dot: 'var(--warning,#b7791f)', pill: 'warn', text: t('vbms.status.armedNoLimit', 'Armed · a pack gives no limit'), tip: t('vbms.status.armedNoLimitTip', 'A battery pack that should give its current limit gives none now, so that limit is sent as 0: {packs}', { packs: missing.map(([f, ds]) => `${side(f)}: ${ds.join(', ')}`).join('; ') }) };
         }
         // armed and running, but the bank cannot be vouched for (too few live packs): it is
@@ -220,30 +221,32 @@ Object.assign(JanitzaMonitor.prototype, {
         const limit = { ccl: 'charge_current_limit', dcl: 'discharge_current_limit' };
         const sent = k => (silent ? null : limit[k] ? (pv.control || {})[limit[k]] : (pv.sends || {})[(pv.sent_as || {})[k] || k]);
         const ctl = k => (silent ? null : pv.control[k]);
-        const short = v => (typeof v === 'number' && !Number.isInteger(v) ? String(+v.toFixed(3)) : String(v));     // 25.850000000000023
+        // the number in the page's language, with the unit of its field: both the pack's keys and the sent ones
+        const unit = k => (/^(soc|soh)$/.test(k) ? '%' : /current|^[cd]cl$/.test(k) ? 'A' : /voltage|^cell_v_/.test(k) ? 'V' : /temp/.test(k) ? '°C' : /capacity/.test(k) ? 'Ah' : '');
+        const short = (v, k) => (typeof v !== 'number' ? this._valueWord(v) : v.toLocaleString(this._loc(), { maximumFractionDigits: 3 }) + (unit(k) && ' ' + unit(k)));
         const head = `<tr><th style="text-align:left;">${this._esc(t('vbms.pvField', 'Field'))}</th>`
             + packs.map(p => `<th style="text-align:right;">${this._esc(p.id)}${p.eligible ? '' : ' ⚠'}</th>`).join('')
             + `<th style="text-align:right;">${this._esc(idle ? t('vbms.pvWould', 'Would send') : t('vbms.pvSends', 'Sends'))}</th></tr>`;
         const rows = keys.map(k => `<tr><td><code>${this._esc(k)}</code></td>`
-            + packs.map(p => `<td style="text-align:right;">${p.values && p.values[k] != null ? this._esc(short(p.values[k])) : '—'}</td>`).join('')
-            + `<td style="text-align:right;"><strong>${sent(k) != null ? this._esc(String(sent(k))) : '—'}</strong></td></tr>`).join('')
+            + packs.map(p => `<td style="text-align:right;">${p.values && p.values[k] != null ? this._esc(short(p.values[k], k)) : '—'}</td>`).join('')
+            + `<td style="text-align:right;"><strong>${sent(k) != null ? this._esc(short(sent(k), k)) : '—'}</strong></td></tr>`).join('')
             // the control fields have no pack column: they come from the EMS / the floor, and
             // they are what the inverter obeys — shown, not left out
             + Object.keys(pv.control || {}).map(k => `<tr><td><code>${this._esc(k)}</code></td>`
                 + packs.map(() => '<td style="text-align:right;">·</td>').join('')
-                + `<td style="text-align:right;"><strong>${ctl(k) != null ? this._esc(String(ctl(k))) : '—'}</strong></td></tr>`).join('');
+                + `<td style="text-align:right;"><strong>${ctl(k) != null ? this._esc(short(ctl(k), k)) : '—'}</strong></td></tr>`).join('');
         const packNote = t('vbms.pvLive', '{live} of {total} packs live', { live: pv.packs_live, total: pv.packs_total });
         let cross = '';
         const xc = pv.inverter_check;
         if (xc) {
-            const cell = (c, unit) => `${c.sent != null ? this._esc(String(c.sent)) : '—'}${unit} → ${c.received != null ? this._esc(String(c.received)) : '—'}${unit} ${c.received == null ? '' : (c.match ? '✓' : '⚠')}`;
-            cross = `<p class="field-hint" style="margin-bottom:4px;">${this._esc(t('vbms.feeds', 'Feeds'))} <code>${this._esc(xc.inverter)}</code> — ${this._esc(t('vbms.pvSent', 'we send → it reads'))}: SOC ${cell(xc.soc, '%')} · V ${cell(xc.voltage, '')}</p>`;
+            const cell = (c, unit) => `${c.sent != null ? this._esc(short(c.sent, unit)) : '—'} → ${c.received != null ? this._esc(short(c.received, unit)) : '—'} ${c.received == null ? '' : (c.match ? '✓' : '⚠')}`;
+            cross = `<p class="field-hint" style="margin-bottom:4px;">${this._esc(t('vbms.feeds', 'Feeds'))} <code>${this._esc(xc.inverter)}</code> — ${this._esc(t('vbms.pvSent', 'we send → it reads'))}: SOC ${cell(xc.soc, 'soc')} · V ${cell(xc.voltage, 'voltage')}</p>`;
         }
         const line = text => `<p class="field-hint" data-vbms-gap><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(text)}</p>`;
         const gaps = packs.map(p => ((p.left_out || []).length ? line(t('vbms.pvLeftOut', '{pack} is not counted: {why}', { pack: p.id, why: this._vbmsWhyOut(p.left_out) })) : '')
             + ((p.not_read || []).length ? line(t('vbms.pvNotRead', 'Not read from {pack}: {fields}', { pack: p.id, fields: p.not_read.join(', ') })) : '')).join('');
         const quiet = silent ? t('vbms.pvSilent', 'Too few packs are live: it sends nothing.') : idle ? t('vbms.pvIdle', 'It is not transmitting now.') : '';
-        return cross + gaps + (quiet ? `<p class="field-hint" data-vbms-quiet><i aria-hidden="true" class="bi bi-info-circle"></i> ${this._esc(quiet)}</p>` : '') + `<p class="field-hint">${this._esc(packNote)} · ${this._esc(t('vbms.pvFrames', 'frames'))}: ${this._esc((pv.frames || []).join(' '))}${pv.send_optional === false ? ` (${this._esc(t('vbms.pvCoreOnly', 'core only'))})` : ''}</p>
+        return cross + gaps + (quiet ? `<p class="field-hint" data-vbms-quiet><i aria-hidden="true" class="bi bi-info-circle"></i> ${this._esc(quiet)}</p>` : '') + `<p class="field-hint">${this._esc(packNote)} · ${this._esc(t('vbms.pvFrames', 'frames'))}: ${this._esc((pv.frames || []).join(' '))}${pv.send_optional === false ? ` (${this._esc(t('vbms.pvCoreOnly', 'core only'))})` : ''}</p>${keys.includes('current') ? `<p class="field-hint">${this._esc(t('vbms.pvSign', 'Current: + is charging, − is discharging.'))}</p>` : ''}
             <table class="data-table" style="font-size:12.5px;"><thead>${head}</thead><tbody>${rows || `<tr><td colspan="99" class="field-hint">${this._esc(t('vbms.pvNoData', 'no live pack data'))}</td></tr>`}</tbody></table>`;
     },
 

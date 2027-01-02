@@ -28,7 +28,7 @@ def test_rp_id_rules():
     assert rp_id_for_host("localhost") == "localhost"
     assert rp_id_for_host("gateway.lan") == "gateway.lan"
     assert rp_id_for_host("Gateway.LAN") == "gateway.lan"
-    assert rp_id_for_host("192.168.1.207") is None      # IP → passkeys imposibile
+    assert rp_id_for_host("192.168.1.207") is None      # an IP → no passkeys possible
     assert rp_id_for_host("127.0.0.1") is None
     assert rp_id_for_host("") is None
 
@@ -41,15 +41,15 @@ def test_store_crud_and_ownership(tmp_path):
           user="ops", role="operator", rp_id="gateway.lan")
     assert s.count == 2
     assert [c["user"] for c in s.for_rp("localhost")] == ["boss"]
-    # list() nu scurge materialul cheii
+    # list() does not leak the key material
     assert all("public_key" not in c for c in s.list())
     assert [c["label"] for c in s.list(user="boss")] == ["laptop"]
-    # ștergerea respectă proprietarul
+    # a delete respects the owner
     cid = s.list(user="ops")[0]["id"]
     assert s.delete(cid, user="boss") is False
     assert s.delete(cid, user="ops") is True
     assert s.count == 1
-    # sign count persistă peste reload
+    # the sign count survives a reload
     cid = s.list()[0]["id"]
     s.update_sign_count(cid, 42)
     s2 = PasskeyStore(str(tmp_path / "pk.json"))
@@ -63,7 +63,7 @@ def test_challenge_cache_single_use_and_ttl():
     assert c.take(st) is None                            # single use
     st2 = c.put(challenge=b"y", user="u")
     time.sleep(1.1)
-    assert c.take(st2) is None                           # expirat
+    assert c.take(st2) is None                           # expired
 
 
 @pytest.fixture
@@ -79,14 +79,14 @@ def api(tmp_path):
 
 @needs_tc
 def test_register_begin_shapes_and_ip_refusal(api):
-    # auth OFF → înrolare permisă ca admin implicit; host-ul TestClient e
-    # "testserver" (hostname valid) → opțiuni corecte
+    # auth OFF → enrolment allowed as the implicit admin; the TestClient host is
+    # "testserver" (a valid hostname) → correct options
     r = api.post("/api/auth/passkey/register/begin", json={"label": "laptop"})
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["state"] and d["options"]["rp"]["id"] == "testserver"
     assert d["options"]["user"]["name"] == "admin"
-    # login/begin fără passkeys → 404 doar când auth e ON; cu auth OFF → notă
+    # login/begin without passkeys → 404 only when auth is ON; with auth OFF → a note
     r = api.post("/api/auth/passkey/login/begin")
     assert r.status_code == 200 and r.json().get("note") == "auth disabled"
 
@@ -114,15 +114,15 @@ ui:
     fake = SimpleNamespace(publish_callback=None)
     app, _ = create_api(cfg, fake, None, None, devices=[(d, fake) for d in cfg.devices])
     c = TestClient(app, raise_server_exceptions=False)
-    # fără passkeys înregistrate → 404 (endpoint deschis, nu 401)
+    # no passkeys registered → 404 (an open endpoint, not 401)
     assert c.post("/api/auth/passkey/login/begin").status_code == 404
-    # finish cu credential necunoscut → 401 și contorizează lockout-ul
+    # finish with an unknown credential → 401, and it counts for the lockout
     r = c.post("/api/auth/passkey/login/finish",
                json={"state": "x", "credential": {"id": "unknown"}})
     assert r.status_code == 401
-    # înrolarea cere login când auth e ON
+    # enrolment needs a login when auth is ON
     assert c.post("/api/auth/passkey/register/begin", json={}).status_code == 401
-    # status expune has_passkeys
+    # the status has has_passkeys
     assert c.get("/api/auth/status").json()["has_passkeys"] is False
 
 

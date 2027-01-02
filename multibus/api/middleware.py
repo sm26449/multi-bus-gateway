@@ -145,6 +145,20 @@ AUDIT_SKIP_ROUTES = frozenset({
 
 _WRITES = ("POST", "PUT", "PATCH", "DELETE")
 
+# a route that only says what a change would do (with no ``dry_run`` in its request)
+CHECK_ROUTES = frozenset({"POST /api/rules/validate"})
+
+
+def _yes(v) -> bool:
+    return v is True or str(v or "").lower() in ("1", "true", "yes", "on")
+
+
+def only_checks(method: str, route, query=None, body=None) -> bool:
+    """Whether a write request asked only for the verdict: nothing is stored or sent (F17)."""
+    return (f"{method} {route}" in CHECK_ROUTES or str(route or "").endswith("/dry-run")
+            or _yes((query or {}).get("dry_run"))
+            or (isinstance(body, dict) and _yes(body.get("dry_run"))))
+
 
 def takes_snapshot(method: str, route, dry_run: bool = False) -> bool:
     """Whether a successful request changed the configuration, so that it is
@@ -420,7 +434,7 @@ class Middleware:
                 if response.status_code < 400:
                     p = request.scope["path"]
                     # a dry run stores nothing: there is nothing to snapshot
-                    _dry = str(request.query_params.get('dry_run', '')).lower() in ('1', 'true', 'yes', 'on')
+                    _dry = _yes(request.query_params.get('dry_run'))
                     if takes_snapshot(request.method, _route_of(request), _dry):
                         snapshot_store.schedule(f"{request.method} {p}",
                                                 user=getattr(request.state, "user", "") or "")
@@ -482,6 +496,7 @@ class Middleware:
                     status=("ok" if response.status_code < 400
                             else f"denied ({response.status_code})" if response.status_code in (401, 403)
                             else f"failed ({response.status_code})"),
+                    checked=only_checks(request.method, _route_of(request), request.query_params, body_summary),
                     detail=body_summary)
             return response
 

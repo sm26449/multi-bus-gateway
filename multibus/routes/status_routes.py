@@ -113,12 +113,16 @@ def build(ctx) -> APIRouter:
             "last_update": last_update['timestamp'],
             "config": ctx.config.config_status() if hasattr(ctx.config, "config_status") else {"healthy": True},
             "alarms": ctx.alert_mgr.alarms.counts() if hasattr(ctx.alert_mgr, "alarms") else None,
+            # the grid operator's order and a stop that stands, for every page; None where no input is set up (ADR-0099)
+            "drm": ctx.app.state.drm_rules.status() if hasattr(ctx.app.state, "drm_rules") else None,
             "event_log": ctx.event_log.storage() if hasattr(ctx.event_log, "storage") else {"ok": True},
             "storage": storage.look_at(ctx.config),
             # how far this clock is from the NTP server's; off without one (ADR-0080)
             "ntp": clock_watch.status() if clock_watch is not None else {"server": "", "state": "off"},
             # the newest version of our own projects, when somebody asked for it (ADR-0081)
             "updates": update_watch.status() if update_watch is not None else {"on": False, "projects": {}},
+            # the devices that still read as before an import or a restore, until a restart (F20)
+            "restart_devices": ctx.on_old_settings(),
             # rules whose drift the channel's pace has held longer than
             # DRIFT_HELD_WARN_S now (ADR-0022, starvation said)
             "rules_drift_held": _drift_held(getattr(ctx.app.state, 'rules_runtime', None)),

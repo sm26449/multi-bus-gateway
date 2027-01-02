@@ -1170,14 +1170,13 @@ class SeplosV2Client:
         mode = str(getattr(conn_cfg, 'mode', '') or 'poll').lower()
         self.mode = mode
         if mode not in MODES:
-            self.config_error = f"connection.mode {mode!r} is not poll or listen — not started"
+            self.config_error = _why.reason('seplos_mode', mode=repr(mode))
         try:
             self.unit_id = int(getattr(conn_cfg, 'unit_id', 0) or 0)
         except (TypeError, ValueError):
             self.unit_id = -1
         if not 0 <= self.unit_id <= 0xFF and not self.config_error:
-            self.config_error = (f"connection.unit_id {getattr(conn_cfg, 'unit_id', None)!r} is not a pack "
-                                 f"address 0..255 — not started")
+            self.config_error = _why.reason('seplos_unit', unit=repr(getattr(conn_cfg, 'unit_id', None)))
         if self.config_error:
             logger.error("seplos_v2 %s: %s", device_id, self.config_error)
         # a map that is only heard (0x5A rows and diagnostics) can never be

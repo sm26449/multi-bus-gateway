@@ -133,6 +133,10 @@ try {
     const rows = await page.$$eval('#adManyTable tbody tr', trs => trs.map(tr => tr.innerText.replace(/\s+/g, ' ').trim()));
     check('B a row per unit, unit 4 already brpoll — not asked', rows.length === 4 && /already: brpoll/i.test(rows[3]) && /not asked/.test(rows[3]), rows);
     check('B unit 4 is not tickable (aria-disabled)', (await page.getAttribute('#adManyU-4', 'aria-disabled')) === 'true');
+    const was = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    check('B on a phone every row still says its unit', (await page.$$eval('#adManyTable tr', trs => trs.map(tr => tr.children[1]?.getBoundingClientRect().width || 0))).every(w => w > 10));
+    await page.setViewportSize(was);
     const s1 = simStats(14197);
     check('B one socket: the converter took no second client (the scan rode brpoll\'s connection)',
           s0 && s1 && s1.accepts === s0.accepts, { s0, s1 });
@@ -149,6 +153,9 @@ try {
     await page.waitForSelector('#adUnitsTable');
     const ids = await page.$$eval('#adUnitsTable [data-am-field="id"]', els => els.map(e => e.value));
     check('C Units: ids {model}-u{unit}', JSON.stringify(ids) === JSON.stringify(['sdm120-u1', 'sdm120-u2', 'sdm120-u3']), ids);
+    await page.setViewportSize({ width: 390, height: 844 });
+    check('C on a phone the name of each can be typed', await page.$$eval('#adUnitsTable tbody td:nth-child(2)', l => l.length > 0 && l.every(e => e.getBoundingClientRect().width > 10)));
+    await page.setViewportSize(was);
     const tpls = await page.$$eval('#adUnitsTable [data-am-field="template"]', els => els.map(e => e.value));
     check('C Units: the model chosen in Step 1 on every row', tpls.every(x => x === 'eastron_sdm120'), tpls);
     check('C Next says Create 3 devices', /Create 3 devices/.test(await page.locator('#addDevNext').innerText()));

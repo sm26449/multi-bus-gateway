@@ -637,7 +637,8 @@ Object.assign(JanitzaMonitor.prototype, {
             return;
         }
         const P = SecurityModel.posture(D.sec, D.ui, {
-            https: location.protocol === 'https:', passkeys: this._secPasskeys || [], tokens: this._secTokens ?? null });
+            https: location.protocol === 'https:', passkeys: this._secPasskeys || [], tokens: this._secTokens ?? null,
+            credential: this._gwWrites?.credential });
         const note = document.getElementById('secAccessNote');
         if (note) note.hidden = P.login;
         const cls = P.warnings ? 'st-warn' : '';
@@ -668,7 +669,8 @@ Object.assign(JanitzaMonitor.prototype, {
             + pill('network', 'bi-globe2', t('security.tab.network', 'Network'), L.network.open ? t('security.open', 'open') : t('security.nAllowed', '{n} allowed', { n: L.network.n }),
                  L.network.open ? t('security.openSub', 'every IP that reaches it') : t('security.allowlistSub', 'IP allowlist'))
             + pill('writes', 'bi-pencil-square', t('security.tab.writes', 'Writes'), L.writes.armed ? t('status.armed', 'armed') : t('status.off', 'off'),
-                 L.writes.armed ? t('security.writesArmedSub', 'rules and operators may write') : t('security.writesOffSub', 'read-only'))
+                 L.writes.armed ? (L.writes.people ? t('security.writesArmedSub', 'rules and operators may write')
+                     : t('security.writesNoOne', 'rules already armed may write; people cannot, without a login or an API key')) : t('security.writesOffSub', 'read-only'))
             + pill('access', 'bi-key', t('security.tab.access', 'Passkeys & tokens'), `${L.access.passkeys} · ${L.access.tokens == null ? '—' : L.access.tokens}`,
                  t('security.accessSub', 'passkeys · service tokens')));
         this._morph(document.getElementById('secAttention'), !P.issues.length ? '' : `<div class="st-attn-box">
@@ -1458,7 +1460,11 @@ Object.assign(JanitzaMonitor.prototype, {
     _backupControlText(res) {
         const r = res?.rules, s = res?.sequences, q = res?.quick_actions, out = [];
         if (!r || !s) return '';
-        if (!r.in_backup && !s.in_backup) return this.t('backup.noRules', 'This backup holds no rules and no sequences (an older version made it, or it could not read them). Yours stay as they are.');
+        const drm = this._backupDrmText(res.drm);
+        if (!r.in_backup && !s.in_backup) {
+            out.push(this.t('backup.noRules', 'This backup holds no rules and no sequences (an older version made it, or it could not read them). Yours stay as they are.'));
+            return out.concat(drm || []).join('\n');
+        }
         const names = l => l.map(x => x.id || x).join(', ');
         const came = [...r.added, ...r.replaced], armed = came.filter(id => r.were_armed.includes(id));
         const seqs = s.added, refused = [...r.refused, ...s.refused, ...(q?.refused || [])];
@@ -1470,7 +1476,34 @@ Object.assign(JanitzaMonitor.prototype, {
         if (q?.added.length) out.push(this.t('backup.quick', 'Actions added: {list}.', { list: names(q.added) }));
         if (q?.kept?.length) out.push(this.t('backup.quickKept', 'Actions that are here with another definition, so not replaced: {list}.', { list: names(q.kept) }));
         if (refused.length) out.push(this.t('backup.refused', 'Left out, because they are not valid: {list}.', { list: names(refused) }));
-        return out.join('\n');
+        return out.concat(drm || []).join('\n');
+    },
+
+    // the grid operator's settings follow their own rule (F19): what is set up here is never replaced
+    _backupDrmText(d) {
+        const t = (k, x, p) => this.t(k, x, p), check = t('backup.drmCheck', 'Check it on the DRM page.');
+        switch (d?.result) {
+        case 'added': return `${t('backup.drmAdded', 'Grid operator inputs (DRM): added from the backup.')} ${check}`;
+        case 'same': return t('backup.drmSame', 'Grid operator inputs (DRM): the same as here.');
+        case 'kept': return `${t('backup.drmKept', 'Grid operator inputs (DRM): not replaced. Others are set up here, and those stay.')} ${check}`;
+        case 'refused': return `${t('backup.drmRefused', 'Grid operator inputs (DRM): left out, because they are not valid: {why}', { why: (d.errors || []).join('; ') })}`;
+        default: return '';
+        }
+    },
+
+    // after an import or a restore: the devices that go on with the settings from before, by name,
+    // until a restart (F20). True when there was something to say.
+    async _askRestart(res, ok) {
+        const list = (res?.restart_devices || []).map(d => d.name || d.id);
+        if (!list.length && !res?.primary_changed) return false;
+        await this.confirmAction({
+            title: this.t('snap.restartTitle', 'Restart the gateway to finish'),
+            message: list.length
+                ? this.t('snap.restartThese', 'These devices still read with the settings from before: {list}. Restart the gateway (its container or service): they start with the restored ones. Until then the Status page lists them.', { list: list.join(', ') })
+                : this.t('snap.restartMain', 'The main device was switched on or off. This takes effect when the gateway (its container or service) is restarted.'),
+            confirmLabel: ok,
+        });
+        return true;
     },
 
     importConfig() {
@@ -1513,15 +1546,15 @@ Object.assign(JanitzaMonitor.prototype, {
                 if (!r.ok) throw new Error(this._respError(r, res));
                 if (fb) { fb.textContent = '✓ ' + this.t('backup.restored', 'Backup restored'); fb.className = 'save-feedback ok'; }
                 this.showToast('success', this.t('backup.restored', 'Backup restored'),
-                    this.t('backup.restoredCounts', 'Devices with measurements: {devices} · templates: {templates}', { devices: res.device_registers, templates: res.templates }) +
-                    (res.note && res.note.includes('restart') ? ' · ' + this.t('backup.restartHint', 'restart recommended for new devices') : ''));
+                    this.t('backup.restoredCounts', 'Devices with measurements: {devices} · templates: {templates}', { devices: res.device_registers, templates: res.templates }));
                 if (res.kept?.length) this.showToast('warning', this.t('backup.restored', 'Backup restored'),
                     this.t('snap.kept', 'Not in this restore point, so left as they are and still in use: {list}', { list: res.kept.join(', ') }));
                 const said = this._backupControlText(res);
-                if (said) this.showToast(res.rules?.refused?.length || res.sequences?.refused?.length ? 'warning' : 'info',
+                if (said) this.showToast(res.rules?.refused?.length || res.sequences?.refused?.length || ['kept', 'refused'].includes(res.drm?.result) ? 'warning' : 'info',
                     this.t('backup.restored', 'Backup restored'), said, 12000);
                 await this.loadSettingsConfig({ force: true });
                 await this.loadSelectedRegisters();
+                await this._askRestart(res, this.t('common.understood', 'Understood'));
             } catch (e) {
                 if (fb) { fb.textContent = '✗ ' + e.message; fb.className = 'save-feedback err'; }
                 this.showToast('error', this.t('backup.importFail', 'Restore failed'), e.message);
@@ -1563,7 +1596,7 @@ Object.assign(JanitzaMonitor.prototype, {
             }
             body.innerHTML = rows.map(s => {
                 const when = new Date(s.ts * 1000).toLocaleString(this._loc());
-                const kb = s.size ? (s.size / 1024).toFixed(1) + ' KB' : '—';
+                const kb = s.size ? this._fixed(s.size / 1024, 1) + ' KB' : '—';
                 const lkg = s.lkg ? ` <span class="badge badge-success">LKG</span>` : '';
                 const trig = { manual: this.t('snap.trigManual', 'manual'),
                                baseline: this.t('snap.trigBaseline', 'baseline'),
@@ -1685,13 +1718,8 @@ Object.assign(JanitzaMonitor.prototype, {
                            lock ? this.t('snap.restoredLocked', 'Rolled back — writes are LOCKED. Reloading…')
                                 : this.t('snap.restored', 'Configuration rolled back. Reloading…'));
             this._cfgDiscard();                    // what was typed here belongs to the configuration just replaced
-            if (data.restart_required) {
-                // read before the page goes: the devices running now keep what they started with
-                await this.confirmAction({
-                    title: this.t('snap.restartTitle', 'Restart the gateway to finish'),
-                    message: this.t('snap.restartMsg', 'The configuration is rolled back, but the devices running now still read with the settings from before. Restart the gateway (its container or service): they start with the restored ones.'),
-                    confirmLabel: this.t('snap.restartOk', 'Understood, reload the page'),
-                });
+            // read before the page goes: the devices running now keep what they started with
+            if (await this._askRestart(data, this.t('snap.restartOk', 'Understood, reload the page'))) {
                 this._reload();
                 return;
             }
@@ -1732,8 +1760,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const user = document.getElementById('auditUser')?.value || '';
         // people / machine traffic / both (ADR-0057): commands never push a person's change out of view
         const stream = document.getElementById('auditStream')?.value || 'people';
-        const csv = document.getElementById('auditCsv');
-        if (csv) csv.href = `/api/audit/export.csv?stream=${encodeURIComponent(stream)}`;
+        this._auditCsvHref();
         const seq = this._auditSeq = (this._auditSeq || 0) + 1;      // the last request wins
         try {
             // the user filter is the server's too: 500 rows of junk failed
@@ -1742,7 +1769,7 @@ Object.assign(JanitzaMonitor.prototype, {
             if (seq !== this._auditSeq) return;
             if (r.status === 403) {
                 this._auditRows = null;
-                ['all', 'ok', 'failed', 'denied'].forEach(k => { const el = document.getElementById('auditN-' + k); if (el) el.textContent = ''; });
+                ['all', 'ok', 'checked', 'failed', 'denied'].forEach(k => { const el = document.getElementById('auditN-' + k); if (el) el.textContent = ''; });
                 const cnt = document.getElementById('auditCount');
                 if (cnt) cnt.textContent = '';
                 body.innerHTML = `<tr><td colspan="6" class="diag-empty">${this._esc(
@@ -1753,6 +1780,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const rows = (await r.json()).entries || [];
             if (seq !== this._auditSeq) return;
             this._auditRows = rows;
+            this._auditOpen = null;
             if (!user) this._auditUsers = [...new Set(rows.map(e => e.user || '-'))];
             this._auditPaint();
         } catch (e) {
@@ -1762,9 +1790,29 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _auditUserChange() { this.loadAudit(); },
 
+    // the file holds what the table shows, by the same filters (F18)
+    _auditCsvHref() {
+        const v = id => document.getElementById(id)?.value?.trim() || '', csv = document.getElementById('auditCsv');
+        const res = this._auditRes && this._auditRes !== 'all' ? this._auditRes : '';
+        if (csv) csv.href = '/api/audit/export.csv?' + new URLSearchParams(Object.entries({ stream: v('auditStream') || 'people', q: v('auditFilter'), user: v('auditUser'), result: res }).filter(([, x]) => x));
+    },
+
+    // all of one entry, under it: a phone has no room for its address and its detail
+    auditOpen(i) {
+        this._auditOpen = this._auditOpen === i ? null : i;
+        this._auditPaint();
+        document.querySelector(`#auditTableBody [data-i="${i}"]`)?.focus();
+    },
+
+    _auditMore(e) {
+        const row = (k, d, v) => (v ? `<dt>${this._esc(this.t(k, d))}</dt><dd class="mono">${this._esc(v)}</dd>` : '');
+        return `<tr class="audit-more"><td colspan="6"><dl>${row('audit.colWhen', 'When', new Date(e.ts * 1000).toLocaleString(this._loc()))}${row('audit.colUser', 'User', e.user || '-')}${row('audit.from', 'From', e.ip || '-')}${row('audit.colAction', 'Action', [e.action, e.target].filter(Boolean).join(' · '))}${row('audit.colStatus', 'Status', e.result === 'checked' ? this.t('audit.checked', 'Checked only') : e.status)}${row('audit.colDetail', 'Detail', e.detail || '-')}</dl></td></tr>`;
+    },
+
     auditResult(v) {
         this._auditRes = v;
         document.querySelectorAll('#auditResult button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v));
+        this._auditCsvHref();
         this._auditPaint();
     },
 
@@ -1787,10 +1835,11 @@ Object.assign(JanitzaMonitor.prototype, {
             }
         }
         const byUser = rows;                                   // the server filtered by user
-        const n = { all: byUser.length, ok: 0, failed: 0, denied: 0 };
-        byUser.forEach(e => { n[SecurityModel.auditResult(e.status, e.action)]++; });
+        const how = e => e.result || SecurityModel.auditResult(e.status, e.action);
+        const n = { all: byUser.length, ok: 0, checked: 0, failed: 0, denied: 0 };
+        byUser.forEach(e => { n[how(e)]++; });
         for (const k of Object.keys(n)) { const el = document.getElementById('auditN-' + k); if (el) el.textContent = String(n[k]); }
-        const shown = byUser.filter(e => res === 'all' || SecurityModel.auditResult(e.status, e.action) === res);
+        const shown = byUser.filter(e => res === 'all' || how(e) === res);
         const cnt = document.getElementById('auditCount');
         if (cnt) cnt.textContent = this.t('status.nOfM', '{n} of {m}', { n: shown.length, m: rows.length });
         if (!rows.length) {
@@ -1802,16 +1851,16 @@ Object.assign(JanitzaMonitor.prototype, {
             body.innerHTML = `<tr><td colspan="6" class="diag-empty">${this._esc(this.t('status.noMatch', 'Nothing matches.'))}</td></tr>`;
             return;
         }
-        const badge = { ok: 'st-ok', failed: 'st-warn', denied: 'st-error' };
-        body.innerHTML = shown.map(e => `<tr>
-            <td class="num st-muted">${this._esc(this._stWhen ? this._stWhen(e.ts) : new Date(e.ts * 1000).toLocaleString(this._loc()))}</td>
+        const badge = { ok: 'st-ok', checked: 'st-off', failed: 'st-warn', denied: 'st-error' };
+        body.innerHTML = shown.map(e => { const i = rows.indexOf(e), open = this._auditOpen === i; return `<tr>
+            <td class="num st-muted"><button type="button" class="audit-go" data-i="${i}" aria-expanded="${open}" aria-label="${this._esc(this.t('audit.more', 'Everything about {x}', { x: e.action }))}" ${this._act('auditOpen', [i])}><i aria-hidden="true" class="bi bi-chevron-${open ? 'down' : 'right'}"></i> ${this._esc(this._stWhen ? this._stWhen(e.ts) : new Date(e.ts * 1000).toLocaleString(this._loc()))}</button></td>
             <td>${this._esc(e.user || '-')}</td>
             <td class="mono st-muted st-hide-sm" style="font-size:12px;">${this._esc(e.ip || '-')}</td>
             <td class="mono" style="font-size:12px;">${this._esc(e.action)}${e.target ? ' · ' + this._esc(e.target) : ''}</td>
-            <td><span class="st-badge ${badge[SecurityModel.auditResult(e.status, e.action)]}">${this._esc(e.status)}</span></td>
+            <td><span class="st-badge ${badge[how(e)]}">${this._esc(how(e) === 'checked' ? this.t('audit.checked', 'Checked only') : e.status)}</span></td>
             <td class="mono st-hide-sm" style="font-size:12px;max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
                 title="${this._esc(e.detail || '')}">${this._esc((e.detail || '').slice(0, 160))}</td>
-        </tr>`).join('');
+        </tr>${open ? this._auditMore(e) : ''}`; }).join('');
     },
 });
 

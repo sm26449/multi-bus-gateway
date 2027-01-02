@@ -214,7 +214,7 @@ fi
 for t in adddev_model_test bridge_diag_model_test bridge_ports_model_test cmd_binding_model_test \
          connform_can_model_test connform_model_test conn_step_model_test device_shell_model_test \
          device_store_model_test device_view_model_test lock_text_test security_model_test \
-         live_watch_model_test serial_ports_model_test status_model_test device_state_test night_page_test known_ui_test rules_words_test rule_page_test conversion_test templates_find_test template_transports_test ui_g_findings_test fresh_eyes_test final_audit_model_test vbms_badge_model_test devices_flow_test; do
+         live_watch_model_test serial_ports_model_test status_model_test device_state_test night_page_test drm_page_test drm_seen_test asked_has_test known_ui_test rules_words_test rule_page_test conversion_test templates_find_test template_transports_test ui_g_findings_test fresh_eyes_test final_audit_model_test outside_audit_model_test vbms_badge_model_test devices_flow_test; do
   R $t 300 ''
 done
 
@@ -282,12 +282,13 @@ R add_device_l39_e2e "$TIMEOUT" 'fx qa --login $PASS_QA' MBG_URL=$URL MBG_PASS=$
 R add_many_e2e "$TIMEOUT" 'fx qa --login $PASS_QA && bridge_sims "transparent 14197 1,2,3,4" "master 14196"' MBG_URL=$URL MBG_PASS=$PASS_QA MBG_FX_NAME=$FX
 R undo_restore_e2e "$TIMEOUT" 'fx qa --login $PASS_QA' MBG_URL=$URL MBG_PASS=$PASS_QA FX_CFG=$RUN/fx/$FX
 R l32b_write_paths_e2e "$TIMEOUT" 'fx qa' MBG_URL=$URL
+R late_words_e2e "$TIMEOUT" 'fx qa' MBG_URL=$URL
 R qa_397_conformance_e2e 1800 'fx qa && docker run -d --rm --cpus 2 --name $FX-broker --network container:$FX eclipse-mosquitto:2.1.2-alpine >/dev/null && sleep 5' MBG_URL=$URL QA_BROKER=$FX-broker
 R device_etag_e2e 1800 'fx qa && fx_named $FX2 $PORT2 cmdui' MBG_URL=$URL CMD_URL=$URL2
 
 # ── registered 2026-11-15 (E2E-HARNESS-1): each with the fixture its header names ──
 for t in alertd_settings_e2e dashboard_drilldown_route_e2e ux13_nav_e2e energy_overview_e2e alarms_e2e points_e2e install_check_e2e csv_export_e2e preview_templates_e2e \
-         status_sign_e2e version_notice_e2e drm_e2e reduced_motion_e2e; do
+         status_sign_e2e version_notice_e2e drm_e2e reduced_motion_e2e phone_menu_e2e overtaken_e2e drm_seen_e2e drm_same_stop_e2e asked_has_e2e; do
   R $t "$TIMEOUT" 'fx plant' MBG_URL=$URL
 done
 for t in command_ownership_lead_e2e device_overview_order_e2e f20_disclosure_e2e fleet_attention_strip_e2e \
@@ -296,7 +297,7 @@ for t in command_ownership_lead_e2e device_overview_order_e2e f20_disclosure_e2e
          status_issues_expand_e2e device_states_e2e; do
   R $t "$TIMEOUT" 'fx drive' MBG_URL=$URL
 done
-for t in dialog_back_e2e phone_polish_e2e; do
+for t in dialog_back_e2e phone_polish_e2e outside_audit_e2e; do
   R $t "$TIMEOUT" 'fx plant --writes' MBG_URL=$URL
 done
 R windows_settings_e2e 1800 'fx plant --writes' MBG_URL=$URL
@@ -350,6 +351,7 @@ fi
 S pq_e2e 'needs a real Janitza meter and a real InfluxDB (the old :8093 instance)'
 S fuxa_ui_check 'needs a FUXA container (:1881) wired to a running gateway'
 S template_labels 'a generator: rewrites ui/js/template-labels.js; known_ui_test fails when it is behind'
+S label_terms 'a helper of template_labels and known_ui_test, not a test'
 S capture_docs_screenshots 'a generator: rewrites docs/img from a demo gateway, not a test'
 S ui_sweep 'a report (screenshots + report.json), not pass/fail'
 S qa_397_sweep_e2e 'a report, not pass/fail; the full walk takes hours'

@@ -120,6 +120,12 @@ class IoMixin:
                 raise ValueError(
                     "config.yaml parsed but looks truncated/implausible "
                     f"(top-level keys: {sorted(data) if isinstance(data, dict) else type(data).__name__})")
+            # The same file cut lower, after those sections: still plausible, and its devices gone. A
+            # file this version saved says at its start that it has an end mark (RECON-TRUNC-1); one of
+            # an older version, or written by hand, says nothing and is read as before.
+            if data.get('has_end_mark') is True and data.get('end_of_file') is not True:
+                raise ValueError("config.yaml is cut short: its last line, `end_of_file: true`, is not there "
+                                 "(written by hand on purpose? then take `has_end_mark` out too)")
             # a section in the wrong shape costs that section, not the file
             self._degraded_sections = _shape_sections(data)
             _read_words(data)

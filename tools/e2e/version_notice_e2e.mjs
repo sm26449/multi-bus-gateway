@@ -99,7 +99,8 @@ const shot = async (page, name) => { if (OUT) await page.screenshot({ path: `${O
   check('…and said once the page knows it', /ESP nodes service 0\.2\.0 is out/.test(await text(page, '#stNews')) && /0\.1\.0 runs here/.test(await text(page, '#stNews')));
   await shot(page, 'version-security');
   const both = await card(page);
-  check('each has its own commands', /pull multi-bus-gateway/.test(both) && /git pull docker compose build docker compose up -d/.test(both), both);
+  check('each has its own commands', /pull multi-bus-gateway/.test(both) && /git pull docker compose build docker compose up -d/.test(both)
+    && /MBG_ESP_VERSION=[^ ]+ >> .env docker compose pull mbg-esphome esphome-compiler docker compose up -d/.test(both), both);
   await page.locator('[data-key="versions"]').scrollIntoViewIfNeeded();
   await shot(page, 'version-both');
   box.updates = { on: true, projects: { gateway: { running: '3.106.0', asked_at: NEW.asked_at, error: 'x', why: { code: 'timed_out', where: 'api.github.com' } } } };

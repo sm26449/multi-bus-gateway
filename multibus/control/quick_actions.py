@@ -38,6 +38,7 @@ logger = logging.getLogger(__name__)
 COLORS = ('teal', 'green', 'blue', 'violet', 'amber', 'orange', 'red', 'slate')   # ui/css/dashboard.css .qa-c-*
 MIN_DURATION_S, MAX_DURATION_S = 10, 86400        # the lease's own maximum
 DEVICE_MARGIN_S = 60                              # the device's own timer (revert_s) runs out after the lease, as a second net
+READBACK_S = 600.0                                # how long what a press came to stays on the action once it is over
 FAILED_SHOWN_S = 600.0                            # how long a failure stays the state of an idle action
 RUN_PREFIX = 'quick:'                             # the id of a run, kept by the lease it takes and the pauses it asks for
 HOLD_PREFIX = 'quickhold:'                         # …and of the pauses a switch asks for, which have no lease to end them
@@ -312,6 +313,7 @@ class QuickActions:
         self._sending: Dict[str, Tuple[str, float]] = {}      # action → (press, since)
         self._going: Dict[str, RunId] = {}                    # …and the run it is, which Stop marks
         self._last: Dict[str, Dict[str, Any]] = {}            # action → how its last press ended
+        self._ended: Dict[str, float] = {}                    # action → when its lease was last over by its safe value
         self._taken: Dict[str, List[str]] = {}                # action → the units somebody else wrote since its press
         self._presses: "OrderedDict[Tuple[str, str], Tuple[int, Dict]]" = OrderedDict()
         self._load_presses()
@@ -355,6 +357,9 @@ class QuickActions:
                 units = self._taken.setdefault(aid, [])
                 if device not in units:
                     units.append(device)
+        elif how == 'ended':
+            with self._lock:
+                self._ended[aid] = self._clock()
         self.tidy()
 
     def tidy(self) -> None:
@@ -669,7 +674,7 @@ class QuickActions:
                                'reads': raw.get('state')}             # `state` is the live one below
         with self._lock:
             sending, last, taken = self._sending.get(aid), self._last.get(aid), list(self._taken.get(aid) or ())
-        out['version'] = None
+        out['version'], units = None, []
         if is_switch(raw):
             out['holding'] = self._holding(aid)            # also when it could not be pressed again
         # asked before the definition is: what runs, runs, also when it could not start again (QA-L8)
@@ -699,7 +704,71 @@ class QuickActions:
         # one unit that has its lease is enough: it has a time left, and can be stopped (QA-M7)
         out['state'] = 'active' if live else 'sending' if sending else 'failed' if failed else 'idle'
         out['sending'], out['active'], out['last'] = bool(sending), live, last
+        out['readback'] = None if sending or is_switch(raw) else self._readback(aid, raw, out, units, last or {})
         return out
+
+    def _readback(self, aid: str, raw: Dict, out: Dict, units: List[Unit], last: Dict) -> Optional[Dict[str, Any]]:
+        """What a press came to, for a while (READBACK_S): ``what`` active | stopped | ended | sent,
+        ``at``, and what each device was read to hold since. Never said from what was sent: ``ok`` is
+        null until every reading of the command's check is newer than the write."""
+        now, with_end = self._clock(), bool(out.get('lease_s') or int(raw.get('duration_s') or 0))
+        ended = self._ended.get(aid, 0.0)
+        if out['state'] == 'active':
+            what, at = 'active', last.get('at')
+        elif out['state'] != 'idle' or last.get('status') not in ('done', 'stopped'):
+            return None
+        elif last['status'] == 'stopped':
+            what, at = 'stopped', last['at']
+        elif out['kind'] == 'sequence':
+            what, at = 'ended', last['at']
+        elif ended >= last['at']:
+            what, at = 'ended', ended
+        elif not with_end:
+            what, at = 'sent', last['at']
+        else:
+            return None
+        if at is None or (what != 'active' and not 0 <= now - at < READBACK_S):
+            return None
+        safe = what in ('stopped', 'ended')
+        # what the command read back itself at the press: said with that time, never as what the device has now
+        read_back = set() if safe else {x['device'] for x in last.get('units') or [] if x.get('status') == 'success'}
+        rows = [] if safe and not with_end else [
+            {**self._has(u, dict(u.real['def'].safe or {}) if safe else u.norm, now - at),
+             'confirmed_at': last.get('at') if u.dev.id in read_back else None} for u in units]
+        return {'what': what, 'at': at, 'units': rows}
+
+    def _has(self, u: Unit, norm: Dict, since: float) -> Dict[str, Any]:
+        """One device against the values it should hold, by the command's own check (verify). ``ok`` is
+        true only when every reading of it is fresh and agrees, false as soon as a fresh one does not.
+        ``why`` while it is not known: none (nothing is read back), wait, silent."""
+        cmd = u.real['def']
+        p = cmd.value_param
+        row: Dict[str, Any] = {'device': u.dev.id, 'ok': None, 'why': 'none', 'field': None, 'value': None, 'age_s': None,
+                               'params': [x for x in self._written(u._replace(norm=norm)) if x['name'] in norm]}
+        missing = None
+        for v in cmd.verify:
+            try:
+                want, tol = float(evaluate(v['expect'], norm)), float(v.get('tolerance') or 0)
+            except (ExprError, KeyError, TypeError, ValueError):
+                continue
+            value, age, limit = self.d.read(u.dev, v['read'])
+            # read after the write, not while it was going out
+            fresh = value is not None and not isinstance(value, bool) and isinstance(value, (int, float)) \
+                and age is not None and age < since - 0.5 and (limit is None or age <= limit)
+            if not fresh:
+                missing = 'silent' if missing == 'silent' or since >= max(60.0, limit or 0.0) else 'wait'
+                continue
+            same = abs(float(value) - want) <= _near(want, want) + tol
+            # the reading is the parameter itself, or a register of its own kind
+            plain = p is not None and v['expect'] == '${' + p.name + '}'
+            if row['ok'] is None or not same or (plain and not row.get('plain')):
+                row.update(ok=same, why=None, field=v['read'], value=value, age_s=round(age, 1), plain=plain)
+            if not same:
+                break
+        if missing and row['ok'] is not False:
+            # the value itself, when it was read: a number with its age, and no verdict
+            row.update(ok=None, why=missing, **({} if row.get('plain') else {'field': None, 'value': None, 'age_s': None}))
+        return row
 
     @staticmethod
     def _written(u: Unit) -> List[Dict]:
@@ -949,6 +1018,7 @@ class QuickActions:
         self._give_back(aid)
         with self._lock:
             self._last.pop(aid, None)
+            self._ended.pop(aid, None)
             self._taken.pop(aid, None)
 
     def mqtt_shut(self, raw: Dict) -> Optional[str]:
@@ -969,6 +1039,7 @@ class QuickActions:
         self._give_back(aid)
         with self._lock:
             self._last.pop(aid, None)
+            self._ended.pop(aid, None)
             self._taken.pop(aid, None)
             for k in [k for k in self._presses if k[0] == aid]:
                 del self._presses[k]

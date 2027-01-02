@@ -74,7 +74,7 @@ def test_the_page_says_it():
     s = _js("app-settings.js")
     assert "mode === 'listen_only' && !await this.confirmAction" in s                 # L26
     assert "if (!dr.ok) throw new Error(this._respError(dr, dd));" in s               # L29: before the questions
-    assert "if (data.restart_required)" in s and "snap.downloadSecrets" in s          # L30
+    assert "if (await this._askRestart(data" in s and "snap.downloadSecrets" in s          # L30
     assert "this._cfgServiceUp(section)" in s                                         # L23
     html = (ROOT / "ui/templates/index.html").read_text(encoding="utf-8")
     at = html.index('id="backupSecrets"')

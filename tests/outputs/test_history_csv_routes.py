@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from multibus.api import create_api
 from multibus.core import clock
 from multibus.core.config import Config
+from multibus.core.config.models import DeviceConfig
 from multibus.outputs.history_export import MAX_POINTS, NotRead, Stopped
 
 NOW = 1798700000.0            # 2026-12-31 08:53:20 in Bucharest
@@ -49,6 +50,18 @@ class Db:
                         raise Stopped
                     return [(i * every, 1.5, 1, 2, 2) for i in range(int(a // every) + 1, int(b // every) + 1)]
         return Source()
+
+    def names_kept(self, bucket, tag):
+        if self.fail_after is not None:
+            raise OSError('down')
+        return ['power_active_total', 'p1', 'old_thing'] if tag == 'main' else []
+
+    def _not_answered(self, e):
+        return {'error': str(e), 'why': {'code': 'no_answer'}}
+
+    def query_history(self, name, *_a, **kw):
+        self.asked.append((name, _a, kw))
+        return {'series_mean': []}
 
     def energy_report(self, year, month, regs, tz, bucket, tag, marks):
         self.months.append((year, month))
@@ -205,3 +218,77 @@ def test_a_device_without_counters_gives_no_empty_file(served):
 def test_an_energy_question_that_has_no_answer(served, q):
     app, db = served
     assert TestClient(app).get('/api/energy.csv?' + q).status_code == 422 and not db.months
+
+
+@pytest.fixture
+def had(served, monkeypatch):
+    """The primary as a real configuration has it: a device, with a tag of its own."""
+    cfg = served[0].state.ctx.config
+    dev = DeviceConfig(id='main', name='Main', influxdb_device_tag='main')
+    of = cfg.get_device
+    monkeypatch.setattr(cfg, 'get_device', lambda i: dev if i == 'main' else of(i))
+    return served
+
+
+def test_what_is_measured_no_more_is_listed_when_asked_for(had):
+    """F12: after a change of template the points are still there; so is their name."""
+    c = TestClient(had[0])
+    assert 'past' not in c.get('/api/history/registers').json()
+    past = c.get('/api/history/registers?past=true').json()['past']
+    assert [x['name'] for x in past] == ['power_active_total', 'old_thing']            # p1 is measured today
+    assert past[0]['unit'] == 'W' and past[1]['unit'] == ''                            # the dictionary's, or none
+
+
+def test_the_past_is_read_by_the_devices_own_tag(had):
+    """The primary is read without a tag; a name it has no more could be another device's in that bucket."""
+    app, db = had
+    c = TestClient(app)
+    c.get('/api/history?name=old_thing')
+    c.get('/api/history?name=p1')
+    assert 'main' in repr(db.asked[0][1:]) and db.asked[0][0] == 'old_thing'
+    assert 'main' not in repr(db.asked[1][1:])
+
+
+def test_the_past_goes_in_the_file_too(had):
+    app, db = had
+    r = TestClient(app).get('/api/history.csv?name=power_active_total&start=2026-12-30&stop=2026-12-30&every=1h')
+    assert r.status_code == 200 and 'main' in db.asked[0]
+
+
+def test_the_totals_an_installation_has_no_more(served, monkeypatch):
+    """F12: they are fields of their own, kept under the installation and, for a later group, its group."""
+    app, db = served
+    cfg, asked = app.state.ctx.config, []
+    monkeypatch.setattr(cfg, 'get_raw_endpoint', lambda i: {'id': 'plant', 'aggregate': {'influxdb': {'bucket': 'b2'}}} if i == 'plant' else None)
+    db.totals_kept = lambda bucket, eid, group='': asked.append((eid, group)) or ['power_active_total', 'old_total']
+    c = TestClient(app)
+    past = c.get('/api/history/registers?device=plant&past=true').json()['past']
+    assert {x['name'] for x in past} == {'power_active_total', 'old_total'}
+    assert c.get('/api/history/registers?device=plant&past=true&group=meters').status_code == 200
+    assert asked == [('plant', ''), ('plant', 'meters')]
+
+
+def test_the_totals_are_asked_as_they_are_written():
+    from multibus.outputs.influxdb_publisher import InfluxDBPublisher
+    asked, pub = [], InfluxDBPublisher.__new__(InfluxDBPublisher)
+    names = ['energy', 'energy__max', 'energy__secs', 'odd__name']
+
+    class Reader:
+        class db:
+            @staticmethod
+            def rows(flux):
+                asked.append(flux)
+                return [{'_value': ('string', n)} for n in names]
+    pub.config, pub._reader = SimpleNamespace(bucket='main'), lambda: Reader
+    assert pub.totals_kept('b', 'plant') == ['energy', 'odd__name']           # without the archive's own parts
+    assert 'bucket: "b"' in asked[0] and 'bucket: "b_5m"' in asked[1] and 'tag: "_field"' in asked[0]
+    assert '(r) => r["aggregate"] == "endpoint" and not exists r["group"] and r["device"] == "plant"' in asked[0]
+    pub.totals_kept('b', 'plant', 'meters')
+    assert 'r["group"] == "meters"' in asked[2]
+
+
+def test_a_database_that_does_not_answer_says_so_about_the_past(had):
+    app, db = had
+    db.fail_after = 0
+    c = TestClient(app)
+    assert c.get('/api/history/registers').status_code == 200 and c.get('/api/history/registers?past=true').status_code == 502

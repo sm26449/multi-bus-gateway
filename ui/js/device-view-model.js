@@ -100,6 +100,10 @@
     }
 
     // ── the one-liner ─────────────────────────────────────────────────────
+    // the server's line, its "· unit N" in the page's language
+    const lineText = (s, t) => (s.unit == null ? s.text
+        : s.text.split(' · ').map(x => (x === `unit ${s.unit}` ? t('cs.bus.unit', 'unit {n}', { n: s.unit }) : x)).join(' · '));
+
     function summaryText(e, t, opts = {}) {
         t = tx(t);
         const k = kindOf(e);
@@ -112,7 +116,7 @@
         }
         if (k === 'component') {
             const parent = opts.parent || null;
-            const base = parent && parent.summary && parent.summary.text ? parent.summary.text : '';
+            const base = parent && parent.summary && parent.summary.text ? lineText(parent.summary, t) : '';
             const inst = [e.component_type_name || e.component_type, e.component_instance].filter(x => x !== undefined && x !== '').join(' ');
             return [t('ddv.sum.through', 'through {parent}', { parent: (parent && parent.name) || e.component_of }),
                     inst, base].filter(Boolean).join(' · ');
@@ -125,7 +129,7 @@
             return ['MQTT/JSON', `${s.where || c.broker || '—'}${c.port ? ':' + c.port : ''}${c.tls ? ' · TLS' : ''}`,
                     (s.endpoint_path || c.topic) ? t('ddv.sum.topicHidden', 'topic ••••') : ''].filter(Boolean).join(' · ');
         }
-        if (s && s.text) return s.text;
+        if (s && s.text) return lineText(s, t);
         if (k === 'meter-only') return t('ddv.meterOnlyProto', 'Measured by its meters');
         const p = e.protocol || (e.connection || {}).protocol || '';
         return PROTO[p] || p || '—';
@@ -606,7 +610,7 @@
                    // the connection's own locks (a primary's identity, polling and
                    // outputs locks are not its connection's)
                    locks: (e.locks || []).filter(l => String(l.field || '').startsWith('connection.'))
-                       .map(l => ({ field: l.field, code: l.code, text: l.text })) });
+                       .map(l => ({ field: l.field, code: l.code, text: l.text, params: l.params })) });
 
         // Polling
         const poll = [row('enabled', t('ddv.setup.polling', 'Acquisition'),

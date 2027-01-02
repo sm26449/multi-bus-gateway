@@ -240,7 +240,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 this._doLogin();
             });
             document.getElementById('passkeyBtn').addEventListener('click', () => this.passkeyLogin());
-            // arată butonul doar când există passkeys ȘI contextul e securizat
+            // the button is shown only when there are passkeys AND the context is secure
             if (this._passkeysUsable()) {
                 fetch('/api/auth/status').then(r => r.json()).then(s => {
                     if (s.has_passkeys) document.getElementById('passkeyBtn').style.display = '';

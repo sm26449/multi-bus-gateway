@@ -265,6 +265,12 @@ class DeviceReadModel:
                                               'rest_push': _primary_kept('rest_push'),
                                               'pq_recorder': config.pq_recorder_primary or {},
                                               'write_locked': bool(config.security.primary_write_locked)}}
+            # the poll intervals are edited with the entry but kept in the register file (ETAG-POLL-1)
+            try:
+                groups = config.load_device_registers(dev_cfg, shared=True)[1] or {}
+            except Exception:  # noqa: BLE001 — an unreadable file: the edit itself says so
+                groups = {}
+            stored = {**stored, '_poll_groups': {n: g.interval for n, g in groups.items()}}
             body = json.dumps(stored, sort_keys=True, default=str, separators=(',', ':'))
             return '"' + hmac.new(_etag_key, body.encode('utf-8'), hashlib.sha256).hexdigest()[:32] + '"'
 

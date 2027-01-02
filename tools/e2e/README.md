@@ -13,7 +13,7 @@ before running.** The `*_model_test.mjs` files are logic/DOM-model checks (no br
 - **Throwaway gateway:** `tools/e2e/fixture_up.sh VARIANT PORT [--writes] [--login PWD]` starts
   `mbg-fx-<VARIANT>` on `127.0.0.1:PORT` running this checkout's `ui/`+`multibus/`, reaching only
   its own loopback. Stop it: `docker rm -f mbg-fx-<VARIANT>`.
-- **Run all, several at a time:** `tools/e2e/run_par.sh` (`E2E_JOBS` lanes, 4; the same scripts, fixtures and verdicts).
+- **Run all, several at a time:** `tools/e2e/run_par.sh` (`E2E_JOBS` lanes, 4; the same scripts, fixtures and verdicts). Its browser has a network of its own (`lib/quiet_chromium.sh`; `E2E_QUIET=0` switches it off), or Chromium drops its requests when a container of another lane starts or stops.
 - **Run all (one at a time, each on a fresh gateway):** `tools/e2e/run_all.sh` → `results.tsv`
   + per-script logs; subset with `RUN_ONLY=rules_e2e,dialogs_e2e` (`ONLY=` still works; it is
   kept away from the scripts, a few of which read `ONLY` as their own filter). A script that

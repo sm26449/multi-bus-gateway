@@ -37,7 +37,8 @@ def test_a_source_down_at_boot_reads_connected_once_its_transport_reconnects():
     client.connection.connected = True
     assert client.connected is True
     assert client.get_stats()['connected'] is True
-    assert health_verdict(client.data_health(), client.connected) == ('ok', None)
+    assert health_verdict(client.data_health(), client.connected) == ('ok', 'waiting')      # nothing read yet
+    assert health_verdict({**client.data_health(), 'staleness_age_s': 1.0}, True) == ('ok', None)
     client.disconnect()                              # the last user lets the shared transport go
 
 

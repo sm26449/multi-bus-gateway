@@ -218,6 +218,27 @@ def test_the_longest_run_is_counted_from_the_start_the_switch_gave(tmp_path):
 
 
 @needs_tc
+@pytest.mark.parametrize('restarted', [True, False])
+def test_after_a_pause_the_longest_run_is_that_of_the_motor(tmp_path, restarted):
+    """QS-22: a person pauses the rule and stops and starts the motor, or leaves it running."""
+    app, client, rt, drive, ck, _aid = _pump(tmp_path, 60)
+    _go_on(rt, ck, drive, 3000)
+    assert rt.override('comfort', 1800, who='x') == []
+    cmd = '/api/devices/vfd1/commands/run_at'
+    if restarted:
+        assert client.post(cmd, json={'value': 0, 'lease_s': 0}).status_code == 200
+        _go_on(rt, ck, drive, 1000)
+        assert rt.override('comfort', 1800, who='x') == []
+        assert client.post(cmd, json={'value': 30, 'lease_s': 0}).status_code == 200
+    assert not _go_on(rt, ck, drive, 1750)                                          # paused: nothing is written
+    stops = [at for at, v in _go_on(rt, ck, drive, 3000) if v == 0]
+    if restarted:                                                                   # an hour from the start it had
+        assert stops and 3600 - 1750 - 60 <= stops[0] <= 3600 - 1750 + 120, stops
+    else:                                                                           # past its hour already: at once
+        assert stops and stops[0] <= 150, stops
+
+
+@needs_tc
 def test_a_stop_as_long_as_the_pause_is_not_waited_for_again(tmp_path):
     app, client, rt, drive, ck, aid = _pump(tmp_path, 3600)
     _go_on(rt, ck, drive, 1500)

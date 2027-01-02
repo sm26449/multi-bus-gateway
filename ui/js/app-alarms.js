@@ -101,6 +101,8 @@ Object.assign(JanitzaMonitor.prototype, {
         [/^vmeter:.*:consumer$/, /for (?<s>\d+) s/, 'vmConsumer', 'no request from its consumer for {s} s'],
         [/^bridge:.*:line$/, /^line errors (?<n>\S+)\/min .* over (?<max>\S+)\/min$/, 'busLine', '{n} line errors a minute, over the limit of {max}'],
         [/^bridge:.*:reconnects$/, /^(?<n>\S+) TCP reconnects in (?<s>\S+) s \(limit (?<max>\S+) per 10 min\)$/, 'busReconnects', '{n} TCP reconnects in {s} s (limit {max} in 10 min)'],
+        [/^drm:stop$/, /^the plant is to stop \((?<by>.*)\); it stays so/, 'drmStop', 'the plant is to stop, asked by: {by}. It stays so until the stop is ended on the page DRM.'],
+        [/^drm:stop$/, /^the plant is to stop and leave the grid \((?<by>.*)\); it stays so/, 'drmDisconnect', 'the plant is to stop and leave the grid, asked by: {by}. It stays so until the stop is ended on the page DRM.'],
         [/^bridge:.*:silent$/, /^bus silent for (?<s>\S+) s while asked \(limit (?<max>\S+) s\)$/, 'busSilent', 'nothing answered on the bus for {s} s (limit {max} s)'],
     ],
     _alarmText(a) {
@@ -114,6 +116,9 @@ Object.assign(JanitzaMonitor.prototype, {
             if (!m) continue;
             const p = { u: '', ...m.groups };
             p.u = p.u || '';
+            for (const [x, v] of Object.entries(p)) if (x !== 'what' && x !== 'why' && x !== 'by')        // a number, as the page writes them
+                p[x] = String(v).replace(/^-?\d+\.(\d+)(?= |$)/, (n, d) => this._fixed(n, d.length));
+            if (p.by) p.by = this._drmBy([p.by]);
             if (p.what) {                            // the message names it by its label; the device says which field that is
                 const dev = key.split(':')[1], fleet = [this._alarms?.fleet, this._st?.data?.fleet].flatMap(f => (f || {}).devices || []);
                 const at = fleet.filter(x => x.id === dev).flatMap(x => (x.alarms || {}).active || []).find(x => x.label === p.what);
@@ -151,12 +156,13 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // the source, as the way to what the alarm is about
     _alarmSource(a) {
-        const name = this._esc(a.source || a.about?.id || ''), at = a.about;
+        const name = a.about?.type === 'drm' ? this._esc(this.t('nav.drm', 'DRM')) : this._esc(a.source || a.about?.id || ''), at = a.about;
         if (!at) return name;
         const open = { device: this.t('alarms.toDevice', 'open the device'), bridge: this.t('alarms.toBridge', 'open the bridge'),
             rule: this.t('alarms.toRule', 'open the rule'), rules: this.t('alarms.toRules', 'open the rules'),
             sequence: this.t('alarms.toSequence', 'open the sequence'), virtual_meter: this.t('alarms.toVmeter', 'open the virtual meter'),
-            settings: this.t('alarms.toSettings', 'open its settings'), status: this.t('alarms.toStatus', 'open the Status page') }[at.type];
+            settings: this.t('alarms.toSettings', 'open its settings'), status: this.t('alarms.toStatus', 'open the Status page'),
+            drm: this.t('alarms.toDrm', 'open the page DRM') }[at.type];
         if (!open) return name;
         const to = at.type === 'device' ? `href="#/devices/${encodeURIComponent(at.id)}"` : `href="#" ${this._act('openAlarmTarget', [at.type, at.id])}`;
         return `<a ${to} class="ub-inline" title="${this._esc(open)}">${name}<span class="sr-only">, ${this._esc(open)}</span></a>`;
@@ -174,7 +180,7 @@ Object.assign(JanitzaMonitor.prototype, {
         else if (type === 'virtual_meter') this.usedByOpen(type, id);
         else if (type === 'settings') this.openSettingsTab(id);
         else if (type === 'status') { this.navigateTo('status'); this.statusTab(id); }
-        else if (type === 'rules') this.navigateTo('rules');
+        else if (type === 'rules' || type === 'drm') this.navigateTo(type);
     },
 
     _alarmRows(list, past) {
@@ -188,7 +194,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <td class="num">${this._esc(this._alarmWhen(a.raised))}${a.count > 1 ? `<div class="field-hint">${t('alarms.times', '{n} times since {t}', { n: a.count, t: this._alarmWhen(a.first) })}</div>` : ''}</td>
                 <td>${this._alarmState(a)}</td>
                 ${past ? '' : `<td data-live>${a.ack ? '' : `<button type="button" class="btn btn-ghost btn-sm" ${this._act('ackAlarm', [a.id])}
-                    aria-label="${t('alarms.ackOne', 'Acknowledge: {what}', { what: `${a.source}, ${a.message}` })}"><i aria-hidden="true" class="bi bi-check2"></i> ${t('alarms.ack', 'Acknowledge')}</button>`}</td>`}
+                    aria-label="${t('alarms.ackOne', 'Acknowledge: {what}', { what: `${a.about?.type === 'drm' ? 'DRM' : a.source}, ${this._alarmText(a)}` })}"><i aria-hidden="true" class="bi bi-check2"></i> ${t('alarms.ack', 'Acknowledge')}</button>`}</td>`}
             </tr>`).join('')}</tbody></table></div>`;
     },
 

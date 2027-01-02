@@ -54,6 +54,74 @@ TEXTS = {
     'ntp_refuses': "the NTP server {where} refuses to answer this gateway: check which addresses it allows",
     'ntp_unset': "the NTP server {where} answers, but its own clock is not set yet",
     'disk_low': "the disk is almost full: {mb} MB left for {where}",
+    # a rule that left armed: what was not returned to its safe value (rules_runtime._release)
+    'rel_no_target': "its target {device} is not here: nothing was sent back to safe — check the device and send "
+                     "'{command}' by hand if needed",
+    'rel_no_command': "its command cannot be sent ({error}): nothing was sent back to safe — check the device and "
+                      "send '{command}' by hand if needed",
+    'rel_left': "{device} left to rule {rule} (it drives the same channel; nothing was written over it)",
+    'rel_override': "{device} left to the override (paused until {until}; another source set it; nothing was written)",
+    'rel_writes_off': "writes are not allowed on this gateway (security.allow_writes, or it is the standby): "
+                      "{devices} not sent back to safe — send '{command}' by hand if needed",
+    # what a scan of a bus says beside its answer (commissioning/bus_scan.py)
+    'scan_slow': "the scan shares the line with {devices}: each of their reads may wait up to {wait} s for a question "
+                 "of the scan — a poll cycle of {reads} read(s) up to {worst} s slower",
+    'scan_slow_rules': "the scan shares the line with {devices}: each of their reads may wait up to {wait} s for a "
+                       "question of the scan — a poll cycle of {reads} read(s) up to {worst} s slower (armed rule(s) "
+                       "{rules}: confirmed)",
+    'scan_opened': "opened {where} although {said} (confirm_open)",
+    'scan_line': "read through {holder}'s connection: its line ({line}) and timeout ({timeout} s) were used",
+    'scan_no_connection': "no connection to {where} (or no turn on the shared bus) — the scan stopped at unit {unit}",
+    'scan_bus_unwell': "{device} on this bus is missing answers — scan stopped at unit {unit}; retry when it reads again",
+    'scan_deadline': "the scan ran out of time — it stopped",
+    'scan_standby': "the gateway became standby — the scan stopped (its partner is on the wire)",
+    'scan_listen_error': "{where}: {error}",
+    'scan_silent': "{where} was silent for {s} s — master off? A/B swapped? the line?",
+    'scan_no_unit': "{where} is live, but no frame named a unit address",
+    # what a check of a connection says beside its values (commissioning/preview.py)
+    'pv_no_rows': "template '{template}' has no rows a new device would read (pick registers after saving)",
+    'pv_all_zero': "every value read is 0 — check the model, the unit address or the byte order",
+    'pv_odd': "some values look wrong: byte order or scale? Compare them with the device's own display",
+    'pv_standby': "the gateway became standby — the preview stopped (its partner is on the wire)",
+    'pv_deadline': "the preview ran out of time — it stopped",
+    'pv_no_connection': "no connection to {where} (or no turn on the shared bus within {s} s) — nothing more was "
+                        "asked",
+    'pv_no_answer': "no answer from unit {unit} on {where} — check the address; the preview stopped after one "
+                    "silent request",
+    'pv_bus_unwell': "{where} is already missing answers — the preview does not add to it; nothing was sent",
+    'pv_budget': "{asked} of {total} reads were made within the budget of {max} request(s) (Settings → "
+                 "preview.max_requests): the rest is shown as not read in this check",
+    'pv_skipped': "{n} row(s) not read by a preview: {reasons}",
+    'pv_skip_bits': "a coil or discrete input: the preview reads registers only (FC3/FC4)",
+    'pv_skip_setup': "exists only after the template's setup write, which a preview never sends",
+    'pv_skip_long': "{n} registers: longer than one read ({max})",
+    'pv_no_pack': "no answer from pack {unit} on {where} — check the address; the preview stopped after one "
+                  "silent request",
+    'pv_budget_cmds': "{asked} of {total} commands were asked within the budget of {max} request(s)",
+    'pv_silent_pack': "{where} was silent for {s} s — master pack off? A/B swapped? the line?",
+    'pv_not_asked': "the bus is live but the master did not ask unit {unit} within {s} s",
+    'pv_can_mode': "{where} is no longer in listen-only mode — closed before anything was read",
+    'pv_can_silent': "{where}: no frame in {s} s — the bus idle, the bitrate, the wiring?",
+    'pv_can_errors': "{n} error or remote frame(s) on {where}",
+    'pv_unreached': "{where} could not be reached within {s} s",
+    'pv_keepalive': "sent the template's keepalive to the broker ({topic}), as the running device would — it asks"
+                    " the device to publish, it changes nothing",
+    'pv_keepalive_failed': "the template's keepalive could not be sent: {error}",
+    'pv_no_value': "no value on the template's topics within {s} s — the topic, the variables, retained-only "
+                   "messages (accept_retained is off)?",
+    'pv_guard': "refused by the preview's guard: {error}",
+    'pv_stuck': "the preview did not finish within {s} s — stopped (a request is stuck on {where}); the bus "
+                "was left to its devices",
+    'client_no_bridge': "{where} is not a bridge this gateway knows, so whether another program is connected to it "
+                        "cannot be asked",
+    'client_unsaid': "bridge '{bridge}' ({type}) cannot say which client it serves",
+    'client_diag_off': "bridge '{bridge}' was not asked: its diagnostics are not running",
+    'client_diag_unread': "bridge '{bridge}': its diagnostics could not be read",
+    'client_not_asked': "bridge '{bridge}' was not asked yet about port {port}",
+    'client_old': "bridge '{bridge}''s last answer about port {port} is {s} s old",
+    'port_held': "{where} is open in another process ({who})",
+    'seplos_mode': "connection.mode {mode} is not poll or listen — not started",
+    'seplos_unit': "connection.unit_id {unit} is not a pack address 0..255 — not started",
 }
 
 # urllib3 (the InfluxDB client) says these in classes of its own, with no errno
@@ -148,3 +216,16 @@ def wire(why: Any) -> Optional[Dict[str, Any]]:
     """What the page translates: ``{code, …values}``, or None for a text without a code."""
     code = getattr(why, 'code', '')
     return {'code': code, **why.params} if code else None
+
+
+def wires(said: Any) -> list:
+    """``wire`` of each sentence, for a page: a value that is a sentence with a code itself (or a list
+    of them) goes with its text and its code, so that it is translated too."""
+    def deep(v: Any) -> Any:
+        if isinstance(v, (list, tuple)):
+            return [deep(x) for x in v]
+        code = wire(v)
+        if code:
+            return {'text': str(v), **{k: deep(x) for k, x in code.items()}}
+        return v if v is None or isinstance(v, (int, float, str)) else str(v)
+    return [(code := wire(w)) and {k: deep(v) for k, v in code.items()} for w in said]

@@ -112,6 +112,7 @@ GET /api/install-check get_install_check
 GET /api/install-check/counters get_install_check_counters
 GET /api/languages list_languages
 GET /api/languages/{code} get_language
+GET /api/languages/{code}/terms get_terms
 GET /api/meter-roles meter_roles
 GET /api/meters list_meters
 GET /api/meters/{device_id} get_meter

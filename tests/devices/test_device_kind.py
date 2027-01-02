@@ -316,7 +316,9 @@ NEW_DEVICE_KEYS = {"kind", "kind_source", "meters", "meter_options", "meter_opti
                    # the registers its templates declare writable (ADR-0032 §3)
                    "writable_registers",
                    # its template declares components (L3.10 review m4)
-                   "components_declared"}
+                   "components_declared",
+                   # its calculated values, counted beside the selected ones (audit 2027-01, UI-17)
+                   "calculated_registers"}
 NEW_TEMPLATE_KEYS = {"maturity",          # ADR-0092
                      "device_kind", "device_kind_source", "used_by_count", "types",
                      # what connecting to it takes (ADR-0031 §5)
@@ -403,6 +405,9 @@ def test_the_lists_keep_every_value_they_had_and_add_only_what_is_named(tmp_path
                 influx = part.get("influxdb") if isinstance(part, dict) else None
                 if isinstance(influx, dict):
                     influx.pop("heartbeat_interval", None)
+            # 3.120.1: the unit beside the address, so a page can say it in its language (additive)
+            for row in cur.get("read_via") or []:
+                row.pop("unit", None)
             if name == "templates":
                 old = {**old, **CHANGED_TEMPLATE_VALUES.get(cur["id"], {})}
             assert {k: cur.get(k) for k in old} == old, (name, cur["id"])

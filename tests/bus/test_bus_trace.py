@@ -57,7 +57,7 @@ def test_decode_tcp_exception():
 def test_decode_no_response_and_malformed():
     assert decode_transaction("tcp", tcp_adu(1, 1, REQ_FC3), b"")["result"] == "no_response"
     assert decode_transaction("tcp", b"\x00\x01", b"")["result"] == "malformed"
-    # răspuns trunchiat sub headerul MBAP
+    # an answer cut short, less than the MBAP header
     assert decode_transaction("tcp", tcp_adu(1, 1, REQ_FC3), b"\x00\x01\x00")["result"] == "malformed"
 
 
@@ -121,9 +121,9 @@ def test_retry_yields_separate_entries():
     tr, c = BusTrace(), FakeClient()
     tr.instrument(c, label="d", proto="tcp")
     tr.configure(enabled=True)
-    c.send(tcp_adu(1, 1, REQ_FC3)); c.recv(1024)      # timeout: recv gol
+    c.send(tcp_adu(1, 1, REQ_FC3)); c.recv(1024)      # timeout: nothing received
     c.reply = tcp_adu(2, 1, RSP_FC3)
-    c.send(tcp_adu(2, 1, REQ_FC3)); c.recv(1024)      # retry reușit
+    c.send(tcp_adu(2, 1, REQ_FC3)); c.recv(1024)      # the retry works
     tr.commit(c)
     ents = tr.snapshot()["entries"]
     assert [e["result"] for e in ents] == ["no_response", "ok"]
@@ -135,8 +135,8 @@ def test_chunked_recv_accumulates():
     tr.configure(enabled=True)
     full = tcp_adu(3, 1, RSP_FC3)
     c.send(tcp_adu(3, 1, REQ_FC3))
-    c.reply = full[:7]; c.recv(7)                      # întâi headerul MBAP
-    c.reply = full[7:]; c.recv(1024)                   # apoi restul
+    c.reply = full[:7]; c.recv(7)                      # the MBAP header first
+    c.reply = full[7:]; c.recv(1024)                   # then the rest
     tr.commit(c)
     assert tr.snapshot()["entries"][0]["rx"] == full.hex()
 
@@ -216,7 +216,7 @@ def test_interpret_words_float_orders():
     assert by_type["uint32"]["cdab"] == 0x00004248
     assert by_type["uint16"]["abcd"] == 0x4248
     assert by_type["int16"]["abcd"] == 0x4248
-    # NaN devine string, nu număr (JSON)
+    # NaN becomes a text, not a number (JSON)
     nan_words = [0x7FC0, 0x0000]
     nan_out = {i["type"]: i["orders"] for i in interpret_words(nan_words)}
     v = nan_out["float"]["abcd"]
@@ -233,7 +233,7 @@ def test_interpret_words_counts():
 
 @needs_tc
 def test_probe_api_on_fake_device(api_client):
-    # dispozitivul fake din fixture nu are .connection → 400, nu 500
+    # the fixture's fake device has no .connection → 400, not 500
     r = api_client.post("/api/diagnostics/probe",
                         json={"device": "umg512", "address": 19026})
     assert r.status_code == 400

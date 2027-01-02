@@ -400,7 +400,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 const same = this._view?.type === 'device' && this._view.id === id && this.currentPage === 'devices';
                 const ok = same || await this.openDeviceDetail(id);
                 if (ok === false) this._routeMissing('device', id);
-                else {
+                else if (ok || this._view?.id === id) {       // (overtaken by another device: its own tab is its own)
                     // a tab that left (connection, outputs, attributes,
                     // meters, `edit`) opens Setup at its section; a group's
                     // name opens its tab; a tab this account may not open —

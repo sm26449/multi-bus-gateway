@@ -424,6 +424,7 @@ def test_every_stamp_takes_the_next_number_runtime_wide(monkeypatch):
     rt = m.RulesRuntime.__new__(m.RulesRuntime)
     rt._chan = lambda cfg, command: ('power', {}, type('D', (), {'writes': [], 'name': command, 'on': None})())
     rt._mono = lambda: 1.0
+    rt._save_state = lambda: None                                # no disk here
     rt.channels = {('a', 'power'): c1, ('b', 'power'): c2}
     cfg, other = type('C', (), {'id': 'a'})(), type('C', (), {'id': 'b'})()
     rt.channel_note(cfg, 'power_limit', {})

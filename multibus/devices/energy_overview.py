@@ -162,7 +162,8 @@ class Reader:
         if self.config.get_raw_endpoint(src['endpoint']) is None:
             return None
         rows = [d for d in self.config.endpoint_devices(src['endpoint'])
-                if not src.get('group') or (getattr(d, 'group_id', '') or 'units') == src['group']]
+                if (not src.get('group') or (getattr(d, 'group_id', '') or 'units') == src['group'])
+                and d.id not in src.get('_counted', ())]
         return [d for d in rows if getattr(d, 'enabled', True)] if rows else None
 
     def switched_off(self, src: Dict[str, Any]) -> list:
@@ -172,7 +173,44 @@ class Reader:
             return []
         return [d for d in self.config.endpoint_devices(src['endpoint'])
                 if (not src.get('group') or (getattr(d, 'group_id', '') or 'units') == src['group'])
-                and not getattr(d, 'enabled', True)]
+                and d.id not in src.get('_counted', ()) and not getattr(d, 'enabled', True)]
+
+    def reached(self, src: Dict[str, Any]) -> Dict[str, Any]:
+        """The devices a source reads, on or off: id → device."""
+        return {d.id: d for d in [*(self.units(src) or []), *self.switched_off(src)]}
+
+    def sources(self, role: str, cfg: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """The sources of a role, each value once: a device can be named by itself and by its
+        installation (F01). What an earlier one read is left out of the later one (``_counted``)."""
+        out: List[Dict[str, Any]] = []
+        seen: Dict[str, set] = {}
+        for src in sources_of(role, cfg):
+            ids, had = set(self.reached(src)), seen.setdefault(src['power'], set())
+            both = ids & had
+            had |= ids
+            if both and both == ids:
+                continue
+            out.append({**src, '_counted': frozenset(both)} if both else src)
+        return out
+
+    def counted_twice(self, cfg: Dict[str, Any]) -> Dict[str, str]:
+        """``{field: why}`` of the solar sources that read what another one reads."""
+        errs: Dict[str, str] = {}
+        rows = [(s, self.reached(s)) for s in sources_of('solar', cfg)]
+        for i, (src, mine) in enumerate(rows):
+            for other, theirs in rows[:i]:
+                same = sorted(mine[d].name or d for d in set(mine) & set(theirs)) if src['power'] == other['power'] else []
+                if same:
+                    errs[f'solar[{i}]'] = f"{', '.join(same)} is already in another source: it would be counted twice"
+                    break
+                for a, b in ((mine, theirs), (theirs, mine)):
+                    total = next((t for t in a.values() if role_is(t, 'site') and any(
+                        role_is(d, 'inverter') and getattr(d, 'endpoint_id', '') == getattr(t, 'endpoint_id', '')
+                        for d in b.values() if d.id not in a)), None)
+                    if total is not None and getattr(total, 'endpoint_id', ''):
+                        errs[f'solar[{i}]'] = (f"{total.name or total.id} is the total of its installation, whose inverters are in "
+                                               "another source: they would be counted twice")
+        return errs
 
     def name(self, src: Dict[str, Any]) -> str:
         if src.get('device'):
@@ -268,7 +306,7 @@ _RANK = ('ok', 'asleep', 'partial', 'stale', 'off', 'unit', 'missing')
 
 
 def _role(reader: Reader, role: str, cfg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    rows = [(s, reader.power(role, s)) for s in sources_of(role, cfg)]
+    rows = [(s, reader.power(role, s)) for s in reader.sources(role, cfg)]
     if not rows:
         return None
     states = [r['state'] for _s, r in rows]
@@ -406,7 +444,7 @@ def items(config, registry, night, cfg: Dict[str, Any], midnight: float,
     row with only its ``why``: what it counted today is not known."""
     reader, out = Reader(config, registry, night), []
     for role, energies in ENERGIES.items():
-        for src in sources_of(role, cfg):
+        for src in reader.sources(role, cfg):
             for energy in energies:
                 field = src.get(energy)
                 if not field:

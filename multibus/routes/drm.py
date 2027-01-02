@@ -3,32 +3,20 @@
 """The grid operator's order (ADR-0099): what each input means is configuration; nothing here writes to a device."""
 from __future__ import annotations
 
-import re
 import threading
-from typing import Dict
+from typing import Dict, Optional
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from multibus.control.drm import TAKEN, is_input, key_of, validate_drm
+from multibus.control.drm_rules import carried
 from multibus.core import write_gate
-
-_READS = re.compile(r'(?<![\w.-])drm\.(\w+)')
 
 
 def build(ctx) -> APIRouter:
     r = APIRouter(tags=["grid operator's order"])
     config, state = ctx.config, ctx.app.state
     changing = threading.Lock()
-
-    def _rules():
-        """The rules that read the order, with what of it: they are what acts."""
-        out = []
-        for rid, rule in list(state.rules_runtime.rules.items()):
-            reads = sorted({w for e in (rule.signal, rule.when, rule.release) for w in _READS.findall(str(e or ''))})
-            if reads:
-                out.append({'id': rid, 'label': rule.label or rid, 'armed': rule.enabled and rule.mode == 'armed', 'reads': reads,
-                            'meter': next(iter(re.findall(r'([\w-]+)\.power_active_total', str(rule.signal or ''))), None)})
-        return out
 
     def _boards():
         """The devices with digital inputs, and those inputs: the only ones that can bring an order in."""
@@ -40,7 +28,9 @@ def build(ctx) -> APIRouter:
         return out
 
     def _view():
-        return {**state.drm.view(), 'rules': _rules()}
+        now = state.drm.view()
+        rules = state.drm_rules.told(now)
+        return {**now, 'rules': rules, 'carried': carried(rules, (state.drm.brief() or {}).get('modes', []))}
 
     @r.get("/api/drm")
     def get_drm(boards: bool = False):
@@ -51,7 +41,11 @@ def build(ctx) -> APIRouter:
     @r.put("/api/drm")
     def put_drm(request: Request, payload: Dict = Body(...)):
         """What each input means: `{meter?, inputs: [{device, field, label?, active?, mode: reduce|maximum, percent}]}`,
-        or an input with mode stop|disconnect and no percent."""
+        or an input with mode stop|disconnect and no percent. 412: `If-Match` names another `revision` than the one in
+        use. 409 with `effects`: with the contacts as they are, the save stops the plant or moves the limit at once;
+        send it again with `accept` = those effects."""
+        payload = dict(payload)
+        accept = payload.pop('accept', None)
         errs = validate_drm(payload)
         if not errs:
             errs = [f"inputs[{i}].device: no device '{x['device']}'" for i, x in enumerate(payload.get('inputs') or [])
@@ -72,7 +66,16 @@ def build(ctx) -> APIRouter:
             store.load()
             if store.load_error:
                 raise HTTPException(status_code=409, detail={"errors": [f"drm.yaml cannot be read ({store.load_error}): repair it or remove it first"]})
-            store.save({'meter': payload.get('meter', ''), 'inputs': payload.get('inputs') or []}, since=since)
+            seen = (request.headers.get('If-Match') or '').strip().removeprefix('W/').strip('"')
+            if seen and seen != '*' and seen != state.drm.revision():
+                raise HTTPException(status_code=412, detail={"errors": ["the inputs were changed meanwhile: read them again and make your change on them"],
+                                                             "current": state.drm.cfg, "revision": state.drm.revision()})
+            new = {'meter': payload.get('meter', ''), 'inputs': payload.get('inputs') or []}
+            effects = state.drm.effects(new)
+            if effects and accept != effects:
+                raise HTTPException(status_code=409, detail={"errors": ["with the contacts as they are now this changes what the plant must do at once: confirm it"],
+                                                             "effects": effects})
+            store.save(new, since=since)
             state.drm.reload()
         try:
             state.audit_log.append(user=getattr(request.state, "user", None) or "-", ip="-", action="grid operator's order set up",
@@ -82,11 +85,13 @@ def build(ctx) -> APIRouter:
         return _view()
 
     @r.post("/api/drm/reset")
-    def reset_drm(request: Request):
-        """End a stop. Refused (409) while its contact still asks for it. The rules then let the plant start again."""
-        why = state.drm.reset(getattr(request.state, "user", None) or "-")
+    def reset_drm(request: Request, payload: Optional[Dict] = Body(None)):
+        """End a stop. Refused (409) while its contact still asks for it, or cannot be seen released. The rules then let the plant start again.
+        `seen` (optional): the `stop_id` the person was shown; another by now is a 409 too. `stop` in the refusal: the one that stands."""
+        seen = str(payload['seen'] or '') if payload and 'seen' in payload else None
+        why = state.drm.reset(getattr(request.state, "user", None) or "-", seen)
         if why:
-            raise HTTPException(status_code=409, detail={"errors": [why]})
+            raise HTTPException(status_code=409, detail={"errors": [why], "stop": state.drm.standing()})
         return _view()
 
     return r

@@ -33,6 +33,7 @@ e.g. EM24 power Reg_s32l(..., scale=10): W=-5794 -> raw=-57940 -> reads -5794 W.
 from __future__ import annotations
 
 import logging
+import math
 import struct
 from typing import Any
 
@@ -79,6 +80,34 @@ class RegisterEncoder:
         if dt in ('float', 'float32', 'double'):
             return None
         return _INT_RANGES.get(dt, _INT_RANGES['int32'])
+
+    @staticmethod
+    def whole_within(raw, lo=None, hi=None) -> int:
+        """``raw`` as the whole number a register holds, never past a bound that the asked value
+        respected: 25.6 under a maximum of 25.6 is 25, not 26 (CMD-NUM-1). ``lo`` / ``hi`` are raw too.
+        ValueError when no whole number lies between them."""
+        if isinstance(raw, int):
+            return raw                                   # exact: the caller checked the bounds on it
+        n = int(round(raw))
+        # the noise of a scaling (0.29 × 100 = 28.999…) is no fraction
+        if hi is not None and n > hi:
+            n = math.floor(hi + 1e-9 * max(1.0, abs(hi)))
+        if lo is not None and n < lo:
+            n = math.ceil(lo - 1e-9 * max(1.0, abs(lo)))
+            if hi is not None and n > hi + 1e-9 * max(1.0, abs(hi)):
+                raise ValueError(f"no whole number lies between {lo:g} and {hi:g}")
+        return n
+
+    @classmethod
+    def value_within(cls, value, data_type: str, scale: float, offset: float, lo=None, hi=None):
+        """What a raw write of ``value`` sends: itself, or the nearest value the register can hold when
+        its rounding would go past the register's own minimum or maximum (engineering units)."""
+        if cls.int_range(data_type) is None or (lo is None and hi is None) or not scale:
+            return value
+        raw = (float(value) - offset) * scale
+        ends = [None if b is None else (float(b) - offset) * scale for b in (lo, hi)]
+        n = cls.whole_within(raw, *(ends if scale > 0 else reversed(ends)))
+        return value if n == int(round(raw)) else n / scale + offset
 
     def encode(self, value: Any, data_type: str, scale: float = 1.0,
                offset: float = 0.0) -> list[int]:

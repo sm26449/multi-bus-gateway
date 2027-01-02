@@ -42,7 +42,7 @@ def test_append_recent_filter(tmp_path):
     a.append(user="viewer", ip="1.2.3.5", action="login", status="invalid credentials")
     ents = a.recent(10)
     assert len(ents) == 2 and ents[0]["action"] == "login"          # newest first
-    assert "s3cret" not in json.dumps(ents)                          # redactat PE DISC
+    assert "s3cret" not in json.dumps(ents)                          # redacted ON DISK
     disk = (tmp_path / "audit.jsonl").read_text()
     assert "***" in disk and "s3cret" not in disk
     assert [e["user"] for e in a.recent(10, user="admin")] == ["admin"]
@@ -55,8 +55,8 @@ def test_rotation_keeps_bounded_files(tmp_path):
     for i in range(60):
         a.append(user="u", ip="-", action=f"action {i}", detail={"i": i})
     files = sorted(p.name for p in tmp_path.iterdir())
-    assert "audit.jsonl" in files and len(files) <= 3               # main + max 2 rotite
-    # cele mai noi intrări rămân citibile, cap-coadă peste fișiere
+    assert "audit.jsonl" in files and len(files) <= 3               # main and at most 2 rotated
+    # the newest entries stay readable, across the files
     ents = a.recent(200)
     assert ents[0]["action"] == "action 59"
     assert len(ents) > 10
@@ -114,7 +114,7 @@ ui:
     app, _ = create_api(cfg, fake, None, None, devices=[(d, fake) for d in cfg.devices])
     client = TestClient(app, raise_server_exceptions=False)
 
-    # login eșuat + reușit → ambele în audit
+    # a failed and a good login → both in the audit
     client.post("/api/auth/login", json={"username": "boss", "password": "wrong"})
     r = client.post("/api/auth/login", json={"username": "boss", "password": "pw"})
     assert r.status_code == 200
@@ -124,7 +124,7 @@ ui:
     assert {e["status"] for e in logins} == {"ok", "invalid credentials"}
     assert all(e["user"] == "boss" for e in logins)
 
-    # viewer: mutațiile refuzate apar ca denied; audit-ul însuși e interzis
+    # viewer: refused changes are listed as denied; the audit itself is forbidden
     vc = TestClient(app, raise_server_exceptions=False)
     assert vc.post("/api/auth/login", json={"username": "guest", "password": "vw"}).status_code == 200
     assert vc.post("/api/config/mqtt", json={"topic_prefix": "x"}).status_code == 403
@@ -134,13 +134,13 @@ ui:
               if e["status"].startswith("denied")]
     assert any(e["action"] == "POST /api/config/mqtt" and e["user"] == "guest" for e in denied)
 
-    # utilizatorul apare cu numele lui (nu doar rolul) pe o mutație reușită
+    # the user is listed by name (not only the role) on a change that worked
     client.post("/api/config/mqtt", json={"topic_prefix": "by-boss"})
     ents = client.get("/api/audit?limit=10").json()["entries"]
     e = next(x for x in ents if "by-boss" in x.get("detail", ""))
     assert e["user"] == "boss"
 
-    # CSV export merge pentru admin
+    # the CSV export works for an admin
     assert client.get("/api/audit/export.csv").status_code == 200
     assert vc.get("/api/audit/export.csv").status_code == 403
 
@@ -165,3 +165,41 @@ def test_audit_middleware_bounds_body_capture(api):
     e = next(e for e in ents if e["action"] == "POST /api/config/mqtt"
              and "x" * 100 not in e.get("detail", ""))
     assert "detail" not in e or len(e.get("detail", "")) < 3000   # body not stored
+
+
+# ── a preview is not a change, and the CSV is the list (outside audit 2027-01, F17 and F18) ──
+
+def test_the_result_of_an_entry_in_one_word(tmp_path):
+    a = AuditLog(str(tmp_path / "audit.jsonl"))
+    a.append(user="u", ip="-", action="PATCH /api/devices/a", checked=True)
+    a.append(user="u", ip="-", action="PATCH /api/devices/a")
+    a.append(user="u", ip="-", action="PATCH /api/devices/a", status="failed (422)", checked=True)
+    a.append(user="u", ip="-", action="login", status="invalid credentials")
+    assert [e["result"] for e in a.recent(10)] == ["denied", "failed", "ok", "checked"]
+    assert [e["action"] for e in a.recent(10, result="denied")] == ["login"]
+
+
+@needs_tc
+def test_a_dry_run_is_kept_as_checked_only(tmp_path):
+    from tests.devices.test_create_check import BODY
+    from tests.devices.test_devices_api import make_app
+    _cfg, client = make_app(tmp_path)
+    for query in ("?dry_run=true", ""):
+        assert client.post("/api/devices" + query, json=dict(BODY, id="seen")).status_code in (200, 201)
+    of = [e for e in client.get("/api/audit").json()["entries"] if e["action"] == "POST /api/devices"]
+    assert [e["result"] for e in of] == ["ok", "checked"]
+    only = client.get("/api/audit?result=checked").json()["entries"]
+    assert only and all(e["checked"] for e in only)
+    assert client.get("/api/audit?result=maybe").status_code == 422
+
+
+@needs_tc
+def test_the_csv_takes_the_filters_of_the_list(api):
+    import csv
+    import io
+    client, _cfg = api
+    client.post("/api/config/mqtt", json={"topic_prefix": "first/x"})
+    client.post("/api/config/mqtt", json={"topic_prefix": "second/x"})
+    rows = list(csv.DictReader(io.StringIO(client.get("/api/audit/export.csv?q=second/x&result=ok").text)))
+    assert len(rows) == 1 and "second/x" in rows[0]["detail"] and rows[0]["result"] == "ok"
+    assert list(csv.DictReader(io.StringIO(client.get("/api/audit/export.csv?user=nobody").text))) == []

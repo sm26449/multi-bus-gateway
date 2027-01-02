@@ -16,7 +16,7 @@
     // what an issue is about, from its key's prefix — the row's kind tag
     const KIND = { dev: 'device', alarm: 'device', lane: 'device', inst: 'installation', bridge: 'bridge', broker: 'broker',
                    rule: 'rule', seq: 'rule', rules: 'rule', mqtt: 'output', influx: 'output',
-                   vm: 'output', opcua: 'output', config: 'gateway' };
+                   vm: 'output', opcua: 'output', config: 'gateway', drm: 'drm' };
     const kindOf = key => KIND[String(key).split(/[:.]/)[0]] || 'gateway';
     const worst = (a, b) => ((RANK[a] || 0) >= (RANK[b] || 0) ? a : b);
     const TABS = ['devices', 'installations', 'outputs', 'automation', 'gateway'];
@@ -49,9 +49,9 @@
     const brokerHost = b => String(b || '').replace(/^[a-z]+:\/\//i, '').replace(/^.*@/, '');
 
     // how far apart two clocks are, in one unit
-    const apart = sec => {
+    const apart = (sec, one = v => v.toFixed(1)) => {
         const x = Math.abs(sec);
-        return x < 10 ? `${x.toFixed(1)} s` : x < 120 ? `${Math.round(x)} s` : x < 7200 ? `${Math.round(x / 60)} min`
+        return x < 10 ? `${one(x)} s` : x < 120 ? `${Math.round(x)} s` : x < 7200 ? `${Math.round(x / 60)} min`
             : x < 172800 ? `${Math.round(x / 3600)} h` : `${Math.round(x / 86400)} d`;
     };
 
@@ -105,6 +105,17 @@
             issues.push(Object.assign({ sev, tab, key, name, what, kind: kindOf(key) }, extra || {}));
         const tabSev = { devices: 'ok', installations: 'ok', outputs: 'ok', automation: 'ok', gateway: 'ok' };
         const mark = (tab, sev) => { tabSev[tab] = worst(tabSev[tab], sev); };
+
+        // ── the grid operator's stop ── on a standby too, and before everything: it stands until a person ends it. An order
+        // in percent is no problem. No tab holds it, so none is marked; its page is DRM
+        const stop = (st.drm || {}).stop;
+        if (stop) {
+            const off = stop.kind === 'disconnect', carried = st.drm.carried || {};
+            add('error', '', 'drm', 'DRM', {
+                k: off ? 'status.why.drmDisconnect' : 'status.why.drmStop', d: off ? 'the plant is to stop and leave the grid, asked by: {by}' : 'the plant is to stop, asked by: {by}',
+                drm: stop, gaps: ['stop', 'disconnect'].filter(m => (m === 'stop' || off) && ['none', 'held'].includes(carried[m])).map(m => [m, carried[m]]) },
+                { onset: stop.since, open: { method: 'navigateTo', args: ['drm'] } });
+        }
 
         // ── devices ──
         memo.lat = memo.lat || {};
@@ -362,6 +373,13 @@
         }
 
         // ── gateway ──
+        // after an import or a restore these go on as they were started, until a restart (F20)
+        if (Array.isArray(st.restart_devices) && st.restart_devices.length) {
+            add('warn', 'gateway', 'restart-devices', st.restart_devices.map(d => d.name || d.id).join(', '),
+                { k: 'status.why.oldSettings', d: 'still read with the settings from before the restore; restart the gateway' },
+                { open: { method: 'navigateTo', args: ['devices'] } });
+            mark('gateway', 'warn');
+        }
         const cfg = st.config || {};
         if (cfg.saves_disabled) {
             add('error', 'gateway', 'config', 'config.yaml', { k: 'status.why.savesDisabled', d: 'the configuration did not load — saving is refused' },
@@ -385,8 +403,8 @@
         if (clk.state === 'wrong' || clk.state === 'silent') {
             add('warn', 'gateway', 'clock', 'NTP', clk.state === 'silent'
                 ? { k: 'status.why.clockSilent', d: 'no answer from {server} for over an hour', p: { server: clk.server } }
-                : clk.offset_s > 0 ? { k: 'status.why.clockBehind', d: "this gateway's clock is {s} behind {server}", p: { s: apart(clk.offset_s), server: clk.server } }
-                    : { k: 'status.why.clockAhead', d: "this gateway's clock is {s} ahead of {server}", p: { s: apart(clk.offset_s), server: clk.server } },
+                : clk.offset_s > 0 ? { k: 'status.why.clockBehind', d: "this gateway's clock is {s} behind {server}", p: { s: apart(clk.offset_s, snap.one), server: clk.server } }
+                    : { k: 'status.why.clockAhead', d: "this gateway's clock is {s} ahead of {server}", p: { s: apart(clk.offset_s, snap.one), server: clk.server } },
                 { open: { method: 'statusTab', args: ['gateway'] } });
             mark('gateway', 'warn');
         }
@@ -421,7 +439,7 @@
             return ({ dev: ['dev:' + id], lat: ['dev:' + id], alarm: ['alarm:' + id], thr: ['alarm:' + id], mqtt: ['mqtt'], influx: ['influx'],
                 'influx-auth': ['influx.auth'], buffer: ['influx.silent', 'influx.buffer'], 'dropped-schema': ['influx.dropped'],
                 'dropped-buffer': ['influx.dropped'], config: ['config'], 'config-downgrade': ['config'], 'config-storage': ['storage'],
-                rule: ['rule:' + id], 'rule-fail': ['rule:' + id], bridge: ['bridge:' + (a.about || {}).id] })[head] || [];
+                rule: ['rule:' + id], 'rule-fail': ['rule:' + id], bridge: ['bridge:' + (a.about || {}).id], drm: id === 'stop' ? ['drm'] : [] })[head] || [];
         };
         const TAB = { device: 'devices', rule: 'automation', rules: 'automation', sequence: 'automation', virtual_meter: 'outputs',
             settings: 'outputs', bridge: 'gateway', status: 'gateway' };
@@ -449,7 +467,7 @@
             if (i.since == null) { i.since = Math.max(0, Math.round(now - memo.first[i.key])); i.seen = true; }
         });
         Object.keys(memo.first).forEach(k => { if (!seenNow.has(k)) delete memo.first[k]; });
-        issues.sort((a, b) => (RANK[b.sev] - RANK[a.sev]) || ((b.since || 0) - (a.since || 0)) || String(a.name).localeCompare(String(b.name)));
+        issues.sort((a, b) => ((b.key === 'drm') - (a.key === 'drm')) || (RANK[b.sev] - RANK[a.sev]) || ((b.since || 0) - (a.since || 0)) || String(a.name).localeCompare(String(b.name)));
 
         // ── a consequence beside its cause (annotated, never removed) ──
         // a rule with a problem that writes or reads a device with its own

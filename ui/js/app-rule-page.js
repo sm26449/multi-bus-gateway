@@ -65,7 +65,8 @@ Object.assign(JanitzaMonitor.prototype, {
             try {
                 const all = (await this._getJson(`${url}/decisions?limit=200`)).decisions || [], p = this._ruleOf(rp.id)?.asks?.param, by = {};
                 const rows = all.filter(d => d.ts * 1000 >= out.at - hours * 3600e3);
-                for (const d of rows) (by[d.device] = by[d.device] || []).push({ ...d, want_value: d.want?.[p] });
+                for (const d of rows) (by[d.device] = by[d.device] || []).push({ ...d, want_value: d.want?.[d.param || p] });
+                // each with the parameter it had then
                 out.units = Object.entries(by).map(([device, events]) => ({ device, events, before: null, more: false }));
                 out.held = true;
             } catch (e2) { /* the first refusal is the one said */ }
@@ -106,7 +107,7 @@ Object.assign(JanitzaMonitor.prototype, {
             <div class="section-header page-head rp-head"><div>
                 <h2 tabindex="-1">${this._esc(r.label || r.id)}</h2> ${this._rulePill(r)}${this._helpBtn('rule')}
                 <p class="page-lead">${this._esc(this._ruleTargetName(r))}, ${this._esc(this._ruleCommandName(r))} <span class="dev-chip">${this._esc(r.id)}</span></p></div>
-                <div class="header-actions">${this._rpActions(r)}</div></div>
+                <div class="header-actions">${this._rpActions(r)}</div>${r.mode !== 'armed' && this._isAdminView() && this._cmdNoCredential() ? `<p class="field-hint rp-shut">${this._esc(t('rules.p.armShut', 'It cannot be armed now. {why}', { why: this._cmdNoCredential() }))}</p>` : ''}</div>
             <div class="st-tabs" role="tablist" aria-label="${this._esc(r.label || r.id)}">${this._RULE_TABS.map(k => `<button type="button" role="tab" class="st-tab" id="rpTab-${k}" aria-controls="rpBody" aria-selected="${v.tab === k}" tabindex="${v.tab === k ? 0 : -1}" ${this._act('ruleTab', [k])}>${TABS[k]}</button>`).join('')}</div>
             <div id="rpBody" role="tabpanel" aria-labelledby="rpTab-${v.tab}">${body}</div></div>`);
         if (v.tab === 'history') this._rpChart(r, rp);
@@ -116,17 +117,19 @@ Object.assign(JanitzaMonitor.prototype, {
     _rpActions(r) {
         const t = (k, d) => this.t(k, d), armed = r.mode === 'armed', on = r.enabled !== false, shown = document.getElementById('rpMenu')?.hidden === false;
         const btn = (fn, args, icon, word, more = '') => `<button data-admin type="button" class="btn btn-secondary btn-sm" ${more} ${this._act(fn, args)}><i aria-hidden="true" class="bi ${icon}"></i> ${word}</button>`;
-        const arm = r.live?.error ? 'disabled' : '', item = (fn, args, icon, word, more = '') => `<button role="menuitem" data-admin type="button" ${more} ${this._act(fn, args)}><i aria-hidden="true" class="bi ${icon}"></i> ${word}</button>`;
-        return `${armed || !on ? btn('openRuleOverride', [r.id], 'bi-pause-circle', t('rules.override', 'Pause…')) : btn('setRuleMode', [r.id, 'armed'], 'bi-shield-check', t('rules.arm', 'Arm…'), arm)}
+        const shut = this._cmdNoCredential(), arm = r.live?.error || shut ? `disabled title="${this._esc(shut)}"` : '', item = (fn, args, icon, word, more = '') => `<button role="menuitem" data-admin type="button" ${more} ${this._act(fn, args)}><i aria-hidden="true" class="bi ${icon}"></i> ${word}</button>`;
+        // someone holds it: the way back is the first thing at hand, and what stood there is in the menu
+        const held = this._ruleHeldBy(r), pause = ['openRuleOverride', [r.id], 'bi-pause-circle', t('rules.override', 'Pause…')], toArm = ['setRuleMode', [r.id, 'armed'], 'bi-shield-check', t('rules.arm', 'Arm…'), arm];
+        const endForce = ['endRuleForce', [r.id], 'bi-arrow-counterclockwise', t('rules.forceEnd', 'End the force')], endPause = ['endRulePause', [r.id], 'bi-play-circle', t('rules.pauseEnd', 'End the pause')];
+        return `${held.length ? held.map(k => btn(...(k === 'force' ? endForce : endPause))).join('') : armed || !on ? btn(...pause) : btn(...toArm)}
             ${btn('openRuleModal', [r.id], 'bi-pencil', t('common.edit', 'Edit'))}
             <div class="mbg-menu-wrap"><button type="button" class="btn btn-secondary btn-sm" aria-haspopup="menu" aria-expanded="${shown}" aria-controls="rpMenu" aria-label="${t('rules.p.more', 'More actions')}" title="${t('rules.p.more', 'More actions')}" ${this._act('_menuToggle', [], { el: true })}><i aria-hidden="true" class="bi bi-three-dots"></i></button>
             <div class="mbg-menu" role="menu" id="rpMenu"${shown ? '' : ' hidden'}>
                 ${item('openRuleForce', [r.id], 'bi-lightning-charge', t('rules.force', 'Force…'))}
-                ${this._ruleForced(r) ? item('endRuleForce', [r.id], 'bi-arrow-counterclockwise', t('rules.forceEnd', 'End the force')) : ''}
                 ${item('openRuleClamp', [r.id], 'bi-arrow-down-square', t('rules.clamp', 'Clamp…'))}
-                ${armed ? '' : on ? item('openRuleOverride', [r.id], 'bi-pause-circle', t('rules.override', 'Pause…')) : ''}
+                ${held.length || (!armed && on) ? item(...pause) : ''}
                 <div class="mbg-menu-sep"></div>
-                ${armed ? item('setRuleMode', [r.id, 'shadow'], 'bi-eye', t('rules.toShadow', 'To shadow')) : on ? '' : item('setRuleMode', [r.id, 'armed'], 'bi-shield-check', t('rules.arm', 'Arm…'), arm)}
+                ${armed ? item('setRuleMode', [r.id, 'shadow'], 'bi-eye', t('rules.toShadow', 'To shadow')) : on && !held.length ? '' : item(...toArm)}
                 ${item('setRuleEnabled', [r.id, !on], on ? 'bi-toggle-off' : 'bi-toggle-on', on ? t('rules.disable', 'Disable') : t('rules.enable', 'Enable'))}
                 ${item('copyRule', [r.id], 'bi-copy', t('rules.p.copy', 'Copy as a new rule…'))}
                 <a role="menuitem" class="mbg-menu-link" href="/api/rules/export?ids=${encodeURIComponent(r.id)}" download><i aria-hidden="true" class="bi bi-download"></i> ${t('rules.exportOne', 'Export this rule (YAML)')}</a>
@@ -145,13 +148,19 @@ Object.assign(JanitzaMonitor.prototype, {
     // ── Now ────────────────────────────────────────────────────────────────
     _rpNow(r, rp) {
         const t = (k, d, p) => this.t(k, d, p), lv = r.live || {}, idle = this._ruleIdle(r), now = rp.now;
-        const units = Object.entries(lv.units || {}).map(([d, x]) => [d, idle ? { ...x, want: null, state: '', since: null } : x]);
-        const all = f => units.length > 0 && units.every(([, x]) => f(x)), soon = x => x && x * 1000 > Date.now();
-        const want = this._ruleEach(r, u => this._ruleAsks(r, u.want)), some = units.some(([, u]) => u.want), drives = this._ruleDrives(r);
+        const turn = this._ruleTurn(r), units = Object.entries(lv.units || {}).map(([d, x]) => [d, idle ? { ...x, want: null, state: '', since: null } : this._ruleAsked(r, x)]);
+        const all = f => units.length > 0 && units.every(([, x]) => f(x)), forced = x => this._ruleLeft(x, 'forced') > 0, paused = x => this._ruleLeft(x, 'paused') > 0;
+        // a timer that is off is a sentence of its own, not a code after the value
+        const stays = units.some(([, x]) => x.want && Number(x.want.revert_s) === 0 && 'revert_s' in x.want);
+        const want = this._ruleEach({ ...r, live: { units: Object.fromEntries(units) } }, u => this._ruleAsks(r, u.want)), some = units.some(([, u]) => u.want), drives = this._ruleDrives(r);
         const said = r.enabled === false ? t('rules.p.saidOff', 'Switched off. It decides nothing.')
             : lv.error ? t('rules.p.saidError', 'It cannot run: {why}', { why: lv.error })
-            : some && all(x => x.forced && soon(x.forced.until)) ? (drives ? t('rules.p.saidForced', 'Someone forced it: it asks for {v}, whatever it reads.', { v: want }) : t('rules.p.saidForcedQuiet', 'Someone forced it to {v}, but it writes nothing now.', { v: want }))
-            : drives && some && all(x => soon(x.paused_until) || x.yielding_to || (x.forced && soon(x.forced.until))) ? t('rules.p.saidHeld', 'It does not decide now. On its own, it would ask for {v}.', { v: want })
+            : drives && some && all(x => forced(x) && paused(x)) ? t('rules.p.saidForcedPaused', 'Forced to {v}, and paused: nothing is sent while the pause lasts.', { v: want })
+            : turn === 'end' && units.some(([, x]) => paused(x)) ? t('rules.turn.endPaused', 'The force has ended. The rule is still paused: it sends nothing.')
+            : turn === 'force' && drives ? t('rules.turn.force', 'Forced to {v}. The gateway acts on it at its next evaluation, {when}.', { v: want, when: this._ruleNext(r) })
+            : turn === 'end' ? t('rules.turn.end', 'The force has ended. It asks for {v} until the next evaluation, {when}; then the rule decides again.', { v: want, when: this._ruleNext(r) })
+            : some && all(forced) ? (drives ? t('rules.p.saidForced', 'Someone forced it: it asks for {v}, whatever it reads.', { v: want }) : t('rules.p.saidForcedQuiet', 'Someone forced it to {v}, but it writes nothing now.', { v: want }))
+            : drives && some && all(x => paused(x) || x.yielding_to || forced(x)) ? t('rules.p.saidHeld', 'It does not decide now. On its own, it would ask for {v}.', { v: want })
             : drives ? (some ? t('rules.p.saidArmed', 'It asks for {v}.', { v: want }) : t('rules.p.saidNothing', 'It asks for nothing now.'))
             : some ? t('rules.p.saidShadow', 'In shadow, it writes nothing. Armed, it would ask for {v}.', { v: want }) : t('rules.p.saidShadowNothing', 'In shadow, it writes nothing. Armed, it would ask for nothing now.');
         const u = units[0]?.[1] || {}, holds = this._ruleHolds(r), tm = r.timing || {};
@@ -169,7 +178,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const next = old || this._rpNext(r, now), last = lv.last, siblings = (this._rules || []).filter(x => x.id !== r.id && this._ruleTargetText(x) === this._ruleTargetText(r) && !(r.rivals || []).some(y => y.rule === x.id));
         const link = (id, name) => `<a href="#/rules/${encodeURIComponent(id)}">${this._esc(name)}</a>`;
         return `<div class="rp-two"><div>
-            <section class="rp-panel"><p class="rp-said">${this._esc(said)}</p>${next ? `<p class="rp-next">${this._esc(next)}</p>` : ''}
+            <section class="rp-panel"><p class="rp-said">${this._esc(said)}</p>${stays ? `<p class="rp-next">${this._esc(t('rules.p.timerOff', 'The device\'s own timer is off: the value stays until the next write.'))}</p>` : ''}${next ? `<p class="rp-next">${this._esc(next)}</p>` : ''}
                 ${holds.length ? `<ul class="rp-holds">${holds.map(x => `<li>${this._esc(x)}</li>`).join('')}</ul>` : ''}
                 ${this._ruleInputsHtml(r.inputs, this._ruleInputsSev(r))}
                 ${last && last.reason && u.pending ? `<p class="field-hint">${this._esc(this._ruleWhy(last.reason, r))}</p>` : ''}
@@ -180,12 +189,19 @@ Object.assign(JanitzaMonitor.prototype, {
                 ${siblings.length ? `<p class="field-hint">${t('rules.p.siblings', 'Writing nothing now:')} ${siblings.map(x => link(x.id, x.label || x.id)).join(', ')}</p>` : ''}</section></div></div>`;
     },
 
+    // what a decision drove, named when it is not what the rule drives today (F09)
+    _rpThen(r, e, many) {
+        const other = e.command && e.command !== r.target?.command, units = r.live?.units || {};
+        const gone = e.device && Object.keys(units).length > 0 && !(e.device in units);
+        return [many || gone || other ? this._devName(e.device) : '', other || (gone && e.command) ? this._labelWord(e.command) : ''].filter(Boolean).join(', ');
+    },
+
     _rpLast(r, rp) {
         const t = (k, d) => this.t(k, d), rows = rp.decs?.decisions;
         if (!rows) return rp.decsErr ? `<p class="field-hint" role="alert">${this._esc(t('rules.decisionsFailed', 'The decisions could not be loaded'))}: ${this._esc(this._loadWhy(rp.decsErr))} <button type="button" class="btn btn-ghost btn-sm" ${this._act('_loadRulePage', [])}>${t('common.retry', 'Try again')}</button></p>` : `<p class="field-hint">${t('common.loading', 'Loading…')}</p>`;
         if (!rows.length) return `<p class="field-hint">${t('rules.noDecision', 'No decision yet.')}</p>`;
         const many = Object.keys(r.live?.units || {}).length > 1;
-        return `<ul class="rp-list">${rows.map(d => `<li data-key="${this._esc(`${d.ts}:${d.device}`)}"><span class="rp-t">${this._esc(this._ruleClock(d.ts))}</span><span class="rp-grow">${many ? `${this._esc(this._devName(d.device))}: ` : ''}<b>${this._esc(this._ruleAsk1(r, d.want) || t('rules.nothing', 'nothing'))}</b> <span class="field-hint">${this._esc(this._ruleWhy(d.reason, r))}${d.result ? `; ${this._esc(this._ruleResult(d.result))}` : ''}</span></span></li>`).join('')}</ul>
+        return `<ul class="rp-list">${rows.map(d => [d, this._ruleThen(r, d), this._rpThen(r, d, many)]).map(([d, was, of]) => `<li data-key="${this._esc(`${d.ts}:${d.device}`)}"><span class="rp-t">${this._esc(this._ruleClock(d.ts))}</span><span class="rp-grow">${of ? `${this._esc(of)}: ` : ''}<b>${this._esc(this._ruleAsk1(was, d.want) || t('rules.nothing', 'nothing'))}</b> <span class="field-hint">${this._esc(this._ruleWhy(d.reason, was))}${d.result ? `; ${this._esc(this._ruleResult(d.result))}` : ''}</span></span></li>`).join('')}</ul>
             <button type="button" class="btn btn-ghost btn-sm" ${this._act('ruleTab', ['history'])}>${t('rules.p.allDecisions', 'All decisions')}</button>`;
     },
 
@@ -260,10 +276,12 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // the thresholds of the value it watches: [{at, word}], and the value itself
     _ruleMarks(r, now) {
-        const t = (k, d) => this.t(k, d);
-        if (r.kind === 'steps') return { value: r.live?.signal, unit: r.signal_unit || '', text: r.signal, name: t('rules.signal', 'Signal'), refs: now?.formulas?.find(f => f.in === 'signal')?.parts.flatMap(p => p.refs) || [],
+        const t = (k, d) => this.t(k, d), sig = now?.formulas?.find(f => f.in === 'signal')?.value;
+        // beside "What it reads" the same sample, not the one of the last decision (UI-16)
+        const value = typeof sig === 'number' ? sig : r.live?.signal;
+        if (r.kind === 'steps') return { value, unit: r.signal_unit || '', text: r.signal, name: t('rules.signal', 'Signal'), refs: now?.formulas?.find(f => f.in === 'signal')?.parts.flatMap(p => p.refs) || [],
             marks: [{ at: r.release_below, word: t('rules.p.m.normal', 'back to normal') }, ...(r.steps || []).map(s => ({ at: s.at, word: s.label }))] };
-        if (r.kind === 'trim') return { value: r.live?.signal, unit: r.signal_unit || '', text: r.signal, name: t('rules.signal', 'Signal'), refs: now?.formulas?.find(f => f.in === 'signal')?.parts.flatMap(p => p.refs) || [],
+        if (r.kind === 'trim') return { value, unit: r.signal_unit || '', text: r.signal, name: t('rules.signal', 'Signal'), refs: now?.formulas?.find(f => f.in === 'signal')?.parts.flatMap(p => p.refs) || [],
             marks: [{ at: r.below, word: t('rules.p.m.lower', 'lowers') }, { at: r.above, word: t('rules.p.m.raise', 'raises') }] };
         const flat = ps => (ps || []).flatMap(p => (p.parts ? flat(p.parts) : [p]));
         const side = (key, word) => flat(now?.formulas?.find(f => f.in === key)?.parts).filter(p => p.limit && typeof (p.limit === 'left' ? p.left : p.right) === 'number')
@@ -304,16 +322,16 @@ Object.assign(JanitzaMonitor.prototype, {
         const range = `<div class="st-seg" role="group" aria-label="${t('rules.p.range', 'Time shown')}">${[[6, t('rules.p.h6', '6 h')], [24, t('rules.p.h24', '24 h')], [168, t('rules.p.d7', '7 days')]].map(([n, w]) => `<button type="button" aria-pressed="${h === n}" ${this._act('ruleHours', [n])}>${w}</button>`).join('')}</div>`;
         const head = `<div class="rp-bar"><h3 class="rp-grow">${t('rules.p.histTitle', 'What it read and what it asked for')}</h3>${range}</div>`;
         if (!hist || hist.hours !== h) return `<section class="rp-panel">${head}<p class="field-hint" role="status">${t('common.loading', 'Loading…')}</p></section>`;
-        const many = hist.units.length > 1, rows = hist.units.flatMap(u => u.events.map(e => ({ ...e, device: u.device }))).sort((a, b) => b.ts - a.ts);
+        const many = hist.units.length > 1, rows = hist.units.flatMap(u => u.events.map(e => ({ ...e, device: u.device, was: this._ruleThen(r, e) }))).sort((a, b) => b.ts - a.ts);
         const was = ['signal', 'actual'].filter(k => rows.some(e => typeof e[k] === 'number'));
-        const val = (k, e) => (typeof e[k] !== 'number' ? '—' : k === 'actual' ? this._ruleHas(r, e[k]) : `${this._ruleNum1(e[k])}${r.signal_unit ? ' ' + r.signal_unit : ''}`);
-        const ask = e => (e.want_value == null ? t('rules.nothing', 'nothing') : this._ruleVal(r, e.want_value));
+        const val = (k, e) => (typeof e[k] !== 'number' ? '—' : k === 'actual' ? this._ruleHas(e.was, e[k]) : `${this._ruleNum1(e[k])}${e.was.signal_unit ? ' ' + e.was.signal_unit : ''}`);
+        const ask = e => (e.want_value == null ? t('rules.nothing', 'nothing') : this._ruleVal(e.was, e.want_value)), bare = rows.some(e => !e.command && e.want_value != null);
         const note = hist.held ? `${t('rules.p.histHeld', 'The kept history could not be read; these are the decisions this gateway remembers since its last start.')} ${this._loadWhy(hist.err)}`
             : hist.err ? this._loadWhy(hist.err) : t('rules.p.histKept', 'Kept in InfluxDB: they stay after a restart.');
         return `<section class="rp-panel">${head}<div id="rpChart" class="rp-chart" data-chart></div></section>
-            <section class="rp-panel"><h3>${t('rules.decisions', 'Decisions')}</h3><p class="field-hint">${this._esc(note)}${hist.units.some(u => u.more) ? ' ' + t('rules.p.histMore', 'Only the newest are listed.') : ''}</p>
-            ${rows.length ? `<div class="table-wrap"><table class="table rp-dec"><thead><tr><th>${t('rules.h.when', 'When')}</th>${many ? `<th>${t('rules.unit', 'Unit')}</th>` : ''}${was.includes('signal') ? `<th>${t('rules.p.read', 'It read')}</th>` : ''}<th>${t('rules.want', 'Asks for')}</th>${was.includes('actual') ? `<th>${t('rules.p.had', 'Device had')}</th>` : ''}<th>${t('rules.h.why', 'Why')}</th><th>${t('rules.h.result', 'Result')}</th></tr></thead><tbody>
-            ${rows.map(e => `<tr data-key="${this._esc(`${e.ts}:${e.device}:${e.result || ''}`)}"><td class="rp-nowrap">${this._esc(this._ruleClock(e.ts))}</td>${many ? `<td>${this._esc(this._devName(e.device))}</td>` : ''}${was.includes('signal') ? `<td class="rp-nowrap">${this._esc(val('signal', e))}</td>` : ''}<td class="rp-nowrap">${this._esc(ask(e))}</td>${was.includes('actual') ? `<td class="rp-nowrap">${this._esc(val('actual', e))}</td>` : ''}<td>${this._esc(this._ruleWhy(e.reason, r))}</td><td>${this._esc(e.result ? this._ruleResult(e.result) : this._ruleAct(e.action))}${e.result_reason ? ` <span class="field-hint">${this._esc(e.result_reason)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+            <section class="rp-panel"><h3>${t('rules.decisions', 'Decisions')}</h3><p class="field-hint">${this._esc(note)}${hist.units.some(u => u.more) ? ' ' + t('rules.p.histMore', 'Only the newest are listed.') : ''}${bare ? ' ' + t('rules.p.histNoUnit', 'A value without a unit comes from an earlier version, which did not note what the rule drove then.') : ''}</p>
+            ${rows.length ? `<div class="table-wrap"><table class="table rp-dec"><thead><tr><th>${t('rules.h.when', 'When')}</th>${many ? `<th>${t('rules.unit', 'Unit')}</th>` : ''}${was.includes('signal') ? `<th>${t('rules.p.read', 'It read')}</th>` : ''}<th>${t('rules.want', 'Asks for')}</th>${was.includes('actual') ? `<th>${t('rules.p.had', 'Device had')}</th>` : ''}<th class="rp-why">${t('rules.h.why', 'Why')}</th><th>${t('rules.h.result', 'Result')}</th></tr></thead><tbody>
+            ${rows.map(e => `<tr data-key="${this._esc(`${e.ts}:${e.device}:${e.result || ''}`)}"><td class="rp-nowrap">${this._esc(this._ruleClock(e.ts))}</td>${many ? `<td>${this._esc(this._devName(e.device))}</td>` : ''}${was.includes('signal') ? `<td class="rp-nowrap">${this._esc(val('signal', e))}</td>` : ''}<td class="rp-nowrap">${this._esc(ask(e))}${e.command && e.command !== r.target?.command ? ` <span class="field-hint">${this._esc(this._labelWord(e.command))}</span>` : ''}</td>${was.includes('actual') ? `<td class="rp-nowrap">${this._esc(val('actual', e))}</td>` : ''}<td>${this._esc(this._ruleWhy(e.reason, e.was))}</td><td>${this._esc(e.result ? this._ruleResult(e.result) : this._ruleAct(e.action))}${e.result_reason ? ` <span class="field-hint">${this._esc(e.result_reason)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`
             : `<p>${t('rules.p.histNone', 'No decision in this time.')}</p>`}</section>`;
     },
 
@@ -322,13 +340,15 @@ Object.assign(JanitzaMonitor.prototype, {
     _rpChart(r, rp) {
         const box = document.getElementById('rpChart'), hist = rp.hist;
         if (!box || !hist || hist.hours !== (this._ruleHours || 24)) return;
-        const W = Math.max(280, box.clientWidth || 700), sig = `${hist.at}:${W}:${document.documentElement.dataset.theme || ''}:${this._lang || ''}`;
+        const W = Math.max(220, box.clientWidth || 700), sig = `${hist.at}:${W}:${document.documentElement.dataset.theme || ''}:${this._lang || ''}`;
         if (box._sig === sig && box.children.length) return;
         box._sig = sig;
         const t = (k, d, p) => this.t(k, d, p), end = hist.at, start = end - hist.hours * 3600e3;
         const asked = hist.units.slice(0, 1).flatMap(u => {
             // no value: it asked for nothing, and the line stops there; what came before the oldest listed is not known
-            const ev = [...u.events].reverse().map(e => [e.ts * 1000, e.want_value ?? null]), pts = u.before && !u.more ? [[start, u.before.want_value ?? null], ...ev] : ev;
+            // and what it asked of another command, in another unit, or of one that was not recorded, is not on this line
+            const of = e => (e.command !== r.target?.command || (e.unit || '') !== (r.asks?.unit || '') ? null : e.want_value ?? null);
+            const ev = [...u.events].reverse().map(e => [e.ts * 1000, of(e)]), pts = u.before && !u.more ? [[start, of(u.before)], ...ev] : ev;
             return pts.some(q => q[1] != null) ? [{ name: t('rules.p.askedLine', 'Asked for') + (hist.units.length > 1 ? `, ${this._devName(u.device)}` : ''), unit: r.asks?.unit || '', points: [...pts, [end, pts[pts.length - 1][1]]], step: true, color: 'var(--rp-asked)', yes: (r.asks?.allowed || []).length === 2 }] : [];
         });
         const read = hist.series.map((s, i) => ({ name: this._rpText(s.ref, rp.now), unit: s.unit || '', points: s.points, color: `var(--rp-s${i + 1})` }));
@@ -348,12 +368,19 @@ Object.assign(JanitzaMonitor.prototype, {
             const every = (hist.hours > 24 ? 24 : hist.hours > 6 ? 3 : 1) * (W < 500 && hist.hours <= 24 ? 2 : 1), first = new Date(start);
             first.setMinutes(0, 0, 0); first.setHours(hist.hours > 24 ? 24 : Math.ceil((first.getHours() + 1) / every) * every);
             const marksAt = []; for (const d = new Date(first); d.getTime() < end; d.setHours(d.getHours() + every)) marksAt.push(d.getTime());
+            // a limit's word is over its line, or under it when another line passes there
+            const ys = p.marks.map(m => y(m.at)), words = [];
+            for (const m of p.marks) {
+                const own = y(m.at), at = [own - 4, own + 12].find(b => !ys.some(o => o !== own && o > b - 12 && o < b + 3) && !words.some(([, o]) => Math.abs(o - b) < 13));
+                if (at != null && !words.some(([o]) => o.at === m.at)) words.push([m, at]);
+            }
             return { p, y, H, T, B, html: `<figure><figcaption class="graph-legend">${p.lines.map(l => `<span class="legend-item"><span class="legend-color" style="background:${l.color}"></span>${this._esc(l.name)}${unit ? ` (${this._esc(unit)})` : ''}</span>`).join('')}</figcaption>
                 <svg width="${W}" height="${H}" role="img" aria-label="${this._esc(t('rules.p.chartAlt', '{list}, over the last {h} hours. The decisions are in the table below.', { list: p.lines.map(l => l.name).join(', '), h: hist.hours }))}">
                 ${ticks.map(n => `<line x1="${L}" x2="${W - R}" y1="${y(n)}" y2="${y(n)}" class="rp-gridline"/><text x="${L - 6}" y="${y(n) + 4}" text-anchor="end">${this._esc(say(n))}</text>`).join('')}
                 ${marksAt.filter(ms => x(ms) < W - 20).map(ms => `<text x="${x(ms)}" y="${H - 6}" text-anchor="middle">${this._esc(hist.hours > 24 ? day(ms) : clock(ms))}</text>`).join('')}
                 ${p.lines.map(l => `<path d="${path(l)}" fill="none" stroke="${l.color}" stroke-width="2" stroke-linejoin="round"/>`).join('')}
-                ${p.marks.map((m, i) => (p.marks.findIndex(o => o.at === m.at) === i ? `<line x1="${L}" x2="${W - R}" y1="${y(m.at)}" y2="${y(m.at)}" class="rp-limit"/>${p.marks.slice(0, i).some(o => Math.abs(y(o.at) - y(m.at)) < 14) ? '' : `<text x="${W - R - 2}" y="${y(m.at) - 4}" text-anchor="end">${this._esc(`${this._ruleNum1(m.at)} ${m.word}`)}</text>`}` : '')).join('')}
+                ${p.marks.filter((m, i) => p.marks.findIndex(o => o.at === m.at) === i).map(m => `<line x1="${L}" x2="${W - R}" y1="${y(m.at)}" y2="${y(m.at)}" class="rp-limit"/>`).join('')}
+                ${words.map(([m, at]) => `<text x="${W - R - 2}" y="${at}" text-anchor="end">${this._esc(`${this._ruleNum1(m.at)} ${m.word}`)}</text>`).join('')}
                 <line class="rp-cross" y1="${T}" y2="${H - B}" visibility="hidden"/></svg></figure>` };
         });
         box.innerHTML = drawn.map(d => d.html).join('') + '<div class="rp-tip" hidden></div>';
@@ -471,7 +498,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 details: changes.length ? changes : [t('rules.changedOther', 'The change is in the way the rule is written.')], confirmLabel: t('rules.v.go', 'Go back'), careful: true })) return;
             const d = await this._ruleArmOp(url, body, 'PUT', r.etag ? { 'If-Match': r.etag } : {});
             if (!d) return;
-            this._toastReleasing(r, d.releasing, d.release_warning);
+            this._toastReleasing(r, d.releasing, d.release_warning, false, d.release_why);
             this.showToast('success', t('rules.v.done', 'The earlier version is in use'), r.label || r.id);
             if (d.warnings?.length) this.showToast('warning', t('rules.savedWarnTitle', 'Saved — please check'), d.warnings.join('\n'));
             const ins = d.rule?.inputs || [];

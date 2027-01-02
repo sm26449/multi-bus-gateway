@@ -225,6 +225,8 @@ def test_a_silent_unit_costs_one_request_and_the_poller_keeps_its_rhythm(tmp_pat
     assert len([x for x in b.log if x[1] == 9]) == 1                 # one request, then it stopped
     assert ans["state"] == "done" and ans["budget"]["requests"] == 1
     assert any("no answer from unit 9" in w for w in ans["warnings"]), ans["warnings"]
+    assert {"code": "pv_no_answer", "unit": 9, "where": ans["where"]} in ans["warning_codes"]
+    assert len(ans["warning_codes"]) == len(ans["warnings"])
     assert b.connections == 1                                         # the line never reopened
     gaps = [y - x for x, y in zip(poller.times, poller.times[1:])]
     assert max(gaps) < 1.0 + 0.6, gaps                                # one timeout at most, then its turn

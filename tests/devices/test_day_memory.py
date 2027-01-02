@@ -2,6 +2,7 @@
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
 """The day's highest outlives the poller, an edit and a restart at dusk (EO-NIGHT-3, ADR-0085)."""
 import calendar
+import json
 import threading
 import time
 from types import SimpleNamespace as NS
@@ -178,6 +179,74 @@ def test_only_day_counters_are_asked_and_only_with_a_history(at):
     assert not day_memory.recall(History(TODAY), [])
     assert day_memory.recall(History(TODAY), rows)
     assert DailyCounterFilter(known=known_of(drv, reg()), wait=True).feed(15480) == 30240.0     # it waited for the answer
+
+
+def test_another_register_under_the_name_does_not_take_the_first_ones_total(at, tmp_path, monkeypatch):
+    """UPG-A11: at noon the name was given to another register; the restart at dusk asks the history by name."""
+    monkeypatch.setattr(day_memory, '_known', {})
+    path, noon = tmp_path / 'day_counters.json', TODAY['values'][-1][1] + 60
+    day_memory.keep_in(path)
+    day_memory.keeper('site', src())(reg())                    # as it has always been: nothing to leave out
+    monkeypatch.setattr(day_memory.clock, 'now', lambda: noon)
+    day_memory.keeper('site', src())(reg(address=99))
+    day_memory._known.clear()                                  # a new process
+    day_memory.keep_in(path)
+    known = day_memory.keeper('site', src())(reg(address=99))
+    later = {'before': TODAY['before'], 'values': [*TODAY['values'], (4100.0, noon + 60), (4200.0, noon + 120)]}
+    ask(History(later), known)
+    assert known.held == (4200.0, DAY)
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_a_corrected_word_order_does_not_take_the_wrong_ones_total(at, tmp_path, monkeypatch):
+    """DAY-ORDER-1: the same register read with its words the other way round is another counter."""
+    monkeypatch.setattr(day_memory, '_known', {})
+    path, noon = tmp_path / 'day_counters.json', MID + 50000
+    day_memory.keep_in(path)
+    day_memory.keeper('site', src(), 'big')(reg())
+    day_memory._known.clear()
+    monkeypatch.setattr(day_memory.clock, 'now', lambda: noon + 60)
+    day_memory.keep_in(path)
+    known = day_memory.keeper('site', src(), 'little')(reg())
+    ask(History({'values': [(131073, noon)]}), known)
+    assert DailyCounterFilter(known=known).feed(65538) == 65538
+    assert day_memory.keeper('site', src(), 'cdab')(reg()) is known      # another name of the same order
+
+
+def test_the_file_of_a_version_without_the_order_costs_no_total(at, tmp_path, monkeypatch):
+    monkeypatch.setattr(day_memory, '_known', {})
+    path = tmp_path / 'day_counters.json'
+    day_memory.keep_in(path)
+    day_memory.keeper('site', src(), 'little')(reg())
+    path.write_text(json.dumps({k: v[:2] for k, v in json.loads(path.read_text()).items()}))      # as 3.120.1 wrote it
+    day_memory._known.clear()
+    day_memory.keep_in(path)
+    known = day_memory.keeper('site', src(), 'little')(reg())
+    ask(History(TODAY), known)
+    assert known.held == (30240.0, DAY)
+    assert [v[1:] for v in json.loads(path.read_text()).values()] == [[0.0, '01']]                # learnt
+
+
+def test_a_counter_that_did_not_change_keeps_its_whole_day(at, tmp_path, monkeypatch):
+    monkeypatch.setattr(day_memory, '_known', {})
+    path = tmp_path / 'day_counters.json'
+    early = day_memory.keeper('site', src())(reg())            # built before the place of the file is known
+    day_memory.keep_in(path)
+    ask(History(TODAY), early)
+    assert early.held == (30240.0, DAY)
+    path.write_text('not json')
+    day_memory._known.clear()
+    day_memory.keep_in(path)                                   # a damaged file costs nothing but its memory
+    again = day_memory.keeper('site', src())(reg())
+    ask(History(TODAY), again)
+    assert again.held == (30240.0, DAY)
+
+
+@pytest.fixture(autouse=True)
+def _nowhere():
+    yield
+    day_memory._since.clear()
+    day_memory._since_path.clear()
 
 
 def test_an_unexpected_client_does_not_stop_the_start(at):

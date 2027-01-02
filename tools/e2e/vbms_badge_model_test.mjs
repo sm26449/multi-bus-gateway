@@ -23,6 +23,7 @@ says('every send fails during the hold', { data_state: 'hold', last_error: 'send
 says('hold', { data_state: 'hold' }, 'warn', 'zero limits');
 says('silent', { data_state: 'silent' }, 'warn', 'silent');
 says('a pack gives no limit', { limits_missing: { charge_current_limit: ['p1'], discharge_current_limit: ['p1'] } }, 'warn', 'sent as 0: charge: p1; discharge: p1');
+says('a pack that is not counted says 0 A', { limits_vetoed: { charge_current_limit: ['p1'] } }, 'warn', 'still says 0 A, so that limit is sent as 0: charge: p1');
 says('just armed, or the loop hangs', { transmitting: false }, 'warn', 'nothing sent yet');
 says('armed, not running', { running: false, transmitting: false, last_error: 'the CAN transmitter would not open' }, 'warn', 'would not open');
 says('configured but refused', { armed: false, not_built: 'field_map: x is not a bank field' }, 'bad', 'not a bank field');

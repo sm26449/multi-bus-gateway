@@ -37,6 +37,15 @@ class ExprError(ValueError):
     pass
 
 
+def _whole(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _exact(v: Any) -> Any:
+    """A number to compare with: an integer as it is (a float has 53 bits), anything else as a float."""
+    return v if _whole(v) else float(v)
+
+
 def _atom(token: str, params: Dict[str, Any]) -> Any:
     m = _PARAM.match(token)
     if m:
@@ -74,6 +83,8 @@ def evaluate(expr: Any, params: Dict[str, Any]) -> Any:
                 if not isinstance(args, (list, tuple)) or len(args) != 2:
                     raise ExprError(f"'{op}' takes two operands")
                 a, b = evaluate(args[0], params), evaluate(args[1], params)
+                if _whole(a) and _whole(b) and op != '/':
+                    return fn(a, b)                       # exact, past 2^53 too (CMD-NUM-3)
                 return fn(float(a), float(b))
     raise ExprError(f"unsupported expression {expr!r}")
 
@@ -232,16 +243,24 @@ def take_value(name: str, p: ParamDef, val: Any) -> Any:
     if p.format == 'hhmm':
         val = parse_hhmm(val)                     # "05:55" is 555
     try:
-        val = float(val)
+        as_float = float(val)
+        if isinstance(val, str):
+            try:
+                val = int(val)                    # its own digits: a float would round them past 2^53
+            except ValueError:
+                pass
+        val = val if _whole(val) else as_float
     except (TypeError, ValueError):
         raise ValueError(f"{name} must be a number")
+    except OverflowError:
+        raise ValueError(f"{name} must be finite")
     if val != val or val in (float('inf'), float('-inf')):
         raise ValueError(f"{name} must be finite")
     if p.min is not None and val < p.min:
         raise ValueError(f"{name} {val:g} is below the minimum {p.min:g}")
     if p.max is not None and val > p.max:
         raise ValueError(f"{name} {val:g} is above the maximum {p.max:g}")
-    if p.allowed and val not in [float(x) for x in p.allowed]:
+    if p.allowed and val not in [_exact(x) for x in p.allowed]:
         raise ValueError(f"{name} {val:g} is not one of {p.allowed}")
     if float(val).is_integer():
         val = int(val)
@@ -339,10 +358,13 @@ def _decode(reg, words: List[int], parser: RegisterParser, sf: Dict[str, Any]):
 
 def _raw_for(reg, value: float, sf: Dict[str, Any]) -> float:
     """Engineering value → the RAW number the encoder will pack: the exact
-    inverse of apply_corrections (raw × 10^SF / scale + offset)."""
+    inverse of apply_corrections (raw × 10^SF / scale + offset). An integer
+    stays one when the scaling keeps it whole: a 64-bit one does not fit a float."""
     scale = float(getattr(reg, 'scale', 1.0) or 1.0)
     offset = float(getattr(reg, 'offset', 0.0) or 0.0)
     sf_ref = getattr(reg, 'scale_from', '') or ''
+    if _whole(value) and not sf_ref and scale.is_integer() and offset.is_integer():
+        return (value - int(offset)) * int(scale)
     v = float(value) - offset
     if sf_ref:
         e = sf.get(sf_ref)
@@ -358,12 +380,24 @@ def _check_envelope(reg, val) -> None:
     _num = isinstance(val, (int, float)) and not isinstance(val, bool)
     wmin, wmax, wallowed = (getattr(reg, 'write_min', None), getattr(reg, 'write_max', None),
                             getattr(reg, 'write_allowed', None))
-    if _num and wmin is not None and float(val) < float(wmin):
+    if _num and wmin is not None and val < _exact(wmin):
         raise ValueError(f"{reg.name}: {val} is below the register minimum {wmin}")
-    if _num and wmax is not None and float(val) > float(wmax):
+    if _num and wmax is not None and val > _exact(wmax):
         raise ValueError(f"{reg.name}: {val} is above the register maximum {wmax}")
-    if _num and wallowed and float(val) not in [float(x) for x in wallowed]:
+    if _num and wallowed and val not in [_exact(x) for x in wallowed]:
         raise ValueError(f"{reg.name}: {val} is not in the register's allowed set {wallowed}")
+
+
+def _raw_bounds(reg, w: Dict, cmd: CommandDef, sf: Dict[str, Any]) -> Tuple[Optional[float], Optional[float]]:
+    """(lowest, highest) raw number this write may send: the register's envelope and, when it writes a
+    parameter as it is, the parameter's own bounds."""
+    m = _PARAM.match(w['value']) if isinstance(w.get('value'), str) else None
+    p = cmd.params.get(m.group(1)) if m else None
+    lows = [b for b in (getattr(reg, 'write_min', None), getattr(p, 'min', None)) if b is not None]
+    highs = [b for b in (getattr(reg, 'write_max', None), getattr(p, 'max', None)) if b is not None]
+    lo = _raw_for(reg, max(map(_exact, lows)), sf) if lows else None
+    hi = _raw_for(reg, min(map(_exact, highs)), sf) if highs else None
+    return (hi, lo) if float(getattr(reg, 'scale', 1.0) or 1.0) < 0 else (lo, hi)
 
 
 def plan_frames(cmd: CommandDef, params: Dict[str, Any], regs: Dict[str, Any],
@@ -386,12 +420,15 @@ def plan_frames(cmd: CommandDef, params: Dict[str, Any], regs: Dict[str, Any],
         if rtype == 'coil':
             words = [1 if val else 0]
         else:
-            raw = _raw_for(reg, float(val), sf)
+            raw = _raw_for(reg, _exact(val), sf)
             dtype = (reg.data_type or 'uint16').lower()
-            if not dtype.startswith('float'):
-                raw = int(round(raw))
-                rng = RegisterEncoder.int_range(dtype)
-                if rng and not (rng[0] <= raw <= rng[1]):
+            rng = RegisterEncoder.int_range(dtype)         # None: a float or a double, which keeps its fraction
+            if rng is not None:
+                try:
+                    raw = encoder.whole_within(raw, *_raw_bounds(reg, w, cmd, sf))
+                except ValueError as e:
+                    raise ValueError(f"{reg.name}: {val} cannot be written within its bounds: {e}")
+                if not (rng[0] <= raw <= rng[1]):
                     raise ValueError(f"{reg.name}: {val} encodes to {raw}, outside {dtype} [{rng[0]}, {rng[1]}]")
             words = encoder.encode(raw, dtype, 1.0, offset=0.0)
         items.append({'register': reg.name, 'address': int(reg.address), 'type': rtype,
@@ -503,7 +540,7 @@ def _check(rule: Dict, got: Any, params: Dict[str, Any], reg: Any = None) -> Opt
                 want = label
         tol = float(rule.get('tolerance', 0) or 0)
         if isinstance(want, (int, float)) and isinstance(got, (int, float)):
-            if abs(float(got) - float(want)) > tol:
+            if abs(_exact(got) - _exact(want)) > tol:
                 return f"{name} is {got:g}, expected {want:g}" + (f" ± {tol:g}" if tol else '')
         elif str(got) != str(want):
             return f"{name} is {got!r}, expected {want!r}"
@@ -651,6 +688,8 @@ def _payload_text(v: Any) -> str:
     text JSON-escaped (it may sit inside quotes in a JSON payload)."""
     if isinstance(v, bool):
         return 'true' if v else 'false'
+    if _whole(v):
+        return str(v)
     if isinstance(v, (int, float)):
         f = float(v)
         return str(int(f)) if f.is_integer() else repr(f)
@@ -671,7 +710,7 @@ def mqtt_payload(reg, value: Any, sf: Dict[str, Any]) -> str:
             raise ValueError(f"{reg.name}: {value!r} is not one of its states {sorted(rev)}")
         code = rev[value]
     if isinstance(code, (int, float)) and not isinstance(code, bool):
-        code = _raw_for(reg, float(code), sf)
+        code = _raw_for(reg, _exact(code), sf)
         if states:
             from multibus.codec.value_decode import decode_enum
             label = decode_enum(int(code), states) if float(code).is_integer() else value

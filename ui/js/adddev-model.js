@@ -213,7 +213,7 @@
         const cat = (ctx || {}).catalog || {};
         const words = (ctx || {}).kindWords || {};
         const kind = tpl.device_kind || tpl.kind || 'other';
-        const parts = [tpl.id, tpl.name, tpl.vendor, tpl.model, kind, tpl.transport, tpl.speaks, words[kind]];
+        const parts = [tpl.id, tpl.name, tpl.vendor, tpl.model, kind, tpl.transport, tpl.speaks, words[kind], ...((ctx || {}).said ? ctx.said(tpl) : [])];
         // the type's words in every language, and those of each type that
         // takes this model (a user type behaving like its kind, or listed)
         for (const ty of (cat.types || [])) {
@@ -291,7 +291,8 @@
 
     // a template's notes: [{level: info|warning, text, …}] (device_template.py)
     const notesOf = tpl => (Array.isArray((tpl || {}).notes) ? tpl.notes : []).filter(n => n && String(n.text || '').trim());
-    const noteText = tpl => notesOf(tpl).map(n => String(n.text).trim()).join(' · ');
+    // `say`: each note in the page's language, before they are joined (U04)
+    const noteText = (tpl, say = x => x) => notesOf(tpl).map(n => say(String(n.text)).trim()).join(' · ');
     const noteWarn = tpl => notesOf(tpl).some(n => n.level === 'warning');
 
     const PORT_ICON = { serial: 'bi-usb-symbol', ethernet: 'bi-ethernet', can: 'bi-bezier2', http: 'bi-globe', mqtt: 'bi-broadcast' };

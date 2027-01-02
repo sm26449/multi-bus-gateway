@@ -137,8 +137,11 @@ services:
         then mosquitto_passwd -b /mosquitto/data/passwd "$$MQTT_USERNAME" "$$MQTT_PASSWORD";
         else mosquitto_passwd -c -b /mosquitto/data/passwd "$$MQTT_USERNAME" "$$MQTT_PASSWORD";
         fi
-        && chown 1883:1883 /mosquitto/data/passwd && chmod 0600 /mosquitto/data/passwd
-        && exec mosquitto -c /mosquitto/config/mosquitto.conf
+        && chown 1883:1883 /mosquitto/data/passwd && chmod 0600 /mosquitto/data/passwd || exit 1;
+        CONF=/mosquitto/config/mosquitto.conf;
+        if [ -f /mosquitto/data/esp-acl ] && ! grep -qE '^[[:space:]]*acl_file' $$CONF;
+        then { cat $$CONF; echo; echo "acl_file /mosquitto/data/esp-acl"; } > /tmp/mosquitto.conf; CONF=/tmp/mosquitto.conf; fi;
+        exec mosquitto -c $$CONF
     ports:
       # host-port mapping only (MQTT_PORT stays the GATEWAY override for an
       # external broker port — two different knobs on purpose)

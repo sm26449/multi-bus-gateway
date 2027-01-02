@@ -633,6 +633,7 @@ class VirtualMeterManager:
                    "name": name,
                    "preview": vm.preview() if vm else {}}
             row["preview_units"] = {n: u for n in row["preview"] if (u := self._unit_of(inst, n))}
+            row["preview_state"] = vm.preview_state() if vm else {}
             if vm:
                 row.update(vm.status())
             out.append(row)

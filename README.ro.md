@@ -3,7 +3,7 @@
 [🇬🇧 English](README.md) | 🇷🇴 **Română**
 
 [![Release](https://img.shields.io/github/v/release/sm26449/multi-bus-gateway?sort=semver)](https://github.com/sm26449/multi-bus-gateway/releases)
-[![Container](https://img.shields.io/badge/container-ghcr.io-2496ED?logo=docker&logoColor=white)](https://github.com/sm26449/multi-bus-gateway/pkgs/container/multi-bus-gateway)
+[![Container](https://img.shields.io/badge/container-ghcr.io-2496ED?logo=docker&logoColor=white)](https://github.com/sm26449/multi-bus-gateway/releases/latest)
 ![Modbus → MQTT](https://img.shields.io/badge/Modbus-MQTT-6f42c1)
 ![Home Assistant](https://img.shields.io/badge/Home%20Assistant-autodiscovery-41BDF5?logo=homeassistant&logoColor=white)
 [![Licenta: AGPL v3](https://img.shields.io/badge/licen%C8%9B%C4%83-AGPL%20v3-blue.svg)](LICENSE)
@@ -77,9 +77,9 @@ treabă în software pe care îl deții și îl poți extinde — pe hardware pe
 îl ai deja, sau pe un Raspberry Pi de ~50€ cu un adaptor USB/HAT RS-485,
 montabil pe șină DIN la fel de bine. Fără lock-in, fără cost per cutie.
 
-- ⚡ **Polling sub-secundă configurabil** — reglabil per poll-group, fără
-  prag fix (rulăm 250 ms pe grupul realtime); gateway-urile cu funcție fixă
-  se opresc de obicei la ~5 s.
+- ⚡ **Polling sub-secundă configurabil** — per poll-group, de la 50 ms în sus
+  (rulăm 250 ms pe grupul realtime). Cât dă de fapt un dispozitiv depinde de
+  linie și de hartă; pagina lui arată cât durează o citire completă.
 - ♾️ **Fără limite de dispozitive / valori** — mărginit doar de host.
 - 🪞 **Metere virtuale** — un gateway read-only nu poate re-servi datele ca
   device-uri emulate; acesta poate.
@@ -354,6 +354,11 @@ o valoare înghețată poate conduce greșit o buclă de control):
 | `sentinel` | **N/A SunSpec**: float→NaN, int16→0x8000, uint16→0xFFFF… | consumatori care înțeleg santinelele |
 | `hold` | ultima valoare, plafonat la `max_hold_s`, apoi ca `fail` | display-uri tolerante |
 
+O excepție: un **contor de energie cumulativ** al unui metru redundant rămâne la
+ultima valoare cât timp sursa lui lipsește, la orice politică și fără limita
+`max_hold_s`. Este în continuare adevărat („livrat până acum") și nu sare la
+totalul altui contor, dar nu se mișcă: nu factura după el cât timp sursa e căzută.
+
 Sumele preiau calitatea **celui mai slab** membru — niciodată sume parțiale.
 Opțional, **blocul de calitate in-band la 61440** pune starea datelor chiar
 pe conexiunea Modbus ([spec](docs/virtual-meter-spec.md)).
@@ -416,7 +421,7 @@ Cu compose aceeași imagine e implicită: `docker-compose.yml` numește
 `ghcr.io/sm26449/multi-bus-gateway:${MBG_VERSION:-latest}`, deci
 
 ```bash
-sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.120.0' >> .env
+sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.120.1' >> .env
 docker compose pull && docker compose up -d
 ```
 
@@ -606,7 +611,9 @@ verificată). Fiecare versiune de atunci este în [changelog](CHANGELOG.md).
 ## Autori
 
 Construit de **Stefan Maldaianu** ([stefan@multibus.dev](mailto:stefan@multibus.dev)),
-cu asistență la dezvoltare din partea Claude (Anthropic).
+cu asistență la dezvoltare din partea Claude (Anthropic). Codul, logica de control și
+interfața au fost auditate și de Codex (OpenAI) și DeepSeek; ce au găsit și am putut
+confirma este corectat în versiunile publicate.
 
 ## License
 
@@ -623,7 +630,8 @@ compleți în [LICENSE](LICENSE) ·
 <https://www.gnu.org/licenses/agpl-3.0.html>
 
 Hărțile de registre incluse sunt date factuale de interoperabilitate,
-transcrise din documentația Modbus publică a fiecărui producător —
+transcrise din documentația Modbus publică a producătorilor sau, unde nu
+există, din implementări ale comunității; fiecare hartă își spune sursele —
 proveniența și poziția de licențiere în
 [docs/VENDOR-DATA.md](docs/VENDOR-DATA.md).
 

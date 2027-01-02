@@ -308,6 +308,13 @@ def build(ctx) -> APIRouter:
         from multibus.codec.encoder import RegisterEncoder as _Enc
         _rng = _Enc.int_range(data_type)
         if _rng is not None and rtype != 'coil':
+            if rule is not None:
+                try:
+                    payload = {**payload, 'value': _Enc.value_within(payload.get('value'), data_type, scale, _w_offset,
+                                                                     rule.write_min, rule.write_max)}
+                except ValueError as e:
+                    raise HTTPException(status_code=422, detail={"errors": [
+                        f"value {payload.get('value')} cannot be written within the register's bounds: {e}"]})
             try:
                 _raw = int(round((float(payload.get('value')) - _w_offset) * float(scale)))
             except (TypeError, ValueError, OverflowError):

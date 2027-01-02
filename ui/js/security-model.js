@@ -11,7 +11,8 @@
 
     /**
      * sec: /api/config/security · ui: /api/config/ui-security
-     * ctx: {https: page served over HTTPS, now: s, passkeys: [], tokens: []}
+     * ctx: {https: page served over HTTPS, now: s, passkeys: [], tokens: [],
+     *       credential: the gateway has a login or an API key, as /api/status says}
      */
     function posture(sec, ui, ctx) {
         sec = sec || {}; ui = ui || {}; ctx = ctx || {};
@@ -45,7 +46,9 @@
             https: { on: https, how: pending ? 'pending' : ui.tls_enabled ? 'served' : ctx.https ? 'proxy' : canonicalHttps ? 'canonical' : 'off',
                      sev: pending || (!https && login) ? 'warn' : https ? 'ok' : 'off', tab: 'network' },
             network: { open: !allow.length, n: allow.length, sev: 'off', tab: 'network' },
-            writes: { armed: !!sec.allow_writes, sev: sec.allow_writes ? 'info' : 'off', tab: 'writes' },
+            // the switch, and apart from it whether a person's write can pass: the gateway refuses one it
+            // cannot attribute, so without a login or an API key nobody can send or arm (F16)
+            writes: { armed: !!sec.allow_writes, people: !!sec.allow_writes && (login || ctx.credential !== false), sev: sec.allow_writes ? 'info' : 'off', tab: 'writes' },
             access: { passkeys: passkeys.length, tokens: tokensKnown ? tokens.length : null, sev: stale.length ? 'warn' : 'off', tab: 'access' },
         };
         const lockoutHigh = (ui.lockout_threshold || 0) > LOCKOUT_HIGH;

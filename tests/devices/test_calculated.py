@@ -480,3 +480,16 @@ def test_the_recipe_for_a_factor_in_another_register():
         assert ex.evaluate(forms['current_l1'], dict(here, range_code=code).get) == amps
     with pytest.raises(ex.MissingValue):
         ex.evaluate(forms['power_active_total'], {'power_raw': 57.5}.get)
+
+
+@needs_tc
+def test_a_device_says_how_many_of_its_values_are_calculated(tmp_path):
+    """The Measurements tab counts what the editor lists: read and calculated (audit 2027-01, UI-17)."""
+    _cfg, client = make_app(tmp_path)
+
+    def entry():
+        return next(d for d in client.get("/api/devices").json()["devices"] if d["id"] == "umg512")
+    read = entry()["selected_registers"]
+    assert entry()["calculated_registers"] == 0
+    assert client.post("/api/devices/umg512/calculated", json={"calculated": [{"name": "TWICE", "expr": "1+1"}]}).status_code == 200
+    assert entry()["calculated_registers"] == 1 and entry()["selected_registers"] == read

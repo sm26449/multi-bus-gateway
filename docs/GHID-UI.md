@@ -39,7 +39,11 @@ Bara de sus e aceeași peste tot: **Tablou de bord** · **Acțiuni** ·
 virtuale, Virtual BMS *Experimental*, DRM, Lista de puncte, Verificarea instalării,
 Șabloane) · **Automatizări** · **Sistem ▾** (Diagnostic, Setări) · **Status** ·
 **?** (Ajutor). Un grup deschide un mic meniu. În dreapta sunt limba și tema
-(clar / întunecat). Pe telefon rândul se strânge într-un singur buton, **Meniu de navigare**.
+(clar / întunecat). Pe un ecran îngust rândul se strânge într-un singur buton, **Meniu de navigare**.
+Pe telefon antetul are un singur rând: acest buton, cu numele paginii în care ești,
+și semnul de stare. Meniul lui umple ecranul: întâi Tablou de bord, Acțiuni, Alarme,
+Automatizări și Status, apoi celelalte pagini sub titlul grupului lor, apoi limba,
+tema și, separat de ele, deconectarea.
 Bara de jos arată dacă pagina e conectată la gateway, ritmurile de citire (Timp
 real / Normal / Lent), ora ultimei actualizări și versiunea.
 
@@ -59,6 +63,9 @@ văzut. Numele sursei duce la pagina ei (Dispozitiv, Bridge, Regulă, Contor
 virtual, Setări), iar **Confirmă** spune că ai văzut. **Active → Lista de
 puncte** pune într-un singur tabel valorile tuturor Dispozitivelor, cu adresa și
 calitatea fiecăreia, și le exportă CSV sau ca raport de recepție.
+
+Când distribuitorul cere o oprire (**Active → DRM**), un anunț rămâne sus pe
+fiecare pagină până o încheie cineva.
 
 ---
 
@@ -81,7 +88,7 @@ ordinea. Un clic pe card duce la Instalație sau la Dispozitiv.
 
 Dedesubt, **Valori live**: un rând pe Dispozitiv, cu starea și primele lui
 valori. Cele cu probleme stau sus, sub **Necesită atenție** (aici „Battery bank
-unit 3”, cu o avertizare). Căutarea și filtrul **Doar probleme** scurtează lista;
+unit 3”, cu un avertisment). Căutarea și filtrul **Doar probleme** scurtează lista;
 în dreapta scrie câte Dispozitive sunt și câte cer atenție. Un clic pe rând
 deschide valorile Dispozitivului.
 
@@ -417,7 +424,8 @@ Dispozitiv** pe magistrala unui bridge, **Folosește** din descoperire și din
 *previzualizare, netestat* nu a fost încă probat pe un aparat. Sunt și alte trei
 căi: *Nu știu modelul — pornesc de la conexiune*, *Nu comunică — îl măsoară alte
 contoare* și *Mai multe la fel pe aceeași magistrală* (scanezi magistrala, bifezi
-unitățile și le adaugi deodată).
+unitățile și le adaugi deodată). Cât timp cauți, modelele găsite stau imediat sub
+câmp, iar tipurile fără niciun model sunt ascunse.
 
 ![Conexiune: portul, protocolul, rolul, linia](img/guide/23-add-device-connection.png)
 
@@ -549,7 +557,8 @@ Un clic deschide pagina regulii:
   diferențele și cere confirmare.
 
 Sus sunt **Editează** și, după starea regulii, **Armează…** (în probă) sau
-**Pauză…** (armată). **Forțează…**, **Plafon…**, dezactivarea, copierea, exportul și
+**Pauză…** (armată). Cât timp regula e forțată sau în pauză, primul buton este
+**Încheie forțarea** sau **Încheie pauza**, și în listă. **Forțează…**, **Plafon…**, dezactivarea, copierea, exportul și
 ștergerea sunt în **⋯**. O regulă în trepte are în editor și secțiunea **Avansat /
 reglaj**, cu timpii de pornire și de coborâre.
 
@@ -612,9 +621,11 @@ Ce îi ceri cel mai des instalației, la o singură apăsare. Sunt două feluri:
   Aici „Pool pump”.
 
 La apăsare, un mesaj spune ce se scrie, unde, cât timp și ce urmează; **Trimite
-acum** confirmă. Cât timp e activă, acțiunea arată timpul rămas și **Oprește**. Dacă
-scrierile sunt oprite sau o regulă ține deja dispozitivul, apăsarea e refuzată și
-spune de ce.
+acum** confirmă. Cât timp e activă, acțiunea arată timpul rămas, ce are dispozitivul
+și **Oprește**. Zece minute după aceea, spune cum s-a încheiat: „Oprită la 21:32,
+dispozitivul are 0 Hz” sau că dispozitivul nu a confirmat. Dacă o regulă ține
+dispozitivul și acțiunea nu o pune în pauză, mesajul o spune, iar **Trimite acum**
+este inactiv.
 
 Un administrator le creează cu **Adaugă acțiune** (doar din comenzi activate, vezi
 §21) și le schimbă ordinea, le editează sau le șterge din **Administrează**. **Arată
@@ -723,19 +734,21 @@ cere când e închis sau deschis, și ce cere:
   apasă **Încheie oprirea** pe pagina aceasta, și după ce contactul e eliberat.
 
 Cercul din față arată contactul de acum și e plin cât timp cere. **Adaugă intrare**
-pune oricâte ai nevoie, de pe o placă sau de pe mai multe. Dacă sunt active mai
+mai pune una, până la 256, de pe o placă sau de pe mai multe. Dacă sunt active mai
 multe, rămâne limita cea mai mică.
 
 Pagina nu scrie în niciun dispozitiv. **Regulile care îl aplică** numește regulile
 care o fac și spune dacă sunt armate. Cât timp nu e niciuna, butonul **Creează
 regula de export, în probă** o face; urmărește-o, apoi
-armeaz-o de pe pagina ei (§22). Cele două opriri au nevoie de câte o regulă
+armeaz-o de pe pagina ei (§22). Cât timp nu e niciuna armată, pagina spune sus că
+nimic nu ține limita. Cele două opriri au nevoie de câte o regulă
 (MANUAL.ro.md §5.8).
 
 **Ce s-a cerut** este jurnalul: când, ce, limita, cât se exporta atunci și, la **Sub
 limită după**, câte secunde a durat. În captură contactul 3 cere cel mult 50 %, iar
 exportul a coborât în 152 s. Regula coboară în trepte, deci socotește câteva
-minute, nu o clipă. *nevăzut* înseamnă că exportul nu a ajuns încă sub limită.
+minute, nu o clipă. Timpul este al primei citiri făcute după ordin care a fost la
+limită sau sub ea, fără nicio toleranță. *nevăzut* înseamnă că încă nu a fost una.
 
 Fără o placă cu intrări digitale, pagina spune doar ce placă să adaugi.
 
@@ -747,9 +760,9 @@ Fără o placă cu intrări digitale, pagina spune doar ce placă să adaugi.
   poate și să testeze, să ruleze comenzi și să scrie pe dispozitive, dar nu schimbă
   configurația. Un *admin* poate tot, inclusiv jurnalul de audit și
   securitatea.
-- **Temă**: butonul soare / lună din dreapta sus. La prima deschidere se ia tema
+- **Temă**: butonul soare / lună din dreapta sus (pe telefon: în meniu). La prima deschidere se ia tema
   sistemului.
-- **Limbă**: română și engleză. Alta se adaugă copiind un fișier din
+- **Limbă**: română și engleză, în dreapta sus (pe telefon: în meniu). Alta se adaugă copiind un fișier din
   `ui/languages/`.
 - **Mai departe**: [MANUAL.ro.md](MANUAL.ro.md), [API.md](API.md),
   [rules.md](rules.md), [opcua.md](opcua.md) și ghidul acesta în engleză,

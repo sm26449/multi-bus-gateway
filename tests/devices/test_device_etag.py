@@ -95,3 +95,16 @@ def test_the_primary_has_an_etag_too(tmp_path):
     r = client.put("/api/devices/umg512", json=body, headers={'If-Match': tag})
     assert r.status_code == 200, r.text
     assert _etag(client, 'umg512') != tag
+
+
+@needs_tc
+def test_the_poll_intervals_are_part_of_what_was_read(tmp_path):
+    """Two editors of the same interval: the second one is told (audit 2027-01, P14)."""
+    _cfg, client = make_app(tmp_path, extra_yaml=SETUP)
+    url, old = "/api/devices/inv1", _etag(client)
+
+    def patch(seconds, tag):
+        return client.patch(url, json={'sections': {'polling': {'poll_groups': {'realtime': seconds}}}}, headers={'If-Match': tag})
+    assert patch(2, old).status_code == 200
+    assert _etag(client) != old and patch(3, old).status_code == 412
+    assert patch(3, _etag(client)).status_code == 200

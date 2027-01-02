@@ -14,7 +14,7 @@ const read = p => readFileSync(new URL(p, UI), 'utf8');
 const DICT = { en: JSON.parse(read('languages/en.json')), ro: JSON.parse(read('languages/ro.json')) };
 const strip = { innerHTML: '', style: {}, classList: { toggle() {}, add() {}, remove() {} } };
 const ctx = {
-  console, Intl, localStorage: { getItem: () => null, setItem() {} },
+  console, Intl, performance, localStorage: { getItem: () => null, setItem() {} },
   document: { getElementById: () => null, body: { classList: { contains: () => false } }, documentElement: { setAttribute() {} } },
   getComputedStyle: () => ({ getPropertyValue: () => '' }),
 };
@@ -46,7 +46,8 @@ const cmp = (text, op, l, r, refs) => ({ text, op, left: l, right: r, left_text:
 const NOW = { values: [V('tank.ret', 32, 'Return', '°C')], formulas: [
   { in: 'when', text: 'tank.ret < 29', join: null, value: false, parts: [cmp('tank.ret < 29', '<', 32, 29, ['tank.ret'])] },
   { in: 'release', text: 'tank.ret > 34', join: null, value: false, parts: [cmp('tank.ret > 34', '>', 32, 34, ['tank.ret'])] }] };
-const live = (unit, o = {}) => ({ state: 'true', signal: [true, false], units: { pump: { state: 'true', want: { value: 44 }, actual: 25, ...unit } }, ...o });
+const left = (u = {}) => Object.fromEntries([['forced', u.forced?.until], ['paused', u.paused_until], ['clamp', u.clamp?.expires_at]].map(([k, at]) => [k + '_left_s', at ? at - Date.now() / 1000 : null]));
+const live = (unit, o = {}) => ({ state: 'true', signal: [true, false], units: { pump: { state: 'true', want: { value: 44 }, actual: 25, ...unit, ...left(unit) } }, ...o });
 const said = (r, now = NOW) => { const a = app('en'); a._rules = [r]; const h = a._rpNow(r, { now }); return [h.match(/rp-said">([^<]*)/)[1], (h.match(/rp-next">([^<]*)/) || [])[1] || '']; };
 
 guard('what it says now', () => {
@@ -90,14 +91,24 @@ await guardA('history', async () => {
   const box = { clientWidth: 700, children: [], innerHTML: '', getBoundingClientRect: () => ({ left: 0 }), querySelector: () => ({}), querySelectorAll: () => [] };
   a._energyScale = () => ({ ticks: [] }); a._rpSized = true;
   const was = ctx.document.getElementById; ctx.document.getElementById = id => (id === 'rpChart' ? box : null); ctx.document.documentElement.dataset = {};
-  const r = rule({ live: live() }), draw = (events, more = false) => {
+  const r = rule({ live: live() }), of = { command: r.target.command, unit: r.asks.unit }, draw = (events, more = false, before = of) => {
     box._sig = ''; a._rp = { id: 'heat' };
-    a._rpChart(r, { now: NOW, hist: { hours: 24, at: t1 * 1000, series: [], units: [{ device: 'pump', events, more, before: { ts: 1, want_value: 25 } }] } });
-    return box.innerHTML.match(/path d="([^"]*)"/)[1];
+    a._rpChart(r, { now: NOW, hist: { hours: 24, at: t1 * 1000, series: [], units: [{ device: 'pump', events: events.map(e => ({ ...of, ...e })), more, before: { ts: 1, want_value: 25, ...before } }] } });
+    return box.innerHTML.match(/path d="([^"]*)"/)?.[1] || '';
   };
   check('it stops where it asked for nothing', (draw([{ ts: t1 - hour, want_value: 44 }, { ts: t1 - 2 * hour }, { ts: t1 - 3 * hour, want_value: 44 }]).match(/M/g) || []).length, 2);
   check('from the start, what stood then', draw([{ ts: t1 - hour, want_value: 44 }]).startsWith('M52.0'));
+  check('recorded before the unit was: the line stops there (R03)', (draw([{ ts: t1 - hour, want_value: 44 }, { ts: t1 - 2 * hour, want_value: 25, command: undefined, unit: undefined }, { ts: t1 - 3 * hour, want_value: 44 }]).match(/M/g) || []).length, 2);
+  check('…also one without its unit alone, and the one before the time shown', [(draw([{ ts: t1 - 2 * hour, want_value: 25, unit: undefined }], false, { command: undefined }).match(/M/g) || []).length, draw([{ ts: t1 - hour, want_value: 44 }], false, { command: undefined, unit: undefined }).startsWith('M52.0')], [0, false]);
   check('cut short: nothing invented before the oldest', draw([{ ts: t1 - hour, want_value: 44 }], true).startsWith('M52.0'), false);
+  // a limit's line goes under every word: two limits close together do not strike one out
+  a._ruleMarks = () => ({ refs: [], text: '', marks: [{ at: 205, word: 'high' }, { at: 198, word: 'back' }] }); a._rpKeeps = () => true;
+  box._sig = ''; a._rpChart(r, { now: NOW, hist: { hours: 24, at: t1 * 1000, series: [{ unit: 'V', points: [[t1 - 9, 200], [t1, 201]] }], units: [{ device: 'pump', events: [], before: null }] } });
+  const svg = box.innerHTML; check('limit lines come before the words on them', [svg.includes('rp-limit'), svg.lastIndexOf('class="rp-limit"') < svg.indexOf('>205 high<')], [true, true]);
+  a._ruleMarks = () => ({ refs: [], text: '', marks: [{ at: 253, word: 'high' }, { at: 198, word: 'back' }, { at: 200, word: 'mid' }] });
+  box._sig = ''; a._rpChart(r, { now: NOW, hist: { hours: 24, at: t1 * 1000, series: [{ unit: 'V', points: [[t1 - 9, 200], [t1, 201]] }], units: [{ device: 'pump', events: [], before: null }] } });
+  const lineY = [...box.innerHTML.matchAll(/y1="([\d.]+)"[^>]*class="rp-limit"/g)].map(m => +m[1]), textY = [...box.innerHTML.matchAll(/y="([\d.]+)" text-anchor="end">[\d.]+ (?:high|mid|back|low)</g)].map(m => +m[1]);
+  check('no line passes through a word', [textY.length > 1, textY.some(b => lineY.some(l => l > b - 10 && l < b + 1))], [true, false]);
   ctx.document.getElementById = was;
   // one question at a time, and no answer for a range already left
   let asked = 0, free; const gate = new Promise(res => { free = res; });
@@ -158,7 +169,7 @@ guard('a value the command does not take', () => {
 });
 
 guard('what is set, in words', () => {
-  const a = app('en'), soon = Date.now() / 1000 + 600, F = { forced: { params: { value: 30 }, until: soon }, want: { value: 30 } };
+  const a = app('en'), soon = Date.now() / 1000 + 600, F = { state: 'forced', forced: { params: { value: 30 }, until: soon }, want: { value: 30 } };
   check('days as the file may say them', ['all', 'Mon-Fri', 'Sat-Sun', [6, 7], '1,3'].map(d => a._daysText(d)), ['every day', 'Mon-Fri', 'Sat-Sun', 'Sat-Sun', 'Mon,Wed']);
   check('forced is said as forced, not as its own choice', said(rule({ live: live(F) }))[0], 'Someone forced it: it asks for 30 °C, whatever it reads.');
   check('arming says a force that is on', /it sends 30 °C/.test(a._ruleForcedSays(rule({ live: live(F) }))) && a._ruleForcedSays(rule({ live: live() })) === '');

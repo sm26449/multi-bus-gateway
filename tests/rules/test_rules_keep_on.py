@@ -169,6 +169,27 @@ def test_a_trim_whose_demand_comes_back_takes_its_stop_back():
     assert 0 not in back and back[-1] > 15, back
 
 
+def test_a_trim_whose_demand_comes_back_within_the_minimum_run_time_goes_on():
+    """KEEP-4, the rest of it: the same with `min_on_s` alone."""
+    raw = dict(PUMP, kind='trim', signal='pv.surplus', above=500, below=100, step=5, min=15, max=50, off_value=0,
+               start=15, timing=dict(PUMP['timing'], min_on_s=300, min_off_s=600))
+    for k in ('when', 'then', 'else'):
+        raw.pop(k)
+    assert validate_rule_def(raw) == []
+
+    def run_():
+        r = parse_rule_def(raw)
+        r.safe_params, r.tolerance = {'value': 0}, 0.05
+        run = _Run(RuleState(r))
+        assert _sent(run.feed(900))[-1] > 0
+        down = run.feed(*[0] * 6)
+        assert 0 not in _sent(down) and 'minimum run time' in down[-1].reason
+        return run
+    back = _sent(run_().feed(*[900] * 80))
+    assert 0 not in back and back[-1] > 15, back
+    assert 0 in _sent(run_().feed(*[0] * 80)), 'a demand that stays away stops it once the time is over'
+
+
 def test_a_rule_without_it_is_as_before():
     r = _rule()
     assert 'keep_on_while' not in r.to_dict() and 'keep_on_max_s' not in r.to_dict()['timing']

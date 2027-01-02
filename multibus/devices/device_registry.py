@@ -316,11 +316,15 @@ def health_verdict(hv: Optional[dict], connected) -> Tuple[str, Optional[str]]:
     ``sources`` values are words (``multi_source``, ``meter_only``); a dict
     ``{status: …}`` is read too. A multi-source unit's answer is its best
     source's, so when every source is degraded the best one's own fields
-    decide. Any other word has no cause (``None``)."""
+    decide. An ``ok`` of a device that has given no reading yet (a start: alarms
+    wait, ADR-0054) has the cause ``waiting``, so that no page says it is being
+    read. Any other word has no cause (``None``)."""
     hv = hv or {}
     word = str(hv.get('status') or 'idle')
     if word == 'ok' and not connected:
         word = 'degraded'
+    if word == 'ok' and hv.get('staleness_age_s', 0) is None:
+        return word, 'waiting'
     if word != 'degraded':
         return word, None
     if not connected:

@@ -1,0 +1,9 @@
+# A certificate of your own: copy this file to tls.yml, and put the two files in
+# esp/certs/. Without it Traefik makes a self-signed certificate,
+# and every browser warns about it.
+tls:
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /certs/gateway.crt
+        keyFile: /certs/gateway.key

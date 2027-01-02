@@ -110,6 +110,33 @@ def test_two_times_a_minute_apart_are_two_values(clocked):
     assert rt.rules['slot'].tolerance == 0.5
 
 
+@needs_tc
+@pytest.mark.parametrize('carried', [True, False], ids=['another write carries it', 'nothing carries it'])
+def test_a_ceiling_is_not_compared_with_another_parameters_register(plant, carried):
+    """CLAMP-12: what is checked is the enable word; the limit has its own register, or none at all."""
+    app, client, ck, rt, inv = plant
+    real = rt._commands_for
+
+    def commands(cfg):
+        out = real(cfg)
+        for c in out or []:
+            d = c['def']
+            if d.name == 'power_limit':
+                d.verify = [{'read': 'power_limit_enabled', 'expect': 1}]
+                if not carried:
+                    d.writes = [dict(w, value=50 if w['register'] == 'power_limit_pct' else 1) if '${' in str(w.get('value')) and 'value' in str(w['value'])
+                                else w for w in d.writes]
+        return out
+    rt._commands_for = commands
+    _post(client, {'value': 80})
+    assert client.post('/api/rules/slot/clamp', json={'max': 40}).status_code == 200
+    _tick(app, ck, rt, 100)
+    n = len(inv.writes)
+    assert n
+    _tick(app, ck, rt, 40, 12)                               # the device holds it: nothing is sent again
+    assert len(inv.writes) == n and rt.decisions['slot'][0]['action'] == 'idle'
+
+
 DEYE = """
 security: { allow_writes: true }
 devices:

@@ -113,6 +113,10 @@ Object.assign(JanitzaMonitor.prototype, {
         const findHost = document.getElementById('devFind');
         const failed = [[this._devicesErr, 'devices.what.devices', 'devices'], [endpointsErr, 'devices.what.installations', 'installations'],
             [this._bridgesErr, 'devices.what.bridges', 'bridges'], [guardErr, 'devices.what.guard', 'bus checks']].filter(f => f[0]);
+        // one answer lost on the way (a phone that changes network) is asked again by itself, more and more seldom
+        clearTimeout(this._devAgain);
+        this._devAgainN = failed.length ? (this._devAgainN || 0) + 1 : 0;
+        if (failed.length) this._devAgain = setTimeout(() => { if (this.currentPage === 'devices') this.renderDevicesList(); }, Math.min(60000, 2500 * 2 ** this._devAgainN));
         const notice = document.getElementById('devNotice');
         if (notice) notice.innerHTML = '';
         const retry = `<button type="button" class="btn btn-ghost btn-sm" ${this._act('renderDevicesList', [])}>${this.t('common.retry', 'Try again')}</button>`;
@@ -150,7 +154,12 @@ Object.assign(JanitzaMonitor.prototype, {
             + standalone.map(d => this._deviceRowHtml(d)
                 + this._componentChildrenHtml(d, byParent[d.id] || [])).join('')
             + endpoints.map(p => this._endpointGroupHtml(p, byEndpoint[p.id] || [])).join('');
+        // who had the keyboard's place keeps it: the same control drawn again, or the ⋯ of the menu that was open (E2E-UNDO-1)
+        const on = el.contains(document.activeElement) ? document.activeElement : null, menu = on?.closest('.mbg-menu');
+        const place = !on ? '' : menu ? `[aria-controls="${CSS.escape(menu.id)}"]` : ['id', 'aria-controls', 'data-action', 'data-args', 'data-component-toggle', 'data-endpoint-toggle', 'href']
+            .filter(a => on.hasAttribute(a)).map(a => `[${a}="${CSS.escape(on.getAttribute(a))}"]`).join('');
         el.innerHTML = html;
+        if (place) el.querySelector(place)?.focus({ preventScroll: true });
         this._wireComponentToggles(el);
         // the bridge cards follow the gateway while the list is open (UI-LIVE-1)
         if (this._bridgesLiveStart) this._bridgesLiveStart();
@@ -263,7 +272,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <div class="device-row-main">
                     <div class="device-row-title">${this._kindIconHtml ? this._kindIconHtml(d.type || d.kind) : ''}<a class="device-row-name" href="#/devices/${encodeURIComponent(d.id)}">${this._esc(d.name || d.id)}</a>
                         <span class="dev-chip">${this._esc(d.id)}</span>${endpointChip}${this._ubSlotHtml(d.id)}</div>
-                    <div class="device-row-sub">${this._devSummaryHtml(d, { compact: true })}${viaUnits ? '' : ` · ${this._esc(d.template || '—')}`} · ${d.selected_registers ?? 0} ${this.t('devices.regsSelected', 'measurements')}</div>
+                    <div class="device-row-sub">${this._devSummaryHtml(d, { compact: true })}${viaUnits ? '' : ` · ${this._esc(d.template || '—')}`} · ${this._esc(this._regCount(d))}</div>
                 </div>
                 <div class="device-row-stats">${stats}</div>
                 <div class="device-row-actions">${actions.join('')}</div>
@@ -583,7 +592,7 @@ Object.assign(JanitzaMonitor.prototype, {
             if (!end) return;                                  // the dialog was closed: the scan was stopped
             if (end.error) { say(end.error); return; }
             const st = end.st, found = st.found || [];
-            if (st.state === 'failed') { say(`${t('bridges.scanFailed', 'Scan failed')}: ${st.error || ''}`); return; }
+            if (st.state === 'failed') { say(`${t('bridges.scanFailed', 'Scan failed')}: ${this._codedSaid([st.error], [st.error_code])[0] || ''}`); return; }
             const free = found.filter(f => !f.device), known = found.filter(f => f.device);
             // an address a device has is not asked: listed as what it is, never as "no answer"
             const taken = known.length ? ` <span class="field-hint">${this._esc(known.map(f => `${f.unit_id} — ${t('bridges.scanKnown', 'already: {id}', { id: f.device })}`).join(' · '))}</span>` : '';
@@ -672,12 +681,16 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!await this._ddvBeforeOpen()) return null;
         // (another device opens right after: the one left open is not restarted)
         if (this.currentPage !== 'devices') this.navigateTo('devices', { _opening: true });
+        // another device opened while this one is read (a page drawn again after its Save, a link
+        // followed meanwhile): the last one asked for is the one shown, never the slower answer
+        const seq = this._devOpenSeq = (this._devOpenSeq || 0) + 1;
         this._showDevicesList();        // also stops an endpoint page's live tick
         // the page is the device as GET /api/devices/{id} answers it, with
         // its ETag: every write it makes sends that tag (ADR-0030). The list
         // row stands in when that read fails (written as before, untagged)
         const store = window.DeviceStore;
         const [, one] = await Promise.all([this._fetchDevices(true), store.load(id)]);
+        if (seq !== this._devOpenSeq) return null;
         const dev = one || (this._devices || []).find(d => d.id === id);
         if (!dev) {
             store.clear();
@@ -691,6 +704,7 @@ Object.assign(JanitzaMonitor.prototype, {
         try { templates = (await (await fetch('/api/device-templates')).json()).templates || []; this._devTplCache = templates; }
         catch (e) { console.error(e); }
         if (this._loadBridges) await this._loadBridges();   // the buses it may move to (or onto)
+        if (seq !== this._devOpenSeq) return null;
         const c = dev.connection || {};
         this._devDetail = {
             id, primary: !!dev.primary, endpoint_id: dev.endpoint_id || '',
@@ -729,6 +743,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 opcua_enabled: dev.opcua_enabled !== false,
                 opcua_fields: Array.isArray(dev.opcua_fields) ? dev.opcua_fields : [],
                 selected_registers: dev.selected_registers ?? 0,
+                calculated_registers: dev.calculated_registers ?? 0,
                 pq_supported: dev.pq_supported === true,
                 write_locked: dev.write_locked === true,
                 commands: dev.commands || [],
@@ -1007,7 +1022,7 @@ Object.assign(JanitzaMonitor.prototype, {
             ['history', 'bi-clock-history', t('nav.history', 'History'), offInf],
             d.energy_fields === 0 ? null : ['energy', 'bi-lightning-charge', t('nav.energy', 'Energy'), offInf],
             d.pq_supported && !endpointId ? ['pq', 'bi-activity', t('nav.pq', 'Power Quality'), offInf] : null,
-            meterOnly ? null : ['measurements', 'bi-list-check', `${t('devices.registers', 'Measurements')} (${d.selected_registers})`],
+            meterOnly ? null : ['measurements', 'bi-list-check', `${t('devices.registers', 'Measurements')} (${(d.selected_registers || 0) + (d.calculated_registers || 0)})`],
             ['calculated', 'bi-calculator', t('calc.tab', 'Calculated')],
             (d.commands_offered || []).length ? ['commands', 'bi-send', `${t('commands.tab', 'Commands')} (${(d.commands || []).length})`] : null,
             ['setup', 'bi-sliders', t('ddv.group.setup', 'Setup')],
@@ -1592,7 +1607,7 @@ Object.assign(JanitzaMonitor.prototype, {
         host.querySelector('.dev-log-meta').innerHTML =
             `${c.successful_reads ?? '—'} ${t('devices.logs.ok', 'ok')} · `
             + `${c.failed_reads ?? '—'} ${t('devices.logs.failed', 'failed')}`
-            + (pct ? ` (${pct.toFixed(1)}%)` : '')
+            + (pct ? ` (${this._fixed(pct, 1)}%)` : '')
             + (c.forced_reopens ? ` · ${c.forced_reopens} ${t('devices.logs.reopens', 'reopens')}` : '')
             + (c.last_latency_ms != null ? ` · ${t('devices.logs.lastRead', 'last read')} ${c.last_latency_ms} ms` : '');
 
@@ -1833,6 +1848,8 @@ Object.assign(JanitzaMonitor.prototype, {
         panel.appendChild(el);
         el.style.display = '';
         el.inert = false;                             // drawn into the view: live with it
+        this._wireDeviceRegTabs();
+        this.switchDeviceRegTab('selected');          // what is read comes first; a tab picked while it loads stays
         // the full editor's other part shown and back: the staged selection is kept
         const kept = this._regDirty && String(this._regDevice) === String(id);
         (kept ? Promise.resolve() : this.setRegDevice(id)).then(() => {
@@ -1840,8 +1857,6 @@ Object.assign(JanitzaMonitor.prototype, {
             this.renderRegistersTable();
             this.updateConfigTabs();
             this.renderSelectedRegistersList();
-            this._wireDeviceRegTabs();
-            this.switchDeviceRegTab('selected');      // what is read comes first
         });
     },
 
@@ -1989,7 +2004,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (e.enabled === false) return t('devices.verdict.disabled', 'Disabled');
         const age = e.staleness_age_s != null ? this._ago(e.staleness_age_s) : null;
         if (!reach.pushed && e.poll_rate != null && (e.connected || !reach.link)) {
-            return `${Number(e.poll_rate).toFixed(1)} poll/s · ${age || '— ' + t('devices.age', 'age')}`;
+            return `${this._fixed(e.poll_rate, 1)} poll/s · ${age || '— ' + t('devices.age', 'age')}`;
         }
         const can = e.can ? ' · ' + this._canCountersHtml(e.can) : '';
         if (reach.pushed && age) return t('devices.reach.lastValue', 'last value {age} ago', { age: this._span(e.staleness_age_s) }) + can;
@@ -2019,7 +2034,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = this.t.bind(this);
         return (rv || []).map(r => {
             const bits = [
-                `${this._PROTO_LABEL[r.protocol] || this._esc(r.protocol)}${r.protocol === 'http' ? '' : ' ' + this._esc(r.address || '')}`,
+                `${this._PROTO_LABEL[r.protocol] || this._esc(r.protocol)}${r.protocol === 'http' ? '' : ' ' + this._esc(this._addrSaid(r))}`,
                 // a tap asks nothing: it hears the bus as the master asks
                 r.protocol === 'rtu_tap' ? t('endpoints.listening', 'listening')
                     : r.interval_s != null ? `${t('endpoints.every', 'every')} ${r.interval_s} s` : null,
@@ -2045,7 +2060,7 @@ Object.assign(JanitzaMonitor.prototype, {
             <td style="padding:8px 10px 8px 0;white-space:nowrap;"><span class="dev-chip">#${i + 1}</span> <b>${this._esc(r.id)}</b>
                 ${r.enabled === false ? `<span class="sink-pill warn" style="margin-left:6px;">${t('devices.disabled', 'disabled')}</span>` : ''}</td>
             <td style="padding:8px 10px 8px 0;">${this._PROTO_LABEL[r.protocol] || this._esc(r.protocol)}</td>
-            <td style="padding:8px 10px 8px 0;font-size:12px;word-break:break-all;max-width:300px;">${this._esc(r.address || '')}</td>
+            <td style="padding:8px 10px 8px 0;font-size:12px;word-break:break-all;max-width:300px;">${this._esc(this._addrSaid(r))}</td>
             <td style="padding:8px 10px 8px 0;font-size:12px;">${this._esc(r.template || '—')}</td>
             <td style="padding:8px 10px 8px 0;white-space:nowrap;">${r.interval_s != null ? `${r.interval_s} s` : '—'}</td>
             <td style="padding:8px 10px 8px 0;white-space:nowrap;">${r.stale_after_s ? `${r.stale_after_s} s` : t('endpoints.never', 'never')}</td>
@@ -2143,7 +2158,7 @@ Object.assign(JanitzaMonitor.prototype, {
                         ${fact(t('devices.overview.source', 'Source'), `${proto}<br><span style="font-weight:400;font-size:12px;color:var(--text-secondary);word-break:break-all;">${src}</span>`)}
                         ${fact(t('devices.overview.template', 'Template'), this._esc(d.template || '—'))}
                         ${this._kindLabel ? fact(t('find.facet.kind', 'Type'), `${this._kindCellHtml(entry.type || entry.kind)}<br><span style="font-weight:400;font-size:12px;color:var(--text-secondary);" data-kind-source="${this._esc(entry.kind_source || '')}">${this._esc(this._kindSourceWords(entry.kind_source))}</span>`) : ''}
-                        ${fact(t('devices.overview.registers', 'Measurements polled'), d.selected_registers)}
+                        ${fact(t('devices.registers', 'Measurements'), this._esc(this._regCount(d, '')))}
                         ${reach.link ? fact(t('devices.overview.link', 'Link'), entry.connected ? t('devices.connected', 'Connected') : t('devices.verdict.notConnected', 'Not connected')) : ''}
                         ${reach.pushed ? '' : fact(t('devices.overview.pollRate', 'Poll rate'), entry.poll_rate != null ? entry.poll_rate + '/s' : '—')}
                         ${entry.can ? fact('CAN', `<span style="font-weight:400;font-size:12.5px;">${this._canCountersHtml(entry.can)}</span>`) : ''}
@@ -2429,7 +2444,15 @@ Object.assign(JanitzaMonitor.prototype, {
         return window.ConnformModel.pagePayload(id, d, conn);
     },
 
-    async testDevice(id, btn) {
+    // how many it has, the same number on every page: those it reads and those it calculates (U02)
+    _regCount(d, word = this.t('devices.regsSelected', 'measurements')) {
+        const r = d.selected_registers || 0, c = d.calculated_registers || 0;
+        return [r + c, word, c ? `(${this.t('registers.readCalc', '{r} read + {c} calculated', { r, c })})` : ''].filter(x => x !== '').join(' ');
+    },
+
+    testDevice(id, btn) { return this._askOnce('test ' + id, () => this._testDevice(id, btn)); },
+
+    async _testDevice(id, btn) {
         const orig = btn ? btn.innerHTML : '';
         if (btn) { btn.disabled = true; btn.innerHTML = '<span class="btn-spinner"></span>'; }
         // from a menu there is no button to mark, and a silent device takes its whole timeout
@@ -2500,7 +2523,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 ? t('commands.own.blocked', 'manual control blocked — safety rule {rule} holds it now', { rule: safety })
                 : t('commands.own.available', 'manual control available (use the overrides below)');
         }
-        return `<p class="cmd-owner-lead"><i aria-hidden="true" class="bi ${icon}"></i> <b>${this._esc(who)}</b> · ${this._esc(manual)}</p>`;
+        return `<p class="cmd-owner-lead"><i aria-hidden="true" class="bi ${icon}"></i> <span><b>${this._esc(who)}</b> · ${this._esc(manual)}</span></p>`;
     },
 
     _channelsCardHtml(chans) {
@@ -2527,7 +2550,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <td><b>${this._esc(chName(ch))}</b><div class="field-hint">${(ch.commands || []).map(c => `<code>${this._esc(c)}</code>`).join(' ')}</div></td>
                 <td>${win ? `<a href="#" ${this._act('openRule', [win.rule])}>${this._esc(win.rule)}</a>
                         <span class="dev-chip">${this._esc(win.layer)}</span> <span class="dev-chip">${this._esc(win.mode)}</span>
-                        ${win.want != null ? `<div class="field-hint">${t('commands.ch.asks', 'asks for')} ${this._esc(typeof win.want === 'object' ? this._cmdSaid(cmdOf((ch.commands || [])[0]) || {}, win.want) : String(win.want))}</div>` : ''}`
+                        ${win.want != null ? `<div class="field-hint">${t('commands.ch.asks', 'asks for')} ${this._esc(typeof win.want === 'object' ? this._cmdSaid(cmdOf(win.command) || {}, win.want) : String(win.want))}</div>` : ''}`
                     : `<span class="field-hint">${t('commands.ch.noRule', 'No rule — commands from here, the API or MQTT')}</span>`}
                     ${ch.paused_until_s ? `<div class="field-hint">${t('commands.ch.paused', 'Paused by an override — {time} left.', { time: this._fmtDuration(ch.paused_until_s) })}</div>` : ''}</td>
                 <td>${others.length ? `<details><summary class="field-hint">${this.tn('commands.ch.others', others.length, '{n} other rule(s)')}</summary>${others.map(r =>

@@ -1368,6 +1368,33 @@ class InfluxDBPublisher:
         return Export(self._reader(), bucket or self.config.bucket,
                       lambda name: self._where(name, device_tag, aggregate, group), every, hold, Gentle(stop, self._not_answered))
 
+    def names_kept(self, bucket: Optional[str], device_tag: str) -> List[str]:
+        """Every measurement name this device has in the database and in its 5-minute archive, whatever
+        the gateway measures today (F12). Read from the index, not from the points. Raises when the
+        database does not answer."""
+        return self._kept(bucket, 'name', f'r["device"] == "{history_archive.flux_text(device_tag)}" and r["_field"] == "value"')
+
+    def totals_kept(self, bucket: Optional[str], endpoint_id: str, group: str = '') -> List[str]:
+        """The same for an installation: each of its totals is a field of its own. ``group`` names a
+        later group of it, as a question to the history does."""
+        where, _field = self._where('', endpoint_id, True, group)
+        found = self._kept(bucket, '_field', where[len(' and '):])
+        # the archive keeps its parts beside each total (mean, and its lowest, highest, … of five minutes)
+        return [n for n in found if n.rpartition('__')[0] not in found]
+
+    def _kept(self, bucket: Optional[str], tag: str, where: str) -> List[str]:
+        db, txt, found = self._reader().db, history_archive.flux_text, set()
+        b = bucket or self.config.bucket
+        for name in (b, b + history_archive.SUFFIX):
+            try:
+                found.update(r['_value'][1] for r in db.rows(
+                    f'import "influxdata/influxdb/schema"\nschema.tagValues(bucket: "{txt(name)}", tag: "{tag}", '
+                    f'predicate: (r) => {where}, start: {history_archive.FIRST_YEAR})'))
+            except history_archive.InfluxError as e:
+                if name == b or e.status not in (404, 401, 403):       # no archive here, or none this token may read
+                    raise
+        return sorted(found)
+
     def _reader(self):
         """What History reads with; a new one when the connection changed."""
         from multibus.outputs.history_store import Reader
@@ -1511,7 +1538,7 @@ class InfluxDBPublisher:
             v = rec.values
             return {"ts": round(rec.get_time().timestamp(), 3),
                     **{k: v.get("outcome" if k == "result" else k)
-                       for k in ("state", "action", "result", "reason", "result_reason", "signal", "want_value", "actual")
+                       for k in ("state", "action", "result", "reason", "result_reason", "signal", "want_value", "actual", "command", "param", "unit", "signal_unit")
                        if v.get("outcome" if k == "result" else k) not in (None, "")}}
         got = self._run_pq_query(src.replace('{range}', f'start: -{hours}h').replace('{n}', str(limit + 1)), row, "events")
         if "error" in got:

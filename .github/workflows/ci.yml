@@ -23,9 +23,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
           cache: pip
@@ -51,7 +51,7 @@ jobs:
         # --timeout: a hung loopback server fails in minutes, not the 6h job cap.
         # --cov-fail-under=72: floor under the current coverage — raise it as
         # coverage grows, never lower it to make a PR pass.
-        run: python -m pytest -q --timeout=120 -p randomly --cov=multibus --cov=main --cov-report=term --cov-fail-under=72
+        run: python -m pytest -q --timeout=120 -n 4 --dist loadfile -p randomly --cov=multibus --cov=main --cov-report=term --cov-fail-under=72
         # -p randomly: random test order (seed printed in the log header —
         # reproduce a failure locally with: pytest -p randomly --randomly-seed=<seed>)
 
@@ -59,7 +59,7 @@ jobs:
     # known vulnerabilities in the pinned runtime set (advisory DB: PyPI + OSV)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pypa/gh-action-pip-audit@1220774d901786e6f652ae159f7b6bc8fea6d266 # v1.1.0
         with:
           inputs: requirements.lock
@@ -70,7 +70,7 @@ jobs:
     # scanned for OS + Python package CVEs; HIGH/CRITICAL fail the job
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build
         run: docker build -t multi-bus-gateway:ci .
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -87,7 +87,7 @@ jobs:
     # 2026-10-01); same gate as the gateway image
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build
         run: docker build -t multi-bus-gateway-serial-bridge:ci ./serial-bridge
       - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

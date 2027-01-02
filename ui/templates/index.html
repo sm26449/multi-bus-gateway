@@ -50,13 +50,15 @@
             <!-- Navigation: ONE row — Dashboard and Status top-level; the rest in three
                  submenus built with the shared menu component: Assets (Devices/Virtual
                  Meters/Virtual BMS), Configuration (Rules/Templates) and System
-                 (Diagnostics/Settings). On a phone everything opens flattened behind a
-                 "Navigation" disclosure. -->
+                 (Diagnostics/Settings). Folded, everything opens flattened behind a
+                 "Navigation" disclosure. On a phone that list is a sheet with its own order, and the
+                 language, the theme and the sign-out are in it: app-core.js moves these same
+                 elements (_navShape), so what is seen, read and tabbed through is one order. -->
             <div class="nav-group">
                 <button class="nav-disclosure" id="navDisclosure" aria-expanded="false" aria-controls="mainNav"
                         aria-label="Navigation" data-i18n-aria="a11y.navMenu">
                     <i aria-hidden="true" class="bi bi-list"></i>
-                    <span class="nav-current" id="navCurrentLabel" data-i18n="nav.dashboard">Dashboard</span>
+                    <span class="nav-current" id="navCurrentLabel">Dashboard</span>
                     <i aria-hidden="true" class="bi bi-chevron-down nav-disclosure-caret"></i>
                 </button>
                 <nav class="nav-tabs" id="mainNav" aria-label="Main navigation" data-i18n-aria="a11y.mainNav">
@@ -67,6 +69,7 @@
                             <i class="bi bi-graph-up" aria-hidden="true"></i> <span class="nav-group-label" data-i18n="nav.group.data">Analysis</span> <i class="bi bi-chevron-down nav-disclosure-caret" aria-hidden="true"></i>
                         </button>
                         <div class="mbg-menu nav-submenu" role="menu" id="navDataMenu" aria-labelledby="navData" hidden>
+                            <span class="nav-title" id="navDataTitle" data-i18n="nav.group.data">Analysis</span>
                             <a role="menuitem" class="nav-tab" href="#/energy" data-page="energy"><i class="bi bi-lightning-charge" aria-hidden="true"></i> <span data-i18n="nav.energy">Energy</span></a>
                             <a role="menuitem" class="nav-tab" href="#/history" data-page="history"><i class="bi bi-clock-history" aria-hidden="true"></i> <span data-i18n="nav.history">History</span></a>
                             <a role="menuitem" class="nav-tab" href="#/alarms" data-page="alarms"><i class="bi bi-exclamation-octagon" aria-hidden="true"></i> <span data-i18n="nav.alarms">Alarms</span></a>
@@ -77,6 +80,7 @@
                             <i class="bi bi-box-seam" aria-hidden="true"></i> <span class="nav-group-label" data-i18n="nav.group.assets">Assets</span> <i class="bi bi-chevron-down nav-disclosure-caret" aria-hidden="true"></i>
                         </button>
                         <div class="mbg-menu nav-submenu" role="menu" id="navAssetsMenu" aria-labelledby="navAssets" hidden>
+                            <span class="nav-title" id="navAssetsTitle" data-i18n="nav.group.assets">Assets</span>
                             <a role="menuitem" class="nav-tab" href="#/devices" data-page="devices" title="Physical hardware devices" data-i18n-title="nav.devices.desc"><i class="bi bi-cpu" aria-hidden="true"></i> <span data-i18n="nav.devices">Devices</span></a>
                             <a role="menuitem" class="nav-tab" href="#/vmeters" data-page="vmeters" title="Virtual meters / consumption aggregates" data-i18n-title="nav.vmeters.desc"><i class="bi bi-hdd-network" aria-hidden="true"></i> <span data-i18n="nav.vmeters">Virtual Meters</span></a>
                             <a role="menuitem" class="nav-tab" href="#/vbms" data-page="vbms" title="Virtual battery management systems" data-i18n-title="nav.vbms.desc"><i class="bi bi-battery-charging" aria-hidden="true"></i> <span data-i18n="nav.vbms">Virtual BMS</span> <span class="badge-exp" data-i18n="vbms.experimental">Experimental</span></a>
@@ -92,12 +96,18 @@
                             <i class="bi bi-gear" aria-hidden="true"></i> <span class="nav-group-label" data-i18n="nav.group.system">System</span> <i class="bi bi-chevron-down nav-disclosure-caret" aria-hidden="true"></i>
                         </button>
                         <div class="mbg-menu nav-submenu" role="menu" id="navSysMenu" aria-labelledby="navSys" hidden>
+                            <span class="nav-title" id="navSysTitle" data-i18n="nav.group.system">System</span>
                             <a role="menuitem" class="nav-tab" href="#/diagnostics" data-page="diagnostics"><i class="bi bi-ethernet" aria-hidden="true"></i> <span data-i18n="nav.diagnostics">Diagnostics</span></a>
                             <a role="menuitem" class="nav-tab" href="#/config" data-page="config"><i class="bi bi-gear" aria-hidden="true"></i> <span data-i18n="nav.config">Settings</span></a>
                         </div>
                     </span>
                     <a class="nav-tab" href="#/status" data-page="status" data-status-sign><i class="bi bi-activity" aria-hidden="true"></i> <span data-i18n="nav.status">Status</span><span class="sign-badge" hidden></span></a>
                     <a class="nav-tab nav-help" href="#/help" data-page="help" title="Help" data-i18n-title="nav.help" aria-label="Help" data-i18n-aria="nav.help"><i class="bi bi-question-circle" aria-hidden="true"></i> <span data-i18n="nav.help">Help</span></a>
+                    <div class="nav-prefs" id="navPrefs">
+                        <div class="nav-pref" id="navLang"><label for="langSelect" data-i18n="tip.language">Language</label></div>
+                        <div class="nav-pref" id="navTheme"></div>
+                        <div class="nav-pref nav-out" id="navOut"></div>
+                    </div>
                 </nav>
             </div>
 
@@ -109,18 +119,23 @@
                 </button>
                 <select class="lang-select" id="langSelect" title="Language" data-i18n-title="tip.language" aria-label="Language" data-i18n-aria="tip.language"></select>
                 <div class="theme-toggle" id="themeToggle" title="Toggle theme" data-i18n-title="tip.theme" aria-label="Toggle theme" data-i18n-aria="tip.theme">
-                    <i aria-hidden="true" class="bi bi-moon-fill"></i>
+                    <i aria-hidden="true" class="bi bi-moon-fill"></i><span class="pref-word" id="themeWord" aria-hidden="true"></span>
                 </div>
                 <button class="logout-btn" id="logoutBtn" title="Log out" data-i18n-title="login.logout" data-action="logout">
-                    <i aria-hidden="true" class="bi bi-box-arrow-right"></i>
+                    <i aria-hidden="true" class="bi bi-box-arrow-right"></i><span class="pref-word" data-i18n="login.logout">Log out</span>
                 </button>
             </div>
         </div>
+
+        <!-- a stop of the plant that stands: above every page, outside what scrolls (app-drm.js) -->
+        <section class="drm-notice" id="drmNotice" aria-label="Stop of the plant" data-i18n-aria="drm.n.label" hidden></section>
+        <div class="sr-only" id="drmAlert" role="alert"></div>
 
         <!-- Content Area -->
         <main class="content" id="mainContent">
             <div id="roleBanner" class="role-banner" role="status" hidden></div>
             <div id="buildBanner" class="role-banner build-banner" role="status" hidden></div>
+            <div id="drmLine" class="drm-line" role="status" hidden></div>
             <!-- what an action came to, on whichever page: outside the pages, so it is heard -->
             <div class="sr-only" id="quickLive" role="status" aria-live="polite"></div>
             <!-- Dashboard Page -->
@@ -1309,7 +1324,7 @@
                         <select id="auditUser" class="st-search st-select" aria-label="User" data-i18n-aria="audit.colUser" data-action="_auditUserChange" data-on="change"><option value="" data-i18n="audit.allUsers">All users</option></select>
                         <select id="auditStream" class="st-search st-select" aria-label="Source" data-i18n-aria="audit.stream" data-action="_auditUserChange" data-on="change"><option value="people" data-i18n="audit.streamPeople">People and configuration</option><option value="machine" data-i18n="audit.streamMachine">Commands and writes</option><option value="all" data-i18n="audit.streamAll">Everything</option></select>
                         <div class="st-seg" role="group" id="auditResult" aria-label="Status" data-i18n-aria="audit.colStatus">
-                          <button type="button" data-v="all" aria-pressed="true" data-action="auditResult" data-args="[&quot;all&quot;]"><span data-i18n="status.f.all">All</span> <span class="st-seg-n" id="auditN-all"></span></button><button type="button" data-v="ok" aria-pressed="false" data-action="auditResult" data-args="[&quot;ok&quot;]"><span data-i18n="audit.ok">OK</span> <span class="st-seg-n" id="auditN-ok"></span></button><button type="button" data-v="failed" aria-pressed="false" data-action="auditResult" data-args="[&quot;failed&quot;]"><span data-i18n="audit.failed">Failed</span> <span class="st-seg-n" id="auditN-failed"></span></button><button type="button" data-v="denied" aria-pressed="false" data-action="auditResult" data-args="[&quot;denied&quot;]"><span data-i18n="audit.denied">Denied</span> <span class="st-seg-n" id="auditN-denied"></span></button>
+                          <button type="button" data-v="all" aria-pressed="true" data-action="auditResult" data-args="[&quot;all&quot;]"><span data-i18n="status.f.all">All</span> <span class="st-seg-n" id="auditN-all"></span></button><button type="button" data-v="ok" aria-pressed="false" data-action="auditResult" data-args="[&quot;ok&quot;]"><span data-i18n="audit.ok">OK</span> <span class="st-seg-n" id="auditN-ok"></span></button><button type="button" data-v="checked" aria-pressed="false" data-action="auditResult" data-args="[&quot;checked&quot;]"><span data-i18n="audit.checked">Checked only</span> <span class="st-seg-n" id="auditN-checked"></span></button><button type="button" data-v="failed" aria-pressed="false" data-action="auditResult" data-args="[&quot;failed&quot;]"><span data-i18n="audit.failed">Failed</span> <span class="st-seg-n" id="auditN-failed"></span></button><button type="button" data-v="denied" aria-pressed="false" data-action="auditResult" data-args="[&quot;denied&quot;]"><span data-i18n="audit.denied">Denied</span> <span class="st-seg-n" id="auditN-denied"></span></button>
                         </div>
                         <span class="st-count" id="auditCount"></span>
                         <div style="display:flex;gap:8px;align-items:center;">
@@ -2632,7 +2647,7 @@
                 <button class="modal-close" aria-label="Close" data-i18n-aria="common.close" data-action="closeModal" data-args='["seqModal"]'>&times;</button>
             </div>
             <div class="modal-body">
-                <p class="field-hint" style="margin-top:0;" data-i18n="seq.editHint">Steps: command {device, name, params}, wait_s, wait_until (with timeout_s), check (else: abort | continue). on_abort: commands that undo, run in order when a step fails or the run is cancelled.</p>
+                <p class="field-hint" style="margin-top:0;" data-i18n="seq.editHint">Steps: command {device, name, params} (with unverified: stop | continue), wait_s, wait_until (with timeout_s), check (else: abort | continue). on_abort: commands that undo, run in order when a step fails or the run is cancelled.</p>
                 <p class="field-hint" style="margin-top:-6px;"><a href="https://github.com/sm26449/multi-bus-gateway/blob/main/docs/rules.md#310-sequences-commands-in-order" target="_blank" rel="noopener" data-i18n="seq.guide">The guide, with an example</a></p>
                 <div class="form-group">
                     <label class="form-label" for="seqText">YAML</label>

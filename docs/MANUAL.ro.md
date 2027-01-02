@@ -168,8 +168,9 @@ virtuale, Virtual BMS *Experimental*, DRM, Lista de puncte, Verificarea instală
 (Diagnostic, Setări) · **Status** · **Ajutor** (semnul **?** de la capătul rândului).
 
 Un grup deschide un mic meniu; butonul lui rămâne aprins cât timp una din
-paginile lui e deschisă. Pe telefon tot rândul se strânge într-un singur
-buton **Navigare** (Esc îl închide). Fiecare pagină are adresa ei
+paginile lui e deschisă. Pe un ecran îngust tot rândul se strânge într-un singur
+buton **Navigare** (Esc îl închide), cu semnul de stare lângă el. Pe telefon meniul lui umple ecranul: întâi Tablou de bord,
+Acțiuni, Alarme, Automatizări și Status, apoi celelalte pagini sub titlul grupului lor, apoi limba, tema și deconectarea. Fiecare pagină are adresa ei
 (`#/devices`, `#/rules`, `#/config`…), deci Înapoi, Înainte, o reîncărcare
 și un semn de carte duc la aceeași vedere; vederea unui dispozitiv în
 tablou e `#/dashboard/<dispozitiv>`. Paginile:
@@ -1014,8 +1015,20 @@ Waveshare Modbus RTU Relay (D) prin RS485. În **Active → DRM** spui ce însea
 3. **Creează regula de export**, urmărește-o în probă, apoi armeaz-o. Ține limita de branșament când nu se cere nimic și
    ordinul când se cere, cu sau fără baterie. Cele două opriri au nevoie de [câte o regulă](rules.md#316-one-order-for-the-whole-plant-drm).
 
-Numărul de intrări nu este fix: două receptoare cu patru contacte dau opt trepte. Dacă sunt active mai multe, rămâne limita
+Poți pune până la 256 de intrări: două receptoare cu patru contacte dau opt trepte. Dacă sunt active mai multe, rămâne limita
 cea mai mică. Pe o instalație simulată, de la putere maximă la un sfert a durat cam două minute. Dacă placa tace sau gateway-ul repornește, rămâne ultimul ordin, iar după două minute vine o alertă.
+Dacă tace **contorul** în timpul unui ordin, regula coboară invertoarele până la zero și vine o alarmă; fără ordin, ele rămân cum sunt.
+Cât timp o intrare nu a fost citită niciodată, pagina spune că ordinul este *necunoscut*, iar regula nu ridică invertoarele.
+
+**La salvare,** pagina întreabă întâi dacă, așa cum sunt contactele acum, instalația s-ar opri sau limita s-ar schimba imediat, ori dacă altcineva a schimbat intrările de când ai deschis-o.
+
+**Cât timp stă o oprire,** sus pe fiecare pagină rămâne un anunț, pentru toți și pe un gateway de rezervă: ce intrări au cerut-o, de când și un link spre
+această pagină. Un operator o încheie de acolo sau de aici, după ce contactele sunt eliberate. Întrebarea spune cine a cerut-o și de când; dacă între timp a venit altă oprire, aceea nu se încheie, ci se întreabă din nou. Se numără și pe tabloul de bord, în Status și la alarme, unde
+*Confirmă* nu o scoate din listă. Dacă gateway-ul nu mai răspunde, anunțul rămâne și spune cât e de vechi. Un ordin care doar limitează exportul este un rând discret pe tabloul de bord și în Status.
+
+**Dacă nicio regulă armată nu execută oprirea, deconectarea sau limita configurată,** pagina o spune înainte să vină un ordin; cât timp stă o oprire, anunțul
+spune că nimic nu oprește instalația și că trebuie oprită manual. O regulă în probă sau dezactivată nu se pune. O intrare care deconectează are nevoie de două reguli: una oprește invertoarele, alta deschide contactorul.
+O regulă se pune dacă citește `drm.stop`, `drm.disconnect` sau limita. Pagina arată aceste reguli și la ce scrie fiecare; doar o probă arată că toate invertoarele ascultă.
 
 **Aceasta nu este o oprire de urgență.** Aceea este un buton cablat, care deschide contactorul fără niciun program între ele.
 
@@ -1040,7 +1053,9 @@ citită — unde publică*.
 ### 5b.1 Adaug-o din interfață (asistentul)
 
 Dispozitive → **Adaugă instalație**. Patru pași; nimic nu se creează
-înainte de *Creează instalația* din ultimul pas.
+înainte de *Creează instalația* din ultimul pas. Creează dispozitive noi pentru
+ce conține dataloggerul; dispozitivele pe care le ai deja nu pot fi puse
+într-o instalație din interfață.
 
 1. **Instalația** — numele (ID-ul îl urmează, fix după creare), **cum se
    ajunge la datalogger** (*Solar API*, *Modbus TCP* sau *Ambele* —
@@ -1813,7 +1828,11 @@ conectată placa, identifică cipul prin USB (Web Serial), scrie o imagine de
 bază, o configurație ESPHome completă sau un firmware propriu, setează
 Wi-Fi-ul prin același cablu și arată nodurile care se anunță prin MQTT.
 
-Rulează-l sub același nume de host ca gateway-ul (de ex. sub `/nodes`), cu
+**Ca să îl pornești lângă gateway**, adaugă `docker-compose.esp.yml`: pașii sunt în
+[install.md, secțiunea J](install.md#j-esp-nodes-boards-installed-from-the-browser), cu un
+proxy HTTPS pentru cine nu are unul.
+
+Cu o instalare a ta, rulează-l sub același nume de host ca gateway-ul (de ex. sub `/nodes`), cu
 reverse proxy-ul întrebând `GET /api/auth/forward` înaintea fiecărei cereri
 — autentificarea gateway-ului îl acoperă atunci, cu aceiași utilizatori și
 roluri. Setează **Setări → Securitate → Serviciul de noduri ESP**
@@ -2004,7 +2023,8 @@ pachete de două modele; se citesc și limitele lui de încărcare și descărca
 iar un pachet care spune 0 A e ascultat. Un pachet **nu e numărat** când nu i
 se citesc SOC-ul, tensiunea, temperaturile sau curentul, când spune că senzorii
 lui sunt defecți sau când e el însuși o bancă de mai multe module, lângă alte
-pachete. **Arată agregarea** spune de ce și ce altceva nu dă un pachet
+pachete. „0 A" de la el e ascultat și atunci, pentru toată banca, iar o insignă
+îl numește. **Arată agregarea** spune de ce și ce altceva nu dă un pachet
 (*Necitit de la …*): alege măsurătoarea aceea la pachet sau, la un șablon cu
 alte nume, scrie un `field_map` (câmp din pachet → câmp din bancă) în instanță.
 
@@ -2055,7 +2075,8 @@ endpoint-urile: [API.md](API.md#virtual-bms-experimental) (EN).
 **Lista de alarme** (Analiză → Alarme) arată ce nu e în regulă acum și ce s-a întâmplat fără ca cineva să
 confirme, chiar dacă niciun canal de mai jos nu e configurat. *Confirmă* spune că ai văzut-o, cu numele tău și
 o notă opțională; nu oprește și nu repară nimic. O alarmă trece la istoric când s-a încheiat **și** a fost
-confirmată. Antetul paginii numără ce așteaptă. Lista rezistă la o repornire.
+confirmată. Antetul paginii numără ce așteaptă. Lista rezistă la o repornire. O oprire cerută de distribuitor rămâne în
+listă, confirmată, până o încheie cineva (§5.8).
 
 **La o instalare nouă nu e anunțat nimeni**: trimiterea alertelor e oprită până
 o pornești în Setări → Alerte. Lista de alarme merge oricum. Ce înseamnă fiecare
@@ -2086,7 +2107,7 @@ Familiile de alerte:
   consumatorii, servește valori reținute sau nu mai e interogat de
   consumatorul lui (`signals.vmeter`, pornit implicit; limite în
   `alerts.vmeter` sau pe contor în `virtual_meters.yaml`).
-- **Pragurile pe valori** — limitele de avertizare/pericol pe registru din
+- **Pragurile pe valori** — limitele de avertisment/pericol pe registru din
   §6 devin evenimente de alertă printr-un motor cu histerezis inclus
   (**oprit implicit**, `signals.threshold`): cinci benzi, declanșează doar
   la trecerea între benzi, *repede la alarmă, încet la revenire* (zona moartă
@@ -2641,6 +2662,10 @@ regula comandă din nou la abatere, nu la un ceas) și **eșuează în siguranț
 Tot pe card: **Plafon…** (un maxim pentru ce poate cere regula, pentru un
 număr dat de ore), **Pauză…** (o suprascriere, în minute, ca tu sau alt
 sistem să puteți comanda ținta), activare/dezactivare, Editează, Șterge.
+Cât timp o regulă e forțată sau în pauză, **Încheie forțarea** / **Încheie pauza**
+e primul buton de pe pagina ei și apare și în listă: o singură apăsare. Când e și forțată,
+și în pauză, nu se trimite nimic și apar amândouă butoanele. O forțare sau o pauză schimbată între timp de altcineva
+nu se încheie: pagina spune ce este activ acum. Imediat după, pagina spune ce se cere acum și în câte secunde acționează gateway-ul.
 
 ### 14c.2 Același lucru în `rules.yaml`
 
@@ -2823,7 +2848,9 @@ autentificare. **Armarea nu e disponibilă prin MQTT** — doar din interfață
   unei reguli armate care și-a mutat ținta de la valorile `safe` ale comenzii
   rulează întâi `safe` (`on_disable: safe`).
 - **Restartul gateway-ului**: `rules.yaml` e reîncărcat; doar plafoanele și
-  pauzele supraviețuiesc (`rules_state.json`). Starea e reconstruită din
+  pauzele supraviețuiesc (`rules_state.json`, cu o a doua copie pentru când e
+  stricat; dacă nu se citește niciuna, un motor care are un timp minim de oprire
+  așteaptă acel timp înainte să poată porni). Starea e reconstruită din
   valorile live, cu debounce ca de obicei; o cerere pe care dispozitivul o
   ține deja nu e trimisă, deci un restart nu produce niciodată o scriere
   surpriză. O regulă a cărei țintă sau al cărei semnal nu se mai rezolvă
@@ -3208,7 +3235,7 @@ pagina Status (admin), sau exportă CSV prin `GET /api/audit/export.csv`.
 ## 18. Limbi și fus orar
 
 - **Limbi** — interfața vine în engleză și română; selectorul e în bara de
-  titlu. Limbile sunt fișiere simple: copiază `ui/languages/en.json` în
+  titlu, pe telefon în meniu. Limbile sunt fișiere simple: copiază `ui/languages/en.json` în
   `<cod>.json`, traduce-l și apare în selector — fără reconstruire. Un număr
   folosește formele de plural ale limbii (`cheie.one`, `cheie.few`,
   `cheie.other`…); `python tools/i18n_check.py` arată ce îi mai lipsește unei

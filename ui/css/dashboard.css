@@ -106,7 +106,9 @@
 .qa-set + .qa-set { margin-top: 20px; }
 .qa-group { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--text-secondary); }
 #quickActions .qa-go { min-height: 76px; }
-#quickActions > .eo-note { margin: 0 0 14px; }
+:is(#quickActions, #quickDash) > .eo-note { margin: 0 0 14px; }
+#quickDash > .qa-now + .eo-note { margin-top: 12px; }
+.eo-note > a { display: inline-block; color: inherit; }
 /* the dashboard: an action that is active, or whose end is not confirmed */
 .qa-now { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 8px 12px; background: var(--bg-secondary); border: 1px solid var(--qa); border-radius: var(--radius); }
 .qa-now + .qa-now, .qa-now + .qa-set { margin-top: 10px; }
@@ -131,6 +133,9 @@
 .qa-go:is(:disabled, [aria-disabled]) { cursor: default; }
 .qa-still { cursor: default; }
 .qa-gone .qa-chip { filter: grayscale(1); opacity: 0.7; }
+/* nobody can press it (no login, no API key): without the colours that ask for a press; its words and its state stay */
+.qa-tile.qa-shut { border: 1px dashed var(--border-control); }
+.qa-shut :is(.qa-chip, .qa-rail) { filter: grayscale(1); opacity: 0.7; }
 .qa-chip {
     flex: none; display: grid; place-items: center; width: 40px; height: 40px; font-size: 20px;
     color: var(--qa); background: color-mix(in srgb, var(--qa) 14%, transparent); border-radius: var(--radius);
@@ -194,6 +199,10 @@
 .qe-color:has(:checked), .qe-icon:has(:checked) { box-shadow: inset 0 0 0 2px var(--accent-text); }
 .qe-color:has(:focus-visible), .qe-icon:has(:focus-visible) { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 .qe-icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 4px; max-height: 188px; margin-top: 8px; padding: 4px; overflow-y: auto; }
+@media (pointer: coarse) {
+    .qe-color, .qe-icon { width: 44px; height: 44px; }
+    .qe-icons { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); }
+}
 .qe-icon { font-size: 18px; }
 .qe-icon:hover { background: var(--bg-hover); }
 @media (max-width: 600px) {
@@ -1099,6 +1108,7 @@ body.ws-stale .dashboard-table-container,
 .fleet-attn-item { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
     background: transparent; border: none; border-radius: var(--radius-sm); padding: 6px 6px; cursor: pointer;
     color: var(--text-primary); font-size: 13.5px; }
+a.fleet-attn-item { text-decoration: none; }
 .fleet-attn-item:hover { background: var(--bg-tertiary); }
 .fleet-attn-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .fleet-attn-name { font-weight: 600; }

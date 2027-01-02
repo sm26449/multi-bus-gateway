@@ -138,7 +138,8 @@ Object.assign(JanitzaMonitor.prototype, {
             const item = msg.values[String(p.address)];
             if (item) {
                 this._pinValues = this._pinValues || {};
-                (this._pinValues[devId] = this._pinValues[devId] || {})[String(p.address)] = item.value;
+                const at = Date.now() - (msg.ts && item.ts ? Math.max(0, msg.ts - item.ts) * 1000 : 0), had = this._pinValues[devId] || {};
+                this._pinValues[devId] = { ...had, [String(p.address)]: { ...had[String(p.address)], ...item, at } };
                 touched = true;
             }
         });
@@ -205,7 +206,7 @@ Object.assign(JanitzaMonitor.prototype, {
             try {
                 const d = await this._getJson('/api/values?device=' + encodeURIComponent(id));
                 const vals = {};
-                Object.entries(d.values || {}).forEach(([a, v]) => { vals[a] = v?.value; });
+                Object.entries(d.values || {}).forEach(([a, v]) => { vals[a] = { ...v, at: this._readAt(d, v) }; });
                 this._pinValues[id] = vals;
                 (this._pinOld = this._pinOld || {})[id] = false;
             } catch (e) { (this._pinOld = this._pinOld || {})[id] = true; /* keep last, marked */ }
@@ -246,7 +247,8 @@ Object.assign(JanitzaMonitor.prototype, {
             cards.push(`
                 <div class="site-card-wrap" data-key="ep:${this._esc(p.id)}"><button type="button" class="site-card" data-endpoint="${this._esc(p.id)}">
                     <div class="site-card-label"><i aria-hidden="true" class="bi bi-diagram-3"></i> ${this._esc(p.name)}</div>
-                    <div class="site-card-value" ${c && c.hint ? `title="${this._esc(c.label)} · ${this._esc(c.hint)}"` : ''}>${pw ? `${pw.v}<span class="site-card-unit">${this._esc(pw.u)}</span>` : '--'}</div>
+                    <div class="site-card-value" ${c && c.hint ? `title="${this._esc(this._labelWord(c.label, c.field))} · ${this._esc(this._saidText(c.hint))}"` : ''}>${pw ? `${pw.v}<span class="site-card-unit">${this._esc(pw.u)}</span>` : '--'}</div>
+                    <div class="site-card-sub">${this._esc(c ? this._labelWord(c.label || '', c.field) : this.t('fleet.acSum', 'Inverters, AC power together'))}</div>
                     <div class="site-card-sub ${ok ? '' : 'site-card-warn'}">${this._onlineHtml(units)}</div>
                 </button></div>`);
         });
@@ -255,11 +257,16 @@ Object.assign(JanitzaMonitor.prototype, {
         pins.forEach(pin => {
             const d = byId[pin.id];
             if (!d) return;                       // pinned device no longer exists
-            let value, unit, metricLabel;
+            let value, unit, metricLabel, other = false, age = null;
             if (pin.address != null) {            // personalized metric
-                value = (this._pinValues?.[pin.id] || {})[String(pin.address)];
-                unit = pin.unit || '';
-                metricLabel = pin.label || pin.name || '';
+                const e = (this._pinValues?.[pin.id] || {})[String(pin.address)];
+                // the address may give another measurement by now: its number under the name that was
+                // chosen would be false. The unit is the one the device says today (UI-05)
+                other = !!(e && pin.name && e.name && e.name !== pin.name);
+                value = other ? undefined : e?.value;
+                unit = e?.unit ?? pin.unit ?? '';
+                age = other ? null : this._oldFor(e?.at, e?.interval);
+                metricLabel = this._labelWord(pin.label, pin.name) || pin.name || '';
             } else {                              // default: first hero metric
                 const m = (d.hero || [])[0];
                 value = m?.value;
@@ -269,8 +276,10 @@ Object.assign(JanitzaMonitor.prototype, {
             const disp = this._displayValue(value, { unit });
             const st = DeviceState.of(d);               // the row's own state and words (ADR-0054)
             const held = this._heldOf(d);
-            const old = held || (pin.address != null && (this._pinOld || {})[pin.id]);
-            const oldTxt = old ? `<div class="site-card-sub ${st === 'asleep' ? '' : 'site-card-warn'}">${this._esc(held ? held.text : this.t('fleet.lastKnown', 'last known'))}</div>` : '';
+            const old = held || age != null || (pin.address != null && (this._pinOld || {})[pin.id]);
+            const why = other ? this.t('fleet.cardOther', 'This measurement changed on the device. Choose it again.')
+                : held ? held.text : age != null ? this.t('held.last', 'last value {ago}', { ago: this._ago(age) }) : this.t('fleet.lastKnown', 'last known');
+            const oldTxt = old || other ? `<div class="site-card-sub ${st === 'asleep' && !other ? '' : 'site-card-warn'}">${this._esc(why)}</div>` : '';
             cards.push(`
                 <div class="site-card-wrap" data-key="pin:${this._esc(pin.id)}"><button type="button" class="site-card" data-device="${this._esc(pin.id)}">
                     <div class="site-card-label">${this._esc(pin.title || d.name || d.id)}</div>
@@ -540,7 +549,8 @@ Object.assign(JanitzaMonitor.prototype, {
         let html = '';
         if (!this._fleetQuery && !this._fleetProblems) {
             const attn = (this.fleetData.devices || []).filter(d => this._fleetRank(d) < 50 && d.enabled !== false).sort(bySev);
-            if (attn.length) {
+            const stop = ((this.status || {}).drm || {}).stop;        // it has no device: its page is DRM
+            if (attn.length || stop) {
                 const items = attn.slice(0, 6).map(d => {
                     // ADR-0054: the communication state and the value alarms are
                     // two facts — two chips; a device that reads fine but raises
@@ -557,10 +567,12 @@ Object.assign(JanitzaMonitor.prototype, {
                         <span class="fleet-attn-what">${comm}${age} ${this._fleetAlarmChips(d)}${(this._fleetAlarms(d).active || []).length ? ` <span class="fleet-attn-why">${this._esc(this._alarmsSaid(d.alarms.active))}</span>` : ''}${comm && d.health_reason ? ` <span class="fleet-attn-why">${this._esc(DeviceState.why(d, this.t.bind(this)))}</span>` : ''}</span>
                         <i class="bi bi-chevron-right" aria-hidden="true"></i></button>`;
                 }).join('');
+                const halt = stop ? `<a class="fleet-attn-item st-lv-critical" data-key="_drm" href="#/drm"><span class="fleet-attn-name">DRM</span>
+                        <span class="fleet-attn-what">${this._esc(this._drmHalt(stop.kind === 'disconnect'))}</span><i class="bi bi-chevron-right" aria-hidden="true"></i></a>` : '';
                 const more = attn.length > 6 ? `<div class="fleet-attn-more field-hint">${this.tn('fleet.attnMore', attn.length - 6, '+{n} more below')}</div>` : '';
                 html += `<div class="fleet-attn" data-key="_attn" role="region" aria-label="${this._esc(this.t('fleet.attention', 'Needs attention'))}">
-                    <div class="fleet-attn-head">${this._esc(this.t('fleet.attention', 'Needs attention'))} · ${attn.length}</div>
-                    <div class="fleet-attn-list">${items}</div>${more}</div>`;
+                    <div class="fleet-attn-head">${this._esc(this.t('fleet.attention', 'Needs attention'))} · ${attn.length + (stop ? 1 : 0)}</div>
+                    <div class="fleet-attn-list">${halt}${items}</div>${more}</div>`;
             }
         }
         if (standalone.length) {

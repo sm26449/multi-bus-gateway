@@ -1,0 +1,145 @@
+# Overlay: the ESP nodes page next to the gateway: install a board from the browser, name its
+# inputs and outputs, update it over the network. A separate open project with its own versions:
+# https://github.com/sm26449/multi-bus-gateway-esphome (its README says which boards were tested).
+#
+# docs/install.md, section J, has the steps. In short, in .env:
+#
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.esp.yml     # then `docker compose up -d` starts both
+#   COMPOSE_PROFILES=esp-proxy                                 # only if you have no HTTPS proxy
+#   ESP_… and GATEWAY_HOST                                     # .env.example, "ESP nodes"
+#
+# The page has no login of its own: it believes the user and the role that a reverse proxy got
+# from the gateway. So its port 8090 is never published; the "esp-proxy" profile is such a proxy.
+x-esp: &esp
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+services:
+  mbg-esphome:
+    <<: *esp
+    image: ghcr.io/sm26449/multi-bus-gateway-esphome:${MBG_ESP_VERSION:-latest}
+    # only for `docker compose build`: the same image from its source
+    build: https://github.com/sm26449/multi-bus-gateway-esphome.git#main
+    container_name: mbg-esphome
+    init: true
+    depends_on:
+      esphome-compiler: {condition: service_healthy}
+    networks: [monitoring, esp-compiler]
+    ports:
+      # update downloads only: one route, one-time random addresses. The nodes need it.
+      - "${ESP_OTA_BIND:-0.0.0.0}:${ESP_OTA_PORT:-8091}:8091"
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      - esp-data:/data
+    environment:
+      AUTH_MODE: forward
+      ESPHOME_URL: http://esphome-compiler:6052
+      COMPILER_TOKEN: ${ESP_COMPILER_TOKEN:?set ESP_COMPILER_TOKEN in .env (docs/install.md, section J)}
+      # the proxy adds it to every request; without it the login headers are refused
+      PROXY_SECRET: ${ESP_PROXY_SECRET:?set ESP_PROXY_SECRET in .env (docs/install.md, section J)}
+      # the broker as the nodes reach it, and the nodes' own account: both are built into every board
+      NODE_MQTT_HOST: ${ESP_NODE_MQTT_HOST:?set ESP_NODE_MQTT_HOST in .env, the LAN address the nodes reach the broker at}
+      NODE_MQTT_PORT: ${ESP_NODE_MQTT_PORT:-${MQTT_BROKER_PORT:-1883}}
+      NODE_MQTT_USERNAME: ${ESP_NODE_MQTT_USERNAME:-mbg-node}
+      NODE_MQTT_PASSWORD: ${ESP_NODE_MQTT_PASSWORD:?set ESP_NODE_MQTT_PASSWORD in .env (docs/install.md, section J)}
+      NODE_OTA_URL: ${ESP_NODE_OTA_URL:-http://${ESP_NODE_MQTT_HOST}:${ESP_OTA_PORT:-8091}}
+      # the broker as this page reaches it, and its own account
+      MQTT_HOST: ${ESP_MQTT_HOST:-mosquitto}
+      MQTT_PORT: ${ESP_MQTT_PORT:-1883}
+      MQTT_USERNAME: ${ESP_MQTT_USERNAME:-mbg-esphome}
+      MQTT_PASSWORD: ${ESP_MQTT_PASSWORD:?set ESP_MQTT_PASSWORD in .env (docs/install.md, section J)}
+      MBG_URL: http://multi-bus-gateway:${UI_PORT:-8080}
+      # a service token of the gateway, to send a node to it as a device; empty: everything else works
+      MBG_TOKEN: ${ESP_MBG_TOKEN:-}
+
+  # ESPHome's command line. It holds the passwords the boards are built with: no port, a token
+  # on every request, a network only the page shares.
+  esphome-compiler:
+    <<: *esp
+    image: ghcr.io/sm26449/multi-bus-gateway-esphome-compiler:${MBG_ESP_VERSION:-latest}
+    build: https://github.com/sm26449/multi-bus-gateway-esphome.git#main:compiler
+    container_name: mbg-esphome-compiler
+    init: true
+    networks: [esp-compiler]
+    volumes:
+      - esp-compiler-config:/config
+      - esp-compiler-data:/data
+      - esp-compiler-cache:/cache
+    environment:
+      COMPILER_TOKEN: ${ESP_COMPILER_TOKEN:?set ESP_COMPILER_TOKEN in .env (docs/install.md, section J)}
+      ESPHOME_DATA_DIR: /data
+
+  # the bundled broker makes the two accounts and limits them to mbg/nodes/ before it starts
+  mosquitto:
+    entrypoint: ["/bin/sh", "/esp/broker-accounts.sh"]
+    environment:
+      - ESP_MQTT_USERNAME=${ESP_MQTT_USERNAME:-mbg-esphome}
+      - ESP_MQTT_PASSWORD
+      - ESP_NODE_MQTT_USERNAME=${ESP_NODE_MQTT_USERNAME:-mbg-node}
+      - ESP_NODE_MQTT_PASSWORD
+    volumes:
+      - ./esp/broker-accounts.sh:/esp/broker-accounts.sh:ro
+
+  # ── profile "esp-proxy": the gateway and /nodes/ on one HTTPS address ──────
+  # asks the gateway as a visitor: with its login off everyone would be admin, so the proxy
+  # below is not started
+  esp-login-check:
+    image: ghcr.io/sm26449/multi-bus-gateway-esphome:${MBG_ESP_VERSION:-latest}
+    container_name: mbg-esp-login-check
+    profiles: [esp-proxy]
+    command: ["python", "-m", "app.check_login"]
+    depends_on:
+      mbg-esphome: {condition: service_healthy}
+    networks: [monitoring]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    environment:
+      MBG_URL: http://multi-bus-gateway:${UI_PORT:-8080}
+
+  esp-proxy:
+    <<: *esp
+    image: traefik:v3.8.0@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17
+    container_name: mbg-esp-proxy
+    profiles: [esp-proxy]
+    depends_on:
+      esp-login-check: {condition: service_completed_successfully}
+    networks: [monitoring]
+    ports:
+      - "${HTTPS_BIND:-0.0.0.0}:${HTTPS_PORT:-443}:443"
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    read_only: true
+    command:
+      - --entryPoints.websecure.address=:443
+      - --entryPoints.ping.address=127.0.0.1:8082
+      - --ping.entryPoint=ping
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --global.checkNewVersion=false
+      - --global.sendAnonymousUsage=false
+    environment:
+      GATEWAY_HOST: ${GATEWAY_HOST:-gateway.example.com}
+      PROXY_SECRET: ${ESP_PROXY_SECRET:?set ESP_PROXY_SECRET in .env (docs/install.md, section J)}
+      MBG_URL: http://multi-bus-gateway:${UI_PORT:-8080}
+    volumes:
+      - ./esp/traefik:/etc/traefik/dynamic:ro
+      - ./esp/certs:/certs:ro
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping.entryPoint=ping", "--entryPoints.ping.address=127.0.0.1:8082"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+
+networks:
+  esp-compiler: {}
+
+volumes:
+  esp-data:
+  esp-compiler-config:
+  esp-compiler-data:
+  esp-compiler-cache:

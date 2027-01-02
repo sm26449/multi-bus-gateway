@@ -39,6 +39,14 @@
 .st-sigs .st-badge { font-weight: 500; padding: 2px 8px; }
 .st-log td:last-child { width: 100%; }
 .st-log td { white-space: nowrap; }
+.audit-go { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+@media (pointer: coarse) { .audit-go { min-height: 44px; } }
+.st-log .audit-more td { white-space: normal; background: var(--bg-tertiary); }
+.audit-more dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 4px 0; font-size: 12px; }
+/* the table scrolls sideways on a phone; what was opened stays as wide as the screen */
+@media (max-width: 700px) { .audit-more dl { position: sticky; left: 12px; width: calc(100vw - 72px); } }
+.audit-more dt { color: var(--text-secondary); }
+.audit-more dd { margin: 0; overflow-wrap: anywhere; }
 .st-log td:last-child { white-space: normal; }
 .st-matrix .st-c { text-align: center; width: 1%; padding: 6px 12px; white-space: nowrap; }
 .st-matrix .st-dim { color: var(--text-tertiary); }
@@ -210,12 +218,15 @@ details.st-card[open] > summary { margin-bottom: 8px; }
 }
 .st-card-title .st-faint { font-weight: 400; }
 
+@media (max-width: 1099px) { .st-issue-what.st-issue-wide { flex: 1 1 0; order: 0; padding-left: 0; } }      /* no name before it: the words stand beside the icon */
+
 /* events: a scrolling log with its header kept in view */
 .st-evscroll { max-height: min(64vh, 680px); overflow: auto; padding: 0 14px; overflow-anchor: none; }
 .st-evscroll:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .st-evscroll thead th { position: sticky; top: 0; z-index: 1; background: var(--bg-secondary); padding-top: 10px; }
 .st-pad { margin: 12px 0; }
 .st-select { flex: 0 1 220px; max-width: 220px; }
+@media (max-width: 400px) { .st-seg { max-width: 100%; } .st-seg button { padding-inline: 5px; } }
 .st-seg-n { font-size: 12px; color: var(--text-tertiary); font-variant-numeric: tabular-nums; margin-left: 2px; }
 .st-seg-n:empty { display: none; }
 .st-linkish { border: 0; background: none; padding: 0; font: inherit; color: var(--text-secondary); cursor: pointer; text-align: left; }

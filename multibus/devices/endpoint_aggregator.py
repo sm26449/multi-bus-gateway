@@ -96,7 +96,8 @@ _counter_parts: Dict[Tuple[str, Optional[str]], Dict[str, Dict[str, set]]] = {}
 # each installation's last totals (its first group), for formulas and rules
 # that read `battery-bank.pack_average_soc`: (totals, wall, monotonic, interval)
 _latest_totals: Dict[str, Tuple[Dict[str, Any], float, float, float]] = {}
-# …and what the gateway itself knows under a name of its own (`drm`, ADR-0099), in the same form
+# …and what the gateway itself knows under a name of its own (`drm`, ADR-0099), in the same form, with
+# a fifth part when some values have a time of their own: {name: (wall, monotonic)}
 _own_totals: Dict[str, Any] = {}
 
 

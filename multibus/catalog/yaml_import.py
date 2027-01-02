@@ -20,7 +20,7 @@ from typing import Any, Dict, List
 import yaml
 
 from multibus.codec.value_decode import FORMATS
-from multibus.core.config import normalize_register_type
+from multibus.core.protocols import table_of_cell
 from .csv_import import (_COLUMNS, DATA_TYPE_ALIASES, _norm, _parse_addr, factor_fields, read_factor,
                          scaling_examples)
 
@@ -148,7 +148,12 @@ def parse_yaml(text: str, *, default_data_type: str = 'float',
             reg['address'] = addr
         if json_path:
             reg['json_path'] = json_path
-        rtype = normalize_register_type(_get(r, 'register_type') or r.get('fc'))
+        try:
+            rtype = table_of_cell(_get(r, 'register_type') or r.get('fc') or 'holding')
+        except ValueError as e:
+            refused.append(f"{name}: {e} — skipped")
+            warnings.append(refused[-1])
+            continue
         if rtype != 'holding':
             reg['register_type'] = rtype
         pg = str(_get(r, 'poll_group', '') or default_poll_group or '').strip()

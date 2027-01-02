@@ -1302,6 +1302,22 @@ class VirtualMeter:
                     out[name] = got[0] if got else None
         return out
 
+    def preview_state(self) -> dict:
+        """How each value of ``preview`` stands: ``{source: {age_s, quality}}`` — good, stale or missing
+        under the bound of its row, the one the served block is judged by (UI-06)."""
+        now, out = time.monotonic(), {}
+        for reg in self.t.registers:
+            names = ([reg.source] if reg.source_kind == "live" and reg.source
+                     else reg.source if reg.source_kind in ("sum", "failover") else [])
+            for name in names:
+                val, ts, src_bound = self._got3(self.provider(name))
+                fresh = val is not None and self._is_fresh(now, ts, self._row_bound(reg, src_bound))
+                one = {"age_s": round(max(0.0, now - ts), 1) if ts else None,
+                       "quality": "good" if fresh else "missing" if val is None else "stale"}
+                if name not in out or not fresh:         # read by several rows: the strictest says it
+                    out[name] = one
+        return out
+
     def connections(self) -> list[dict]:
         """Active client connections (ip, port, connected_s) — best-effort from
         the pymodbus server's active_connections map. Per-connection uptime is

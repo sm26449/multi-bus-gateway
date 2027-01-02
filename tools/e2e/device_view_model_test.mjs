@@ -99,6 +99,7 @@ check('summary: a component, through its parent and the parent\'s line',
 check('summary: measured by its meters', M.summaryView(meterOnly).text === 'Measured by its meters');
 check('summary: no summary from the server (an older gateway) → the protocol, never empty',
       M.summaryView({ id: 'x', protocol: 'rtu' }).text === 'Modbus RTU');
+check('summary: the unit is said in the page\'s language', M.summaryView(rtu, (k, d, p) => k === 'cs.bus.unit' ? `unitatea ${p.n}` : d).text === 'Modbus RTU · /dev/ttySC1 · 9600 8E1 · unitatea 1 · Master · 2 s/10 s');
 check('summary: the translator is used', M.summaryView(unit, (k, d, p) => k === 'ddv.sum.readVia' ? `citit prin ${p.ways}` : d).text.startsWith('citit prin '));
 
 check('lock pill: a Modbus device, locked, in words', eq(M.summaryView(rtu).lock, { locked: true, said: 'writes locked' }));
@@ -422,6 +423,9 @@ check('setup: a value equal to its default says "default"', row(sec('connection'
 const S2 = M.setupSections({ ...rtu, connection: { ...rtu.connection, timeout: 5 } }, defaults, null);
 check('setup: a value of its own says nothing more', row(S2[0], 'timeout').value === '5 s' && row(S2[0], 'timeout').note === '');
 check('setup: the locks with their reasons', sec('connection').locks.length === 1 && /set by the bus/.test(sec('connection').locks[0].text));
+check('setup: a lock keeps the values its words need, so the page can say it in its language',
+      eq(M.setupSections({ ...rtu, locks: [{ field: 'connection.protocol', code: 'protocol_fixed', text: 'english', params: { speaks: 'Modbus' } }] })
+          .find(x => x.id === 'connection').locks[0].params, { speaks: 'Modbus' }));
 check('setup: only the connection\'s locks under Connection (a primary\'s identity / polling / outputs locks are not)',
       eq(M.setupSections({ ...primary, locks: [
         { field: 'connection.host', code: 'primary', text: 'connection.host: the primary' },

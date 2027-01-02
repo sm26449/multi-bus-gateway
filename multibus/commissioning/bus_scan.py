@@ -41,6 +41,8 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from multibus.core import why as _why
+
 logger = logging.getLogger(__name__)
 
 SUNS = (0x5375, 0x6E53)
@@ -361,8 +363,8 @@ def _slow(env, plan, entry: Dict[str, Any], wait: float, confirmed: bool) -> Non
     k = sum(_reads_per_cycle(env, d) for d in devs) or 1
     worst = round(k * per_read, 1)
     slow = {'devices': devs, 'reads_per_cycle': k, 'per_read_s': per_read, 'worst_per_cycle_s': worst}
-    text = (f"the scan shares the line with {', '.join(devs) or 'its devices'}: each of their reads may wait up "
-            f"to {per_read:g} s for a question of the scan — a poll cycle of {k} read(s) up to {worst:g} s slower")
+    about = {'devices': ', '.join(devs) or 'its devices', 'wait': f"{per_read:g}", 'reads': k, 'worst': f"{worst:g}"}
+    text = _why.reason('scan_slow', **about)
     try:
         armed = env.armed() if env.armed is not None else {}
         rules = sorted(rid for rid, ds in (armed or {}).items() if set(ds) & set(devs))
@@ -374,7 +376,7 @@ def _slow(env, plan, entry: Dict[str, Any], wait: float, confirmed: bool) -> Non
         raise _pv.refuse(409, f"{text}. Armed rule(s) {', '.join(rules)} read or drive a device on this bus — a "
                               f"slower poll delays them. Nothing was sent; send confirm_slow: true to scan anyway",
                          bus=plan.key, slow=slow, rules=rules)
-    plan.warnings.append(text + (f" (armed rule(s) {', '.join(rules)}: confirmed)" if rules else ''))
+    plan.warnings.append(_why.reason('scan_slow_rules', **about, rules=', '.join(rules)) if rules else text)
     plan.extra['confirm_slow'] = bool(rules and confirmed)
 
 
@@ -405,8 +407,10 @@ class ScanJob(_pv.Job):
                'done': self.done, 'total': self.total, 'found': [dict(f) for f in self.found],
                **({'slow': dict(p.extra['slow'])} if p.extra.get('slow') else {}),
                'budget': self.budget.view(),
-               'warnings': list(p.warnings) + list((self.answer or {}).get('warnings') or []),
-               'error': self.error}
+               'warnings': (said := list(p.warnings) + list((self.answer or {}).get('warnings') or [])),
+               # beside each sentence its code and values (None: none), for a page in another language
+               'warning_codes': _why.wires(said),
+               'error': self.error, 'error_code': _why.wires([self.error])[0]}
         if p.mode == 'poll':
             out.update({'from': p.extra['from'], 'to': p.extra['to'], 'timeout': p.extra.get('wait') or p.extra['timeout'],
                         'fc43': p.extra['fc43']})
@@ -580,10 +584,10 @@ def _run_scan(job: ScanJob) -> None:
             if job.cancel.is_set() or job.abandoned:
                 break
             if not _pv._wire_allowed():
-                why = "the gateway became standby — the scan stopped (its partner is on the wire)"
+                why = _why.reason('scan_standby')
                 break
             if time.monotonic() > deadline:
-                why = "the scan ran out of time — it stopped"
+                why = _why.reason('scan_deadline')
                 break
             if uid in x['known']:
                 if not job.abandoned:
@@ -598,17 +602,16 @@ def _run_scan(job: ScanJob) -> None:
             except Exception:  # noqa: BLE001 — silence, or the bus not ours now
                 r = None
             if tc.stop == 'no_connection':
-                why = f"no connection to {plan.where} (or no turn on the shared bus) — the scan stopped at unit {uid}"
+                why = _why.reason('scan_no_connection', where=plan.where, unit=uid)
                 break
             if tc.stop == 'bus_unwell':
-                who = plan.shared_with or 'a device'
-                why = f"{who} on this bus is missing answers — scan stopped at unit {uid}; retry when it reads again"
+                why = _why.reason('scan_bus_unwell', device=plan.shared_with or 'a device', unit=uid)
                 break
             if tc.stop == 'deadline':
-                why = "the scan ran out of time — it stopped"
+                why = _why.reason('scan_deadline')
                 break
             if tc.stop == 'standby':
-                why = "the gateway became standby — the scan stopped (its partner is on the wire)"
+                why = _why.reason('scan_standby')
                 break
             if tc.stop == 'cancelled':
                 break
@@ -627,7 +630,7 @@ def _run_scan(job: ScanJob) -> None:
                 if not job.abandoned:
                     job.found.append(info)
             if tc.stop == 'standby':
-                why = "the gateway became standby — the scan stopped (its partner is on the wire)"
+                why = _why.reason('scan_standby')
             if not job.abandoned:
                 job.done += 1
             if tc.stop in ('standby', 'cancelled'):
@@ -718,11 +721,11 @@ def _run_listen(job: ScanJob) -> None:
     job.found = w.rows(plan.extra['known'])
     warnings = []
     if reader.open_error:
-        warnings.append(f"{name}: {reader.open_error}")
+        warnings.append(_why.reason('scan_listen_error', where=name, error=str(reader.open_error)))
     elif not w.frames:
-        warnings.append(f"{name} was silent for {plan.seconds:g} s — master off? A/B swapped? the line?")
+        warnings.append(_why.reason('scan_silent', where=name, s=f"{plan.seconds:g}"))
     elif not job.found:
-        warnings.append(f"{name} is live, but no frame named a unit address")
+        warnings.append(_why.reason('scan_no_unit', where=name))
     # the master's rhythm: the shortest repeat of any unit's questions
     every = [f['every_s'] for f in job.found if f.get('every_s')]
     job.heard = {'frames': w.frames, 'units': len(job.found), 'writes_seen': w.writes,

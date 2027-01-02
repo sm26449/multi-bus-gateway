@@ -164,8 +164,9 @@ Open `http://<host>:8080`. The top navigation is one row:
 (Diagnostics, Settings) · **Status** · **Help** (the **?** at the end of the row).
 
 A group opens a small menu; its button is lit while one of its pages is
-open. On a phone the row folds into one **Navigation** button (Esc closes
-it) and the status sign stays beside it. Each page has its own address (`#/devices`, `#/rules`, `#/config`…), so
+open. On a narrow screen the row folds into one **Navigation** button (Esc closes
+it) and the status sign stays beside it. On a phone its menu fills the screen: Dashboard, Actions, Alarms, Automations and
+Status first, the other pages under the title of their group, then the language, the theme and the sign-out. Each page has its own address (`#/devices`, `#/rules`, `#/config`…), so
 Back, Forward, a reload and a bookmark land on the same view; a device's
 dashboard view is `#/dashboard/<device>`. The pages:
 
@@ -957,8 +958,20 @@ Waveshare Modbus RTU Relay (D) over RS485. **Assets → DRM** says what each con
 3. **Create the export rule**, watch it in shadow, then arm it. It keeps the connection limit when nothing is asked and the
    order when something is, with or without a battery. The two stops need [a rule each](rules.md#316-one-order-for-the-whole-plant-drm).
 
-There is no fixed number of inputs: two receivers with four contacts give eight steps. When several are active, the smallest
+You can set up to 256 inputs: two receivers with four contacts give eight steps. When several are active, the smallest
 limit holds. On a simulated plant the way from full power to a quarter took about two minutes. If the board goes silent or the gateway restarts, the last order stands, and an alert says so after two minutes.
+If the **meter** goes silent during an order, the rule takes the inverters down to zero and an alarm says so; without an order they stay as they are.
+While an input was never read, the page says that the order is *not known* and the rule does not raise the inverters.
+
+**When you save,** the page asks first if the contacts, as they are now, would stop the plant or change the limit at once, or if somebody else changed the inputs since you opened it.
+
+**While a stop stands,** a notice stays at the top of every page, for everybody and on a standby gateway too: which inputs asked, since when, and a link to
+this page. An operator ends it there or here, once the contacts are released. The question names who asked and since when; if another stop came meanwhile, that one is not ended, it is asked about anew. It also counts on the dashboard, in Status and in the alarms, where
+*Acknowledge* does not remove it. If the gateway stops answering, the notice stays and says how old it is. An order that only limits the export is one quiet line on the dashboard and in Status.
+
+**If no armed rule carries out a stop, a disconnect or the limit that you set up,** this page says so before an order comes; while a stop stands the notice
+says that nothing stops the plant, and to stop it by hand. A rule in shadow or switched off does not count. An input that disconnects needs both: a rule that stops the inverters and one that opens the contactor.
+A rule counts when it reads `drm.stop`, `drm.disconnect` or the limit. The page lists those rules with what each writes to; only a test shows that every inverter obeys.
 
 **This is not an emergency stop.** That one is a wired button that opens the contactor with no program between them.
 
@@ -980,7 +993,9 @@ inverters to a meter, one write lock, and a page that reads top to bottom:
 ### 5b.1 Add one from the UI (the wizard)
 
 Devices → **Add Installation**. Four steps; nothing is created before
-*Create installation* on the last one.
+*Create installation* on the last one. It makes new devices for what the
+datalogger holds; devices you already have cannot be put in an installation
+from the interface.
 
 1. **Installation** — name (the id follows it, fixed after creation), **how
    the datalogger is reached** (*Solar API*, *Modbus TCP*, or *Both* —
@@ -1702,7 +1717,11 @@ chip over USB (Web Serial), writes a basic image, a full ESPHome
 configuration or a firmware file of your own, sets the Wi-Fi over the same
 cable, and lists the nodes that announce themselves over MQTT.
 
-Run it behind the same host name as the gateway (e.g. under `/nodes`) with
+**To start it next to the gateway**, add `docker-compose.esp.yml`:
+[install.md, section J](install.md#j-esp-nodes-boards-installed-from-the-browser) has
+the steps, with an HTTPS proxy for whoever has none.
+
+With a setup of your own, run it behind the same host name as the gateway (e.g. under `/nodes`) with
 the reverse proxy asking `GET /api/auth/forward` before each request — the
 gateway's login then covers it, with the same users and roles. Set
 **Settings → Security → ESP nodes service** (`ui.nodes_url`, e.g.
@@ -1879,7 +1898,8 @@ Each pack is read by the names of its own template, so packs of two models
 can be in one bank; its own charge and discharge limits are read too, and a
 pack that says 0 A is obeyed. A pack is **not counted** when its SOC, voltage,
 temperatures or current are not read, when it reports that its sensors fail,
-or when it is itself a bank of several modules beside other packs. **Show
+or when it is itself a bank of several modules beside other packs. Its "0 A" is
+obeyed even then, for the whole bank, and a badge names it. **Show
 aggregation** says why, and what else a pack does not give (*Not read from …*):
 select that measurement on the pack or, for a template with other names, write
 a `field_map` (pack field → bank field) in the instance.
@@ -1934,7 +1954,8 @@ the endpoints: [API.md](API.md#virtual-bms-experimental).
 **The alarm list** (Analysis → Alarms) shows what is wrong now and what happened that nobody has acknowledged
 yet, also when no channel below is set up. *Acknowledge* says you have seen it, with your name and an optional
 note; it switches nothing off and repairs nothing. An alarm leaves the list for *What was* when it is over **and**
-acknowledged. The header counts what waits. The list survives a restart.
+acknowledged. The header counts what waits. The list survives a restart. A stop asked by the grid operator stays in the
+list, acknowledged, until somebody ends it (§5.8).
 
 **On a fresh install nobody is told**: sending alerts is off until you switch it
 on in Settings → Alerts. The alarm list works either way. What each alarm means
@@ -2494,6 +2515,10 @@ relaxes a limit).
 Also on the card: **Clamp…** (a ceiling on what the rule may ask, for a
 stated number of hours), **Pause…** (an override, in minutes, so you or
 another system can command the target), enable/disable, Edit, Delete.
+While a rule is forced or paused, **End the force** / **End the pause** is the
+first button on its page and is in the list too: one tap. When it is both, nothing is sent
+and both buttons are there. A force or a pause that somebody else changed meanwhile is not ended: the page says what stands now. Right after it the page
+says what is asked now, and in how many seconds the gateway acts on it.
 
 ### 14c.2 The same thing in `rules.yaml`
 
@@ -2668,7 +2693,9 @@ publish on your broker can do these, so keep the broker authenticated.
   un-arming or deleting an armed rule that moved its target away from the
   command's `safe` values runs `safe` first (`on_disable: safe`).
 - **Gateway restart**: `rules.yaml` is reloaded; only clamps and pauses
-  survive (`rules_state.json`). State is rebuilt from live values, debounced
+  survive (`rules_state.json`, with a second copy for when it is damaged; with
+  neither readable, a motor that has a shortest stop waits that long before it
+  may start). State is rebuilt from live values, debounced
   as usual; a want the device already holds is not sent, so a restart never
   produces a surprise write. A rule whose target or signal no longer
   resolves shows *cannot run* and does nothing. **Device reboot**: the
@@ -3013,7 +3040,7 @@ written. View/filter it on the Status page (admin), or export CSV via
 ## 18. Languages & timezone
 
 - **Languages** — the UI ships English and Romanian; the selector is in the
-  title bar. Languages are plain files: copy `ui/languages/en.json` to
+  title bar, on a phone in the menu. Languages are plain files: copy `ui/languages/en.json` to
   `<code>.json`, translate, and it appears in the selector — no rebuild.
   A count uses the language's plural forms (`key.one`, `key.few`,
   `key.other`…); `python tools/i18n_check.py` lists what a translation still

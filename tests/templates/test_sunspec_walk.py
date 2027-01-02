@@ -94,9 +94,9 @@ def test_walk_rejects_non_sunspec(fake_tcp):
 
 def test_walk_names_vendor_models():
     assert discovery.SUNSPEC_MODEL_NAMES[203].startswith("Meter — wye")
-    # id necunoscut non-vendor și vendor
+    # an unknown id, non-vendor and vendor
     from multibus.discovery import SUNSPEC_MODEL_NAMES as N
-    assert 64001 not in N and 999 not in N   # cad pe fallback-urile din walk
+    assert 64001 not in N and 999 not in N   # they use the fallbacks of the walk
 
 
 def test_api_sunspec_lan_guard(tmp_path):
@@ -109,6 +109,6 @@ def test_api_sunspec_lan_guard(tmp_path):
     app, _ = create_api(cfg, fake, None, None, devices=[(d, fake) for d in cfg.devices])
     client = TestClient(app, raise_server_exceptions=False)
     r = client.post("/api/discover/sunspec", json={"host": "8.8.8.8"})
-    assert r.status_code == 422           # non-LAN refuzat
+    assert r.status_code == 422           # outside the LAN: refused
     r = client.post("/api/discover/sunspec", json={})
-    assert r.status_code == 422           # host lipsă
+    assert r.status_code == 422           # no host

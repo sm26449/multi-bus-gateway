@@ -261,9 +261,9 @@ devices offer none.
 
 | Topic | Direction | Retained / QoS | Payload / when |
 |---|---|---|---|
-| `mbg/rules/<id>/state` | gateway publishes | yes / **1** | `{"id": "ov_limit", "label": "Overvoltage limit", "mode": "armed", "enabled": true, "state": "step1", "signal": 253.4, "units": {"fronius-u1": {"state": "step1", "want": {"value": 60}, "clamp": null, "paused_until": null, "last_action": "run", "ignored": false, "guarded": false, "run_today_min": 42, "run_total_h": 310.5, "starts_today": 3, "forced": null, "yielding_to": null}}, "decision": "run", "reason": "voltage_ln_avg 253.4 > 252.0", "ts": 1758630132.418}` — on change of anything but `ts`; `{}` when the rule is deleted. A rule that is not evaluated says so: `"state": "disabled"` (or `"error"`, with an `"error"` field saying why), `"signal": null`, and each unit `state` the same with `"want": null` — never the last state it had while it ran |
+| `mbg/rules/<id>/state` | gateway publishes | yes / **1** | `{"id": "ov_limit", "label": "Overvoltage limit", "mode": "armed", "enabled": true, "state": "step1", "signal": 253.4, "units": {"fronius-u1": {"state": "step1", "want": {"value": 60}, "clamp": null, "paused_until": null, "last_action": "run", "ignored": false, "guarded": false, "run_today_min": 42, "run_total_h": 310.5, "starts_today": 3, "forced": null, "yielding_to": null}}, "decision": "run", "reason": "voltage_ln_avg 253.4 > 252.0", "ts": 1758630132.418}` — on change of anything but `ts`; `{}` when the rule is deleted; deleted while the broker is away, its topic is emptied once the broker is back. A rule that is not evaluated says so: `"state": "disabled"` (or `"error"`, with an `"error"` field saying why), `"signal": null`, and each unit `state` the same with `"want": null` — never the last state it had while it ran |
 | `mbg/rules/<id>/event` | gateway publishes | no / **1** | `{"rule": "ov_limit", "device": "fronius-u1", "state": "step1", "signal": 253.4, "want": {"value": 60}, "actual": 100, "action": "run", "reason": "…", "ts": 1758630132.418}` — when a unit's decision changes |
-| `mbg/rules/<id>/set` | gateway **subscribes** | — | `{"enabled": false}` (a controller taking over: an armed rule returns its target to the safe values, in the background), `{"clamp": {"max": 50, "expires_s": 3600}}`, `{"clamp": null}`, `{"override_s": 900}`, `{"force": {"value": 30, "seconds": 3600}}` (or `"params": {…}` in place of `value`), `{"force": null}`, optional `"source"`. Arming (`mode`) and `{"enabled": true}` are API/UI only. Obeyed only while the gates of a [command](#commands--devcmdname) are open. A refusal is only written in the gateway's log: nothing answers on MQTT |
+| `mbg/rules/<id>/set` | gateway **subscribes** | — | `{"enabled": false}` (a controller taking over: an armed rule returns its target to the safe values, in the background), `{"clamp": {"max": 50, "expires_s": 3600}}`, `{"clamp": null}`, `{"override_s": 900}`, `{"force": {"value": 30, "seconds": 3600}}` (or `"params": {…}` in place of `value`), `{"force": null}`, optional `"source"`. Arming (`mode`) and `{"enabled": true}` are API/UI only. On a rule of the `safety` layer `override_s` and `force` are refused, with an alert. Obeyed only while the gates of a [command](#commands--devcmdname) are open. A refusal is only written in the gateway's log: nothing answers on MQTT |
 
 Code: `multibus/control/rules_runtime.py` — `MQTT_ROOT`, `_publish_state`, `_event`,
 `_sync_mqtt`, `_mqtt_set`, `delete`. The InfluxDB side of the same decisions
@@ -274,7 +274,7 @@ is the `rule_event` measurement ([influxdb-schema.md](influxdb-schema.md)).
 | Topic | Direction | Retained / QoS | Payload / when |
 |---|---|---|---|
 | `mbg/sequences/<id>/run` | gateway **subscribes** | — (retained deliveries are ignored) | `{"params": {…}, "source": "panel"}` starts it, `{"cancel": true}` stops it. `{}` starts it with its default parameters. A payload that is not a JSON object starts nothing. Same gates as a [command](#commands--devcmdname). A refusal is only written in the gateway's log |
-| `mbg/sequences/<id>/state` | gateway publishes | yes / **1** | `{"status": "running", "step": 0, "started": 1758630131.4, "ended": null, "reason": null, "by": "panel", "via": "mqtt"}` — at the start, when it begins to undo, at the end, and after a restart that cut a run. `status` is `running`, `undoing`, `done`, `cancelled` or `aborted`; `step` counts from 0. A dry run is not published |
+| `mbg/sequences/<id>/state` | gateway publishes | yes / **1** | `{"status": "running", "step": 0, "started": 1758630131.4, "ended": null, "reason": null, "warnings": [], "by": "panel", "via": "mqtt"}` (`warnings`: what was not confirmed, in words) — at the start, when it begins to undo, at the end, and after a restart that cut a run. `status` is `running`, `undoing`, `done`, `cancelled` or `aborted`; `step` counts from 0. A dry run is not published |
 
 Code: `multibus/routes/sequences.py` — `_sync_mqtt`, `_mqtt_run`;
 `multibus/control/sequences.py` — `_publish`. What a sequence is:
@@ -284,7 +284,7 @@ Code: `multibus/routes/sequences.py` — `_sync_mqtt`, `_mqtt_run`;
 
 Published by the active gateway, retained, on change, while inputs are set up: `{"export_limit_w": 25000.0, "connection_limit_w": 100000.0, "order_pct": 25.0,
 "order_active": 1, "order_known": 1, "stop": 0, "disconnect": 0, "by": ["Contact 3"], "ts": 1758630132.4}`. A battery's energy manager follows it: while
-`order_active` or `stop` is 1 it feeds nothing into the grid. Emptied when the last input is removed. Home Assistant gets three entities (`mbg_drm_…`).
+`order_active` or `stop` is 1 it feeds nothing into the grid. `order_known` 0: an input was never read; `export_limit_w` and `order_pct` are then `null`, unless an order that is known stands (the limit is at most that). Emptied when the last input is removed. Home Assistant gets three entities (`mbg_drm_…`).
 
 Code: `multibus/control/drm.py` — `_publish`, `_ha`.
 
@@ -311,7 +311,7 @@ Code: `multibus/control/quick_mqtt.py` — `QuickMqtt.sync`, `_heard`, `state`,
 |---|---|---|---|
 | `<vbms>/<field>` | gateway publishes | yes / `mqtt.qos` | the bare value the bank has for the inverter: `pack_voltage`, `battery_current`, `soc`, `charge_current_limit`, `manufacturer`…, only the fields that have a source |
 | `<vbms>/armed` | gateway publishes | yes / `mqtt.qos` | `1` / `0` |
-| `<vbms>/status` | gateway publishes | yes / `mqtt.qos` | JSON with `armed`, `running`, `channel`, `packs_total`, `packs_live`, `min_packs`, `data_state` (`ok`, `hold`, `silent`), `transmitting`, `last_error`, `limits_missing`, `temps_missing`, `left_out` (`{pack: [{why, …}]}`, `why`: `not_read`, `sensor_fault`, `is_a_bank`) |
+| `<vbms>/status` | gateway publishes | yes / `mqtt.qos` | JSON with `armed`, `running`, `channel`, `packs_total`, `packs_live`, `min_packs`, `data_state` (`ok`, `hold`, `silent`), `transmitting`, `last_error`, `limits_missing`, `limits_vetoed`, `temps_missing`, `left_out` (`{pack: [{why, …}]}`, `why`: `not_read`, `sensor_fault`, `is_a_bank`) |
 | `<vbms>/cmd/<field>` | gateway **subscribes** | — (retained deliveries are ignored) | a bare number for `charge_current_limit`, `discharge_current_limit`, `charge_voltage_limit`, `discharge_voltage_limit`; `1` / `0` for `charge_enable`, `discharge_enable`. Held inside the field's `bounds`; a limit without bounds is refused. It lapses after `command_max_age_s` (default 60 s): repeat it. Same gates as a [command](#commands--devcmdname); nothing answers it |
 
 Published on change, looked at every 2 s, and again every 30 s; armed or not.

@@ -30,11 +30,14 @@ def _rt(app, clock):
     return rt
 
 
+_ADDR: dict = {}         # a name → its own address: hash() differs in each process, and two names met on one
+
+
 def _feed(app, clock, dev, values, *, age=1.0, interval=20):
     """Put live values into a unit's store the way a poller does."""
     store = app.state.registry.ensure_store(dev)
     for name, v in values.items():
-        addr = VOLT.get(name, 40232 if name == 'power_limit_pct' else abs(hash(name)) % 1000 + 50000)
+        addr = VOLT.get(name, 40232 if name == 'power_limit_pct' else _ADDR.setdefault(name, 50000 + len(_ADDR)))
         store[addr] = {'value': v, 'name': name, 'timestamp': 'x', 'ts': clock() - age,
                        'mono': clock() - age, 'interval': interval}
 
@@ -214,6 +217,18 @@ def test_a_rule_that_a_restore_no_longer_has_leaves_no_state_on_the_broker(tmp_p
 
 
 @needs_tc
+def test_a_rule_deleted_while_the_broker_is_away_leaves_its_topic_owed(tmp_path):
+    """UPG-A13: with the real publisher, its state goes when the broker is back."""
+    mq = _Mqtt()
+    owed = []
+    mq.clear_topics = lambda topics: owed.extend(topics)
+    _cfg, _app, client, _clock, _rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)}, mqtt=mq, mode='shadow')
+    mq.connected = False
+    assert client.delete("/api/rules/ov-inv1").status_code == 200
+    assert owed == ['mbg/rules/ov-inv1/state']
+
+
+@needs_tc
 def test_a_group_rule_fans_out_and_a_failing_unit_alerts(tmp_path):
     a, b = _Inverter(sf=-2), _Inverter(sf=-2, write_ok=False)
     cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': a, 'pv-u2': b})
@@ -253,11 +268,12 @@ def test_every_notable_decision_is_a_rule_event_point_in_the_units_bucket():
     cfg = SimpleNamespace(id='pv-u1', influxdb_bucket='pv', influxdb_device_tag='pv-u1', influxdb_enabled=True)
     d = Decision(ts=1789380000.0, action='run', reason='Warning: want value 80', state='Warning',
                  signal=250.6, want={'value': 80, 'revert_s': 0}, actual=100.0, changed=True)
-    rt._influx_event(rule, cfg, d, {'result': 'success'})
+    rt._influx_event(rule, cfg, d, {'result': 'success', 'command': 'power_limit', 'param': 'value'})
     (p, ts, bucket), = rt.influx.points
     lp = p.to_line_protocol()
     assert bucket == 'pv' and ts == 1789380000.0
     assert lp.startswith('rule_event,action=run,device=pv-u1,result=success,rule=ov-inv1,state=Warning ')
+    assert 'command="power_limit"' in lp and 'param="value"' in lp                 # what it drove, kept with it (F09)
     assert 'signal=250.6' in lp and 'want_value=80' in lp and 'actual=100' in lp and 'reason="Warning: want value 80"' in lp
     # a unit with InfluxDB off writes nothing; no publisher, nothing
     rt._influx_event(rule, SimpleNamespace(id='x', influxdb_enabled=False), d, {})
@@ -661,3 +677,28 @@ def test_the_preview_calls_a_signal_of_unknown_age_stale(tmp_path, monkeypatch):
     assert rt.evaluate_now(dict(OV))['stale'] is True
     monkeypatch.setattr(rt, '_signal', lambda rule, now: (250.0, 1.0, now - 1))
     assert rt.evaluate_now(dict(OV))['stale'] is False
+
+
+@needs_tc
+def test_a_force_is_said_as_asked_until_the_next_evaluation(tmp_path):
+    """``turn``: what a person set or ended and the engine has not judged yet; ``next_in_s``: when it will."""
+    cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)})
+    _feed(app, clock, 'pv-u1', {n: 230.0 for n in VOLT})
+    one = lambda: client.get("/api/rules").json()['rules'][0]                   # noqa: E731
+    rt.tick()
+    assert one()['turn'] is None and one()['next_in_s'] == rt._period()
+    clock.t += 1
+    r = client.post("/api/rules/ov-inv1/force", json={'value': 50, 'seconds': 600}).json()['rule']
+    assert r['turn'] == 'force' and 0 <= r['next_in_s'] < rt._period() and r['live']['units']['pv-u1']['state'] != 'forced'
+    clock.t += 1
+    rt.tick()
+    assert one()['turn'] is None and one()['live']['units']['pv-u1']['state'] == 'forced'
+    clock.t += 1
+    assert client.delete("/api/rules/ov-inv1/force").json()['rule']['turn'] == 'end_force'
+    assert client.get("/api/rules/ov-inv1").json()['turn'] == 'end_force'
+    clock.t += 1
+    rt.tick()
+    assert one()['turn'] is None
+    client.post("/api/rules/ov-inv1/enable", json={'enabled': False})
+    client.post("/api/rules/ov-inv1/force", json={'value': 50, 'seconds': 600})
+    assert (one()['turn'], one()['next_in_s']) == (None, None)                   # not evaluated: nothing to wait for

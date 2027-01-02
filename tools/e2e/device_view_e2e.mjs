@@ -481,7 +481,7 @@ try {
   check('F viewer: no control in Setup', await vs.locator('[data-dpanel="setup"] input:visible, [data-dpanel="setup"] button:visible').count() === 0);
   await go(page, '#/devices/brpoll/setup');
   const locks = await page.locator('[data-dpanel="setup"] [data-setup="connection"] .setup-locks').innerText();
-  check('F the locks with their reasons', /bridge 'panel'/.test(locks), locks);
+  check('F the locks with their reasons', /bridge panel:/.test(locks), locks);
   check('F every role: the Setup tab is not admin-only', await vs.locator('#dgrp-setup').isVisible());
 
   // ── G. links to the tabs that left ───────────────────────────────────

@@ -1,5 +1,44 @@
 # Changelog
 
+## 3.120.1
+
+Repairs, most of them in the control logic, found by an outside audit of 3.120.0. Nothing new to set up.
+
+**Upgrade notes** (each one with what was before: upgrade guide, *From 3.120.0 to 3.120.1*):
+- **MQTT:** `override_s` and `force` on a rule of the `safety` layer are refused, with an alert. From the page and the API they work as before.
+- **Sequences:** after a command that the device did not confirm, the next command waits for a `wait_until` or a `check` on that device to come
+  true, or the sequence aborts and undoes. A step may say `unverified: continue`.
+- **DRM:** make the export rule again from the DRM page, or put `drm.room_pct` in it as the recipe says: it follows the sign of the meter and is
+  safe when the meter goes silent. `export_limit_w` can be `null` in the API and over MQTT while an input was never read.
+- **Writes with a lease** are refused (503) when the disk cannot keep the lease. Stops and safe values still go out.
+- **Pump on PV surplus:** if you copied the recipe of §3.6 or §3.8 from the rules guide, take the new one. In a simulation the old one kept
+  swinging on pumps from about 2 kW (§3.6) or 7.5 kW (§3.8).
+- **`config.yaml` edited by hand:** leave `has_end_mark` and the last line `end_of_file: true` where they are, or take both out. With only the
+  last one missing the file counts as cut short, and the last good copy is used.
+- **Going back to 3.120.0:** first put a rule that reads `drm.room_pct` in shadow; the older version does not know it.
+
+**Fixed**
+- **Rules:** a write that waits for the bus is dropped when its rule asks for something else meanwhile; the longest run of a motor holds under a
+  force too; a limit counts as held only when its enable flag says so; a reading refused as implausible no longer makes the data look fresh.
+- **Motors and leases:** a stop whose answer was lost still holds the next start, also after a restart of the gateway. A lease ends only when the
+  device reads the safe value, and is on disk before its write.
+- **Numbers written:** rounding never goes past a minimum or a maximum; large and fractional values keep their digits.
+- **DRM:** a damaged file, an old reading or a change of role lifts no order and no stop; a save that would act at once asks first.
+- **Virtual BMS** (experimental): a pack that says 0 A is obeyed even when it is not counted; limits are rounded to the safe side.
+- **Import:** a CSV map keeps the register table (`04`, `FC04`) and the word order it gives; what it does not know is said, not guessed.
+- **Energy page:** a device named by itself and by its installation counts once.
+- **Interface:** history, dashboard, calculated values, virtual meters and rules say how old a number is, whose it is and in which unit; measurements
+  no longer selected can still be charted; the audit tells a preview from a change; a restore names the devices that need a restart.
+- **Romanian:** the measurements, notes and descriptions of the bundled templates are in Romanian on a Romanian page. MQTT topics, InfluxDB and exports do not change.
+- **DRM stop in sight:** while a stop or a disconnect stands, every page says who asked for it and since when, until it is ended; the pages also say when no armed rule
+  carries an order out. A rule counts when it reads the order: whether it reaches every inverter is for you to test.
+- **Force, pause, actions:** ending a force or a pause is one tap; a rule says when it is evaluated next, an action says what the device was read to have.
+- **Two people at once:** ending a stop, a force or a pause ends only the one your page showed; if somebody set a newer one, the page says so first.
+- **Nothing moves under your hand:** a slow answer no longer changes the page after you opened another device, picked another tab or started to edit.
+- **On a phone:** one header row, and a menu with the daily pages first and the language, the theme and sign-out in it; the bus scan shows the unit; the
+  device list asks again by itself after a lost connection.
+- **Documentation:** going back to an older version, step by step, with its own `config` directory; the ESP nodes with the published images.
+
 ## 3.120.0
 
 The grid operator's orders for the whole plant, the manual inside the gateway, an installation check, and 49 more device

@@ -79,7 +79,7 @@ def _assets_changed() -> int:
     """When a script, a sheet or the words last changed: what is kept by the browser under a stamp
     needs the stamp of the file as it is now."""
     last = 0
-    for folder in ("js", "css", "languages"):
+    for folder in ("js", "css", "languages", os.path.join("languages", "terms")):
         try:
             with os.scandir(os.path.join("ui", folder)) as files:
                 last = max([last, *(f.stat().st_mtime_ns for f in files if f.is_file())])
@@ -90,7 +90,9 @@ def _assets_changed() -> int:
 
 def _lang_stamps(folder: str = os.path.join("ui", "languages")) -> str:
     try:
-        return " ".join(f"{f}:{int(os.path.getmtime(os.path.join(folder, f)))}" for f in sorted(os.listdir(folder)))
+        found = [os.path.join(folder, f) for f in sorted(os.listdir(folder))]
+        found += [os.path.join(d, f) for d in found if os.path.isdir(d) for f in sorted(os.listdir(d))]
+        return " ".join(f"{os.path.relpath(f, folder)}:{int(os.path.getmtime(f))}" for f in found)
     except OSError:
         return ""
 

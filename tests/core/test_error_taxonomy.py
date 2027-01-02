@@ -39,7 +39,7 @@ def test_count_and_snapshot():
     conn._count_error(ModbusIOException("no response"))
     snap = conn.snapshot_errors()
     assert snap == {"exception_2": 2, "timeout": 1}
-    snap["exception_2"] = 99                     # copie, nu referință
+    snap["exception_2"] = 99                     # a copy, not a reference
     assert conn.snapshot_errors()["exception_2"] == 2
 
 
@@ -62,7 +62,7 @@ def test_read_path_counts_each_attempt(monkeypatch):
     conn = mc.ModbusConnection(cfg)
     assert conn.connect() is True
     assert conn.read_registers(100, 2) is None
-    # fiecare attempt a lovit firul → 3 în taxonomie, dar UN singur failed_read
+    # each attempt reached the wire → 3 in the taxonomy, but ONE failed_read
     assert conn.snapshot_errors() == {"exception_2": 3}
     assert conn.failed_reads == 1
 

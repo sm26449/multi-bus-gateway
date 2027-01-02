@@ -18,6 +18,7 @@
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
 import os
@@ -68,6 +69,7 @@ from multibus.api.read_model import DeviceReadModel  # noqa: E402 — device rea
 from multibus.api.lifecycle import Lifecycle  # noqa: E402 — restart + role-change/take-over hooks (P0.8b squeeze)
 from multibus.api.view import DeviceView  # noqa: E402 — device-row view seam (P0.8b squeeze)
 from multibus.outputs.mqtt_publisher import OWED_CLEARS_FILE  # noqa: E402
+from multibus.devices import day_memory  # noqa: E402
 
 _POLLED_MODBUS = NETWORK_PROTOCOLS + SERIAL_PROTOCOLS      # every Modbus way but listening
 # what each kind of editor may offer — one place, served to the UI
@@ -121,6 +123,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     _pub = PublisherHolder(mqtt_publisher, influxdb_publisher)
     if hasattr(mqtt_publisher, 'keep_owed_in'):       # the clears a broker outage left (CX-MQTT-01)
         mqtt_publisher.keep_owed_in(config.config_path.parent / OWED_CLEARS_FILE)
+    day_memory.keep_in(config.config_path.parent / day_memory.SINCE_FILE)
 
     # WebSocket manager
     ws_manager = WebSocketManager()
@@ -636,6 +639,8 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     # _write_rate_ok, _commands_for, _modbus_template_of) are defined further
     # down in create_api and passed late-bound (the forward-reference the
     # module already relies on, RP-12).
+    from multibus.catalog.device_template import TemplateRegister
+    from multibus.control.command_transport import check_lease_wire
     from multibus.control.commands import normalize_params, parse_command_def
     from multibus.control.lanes import CommandLanes
     from multibus.control.raw_writes import RawWriteExecutor
@@ -678,13 +683,26 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         ``kept`` is the lease's record. A safe value taken off the binding, or a
         command its template no longer has, does not take the end away from a
         lease that runs: it ends with what the record holds (QA-M6), with
-        ``regs`` for the registers that went with the command."""
+        ``regs`` for the registers that went with the command. The same when the
+        command is still there and writes somewhere else by now: what was
+        written is put back where it was written (LEASE-MAP-1)."""
         kept = kept or {}
+        regs = dict(regs or {})
 
-        def _kept_command(c):
+        def _moved(cfg, c) -> bool:
+            """A register the lease wrote is elsewhere in the map now, or the command does not write it any more."""
+            tpl = _modbus_template_of(cfg)
+            now = {r.name: r for r in (tpl.registers if tpl else [])}
+            wrote = {w.get('register') for w in (kept.get('recipe') or {}).get('writes') or []} & set(regs)
+
+            def at(r):
+                return r and ((getattr(r, 'register_type', '') or 'holding').lower(), int(r.address), getattr(r, 'write_topic', '') or '')
+            return not wrote <= {w.get('register') for w in c['def'].writes} or any(at(now.get(n)) != at(regs[n]) for n in wrote)
+
+        def _kept_command(cfg, c):
             """(what it is run as, its safe values): the lease's own, where the device has none now."""
             safe = kept.get('safe') or ({'value': kept['safe_value']} if kept.get('safe_value') is not None else {})
-            if c is not None:
+            if c is not None and not _moved(cfg, c):
                 if c['def'].safe:
                     return None, dict(c['def'].safe)
                 try:
@@ -695,7 +713,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
             if not kept.get('recipe'):
                 return None, {}
             old = parse_command_def(cmd_name, kept['recipe'])
-            return {'regs': dict(regs or {}), 'c': {'def': old, 'enabled': True, 'faces': {}, 'lease_s': 0, 'channels': {},
+            return {'regs': regs, 'c': {'def': old, 'enabled': True, 'faces': {}, 'lease_s': 0, 'channels': {},
                                                     'channel': old.channel or cmd_name}}, dict(safe)
 
         def _revert(is_current):
@@ -704,8 +722,9 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
             _i, _c, cl = _find_device(dev)
             if _c is None or cl is None:
                 raise RuntimeError(f"device {dev} not running; cannot run {cmd_name} safe")
+            check_lease_wire(str(kept.get('wire') or ''), cl, dev)
             c = _cs._find_command(_c, cmd_name)
-            as_was, safe = _kept_command(c)
+            as_was, safe = _kept_command(_c, c)
             if not safe:
                 raise RuntimeError(f"device {dev} no longer offers command {cmd_name} with a safe recipe")
             rt = getattr(app.state, 'rules_runtime', None)
@@ -728,6 +747,27 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
             return r['status']
         return _revert
 
+    def _lease_registers(record) -> Dict[str, Any]:
+        """The registers of a lease's command as its record keeps them: the template may have lost them
+        since (UPG-A9). A record of an older version has none."""
+        known, out = {f.name for f in dataclasses.fields(TemplateRegister)}, {}
+        for row in record.get('regs') or []:
+            try:
+                reg = TemplateRegister(**{k: v for k, v in row.items() if k in known})
+                out[reg.name] = reg
+            except (TypeError, AttributeError) as e:
+                logger.warning("write-lease recovery: register %r of %s is not readable: %s", row, record.get('command'), e)
+        return out
+
+    def _lease_revert_of(record) -> Callable:
+        """The revert of a lease known by its record only: after a restart, and when this gateway takes
+        over from its partner (LEASE-HA-1)."""
+        if record.get('command'):
+            return _make_command_lease_revert(record['device'], record['command'], record, _lease_registers(record))
+        return _make_lease_revert(record['device'], record['register_type'], int(record['address']), record['data_type'],
+                                  float(record['scale']), record['safe_value'], off=float(record.get('offset', 0.0) or 0.0),
+                                  wire=str(record.get('wire') or ''))
+
     # Boot recovery: any write-lease left on disk means a previous run may have
     # crashed while holding a device at a non-safe setpoint. Re-arm each as
     # already-expired so the next sweep reverts it to safe (retrying until the
@@ -744,18 +784,16 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         _persisted_leases = []
     for _m in _persisted_leases:
         try:
-            if _m.get('command'):
-                _rv = _make_command_lease_revert(_m['device'], _m['command'], _m)
-            else:
-                _rv = _make_lease_revert(_m['device'], _m['register_type'], int(_m['address']),
-                                         _m['data_type'], float(_m['scale']), _m['safe_value'],
-                                         off=float(_m.get('offset', 0.0) or 0.0))
             _lease_mgr.arm(_m['device'], _m['register_type'], int(_m['address']),
-                           int(_m.get('lease_ms') or 0), _rv, meta=_m, fire_now=True)
+                           int(_m.get('lease_ms') or 0), _lease_revert_of(_m), meta=_m, fire_now=True)
             logger.warning("WRITE-LEASE recovered after restart → reverting to safe: "
                            "device=%s addr=%s safe=%r", _m['device'], _m['address'], _m['safe_value'])
         except Exception as _e:  # noqa: BLE001
+            # it stays in the file, and is said at every start until its device is written or removed
             logger.error("write-lease recovery: bad persisted record %r: %s", _m, _e)
+            alert_mgr.fire('error', f"lease:{_m.get('device')}:unreadable", 'gateway',
+                           f"a write lease of {_m.get('device')} kept from before the restart cannot be read: "
+                           f"set its safe value by hand ({_e})")
 
 
 
@@ -1029,7 +1067,6 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
     from multibus.control.rules_runtime import RulesRuntime
     _clock.set_timezone(config.ui.timezone or "Europe/Bucharest")   # hour(), between(), "today"
     # before the first poll: what each day counter had reached when the gateway stopped (ADR-0085)
-    from multibus.devices import day_memory
     day_memory.recall_all(influxdb_publisher, devices)
 
 
@@ -1146,6 +1183,8 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
                                        taken=lambda: config.get_device(_drm.ID) is not None or config.get_raw_endpoint(_drm.ID) is not None),
                              _drm.DrmStore(config.config_path.parent / 'drm.yaml'), config.config_path.parent / 'drm_state.json')
     provide_totals(_drm.ID, app.state.drm.totals)
+    from multibus.control.drm_rules import OrderRules
+    app.state.drm_rules = OrderRules(config, app.state)         # which armed rules carry it out
 
     # ── OPC UA server: the northbound face for SCADA / HMI (docs/opcua.md) ──
     class _OpcUaControl:
@@ -1558,7 +1597,8 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         config=config, app=app, attributes=attributes, audit_log=audit_log,
         auth_state=auth_state, event_log=event_log, modbus_client=modbus_client,
         _pub=_pub, template_registry=template_registry,
-        _publish_attribute_meta=_publish_attribute_meta, _reload_state=_reload_state, _safe=_safe)
+        _publish_attribute_meta=_publish_attribute_meta, _reload_state=_reload_state, _safe=_safe,
+        _built_sig=_ds.built_sig)
 
     # /api/config/snapshots/* → routes/snapshots.py (P0.8b Lot G)
 
@@ -1687,8 +1727,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         _pub=_pub,
         rest_push_manager=rest_push_manager,
         _cmd_dispatch=_cmd_dispatch,
-        _make_command_lease_revert=_make_command_lease_revert,
-        _make_lease_revert=_make_lease_revert,
+        _lease_revert_of=_lease_revert_of,
         _apply_rest_push=_apply_rest_push,
         _start_device_client=_start_device_client,
         _sync_device_discovery=_sync_device_discovery,
@@ -1736,6 +1775,7 @@ def create_api(config, modbus_client, mqtt_publisher, influxdb_publisher,
         snapshot_store=snapshot_store,
         reload_from_disk=_reload.reload_from_disk,
         reload_state=_reload_state,
+        started_with=_reload.started_with, keep_old=_reload.keep_old, on_old_settings=_reload.on_old_settings,
         dangling_after_restore=_reload.dangling_after_restore,
         reissued_response=_reload.reissued_response,
         discovery_state=discovery_state,

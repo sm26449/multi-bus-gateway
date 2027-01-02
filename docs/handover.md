@@ -42,6 +42,8 @@ to another.
 
 - [ ] A backup **with secrets**, kept off the machine by the new owner, plus `.env`.
       What is not in it: [operations.md](operations.md#what-to-back-up).
+- [ ] With the ESP nodes page: its own backup, which no backup of the gateway contains
+      ([how](operations.md#what-to-back-up)). Without it the boards must be installed again over USB.
 - [ ] The history, if they want it: the
       [commands](operations.md#the-history-and-the-other-volumes). Say how long
       it is kept: **Settings → InfluxDB → How long the history is kept**.

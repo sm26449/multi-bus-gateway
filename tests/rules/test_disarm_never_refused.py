@@ -17,6 +17,7 @@ import json
 import pytest
 
 from multibus import expressions
+from multibus.core import why
 from tests.commands.test_commands import _Inverter
 from tests.commands.test_commands_api import _Mqtt
 from tests.endpoints.test_endpoints import needs_tc
@@ -115,6 +116,8 @@ def test_a_target_that_went_away_is_said_and_alerted_not_released_in_silence(tmp
     assert r.status_code == 200, r.text
     d = r.json()
     assert d['releasing'] == [] and 'pv-u1 is not here' in d['release_warning']
+    assert d['release_why'] == [{'code': 'rel_no_target', 'device': 'pv-u1', 'command': 'power_limit'}]
+    assert why.TEXTS['rel_no_target'].format(device='pv-u1', command='power_limit') == d['release_warning']
     assert rt.rules['h'].mode == 'shadow' and len(inv.writes) == n
     # an EMS hears it, not only the event log
     assert [a for a in rt.alerts if a[1] == 'rule:h:release']
@@ -224,6 +227,7 @@ def test_a_release_never_writes_over_a_rule_that_holds_the_channel(tmp_path, ids
     assert r.status_code == 200, r.text
     d = r.json()
     assert d['releasing'] == [] and 'pv-u1 left to rule k' in d['release_warning']
+    assert d['release_why'] == [{'code': 'rel_left', 'device': 'pv-u1', 'rule': 'k'}]
     assert rt.wait_released(10) and len(inv.writes) == n and inv.mem[40232] == 5000
 
 

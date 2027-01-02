@@ -35,6 +35,8 @@ class ConfigWriterMixin:
             # First key on purpose: who wrote this file (see the downgrade
             # warning in _load_yaml_config).
             'config_version': __version__,
+            # the last key of the file says that it is whole (RECON-TRUNC-1); this one, that it must be there
+            'has_end_mark': True,
             # whether device #1 (the legacy primary) exists — always written,
             # so it is never again a default (ADR-0024)
             'primary_device': bool(self.primary_enabled),
@@ -218,6 +220,8 @@ class ConfigWriterMixin:
         # Preserve the optional virtual_bms block across saves (ADR-0037).
         if self.virtual_bms:
             data['virtual_bms'] = self.virtual_bms
+
+        data['end_of_file'] = True                # keep it last: a file cut anywhere before it is refused
 
         # Ensure config directory exists
         self.config_path.parent.mkdir(parents=True, exist_ok=True)

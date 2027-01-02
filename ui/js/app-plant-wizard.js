@@ -135,7 +135,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const line = (r, name) => r ? `<div><span class="status-dot" style="--dot:${r.ok ? 'var(--success,#22c55e)' : 'var(--danger,#ef4444)'}" aria-hidden="true"></span> <b>${name}</b> ${this._esc(r.msg || '')}</div>` : '';
         return `
         <p class="field-hint" style="margin:0 0 14px;">${t('plant.wizard.intro',
-            'An installation is one site behind one datalogger. Say how you reach it; what it holds is asked of the datalogger next.')}</p>
+            'An installation is one site behind one datalogger. Say how you reach it; what it holds is asked of the datalogger next. New devices are made for it: devices you already have are not put in it, and neither is their history.')}</p>
         <div class="form-row">
             <div class="form-group flex-2"><label class="form-label" for="pwName">${t('plant.wizard.name', 'Name')}</label>
                 <input id="pwName" class="input" value="${this._esc(d.name)}" placeholder="Fronius PV" data-action="plantWizNameTyped" data-with-value data-on="input"></div>
@@ -182,8 +182,13 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // Test checks exactly what was ticked, and says so in words. The Solar API
     // check IS the discovery: one call tells us it answers and what it holds.
-    async plantWizProbe(silent = false) {
+    plantWizProbe(silent = false) {
         this._plantWizCollect();
+        const { host, port } = this._plantWiz.data;
+        return this._askOnce(`plant ${host} ${port} ${JSON.stringify(this._pwWays())}`, () => this._plantWizAsk(silent));
+    },
+
+    async _plantWizAsk(silent) {
         const d = this._plantWiz.data, ways = this._pwWays();
         const out = document.getElementById('pwProbeOut');
         if (!d.host) { if (out) out.innerHTML = `<span style="color:var(--danger-text,#c0392b);">${this.t('plant.wizard.needHost', 'Enter the datalogger address first.')}</span>`; return false; }
@@ -371,7 +376,8 @@ Object.assign(JanitzaMonitor.prototype, {
         const d = this._plantWiz.data, ways = this._pwWays();
         let http = 0, modbus = 0;
         d.groups.filter(g => g.on !== false).forEach(g => {
-            const units = g.role === 'site' || g.role === 'meter' ? 1 : (this._parseUnitList(g.units) || []).length;
+            // as the plan makes them: each listed meter is a device of its own (F10)
+            const units = g.role === 'site' ? 1 : (this._parseUnitList(g.units) || []).length;
             const viaHttp = ways.http && (g.role !== 'meter' || !ways.modbus);
             if (viaHttp) http += units * (60 / (parseFloat(g.httpEvery || (proposed && g.role !== 'meter' ? proposed : this._pwHttpEvery(g))) || 2)
                 + (g.role === 'meter' ? 0 : 60 / (parseFloat(g.energyEvery) || 30)));
@@ -420,7 +426,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     num(i, 'modbusEvery', g.modbusEvery || 20, 5, t('plant.wizard.fullEvery', 'the complete reading (SunSpec) every')),
                     num(i, 'slowEvery', g.slowEvery || 120, 30, t('plant.wizard.slowEvery', 'counters and static data every'))) : ''}
                 ${modbus && g.role === 'inverter' && floor && ms >= 200 ? `<div class="field-hint"><i aria-hidden="true" class="bi bi-info-circle"></i>
-                    ${t('plant.wizard.floorHint', 'The datalogger answered in')} ~${(ms / 1000).toFixed(1)} s ${t('plant.wizard.floorHint2', 'per read;')} ${nInv} × 3 ${t('plant.wizard.floorHint3', 'reads → below')} ~${Math.ceil(floor * 2)} s ${t('plant.wizard.floorHint4', 'it will not keep up.')}</div>` : ''}
+                    ${t('plant.wizard.floorHint', 'The datalogger answered in')} ~${this._fixed(ms / 1000, 1)} s ${t('plant.wizard.floorHint2', 'per read;')} ${nInv} × 3 ${t('plant.wizard.floorHint3', 'reads → below')} ~${Math.ceil(floor * 2)} s ${t('plant.wizard.floorHint4', 'it will not keep up.')}</div>` : ''}
               </div>
             </div>`; }).join('');
         return `
@@ -466,7 +472,8 @@ Object.assign(JanitzaMonitor.prototype, {
         </table></div>
         <p class="field-hint" style="margin-top:14px;"><i aria-hidden="true" class="bi bi-cpu"></i>
           ${t('plant.wizard.willCreate', 'Devices to be created')}: <code>${devs.map(x => this._esc(x)).join('</code>, <code>')}</code>
-          · ${t('plant.wizard.startsNow', 'Reading starts as soon as it is created.')}</p>`;
+          · ${t('plant.wizard.startsNow', 'Reading starts as soon as it is created.')}</p>
+        <div class="field-hint">${this._pwLoadHtml()}</div>`;
     },
 
     // ── state ───────────────────────────────────────────────────────────────

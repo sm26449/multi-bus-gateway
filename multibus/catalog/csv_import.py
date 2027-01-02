@@ -32,6 +32,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from multibus.codec.register_parser import DATA_TYPE_ALIASES
 from multibus.codec.value_decode import FORMATS, apply_corrections
+from multibus.core.protocols import ORDER_LETTERS, table_of_cell, word_order_named
 
 # canonical field -> accepted header aliases (normalized: lowercase, no separators)
 _COLUMNS = {
@@ -44,7 +45,8 @@ _COLUMNS = {
     'poll_group': ('pollgroup', 'poll', 'rate'),
     'access':     ('access', 'rw', 'readwrite', 'mode'),
     'json_path':  ('jsonpath', 'path', 'json'),
-    'register_type': ('registertype', 'regtype', 'rtype', 'fc', 'table', 'block'),
+    'register_type': ('registertype', 'regtype', 'rtype', 'fc', 'functioncode', 'function', 'table', 'block'),
+    'word_order': ('wordorder', 'byteorder', 'registerorder', 'endianness', 'endian'),
 }
 
 # A template stores one divisor (engineering = raw ÷ scale). A column says by its
@@ -59,7 +61,6 @@ _NUMBER = re.compile(r'[+-]?(\d+([.,]\d*)?|[.,]\d+)([eE][+-]?\d{1,3})?')
 _THOUSANDS = re.compile(r'[+-]?[1-9]\d{0,2},\d{3}')      # 1,000: a thousand, or one with three decimals?
 EXAMPLE_RAW = 1000
 
-_INPUT_REGISTER_ALIASES = {'input', 'inputregister', 'inputregisters', 'ir', 'fc4', '4'}
 
 def _norm(h: str) -> str:
     return (h or '').strip().lower().replace(' ', '').replace('_', '').replace('-', '').replace('.', '')
@@ -134,7 +135,8 @@ def parse_csv(text: str, *, default_data_type: str = 'float',
     Returns ``{registers, errors, warnings, refused, scaling, columns}``. ``errors``
     are fatal (header can't be understood); ``warnings`` are per-row
     skips/coercions, ``refused`` those of them whose factor was not taken;
-    ``scaling`` says how each factor column was understood, with an example.
+    ``scaling`` says how each factor column was understood, with an example;
+    ``byte_order`` is the one word order its column gives ('' without one).
     """
     text = (text or '').replace('\r\n', '\n').replace('\r', '\n').lstrip('﻿')
     sample = text[:4000]
@@ -182,6 +184,10 @@ def parse_csv(text: str, *, default_data_type: str = 'float',
     warnings: List[str] = []
     refused: List[str] = []
     seen = set()
+    orders: Dict[str, int] = {}                      # word order → the first line that says it
+    # "block" is also a word for a chapter of the manual: only when a cell of it names a table is it one
+    free_text_table = ('register_type' in colmap and _norm(header[colmap['register_type']]) == 'block'
+                       and not any(_names_a_table(cell(r, 'register_type')) for r in rows[1:]))
     if from_label:
         warnings.append(f"no 'name' column — the names are made from '{header[colmap['label']].strip()}'")
     for ln, row in enumerate(rows[1:], start=2):
@@ -248,15 +254,31 @@ def parse_csv(text: str, *, default_data_type: str = 'float',
             rec['access'] = 'RD/WR'
         # FC3 holding (default) / FC4 input / FC1 coil / FC2 discrete — one
         # reading of "fc4", "coil", "DI"… for CSV, YAML and the config alike
+        # one that is not understood is not read out of the holding registers instead: the row is left out
         rt = cell(row, 'register_type')
-        if rt:
-            from multibus.core.config import normalize_register_type
-            nrt = normalize_register_type(rt)
+        if rt and not free_text_table:
+            try:
+                nrt = table_of_cell(rt)
+            except ValueError as e:
+                refused.append(f"line {ln} ({name}): {e} — skipped")
+                warnings.append(refused[-1])
+                continue
             if nrt != 'holding':
                 rec['register_type'] = nrt
+        wo = cell(row, 'word_order')
+        if wo and '16' not in rec['data_type'] and not rec['data_type'].startswith(('string', 'bool', 'bit')):
+            try:
+                orders.setdefault(word_order_named(wo), ln)
+            except ValueError as e:
+                return {'registers': [], 'errors': [f"line {ln} ({name}): {e}"], 'warnings': [], 'columns': list(colmap)}
 
         registers.append(rec)
         understood.append((rec, how))
+
+    if len(orders) > 1:
+        said = ' and '.join(f"{ORDER_LETTERS[o]} (line {ln})" for o, ln in orders.items())
+        return {'registers': [], 'errors': [f"the rows give different word orders, {said}: a template has one, "
+                                            "so import them as two templates"], 'warnings': [], 'columns': list(colmap)}
 
     # HTTP-only rows (json_path, no address) get the next free synthetic address
     used = {r['address'] for r in registers if r.get('address') is not None}
@@ -272,7 +294,24 @@ def parse_csv(text: str, *, default_data_type: str = 'float',
     columns = list(dict.fromkeys([*colmap, *({'divide': 'scale', 'multiply': 'multiplier'}.get(op, h.strip())
                                       for _i, h, op in factors)]))
     return {'registers': registers, 'errors': [], 'warnings': warnings, 'refused': refused,
-            'scaling': scaling_examples(understood), 'columns': columns}
+            'scaling': scaling_examples(understood), 'columns': columns, 'byte_order': next(iter(orders), '')}
+
+
+def _names_a_table(text: str) -> bool:
+    try:
+        return bool(table_of_cell(text))
+    except ValueError:
+        return False
+
+
+def how_read(registers: Iterable[Dict], byte_order: str) -> Dict[str, Any]:
+    """What a preview says of the map as it will be read: rows per table, and the word order."""
+    tables: Dict[str, int] = {}
+    for r in registers:
+        if r.get('address') is not None and not r.get('json_path'):
+            t = r.get('register_type') or 'holding'
+            tables[t] = tables.get(t, 0) + 1
+    return {'tables': tables, 'word_order': ORDER_LETTERS.get(byte_order or 'big', '')}
 
 
 def one_based_hint(addresses) -> List[str]:

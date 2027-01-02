@@ -114,6 +114,8 @@ def build(ctx) -> APIRouter:
                 where = f'solar[{i}]' if role == 'solar' else role
                 if not any(k == where or k.startswith(where + '.') for k in errs) and reader.units(src) is None:
                     errs[where] = f"{src.get('device') or src.get('endpoint')!r} does not exist"
+        for k, v in (reader.counted_twice(clean) if not errs else {}).items():
+            errs[k] = v
         if errs:
             raise HTTPException(status_code=422, detail={
                 "errors": [f"{k}: {v}" for k, v in errs.items()], "fields": errs})

@@ -37,10 +37,10 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = (k, d) => this.t(k, d);
         if (st.command) {
             const p = Object.entries(st.command.params || {}).map(([k, v]) => `${k}=${v}`).join(', ');
-            return `${st.command.device} · ${st.command.name}${p ? ` (${p})` : ''}`;
+            return `${st.command.device} · ${st.command.name}${p ? ` (${p})` : ''}${st.unverified === 'continue' ? ` — ${t('seq.unverifiedOk', 'goes on also unconfirmed')}` : ''}`;
         }
         if (st.wait_s != null) return `${t('seq.wait', 'wait')} ${st.wait_s} s`;
-        if (st.wait_until) return `${t('seq.waitUntil', 'wait until')} ${st.wait_until} (≤ ${st.timeout_s} s)`;
+        if (st.wait_until) return `${t('seq.waitUntil', 'wait until')} ${st.wait_until} (≤ ${st.timeout_s} s)${st.else === 'continue' ? ` — ${t('seq.orContinue', 'else continue')}` : ''}`;
         if (st.check) return `${t('seq.check', 'check')} ${st.check}${st.else === 'continue' ? ` — ${t('seq.orContinue', 'else continue')}` : ''}`;
         return JSON.stringify(st);
     },
@@ -56,6 +56,8 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = (k, d) => this.t(k, d);
         const live = s.running, last = (s.last || [])[0];
         const steps = (s.steps || []).map((st, i) => `<li ${live && live.step === i ? 'style="font-weight:600;"' : ''}>${this._esc(this._seqStepText(st))}</li>`).join('');
+        // what the run went on with and nobody saw: a green "done" alone would hide it
+        const warned = (live || last)?.warnings || [];
         const undo = (s.on_abort || []).map(st => this._esc(this._seqStepText(st))).join(' · ');
         const runLine = live ? `${this._seqStatus(live)} ${t('seq.step', 'step')} ${live.step + 1}/${(s.steps || []).length} · ${this._esc(live.by || '')}`
             : last ? `${this._seqStatus(last)} ${new Date(last.ended * 1000).toLocaleString(this._loc())} · ${this._esc(last.by || '')}${last.reason ? ` — ${this._esc(last.reason)}` : ''}`
@@ -76,6 +78,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <ol style="margin:0 0 8px 18px;padding:0;font-size:13px;">${steps}</ol>
                 ${undo ? `<div class="field-hint" style="margin-bottom:8px;">${t('seq.undo', 'If it fails or is cancelled')}: ${undo}</div>` : ''}
                 <div style="font-size:12.5px;"><b>${t('seq.lastRun', 'Last run')}</b>: ${runLine}</div>
+                ${warned.length ? `<div class="field-hint" data-seq-warnings><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${t('seq.warnings', 'Went on without confirmation')}: ${warned.map(x => this._esc(x)).join(' · ')}</div>` : ''}
                 ${plan ? `<div class="field-hint" style="margin-top:8px;" data-seq-plan>${t('seq.plan', 'Dry run')}: ${plan.status !== 'dry_run' ? `${this._seqStatus(plan)} ` : ''}${(plan.steps || []).map(x => `${x.ok ? '✓' : '✗'} ${this._esc(x.detail)}`).join(' · ')}</div>` : ''}
             </div>
         </div>`;

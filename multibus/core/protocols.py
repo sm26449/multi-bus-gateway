@@ -4,10 +4,12 @@
 constants and pure helpers that `transports/*`, `codec/*`, `catalog/*` and the
 config loader all read. They name no device and hold no state, so they live
 below config with no dependency of their own."""
-from typing import Any, Dict
+import re
+from typing import Any, Dict, Optional
 
-_INPUT_REGISTER_ALIASES = {'input', 'inputregister', 'inputregisters', 'ir', 'fc4', '4'}
+_INPUT_REGISTER_ALIASES = {'3x', 'input', 'inputregister', 'inputregisters', 'ir', 'fc4', '4'}
 _COIL_ALIASES = {'coil', 'coils', 'fc1', 'fc5', '1'}
+_HOLDING_ALIASES = {'holding', 'holdingregister', 'holdingregisters', 'hr', '4x'}
 _DISCRETE_ALIASES = {'discrete', 'discreteinput', 'discreteinputs', 'di', 'fc2', '2'}
 
 
@@ -86,21 +88,57 @@ def known_register_type(v) -> str:
     """The table a caller named, or ValueError: a question about a table nobody knows must not be
     answered out of the holding registers (CX-BUS-01)."""
     s = str(v or 'holding').strip().lower().replace(' ', '').replace('_', '').replace('-', '')
-    got = normalize_register_type(s)
-    if got == 'holding' and s not in ('holding', 'holdingregister', 'holdingregisters', 'hr', 'fc3', '3'):
+    got = _table_named(s)
+    if got is None:
         raise ValueError(f"register_type {v!r}: one of holding, input, coil, discrete")
     return got
+
+
+_FUNCTION_CODES = {1: 'coil', 5: 'coil', 15: 'coil', 2: 'discrete', 4: 'input', 3: 'holding', 6: 'holding', 16: 'holding'}
+_CODE = re.compile(r'(?:fc|function|functioncode)?(?:0x)?0*([1-9]\d?)')
+
+
+def _table_named(v) -> Optional[str]:
+    """The table a word or a function code names (``04``, ``FC04``, ``Input Register``), or None."""
+    s = re.sub(r'[^a-z0-9]', '', str(v or '').lower())
+    for table, names in (('coil', _COIL_ALIASES), ('discrete', _DISCRETE_ALIASES), ('input', _INPUT_REGISTER_ALIASES),
+                         ('holding', _HOLDING_ALIASES)):
+        if s in names:
+            return table
+    code = _CODE.fullmatch(s)
+    return _FUNCTION_CODES.get(int(code.group(1))) if code else None
+
+
+def table_of_cell(text: str) -> str:
+    """The one table a cell of a vendor's table names (``03/06/16``: the codes that read and write it);
+    ValueError when it names none, or two."""
+    found = {_table_named(x) for x in re.split(r'[/,;+&|]|\band\b', str(text).lower()) if x.strip()}
+    if len(found) != 1 or None in found:
+        raise ValueError(f"table {text!r} is not one of holding (FC3), input (FC4), coil (FC1), discrete (FC2)")
+    return found.pop()
+
+
+_WORD_ORDERS = {
+    'big': ('abcd', 'big', 'bigendian', 'be', 'highwordfirst', 'mswfirst', 'msw', 'msbfirst', '1234'),
+    'little': ('cdab', 'wordswap', 'wordswapped', 'swappedwords', 'lowwordfirst', 'lswfirst', 'lsw', '3412'),
+    'badc': ('badc', 'byteswap', 'byteswapped', '2143'),
+    'dcba': ('dcba', '4321'),
+}
+ORDER_LETTERS = {'big': 'ABCD', 'little': 'CDAB', 'badc': 'BADC', 'dcba': 'DCBA'}
+
+
+def word_order_named(text: str) -> str:
+    """The word order a vendor's table names; ValueError for one it does not know. "Little endian" is
+    refused: one vendor means CDAB by it, another DCBA."""
+    s = re.sub(r'[^a-z0-9]', '', str(text).lower())
+    for order, names in _WORD_ORDERS.items():
+        if s in names:
+            return order
+    raise ValueError(f"word order {text!r}: write ABCD, CDAB, BADC or DCBA")
 
 
 def normalize_register_type(v) -> str:
     """Normalize a register-type to one of holding (FC3) / input (FC4) /
     coil (FC1/FC5) / discrete (FC2). Unknown/empty -> 'holding' (the Modbus
     default and the Janitza's type). Coils are writable; input/discrete are not."""
-    s = str(v or '').strip().lower().replace(' ', '').replace('_', '').replace('-', '')
-    if s in _COIL_ALIASES:
-        return 'coil'
-    if s in _DISCRETE_ALIASES:
-        return 'discrete'
-    if s in _INPUT_REGISTER_ALIASES:
-        return 'input'
-    return 'holding'
+    return _table_named(v) or 'holding'

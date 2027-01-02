@@ -5,10 +5,10 @@
    element: an id in the list lets these two rules win over every part's own size. */
 @media (max-width: 768px), (pointer: coarse) {
     :is(#tap, .btn, .btn-sm, .btn-action, .modal-close, .toast-close, .input, .form-input, .form-select, .find-search input, .st-search,
-        .config-main-tab, .st-tab, .seg-btn, .st-seg button, .tpl-adv-tab, .find-chip, .find-on-chip, .nav-disclosure,
+        .config-main-tab, .config-tab, .component-toggle, .st-tab, .seg-btn, .st-seg button, .tpl-adv-tab, .find-chip, .find-on-chip, .nav-disclosure,
         .lang-select, .theme-toggle, .logout-btn, .status-sign, .device-switcher-btn, .monitor-item, .monitor-category-header,
         .hint-banner-dismiss, .fleet-pin, .site-card-edit, .widget-edit-btn, .fleet-attn-item, .disclose-btn, .cbx-btn, .cbx-opt,
-        .dev-shell-tab, .dev-shell-stepbtn, .outputs-nav-item, .mbg-menu [role=menuitem], .reg-tick label, .attr-add > *, .help-row, .help-near a, .help-toc-fold a,
+        .dev-shell-tab, .dev-shell-stepbtn, .outputs-nav-item, .mbg-menu [role=menuitem], .reg-tick label, .attr-add > *, .help-row, .eo-note > a, .help-near a, .help-toc-fold a,
         summary, label:has(> :is(input[type="checkbox"], input[type="radio"])):not(.toggle-switch, [class*="qe-"])) { min-height: var(--tap); align-content: center; }
     :is(#tap, .btn, .btn-action, .modal-close, .toast-close, .st-seg button, .lang-select, .theme-toggle, .logout-btn, .hint-banner-dismiss,
         .fleet-pin, .site-card-edit, .widget-edit-btn, .disclose-btn, .reg-tick label, .help-q) { min-width: var(--tap); justify-content: center; }

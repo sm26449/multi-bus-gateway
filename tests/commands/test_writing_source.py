@@ -413,3 +413,28 @@ def test_an_installations_safe_value_is_judged_by_the_map_its_units_write_by(tmp
         body = {"id": "pl", "name": "pl", "groups": [{"id": "g", "template": "ta", "units": [{"unit_id": 1}], **one}]}
     r = web.post("/api/endpoints", json=body)
     assert r.status_code == 422 and "safe" in r.text, r.text
+
+
+@pytest.mark.parametrize("change", ["new group", "other map", "no change"])
+def test_a_stored_safe_value_is_judged_again_for_another_map(tmp_path, change):
+    """EP-SAFE-2: 80 was accepted for the map that takes 100; the one that takes 50 never could return to it."""
+    def bounds(top):
+        return {"commands": {"set": {"params": {"value": {"min": 0, "max": top, "required": True}},
+                                     "writes": [{"register": "slot", "value": "${value}"}]}}}
+    rows = [{**ROW, "address": 250}]
+    _a, web, _d = _app(tmp_path, [_src("a", "ta")], {"ta": (rows, bounds(50)), "tb": (rows, bounds(100))}, {"a": _Drv("a")})
+
+    def group(gid, tpl, unit):
+        return {"id": gid, "template": tpl, "units": [{"unit_id": unit}], "connection": {"protocol": "tcp", "host": f"192.0.2.{unit}"}}
+    body = {"id": "pl", "name": "pl", "commands": [{"name": "set", "enabled": True, "safe": {"value": 80}}],
+            "groups": [group("g", "tb", 1)]}
+    r = web.post("/api/endpoints", json=body)
+    assert r.status_code == 200, r.text
+    if change == "new group":
+        body["groups"].append(group("h", "ta", 2))
+    elif change == "other map":
+        body["groups"] = [group("g", "ta", 1)]
+    else:
+        body["name"] = "renamed"
+    r = web.put("/api/endpoints/pl", json=body)
+    assert (r.status_code == 200) if change == "no change" else (r.status_code == 422 and "safe" in r.text), r.text

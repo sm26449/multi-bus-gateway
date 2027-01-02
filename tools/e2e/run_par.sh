@@ -30,6 +30,12 @@ fi
 export MBG_PREFLIGHT=0
 unset RUN_ONLY ONLY
 
+# A browser that does not see the containers of the other lanes come and go (lib/quiet_chromium.sh)
+if [ "${E2E_QUIET:-1}" != 0 ]; then
+  export REAL_CHROMIUM=${CHROMIUM_PATH:-$(ls -d "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux*/chrome 2>/dev/null | sort -V | tail -n 1)}
+  [ -x "$REAL_CHROMIUM" ] && export CHROMIUM_PATH=$HERE/lib/quiet_chromium.sh CHROME_PATH=$HERE/lib/quiet_chromium.sh
+fi
+
 : > "$RUN/queue"; : > "$RUN/alone"; : > "$RUN/results.tsv"
 while IFS=$'\t' read -r name setup; do
   [ -z "$ONLY_THESE" ] || [[ ",$ONLY_THESE," == *",$name,"* ]] || continue
@@ -45,8 +51,7 @@ one() {   # LANE NAME
   RUN_ONLY=$2 RUN_DIR=$dir E2E_NAME=$BASE_NAME-l$1 E2E_PORT=$((BASE_PORT + 10 * $1)) \
     nice -n 10 "$HERE/run_all.sh" >"$RUN/$2.out" 2>&1
   line=$(grep -P "^(PASS|FAIL|SKIP)\t$2\t" "$dir/results.tsv" 2>/dev/null | tail -n 1)
-  # Once more, alone: another lane's container that comes or goes makes Chromium drop its requests
-  # ("network changed", "Failed to fetch"), and a page is slower beside others. The first run is
+  # Once more, alone: a page is slower beside others. The first run is
   # kept in NAME.beside and the result says it, so a script that needs quiet is seen
   if [ "$1" != 0 ] && [[ "$line" == FAIL* ]]; then
     mv "$dir" "$dir.beside"; mv "$RUN/$2.out" "$RUN/$2.beside.out"; echo "$2" >> "$RUN/alone"

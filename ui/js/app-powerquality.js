@@ -156,7 +156,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     <span style="margin-left:auto;color:var(--text-secondary);font-size:12px;">${this._pqDur(ev.duration_ms)}</span>
                 </div>
                 <div style="font-size:12px;color:var(--text-secondary);padding-left:15px;">
-                    ${causes}${chans ? ` · ${this._esc(chans)}` : ''}${ev.vmin != null ? ` · min ${Number(ev.vmin).toFixed(1)}` : ''}
+                    ${causes}${chans ? ` · ${this._esc(chans)}` : ''}${ev.vmin != null ? ` · min ${this._fixed(ev.vmin, 1)}` : ''}
                 </div>
             </div>`;
         });
@@ -171,8 +171,8 @@ Object.assign(JanitzaMonitor.prototype, {
     _pqDur(ms) {
         if (ms == null) return '';
         if (ms < 1000) return `${ms.toFixed(0)} ms`;
-        if (ms < 60000) return `${(ms / 1000).toFixed(1)} s`;
-        return `${(ms / 60000).toFixed(1)} min`;
+        if (ms < 60000) return `${this._fixed(ms / 1000, 1)} s`;
+        return `${this._fixed(ms / 60000, 1)} min`;
     },
 
     _pqCauseLabel(cause) {
@@ -205,7 +205,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <span style="width:6px;height:6px;border-radius:50%;background:${sev.color};"></span>
                 ${this._pqCauseLabel(c.cause)}${ch}</span>`;
         }).join(' ');
-        const num = (v, dec = 1) => v == null ? '—' : Number(v).toFixed(dec);
+        const num = (v, dec = 1) => v == null ? '—' : this._fixed(v, dec);
         const stat = (label, val) => `<span style="color:var(--text-secondary);">${label}</span> <b style="font-variant-numeric:tabular-nums;">${val}</b>`;
         el.innerHTML = `
             <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">

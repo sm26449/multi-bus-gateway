@@ -88,7 +88,7 @@ def launch(ctx, request: Optional[Request], body: Dict[str, Any], conn: Optional
 def started(job: bus_scan.ScanJob) -> Dict[str, Any]:
     v = job.view()
     return {k: v[k] for k in ("job", "state", "mode", "transport", "where", "bus", "shared_with", "total",
-                              "warnings", "slow") if k in v} | \
+                              "warnings", "warning_codes", "slow") if k in v} | \
         {k: v[k] for k in ("shared_line", "confirm_open", "from", "to", "timeout", "fc43", "seconds") if k in v}
 
 
@@ -117,7 +117,7 @@ def build(ctx) -> APIRouter:
         """{state: running|cancelling|done|cancelled|failed, done, total,
         found: [{unit_id, answer, fc43, sunspec, matches, suggested,
         suggested_name, device}] (listen: [{unit_id, asked, answered,
-        pattern, every_s, device}], heard), budget, warnings, error}."""
+        pattern, every_s, device}], heard), budget, warnings, warning_codes, error}."""
         s = bus_scan.get(job)
         if s is None:
             raise HTTPException(status_code=404, detail="no such scan (finished ones are kept 10 minutes)")

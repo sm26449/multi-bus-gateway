@@ -1051,7 +1051,7 @@ Object.assign(JanitzaMonitor.prototype, {
         // Update range
         const rangeEl = card.querySelector('.chart-range');
         if (rangeEl) {
-            rangeEl.innerHTML = [minVal, maxVal].map(v => `<span>${this._esc(word(v) ?? v.toFixed(1))}</span>`).join(' ');
+            rangeEl.innerHTML = [minVal, maxVal].map(v => `<span>${this._esc(word(v) ?? this._fmtNum(v, 2))}</span>`).join(' ');
         }
     },
 
@@ -1067,8 +1067,8 @@ Object.assign(JanitzaMonitor.prototype, {
                 <path class="chart-line" d="${pathD}" />
             </svg>
             <div class="chart-range">
-                <span>${this._esc(word(minVal) ?? minVal.toFixed(1))}</span>
-                <span>${this._esc(word(maxVal) ?? maxVal.toFixed(1))}</span>
+                <span>${this._esc(word(minVal) ?? this._fmtNum(minVal, 2))}</span>
+                <span>${this._esc(word(maxVal) ?? this._fmtNum(maxVal, 2))}</span>
             </div>
         `;
     },
@@ -1192,8 +1192,8 @@ Object.assign(JanitzaMonitor.prototype, {
                     <path class="chart-line" d="${pathD}" />
                 </svg>
                 <div class="chart-range">
-                    <span>${word(minVal) != null ? this._esc(word(minVal)) : typeof fmtMin.value === 'number' ? fmtMin.value.toFixed(fmtMin.decimals) : minVal.toFixed(1)} ${fmtMin.unit !== reg.unit ? fmtMin.unit : ''}</span>
-                    <span>${word(maxVal) != null ? this._esc(word(maxVal)) : typeof fmtMax.value === 'number' ? fmtMax.value.toFixed(fmtMax.decimals) : maxVal.toFixed(1)} ${fmtMax.unit !== reg.unit ? fmtMax.unit : ''}</span>
+                    <span>${word(minVal) != null ? this._esc(word(minVal)) : typeof fmtMin.value === 'number' ? this._fmtNum(fmtMin.value, fmtMin.decimals, fmtMin.keep) : this._fmtNum(minVal, 2)} ${fmtMin.unit !== reg.unit ? fmtMin.unit : ''}</span>
+                    <span>${word(maxVal) != null ? this._esc(word(maxVal)) : typeof fmtMax.value === 'number' ? this._fmtNum(fmtMax.value, fmtMax.decimals, fmtMax.keep) : this._fmtNum(maxVal, 2)} ${fmtMax.unit !== reg.unit ? fmtMax.unit : ''}</span>
                 </div>
             </div>
         `;

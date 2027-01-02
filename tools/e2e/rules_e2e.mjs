@@ -69,6 +69,13 @@ try {
   const words = await ruleText(page, 'ov-test', 'logic');
   check('the page names the target and the steps', words.includes(dev.name) && /Warning/.test(words), words.slice(0, 400));
   await openRule(page, 'ov-test');
+  // no login and no key on this gateway: nothing could be armed, and the page says so beside the button
+  const armBtn = card.locator('.header-actions > button:has-text("Arm")');
+  check('without a login or a key Arm is off, with the reason', await armBtn.isDisabled()
+        && /cannot be armed now.*login or an API key/i.test(await card.locator('.rp-shut').innerText()));
+  // from here as somebody who has one: the server still decides
+  await page.evaluate(() => { app._cmdNoCredential = () => ''; });
+  await openRulesList(page); await openRule(page, 'ov-test');
   // arming asks for a confirmation that names the target
   dlg.answers.push(false);
   await card.locator('.header-actions > button:has-text("Arm")').click(); await page.waitForTimeout(500);

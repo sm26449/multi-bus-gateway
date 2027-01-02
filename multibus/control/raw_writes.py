@@ -23,9 +23,9 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from multibus.control.command_dispatch import DEFAULT_MAX_AGE_S, Job as _CmdJob
-from multibus.control.command_transport import writes_elsewhere
+from multibus.control.command_transport import check_lease_wire, lease_wire, writes_elsewhere
 from multibus.control.lanes import BusBusy as _BusBusy
-from multibus.control.write_lease import revert_budget_s as write_lease_budget_s
+from multibus.control.write_lease import LeaseNotKept, revert_budget_s as write_lease_budget_s
 from multibus.core.config import NETWORK_PROTOCOLS, SERIAL_PROTOCOLS
 from multibus.core.config.models import writing_source
 
@@ -186,7 +186,19 @@ class RawWriteExecutor:
                 return 409, {**base, 'status': 'error', 'reason': f"device {dev_id} is not running — nothing written",
                              'ts': round(time.time(), 3)}
             cur_cfg = cur_cfg or ctx['dev']
-            stamp = None
+            stamp = token = None
+            lease_ms = int(ctx.get('lease_ms') or 0) if via == 'api' else 0
+
+            def _arm(margin_s: float = 0.0) -> tuple:
+                """The dead-man of this register; with a margin it is provisional."""
+                wire = lease_wire(c)
+                return _lease_mgr.arm(dev_id, rtype, address, int(lease_ms + margin_s * 1000),
+                                      _make_lease_revert(dev_id, rtype, address, data_type, scale, ctx.get('safe'),
+                                                         off=offset, wire=wire),
+                                      meta={'device': dev_id, 'register_type': rtype, 'address': address,
+                                            'data_type': data_type, 'scale': scale, 'offset': offset,
+                                            'safe_value': ctx.get('safe'), 'lease_ms': lease_ms, 'wire': wire},
+                                      provisional=margin_s > 0)
             try:
                 with _bus_lock(_cmd_lock_for(c, cur_cfg), ctx.get('deadline')):
                     if is_revert and ctx.get('is_current') is not None and not ctx['is_current']():
@@ -254,15 +266,29 @@ class RawWriteExecutor:
                     # the driver a command writes through, not the first one that has the method (WRITE-SRC-3)
                     drv = _modbus_driver_of(c)
                     drv = drv if callable(getattr(drv, 'write_value', None)) else c
-                    ok, err, words = drv.write_value(address, rtype, data_type, value, scale=scale, offset=offset,
-                                                     prefer_fc6=bool(ctx.get('prefer_fc6')))
+                    if lease_ms > 0 and registry.still_as(ctx['dev']):
+                        # on disk before the frame, as a command's (QA-M1): a process that dies after it
+                        # leaves the value for ever. The safe value itself goes out whatever the disk says
+                        try:
+                            token = _arm(margin_s=_raw_exec_timeout(c) + 30.0)
+                        except LeaseNotKept as e:
+                            if value != ctx.get('safe'):
+                                return 503, {**base, 'status': 'rejected', 'ts': round(time.time(), 3),
+                                             'reason': f"{e} — nothing written"}
+                    try:
+                        ok, err, words = drv.write_value(address, rtype, data_type, value, scale=scale, offset=offset,
+                                                         prefer_fc6=bool(ctx.get('prefer_fc6')))
+                    except Exception:
+                        if token is not None:            # nobody knows what the device took: its time runs
+                            _arm()
+                        raise
                     # a unit read by several ways writes through its Modbus source, not its first one
                     unanswered = not ok and getattr(getattr(_modbus_driver_of(c) or c, 'connection', None),
                                                     'last_write_unsure', False) is True
                     read_back, verified, rb_why = None, None, None
-                    # a return to safe that someone waits for (a device going away, a
-                    # shutdown) is read back too: "written" is not yet "holds it"
-                    if ok and (not is_revert or ctx.get('deadline') is not None):
+                    # a return to safe is read back too, whoever waits for it: "written" is not yet "holds
+                    # it" (LEASE-END-1). One read for each try, and a mismatch is tried more and more seldom
+                    if ok:
                         try:
                             raw_back = drv.read_register(address, data_type, rtype)
                             if raw_back is None:
@@ -328,24 +354,22 @@ class RawWriteExecutor:
             except Exception:  # noqa: BLE001
                 pass
             unsure = not ok and unanswered
+            if token is not None and not ok and not unsure:
+                _lease_mgr.withdraw(token)                    # certain: nothing went out
             if not ok and not (unsure and via == 'api' and int(ctx.get('lease_ms') or 0) > 0):
                 return 502, {**base, 'status': 'error', 'reason': f"write failed: {err}", **({'maybe_applied': True} if unsure else {}),
                              'words': list(words) if words else None, 'ts': round(time.time(), 3)}
             armed = False
             if via == 'api':
                 # the dead-man of this register: armed / renewed, or cancelled
-                lease_ms = int(ctx.get('lease_ms') or 0)
                 if lease_ms > 0 and not registry.still_as(ctx['dev']):
                     # a forced change overtook this write (ADR-0062 D6)
+                    if token is not None:
+                        _lease_mgr.withdraw(token, restore=False)
                     logger.error("MODBUS WRITE %s %s@%s: no lease — the device was removed or changed while it was "
                                  "written; set it by hand", dev_id, rtype, address)
                 elif lease_ms > 0:
-                    _lease_mgr.arm(dev_id, rtype, address, lease_ms,
-                                   _make_lease_revert(dev_id, rtype, address, data_type, scale, ctx.get('safe'),
-                                                      off=offset),
-                                   meta={'device': dev_id, 'register_type': rtype, 'address': address,
-                                         'data_type': data_type, 'scale': scale, 'offset': offset,
-                                         'safe_value': ctx.get('safe'), 'lease_ms': lease_ms})
+                    _arm()
                     armed = True
                 else:
                     _lease_mgr.clear(dev_id, rtype, address)
@@ -400,14 +424,14 @@ class RawWriteExecutor:
             left = write_lease_budget_s()
             return None if left is None else time.monotonic() + left
 
-        def _make_lease_revert(dev, rt, addr, dt, sc, sv, off=0.0):
+        def _make_lease_revert(dev, rt, addr, dt, sc, sv, off=0.0, wire=''):
             """Build the dead-man revert: resolve the *current* device client at
             revert time (surviving device restarts) and write the safe value. Used by
             both the live write path and boot recovery, so they behave identically.
             A lane `revert` job (ADR-0022 D8): the head of its lane, never
             superseded, `is_current()` asked again under the bus lock (RD-4). A
             clean shutdown's revert waits only within its budget (RC-5, review
-            HIGH 1)."""
+            HIGH 1). ``wire``: the equipment it was taken on, as its record says."""
             def _revert(is_current):
                 # Re-check right before the (blocking) write: if the lease was renewed
                 # while we waited, abort so we don't clobber the fresh setpoint.
@@ -418,6 +442,7 @@ class RawWriteExecutor:
                     # device gone/restarting — raise so the dead-man retries instead
                     # of silently dropping the lease with a live setpoint
                     raise RuntimeError(f"device {dev} not running; cannot revert to safe")
+                check_lease_wire(wire, c, dev)
                 ctx = {'dev': _c, 'rtype': rt, 'address': int(addr), 'data_type': dt, 'scale': float(sc),
                        'offset': float(off or 0.0), 'value': sv, 'via': 'lease-revert', 'who': 'lease', 'ip': '-',
                        'is_revert': True, 'is_current': is_current, 'deadline': _budget_deadline()}

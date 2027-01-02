@@ -162,7 +162,7 @@ Object.assign(JanitzaMonitor.prototype, {
         // the template says what this installation's top line is (a battery
         // bank: power with its sign, SOC, energy, status, alarms)
         if ((p.headline_items || []).length) {
-            return p.headline_items.map(i => big(this._esc(this._labelWord(i.label, i.field)), i.value, i.unit || '', i.hint)).join('');
+            return p.headline_items.map(i => big(this._esc(this._labelWord(i.label, i.field)), i.value, i.unit || '', this._saidText(i.hint))).join('');
         }
         const site = h.energy_today != null || h.autonomy != null || h.self_consumption != null;
         return big(t('endpoints.head.now', 'Producing now'), h.power_now, 'W')
@@ -182,7 +182,7 @@ Object.assign(JanitzaMonitor.prototype, {
                         rtu_tap: 'Modbus RTU tap (listen-only)' };
         return `<div style="color:var(--text-secondary);font-size:12px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px;">${t('endpoints.readVia', 'Read via')}</div>`
             + rows.map(r => {
-                const where = r.protocol === 'http' ? '' : ` ${this._esc(r.address || '')}`;
+                const where = r.protocol === 'http' ? '' : ` ${this._esc(this._addrSaid(r))}`;
                 const bits = [
                     `${proto[r.protocol] || this._esc(r.protocol)}${where}`,
                     r.interval_s != null ? `${t('endpoints.every', 'every')} ${r.interval_s} s` : null,
@@ -247,7 +247,7 @@ Object.assign(JanitzaMonitor.prototype, {
             `<span class="dev-chip" title="${t('endpoints.bus.lanesHint',
                 'Sockets open to this master. More is not always faster: one that serializes internally gains nothing and loses client slots. Measure it with scripts/calibrate_endpoint.py.')}">${lanes} ${lanes === 1
                 ? t('endpoints.bus.lane', 'connection') : t('endpoints.bus.lanes', 'connections')}</span>`,
-            `<span class="dev-chip">${t('endpoints.bus.tx', 'per read')} ${b.tx_p50_s.toFixed(2)}s <span style="color:var(--text-secondary);">p95 ${b.tx_p95_s.toFixed(2)}s</span></span>`,
+            `<span class="dev-chip">${t('endpoints.bus.tx', 'per read')} ${this._fixed(b.tx_p50_s, 2)}s <span style="color:var(--text-secondary);">p95 ${this._fixed(b.tx_p95_s, 2)}s</span></span>`,
         ];
         if (b.reads_per_sweep) {
             bits.push(`<span class="dev-chip">${b.reads_per_sweep} ${t('endpoints.bus.reads', 'reads/sweep')}</span>`);
@@ -867,11 +867,18 @@ Object.assign(JanitzaMonitor.prototype, {
                     || (p.allowed.every(v => v === 0 || v === 1) ? { 0: 'Off', 1: 'On' } : null);
                 // the choices say it now: "Mode (0 Auto, 1 Cool)" is "Mode"
                 if (!all(legend)) continue;
-                p.said = p.said.replace(/\(\s*\d+\s+[^()]*\)|(?:,?\s*\d+\s+[^\d,()][^,()]*)+/, '').trim();
+                p.said = this._legendCut(p.said);
                 if (!p.said) { p.said = cmd.label || name; p.saidOf = cmd.name; }
             }
         }
         return cmds;
+    },
+
+    // a label without its legend. Only a list of values is one ("0 Auto, 1 Cool"), alone in its
+    // brackets or the whole label; "Current (under 6 A = pause)" is a name
+    _legendCut(s) {
+        const list = '\\d+\\s+[^\\d,()][^,()]*(?:,\\s*\\d+\\s+[^\\d,()][^,()]*)+';
+        return String(s || '').replace(new RegExp(`\\(\\s*${list}\\)|^\\s*${list}$`), '').trim();
     },
 
     // a parameter's name, in the page's language when it is its template's
@@ -1463,16 +1470,16 @@ Object.assign(JanitzaMonitor.prototype, {
     _endpointValue(v, unit) {
         if (typeof v !== 'number') return this._esc(this._valueWord(v));
         if (unit === 'W' || unit === 'VA' || unit === 'var') {
-            if (Math.abs(v) >= 1000) return `${(v / 1000).toFixed(2)} k${unit}`;
+            if (Math.abs(v) >= 1000) return `${this._fixed(v / 1000, 2)} k${unit}`;
         }
         if (unit === 'Wh') {
-            if (Math.abs(v) >= 1e6) return `${(v / 1e6).toFixed(3)} MWh`;
-            if (Math.abs(v) >= 1000) return `${(v / 1000).toFixed(2)} kWh`;
+            if (Math.abs(v) >= 1e6) return `${this._fixed(v / 1e6, 3)} MWh`;
+            if (Math.abs(v) >= 1000) return `${this._fixed(v / 1000, 2)} kWh`;
         }
         // a percentage or a temperature reads to one decimal, a voltage to two
         const nd = (unit === '%' || unit === '°C') ? 1 : unit === 'V' ? 2 : null;
-        const r = nd != null ? v.toFixed(nd)
-            : Math.abs(v) >= 100 ? v.toFixed(1) : v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '');
+        const r = nd != null ? this._fixed(v, nd)
+            : Math.abs(v) >= 100 ? this._fixed(v, 1) : this._fixed(v, 0, 3);
         return unit ? `${r} ${this._esc(unit)}` : r;
     },
 

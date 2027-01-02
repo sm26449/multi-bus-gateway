@@ -294,6 +294,7 @@ def test_a_one_sample_jump_is_held_and_never_reaches_the_fast_step():
     st = RuleState(_rule(mode='armed', signal_valid={'min': 100, 'max': 350, 'max_step': 10}))
     _run(st, [246.0] * 3)
     assert st.state == 'normal'
+    st.evaluate(98.0, 246.0, 0.5)
     d = st.evaluate(100.0, 273.0, 0.5)                   # the artefact (past the rate limit of the normal want)
     assert d.action == 'ignored' and 'implausible jump +27' in d.reason and st.state == 'normal' and st.guarded == 1
     d = st.evaluate(102.0, 273.0, 2.5)                   # same sample, next tick: still held
@@ -305,6 +306,7 @@ def test_a_one_sample_jump_is_held_and_never_reaches_the_fast_step():
 def test_a_real_jump_is_confirmed_by_the_second_sample_and_acts_at_once():
     st = RuleState(_rule(mode='armed', signal_valid={'max_step': 10}))
     _run(st, [246.0] * 3)
+    st.evaluate(98.0, 246.0, 0.5)
     assert st.evaluate(100.0, 258.0, 0.5).action == 'ignored'       # held one poll
     d = st.evaluate(105.0, 258.4, 0.5)                              # confirmed: fast step, no debounce
     assert d.action == 'run' and d.state == 'Emergency' and d.want['value'] == 50

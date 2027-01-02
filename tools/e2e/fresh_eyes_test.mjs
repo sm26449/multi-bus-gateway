@@ -91,7 +91,7 @@ await guard('FE-06', async () => {
     params: { revert_s: 300 }, safe_params: { value: 100, revert_s: 0 }, target: { endpoint: 'pv', group: 'inverters', command: 'power_limit' }, live: { units: { 'pv-u1': { actual: null }, 'pv-u2': { actual: 100 } } }, ...o });
   const a = app('en'), say = (o, c = cmd) => a._ruleIfLost(rule(o), c);
   check('FE-06: hold, the device timer, and who was not read back', /30 s: it keeps asking for its last value/.test(say({})) && /300 s after the last write/.test(say({})) && /\(pv-u1\)/.test(say({})), say({}));
-  check('FE-06: the safe values and a fixed value are named', /safe values \(value 100, revert_s 0\)/.test(say({ on_stale: 'safe' })) && /asks for 80\./.test(say({ on_stale: 80 })), say({ on_stale: 'safe' }));
+  check('FE-06: the safe values and a fixed value are named', /safe values \(value 100, device timer off\)/.test(say({ on_stale: 'safe' })) && /asks for 80\./.test(say({ on_stale: 80 })), say({ on_stale: 'safe' }));
   check('FE-06: a timer the rule does not set is the command\'s own', /600 s after/.test(say({ params: {} })), say({ params: {} }));
   check('FE-06: a timer switched off is said', /timer is off/.test(say({ params: { revert_s: 0 } })));
   check('FE-06: a command without one says it has none', /sets no timer/.test(say({}, { name: 'x', params: { value: {} } })));

@@ -15,7 +15,7 @@ const read = p => readFileSync(new URL(p, UI), 'utf8');
 const DICT = { en: JSON.parse(read('languages/en.json')), ro: JSON.parse(read('languages/ro.json')) };
 const strip = { innerHTML: '', style: {}, classList: { toggle() {}, add() {}, remove() {} } };
 const ctx = {
-  console, Intl, localStorage: { getItem: () => null, setItem() {} },
+  console, Intl, performance, localStorage: { getItem: () => null, setItem() {} },
   document: { getElementById: () => null, body: { classList: { contains: () => false } }, documentElement: { setAttribute() {} } },
   getComputedStyle: () => ({ getPropertyValue: () => '' }),
 };
@@ -47,7 +47,11 @@ guard('words', () => {
   check('without a release it is otherwise', a._ruleDoes(rule({ release: '' })).split('\n')[1], 'Otherwise: 25 °C');
   check('the wait of a stop is said', a._ruleDoes(rule({ keep_on_while: 'pump.defrost == 1', timing: { keep_on_max_s: 3600 } })).split('\n')[2], 'A stop waits while pump.defrost == 1, 3600 s at most');
   check('an on/off command says on and off', [0, 1, 2].map(v => a._ruleVal({ asks: { allowed: [0, 1] } }, v)), ['off', 'on', '2']);
-  check('the other parameters stay beside the value', a._ruleAsks(r, { value: 44, revert_s: 60 }), '44 °C (revert_s 60)');
+  check('the other parameters stay beside the value', a._ruleAsks(r, { value: 44, revert_s: 60 }), '44 °C (device timer 1 min)');
+  check('a timer or a ramp that is off is not said, one that is set is, in words',
+    [{ value: 44, revert_s: 0, ramp_s: 0 }, { value: 44, ramp_s: 10 }, { revert_s: 0 }].map(w => a._ruleAsks(r, w)), ['44 °C', '44 °C (ramp 10 s)', 'device timer off']);
+  check('the engine\'s list of what it asks is said the same way', ['false: want revert_s 0, ramp_s 0, value 25', 'would adjust — true: want revert_s 600, value 44', 'true: want ramp_s 10, value 44.5'].map(s => ro._ruleWhy(s, r)),
+    ['în repaus: cere 25 °C', 'dacă ar fi armată: în acțiune: cere 44 °C (temporizator în dispozitiv 10 min)', 'în acțiune: cere 44.5 °C (rampă 10 s)']);
   check('a command that is not known shows what is sent', a._ruleAsks({}, { value: 44 }), 'value 44');
   const why = s => ro._ruleWhy(s, r);
   check('the engine\'s reasons in the page\'s language', [
@@ -80,14 +84,14 @@ await guardA('arm', async () => {
 
 await guardA('force', async () => {
   const a = app('en'); let asked, sent;
-  a._rules = [rule({ live: { units: { u1: { actual: 25 }, u2: { actual: null } } } })];
+  a._rules = [rule({ live: { units: { u1: { actual: 25, actual_age_s: 120 }, u2: { actual: null } } } })];
   a.askValues = async o => { asked = o; await o.submit({ value: 40, minutes: 5 }); return null; };
-  a._ruleSend = async (url, body) => { sent = body; };
+  a._ruleOp = async (url, body) => { sent = body; };
   await a.openRuleForce('heat');
   const f = asked.fields[0];
   check('a forced value has its unit and bounds', [f.unit, f.min, f.max, f.required !== false], ['°C', 20, 55, true]);
-  check('every unit it writes to is named with what it holds', asked.details, ['It writes to pump · water (Water temperature)', 'u1 holds now: 25 °C', 'u2 holds now: —']);
-  check('what is sent', sent, { value: 40, seconds: 300 });
+  check('every unit it writes to is named with what it holds', asked.details.map(d => (typeof d === 'function' ? d() : d)), ['It writes to pump · water (Water temperature)', 'u1: last read 25 °C, 2 min ago', 'u2: what it holds is not known', 'No ceiling is set: the value goes out as typed.']);
+  check('what is sent', sent, { value: 40, seconds: 300, ceiling: null });
 });
 
 await guardA('save', async () => {

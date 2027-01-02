@@ -747,7 +747,7 @@ Object.assign(JanitzaMonitor.prototype, {
             if (!rows.length) return;
             box.innerHTML = `<h4>${this._esc(this.t('devices.pollGroups', 'Poll-group intervals (seconds)'))}</h4>
                 <dl class="setup-dl">${rows.map(([name, g]) => `<div class="setup-row"><dt>${this._esc(name)}</dt>
-                    <dd>${this._esc(g.interval)} s${g.description ? ` <span class="field-hint">${this._esc(g.description)}</span>` : ''}</dd></div>`).join('')}</dl>`;
+                    <dd>${this._esc(g.interval)} s${g.description ? ` <span class="field-hint">${this._esc(this._saidText(g.description))}</span>` : ''}</dd></div>`).join('')}</dl>`;
         } catch (e) { /* the intervals are a convenience here */ }
     },
 

@@ -34,7 +34,7 @@ def test_device_state_is_loaded_before_every_page_that_uses_it():
 def test_every_state_has_its_word_in_both_languages():
     src = (JS / "device-state.js").read_text(encoding="utf-8")
     states = re.findall(r"^\s{8}(\w+):\s+\{ level:", src, re.M)
-    assert "down" in states and "partial" in states and len(states) == 11, states
+    assert "down" in states and "partial" in states and len(states) == 12, states
     for lang in ("en", "ro"):
         d = json.loads((ROOT / "ui" / "languages" / f"{lang}.json").read_text(encoding="utf-8"))
         missing = [s for s in states if not d.get(f"state.{s}")]

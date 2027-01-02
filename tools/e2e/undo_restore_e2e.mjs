@@ -203,6 +203,14 @@ try {
   await page.waitForTimeout(400);
   check('D: Esc closes it', await page.locator('#restoreModal.active').count() === 0);
   check('D: the focus back on the ⋯ it was opened from', await page.evaluate(() => document.activeElement?.dataset.devMenu === 'em2'));
+  // the list is drawn again whenever its answer comes: before or after Esc, the keyboard keeps its place
+  await page.locator('[data-dev-menu="em2"]').focus();
+  await page.evaluate(() => window.app.renderDevicesList());
+  check('D: and it stays there when the list is drawn again', await page.evaluate(() => document.activeElement?.dataset.devMenu === 'em2' && document.activeElement.isConnected));
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#devMenu-list-em2:not([hidden])');
+  await page.evaluate(() => window.app.renderDevicesList());
+  check('D: with the menu open too: its ⋯ has it', await page.evaluate(() => document.activeElement?.dataset.devMenu === 'em2'));
   check('D: the list shows the restored device', await page.locator('#devicesList .device-row[data-f="ur-b"]').count() === 1);
 
   // ── E · from a device page ──────────────────────────────────────────────

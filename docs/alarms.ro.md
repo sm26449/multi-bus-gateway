@@ -11,7 +11,7 @@ alertelor e oprită. Pornește-o în **Sistem → Setări → Alerte** și dă-l
 ajungă: un topic MQTT sau o adresă web.
 
 Sunt două niveluri, eroare și avertisment. În tabele, … ține locul unui nume sau al unui
-număr. Textele alarmelor sunt în engleză în ambele limbi ale interfeței.
+număr. Textele alarmelor sunt în engleză în ambele limbi ale interfeței, în afară de cele despre ordinul distribuitorului.
 
 ## Dispozitive
 

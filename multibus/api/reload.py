@@ -11,8 +11,10 @@ are an explicit keyword constructor. Layer-clean intermediate in the api layer.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
+import json
 import logging
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
@@ -26,7 +28,7 @@ logger = logging.getLogger("multibus.api")  # preserve caplog logger name
 class ReloadService:
     """The config reload / restore tail (ADR-0038 service, api-layer for now)."""
 
-    def __init__(self, *, config, app, attributes, audit_log, auth_state, event_log, modbus_client, _pub, template_registry, _publish_attribute_meta, _reload_state, _safe):
+    def __init__(self, *, config, app, attributes, audit_log, auth_state, event_log, modbus_client, _pub, template_registry, _publish_attribute_meta, _reload_state, _safe, _built_sig):
         def _dangling_after_restore(what: str) -> List[Dict]:
             """An import or a restore replaces the configuration as one set, so it
             is not refused for what it leaves out — but the references it makes
@@ -59,6 +61,42 @@ class ReloadService:
                     getattr(u, "viewer_password", "") or "",
                     getattr(u, "operator_username", "") or "",
                     getattr(u, "operator_password", "") or "")
+
+        # ── who still reads the way it did before a restore (F20) ────────────────
+        # A kept device goes on with the client it was started with (ADR-0042). Which those are is
+        # said by name, until a restart: {id: (the client, what it was started to read)}
+        _old: Dict[str, tuple] = {}
+
+        def _reads(cfg) -> Optional[str]:
+            """What a device's client is built from: its connection, its sources, its measurements."""
+            other = tuple(f.name for f in dataclasses.fields(cfg) if f.name not in (
+                'id', 'enabled', 'template', 'protocol', 'connection', 'sources', 'serial', 'http', 'mqtt_in'))
+            try:
+                regs = [dataclasses.asdict(r) for r in config.unit_registers(cfg)]
+            except Exception:  # noqa: BLE001 — a file that cannot be read: judged by the rest
+                regs = []
+            return (_built_sig([cfg], other) or '') + json.dumps(regs, sort_keys=True, default=str)
+
+        def _started_with() -> Dict[str, tuple]:
+            """Asked before the files are replaced: what runs now, and what it was started to read."""
+            reg = getattr(app.state, "registry", None)
+            return {c.id: _old[c.id] if c.id in _old and _old[c.id][0] is cl else (cl, _reads(c))
+                    for c, cl in (reg.pairs() if reg is not None else []) if cl is not None and not c.primary}
+
+        def _keep_old(before: Dict[str, tuple]) -> List[Dict[str, str]]:
+            """Asked after the reload: of ``before``, those that run on and read something else now."""
+            reg = app.state.registry
+            _old.clear()
+            for did, (client, was) in before.items():
+                _i, cfg, now = reg.find(did)
+                if now is client and _reads(cfg) != was:
+                    _old[did] = (client, was)
+            return _on_old_settings()
+
+        def _on_old_settings() -> List[Dict[str, str]]:
+            reg = getattr(app.state, "registry", None)
+            found = [(did, client, *reg.find(did)[1:]) for did, (client, _w) in list(_old.items())] if _old and reg is not None else []
+            return [{"id": did, "name": cfg.name or did} for did, client, cfg, now in found if cfg is not None and now is client]
 
         def _reload_from_disk(apply: bool = True, restore_identity: bool = False) -> bool:
             """Reload config + registries from disk and hot-apply — the shared tail
@@ -269,4 +307,7 @@ class ReloadService:
         # --- public surface -------------------------------------------------
         self.dangling_after_restore = _dangling_after_restore
         self.reload_from_disk = _reload_from_disk
+        self.started_with = _started_with
+        self.keep_old = _keep_old
+        self.on_old_settings = _on_old_settings
         self.reissued_response = _reissued_response

@@ -403,7 +403,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     <input type="text" inputmode="decimal" class="input input-sm ddv-pg" id="ddvPg-${this._esc(name)}" data-group="${this._esc(name)}"
                         value="${this._esc(ed.draft.cur[`polling.poll_groups.${name}`] ?? '')}"${this._deIn(`polling.poll_groups.${name}`, 'num')}
                         aria-describedby="ddvPgHint-${this._esc(name)}">
-                    <span class="field-hint" id="ddvPgHint-${this._esc(name)}">${this._esc([g.description, t('devedit.pgStored', 'stored: {s} s', { s: g.interval })].filter(Boolean).join(' · '))}</span>
+                    <span class="field-hint" id="ddvPgHint-${this._esc(name)}">${this._esc([this._saidText(g.description), t('devedit.pgStored', 'stored: {s} s', { s: g.interval })].filter(Boolean).join(' · '))}</span>
                 </div>`).join('')}</fieldset>`
             : `<p class="field-hint">${this._esc(t('devices.noPollGroups', 'No poll groups.'))}</p>`;
         return `${this._deIntro(comp ? t('devedit.intro.pollingComp', 'Whether it is read. It is read through its device\'s connection, at its device\'s rhythm.')

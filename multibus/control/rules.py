@@ -22,7 +22,7 @@ import re
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from multibus.core import clock
 
@@ -322,6 +322,7 @@ STEP_DOWN_HOLD_MAX_S = 3600.0
 URGENT_RETRIES_MAX = 5
 URGENT_RETRY_GAP_S = 5.0          # a resend of an urgent want, at the earliest
 KEEP_ON_MAX_S = 1200.0             # keep_on_while without its own limit (ADR-0086)
+PROVE_WAIT_S = 30.0                # a value read back waits this long for the rest of its command to be read
 KEEP_GRACE_S = 30.0                # a condition that did not hold for this long is over
 HOLD_TAG = 'quickhold:'          # a pause a switch asked for: it has no lease, and ends at its time (ADR-0082)
 # a channel's pace that keeps a rule's drift from being corrected longer than
@@ -724,7 +725,10 @@ def current_entry(entries: List[Dict[str, Any]], now: datetime) -> Optional[Dict
                 continue
             h, m = divmod(int(round(e['_h'] * 60)), 60)
             at = day.replace(hour=h, minute=m, second=0, microsecond=0)
-            if at <= now and (best_at is None or at > best_at):
+            # reached by the clock on the wall, or by the time that passed: in the hour the clock repeats in
+            # autumn, what was reached once stays reached
+            reached = at <= now or at.replace(fold=0).timestamp() <= now.timestamp()
+            if reached and (best_at is None or at > best_at):
                 best, best_at = e, at
         if best is not None:
             break                                    # any entry further back is older
@@ -856,6 +860,8 @@ class RuleState:
         self._accepted: Optional[float] = None
         self._suspect: Optional[float] = None
         self._suspect_reason: str = ''
+        self._accepted_in: Dict[str, Tuple[Any, Optional[float]]] = {}     # the inputs of each, for `_guard`
+        self._suspect_in: Dict[str, Tuple[Any, Optional[float]]] = {}
         self._sample_ts: Optional[float] = None
         self._deb_sample_ts: Optional[float] = None      # the sample the debounce last counted
         self.guarded: int = 0                            # samples held by the guard
@@ -895,10 +901,14 @@ class RuleState:
         # what it was found at (until this rule writes), and what is still to be done
         self.channel: Optional[Any] = None
         self.after_hold: bool = False
+        self._was_paused: bool = False                 # by anybody, at the last evaluation
         self._found_on: Optional[bool] = None
         self._ask_again: bool = False
         self._switched: Optional[tuple] = None          # (on, since) by the value the switch wrote
         self.holds: Optional[Any] = None            # (want) -> False: another register of the command disagrees
+        self.proves: Optional[Any] = None           # (want) -> True: every register of the command says it is held; None: not read
+        self._unproven_since: Optional[float] = None
+        self._dated: bool = False                   # this tick's read-back has an age, also where it is not handed on
         self.yielding_to: Optional[str] = None
         # keep_on_while (ADR-0086): its answer for this tick, set by the runtime (None: not known now); whether it
         # counts as holding, since when it did not, since when a stop has waited, and whether one waits now
@@ -1112,20 +1122,24 @@ class RuleState:
         self.kept_on = True
         return f'kept on: keep_on_while holds — {int(left)} s to go at most before stopping'
 
+    def _least_run(self, now: float) -> float:
+        """Seconds of the minimum run time still to go; 0 or less: none."""
+        return self.rule.timing.min_on_s - (now - self.on_since) if self.on_since is not None else 0.0
+
     def _onoff_hold(self, now: float, actual: Any = None) -> Optional[str]:
         """Why a pending start or stop must wait for a timer, or None. ``actual``: a fresh read-back."""
         t = self.rule.timing
         if not t.onoff() and not self.rule.keep_on_while:
             return None
         was, on = self._was_on(), self._is_on(self.want)
-        if on is False and self.rule.keep_on_while and not (was and t.min_on_s and self.on_since is not None
-                                                            and now - self.on_since < t.min_on_s):
+        least = self._least_run(now) if was else 0.0
+        if on is False and self.rule.keep_on_while and not least > 0:
             # whoever started it, and also after a restart: what runs is what is asked, not what this rule sent
             return self._keep_on(now) if self._runs(actual) else None
         if on is None or was is None or on == was:
             return None
-        if not on and t.min_on_s and self.on_since is not None and now - self.on_since < t.min_on_s:
-            return f'minimum run time — {int(t.min_on_s - (now - self.on_since))} s to go before stopping'
+        if not on and least > 0:
+            return f'minimum run time — {int(least)} s to go before stopping'
         if on:
             if self._rest_until is not None and now < self._rest_until:
                 return f'resting after the maximum run time — {int(self._rest_until - now)} s to go'
@@ -1371,8 +1385,10 @@ class RuleState:
                  actual: Any = None, actual_age_s: Optional[float] = None,
                  actual_stale_s: Optional[float] = None,
                  sample_ts: Optional[float] = None,
-                 wall: Optional[float] = None) -> Decision:
-        """``now`` is the INTERVAL clock (the runtime passes monotonic, so an
+                 wall: Optional[float] = None,
+                 inputs: Optional[Dict[str, Tuple[Any, Optional[float]]]] = None) -> Decision:
+        """``inputs``: what the signal was worked out from, name → (value, its
+        own stamp), for the plausibility guard. ``now`` is the INTERVAL clock (the runtime passes monotonic, so an
         NTP/chrony step can neither freeze the rate-limit and reassert windows
         nor prematurely expire them — a jump of minutes, say);
         ``wall`` is the display/absolute clock for Decision timestamps and the
@@ -1386,11 +1402,12 @@ class RuleState:
         self._keep_track(now)
         self.last_signal = signal
         kw = dict(actual_age_s=actual_age_s, actual_stale_s=actual_stale_s)
+        self._dated = actual_age_s is not None
         self._read_new = actual is not None and self._read_after_write(now, actual_age_s) \
             and not (actual_stale_s is not None and actual_age_s is not None and actual_age_s > actual_stale_s)
         switched = self._switch_holds(now)
         if self.forced is not None:
-            d = self._forced_eval(now, signal, actual, kw, signal_age_s)
+            d = self._forced_eval(now, signal, actual, kw, signal_age_s, switched)
             if d is not None:
                 return d
         # the identity of this sample: the rule ticks faster than the signal is
@@ -1402,6 +1419,17 @@ class RuleState:
         self._sample_ts = sample_ts
         # 1. validity and staleness
         valid = self._valid(signal)
+        # 1a. plausibility: a reading that jumps more than signal_valid.max_step
+        # from the last accepted one is held until the NEXT sample confirms it
+        # (a one-sample artefact never reaches a step — not even a fast one;
+        # a real jump costs one poll interval of delay). A single
+        # Solar API reading 30 V too high on all three phases, with the grid
+        # meter at the true voltage, would put the Emergency step on.
+        # Before the staleness: a reading that is not believed does not keep
+        # the last one fresh, and the check goes on while blind (GUARD-1).
+        guard = None
+        if valid and r.kind in ('steps', 'trim') and signal_age_s is not None and signal_age_s <= r.stale_after_s:
+            guard = self._guard(_f(signal), new_sample, inputs)
         # A signal whose age is UNKNOWN (no monotonic stamp on any input —
         # e.g. a calc register fed by unstamped values) must never advance
         # last_valid_ts: "now" would make it fresh forever and freeze an
@@ -1409,11 +1437,13 @@ class RuleState:
         # docstring promises — with no stamp it goes stale after
         # stale_after_s like any dead signal (audit 2026-10-01).
         if valid and signal_age_s is not None:
-            self.last_valid_ts = now - signal_age_s
+            if guard is None:
+                self.last_valid_ts = now - signal_age_s
         elif not valid:
             self.ignored += 1
         stale = self.last_valid_ts is None or (now - self.last_valid_ts) > r.stale_after_s
-        self._cut(now, _f(signal) if r.kind == 'steps' and valid and not stale else None)
+        believed = valid and guard is None and signal_age_s is not None
+        self._cut(now, _f(signal) if r.kind == 'steps' and believed and not stale else None)
         if stale:
             # the spell is `stale_since`, not the state: a rest inside it
             # (max_on_s holds whatever the signal says — ADR-0059) leaves
@@ -1443,26 +1473,20 @@ class RuleState:
                 # on/off timers like any start (A1-01, ADR-0059)
                 self._urgent = self._stale_urgent(want)
                 self._deb_target, self._deb_count = None, 0
+                self._trim_dir, self._trim_count, self._trim_since = 0, 0, None      # its wait starts again too
                 return self._act(now, 'stale', 'signal stale — ' + why,
                                  signal, actual, changed=True, actual_age_s=actual_age_s, actual_stale_s=actual_stale_s)
             return self._act(now, 'stale', f'signal stale for {int(now - (self.stale_since or now))} s', signal, actual,
                              actual_age_s=actual_age_s, actual_stale_s=actual_stale_s)
-        if not valid:
-            return self._ignored(now, 'sample outside the valid range', signal, actual, kw)
-        self.stale_since = None
-        rested = None if switched else self._rest(now, signal, actual, dict(actual_age_s=actual_age_s, actual_stale_s=actual_stale_s))
+        if believed:
+            self.stale_since = None
+        # the maximum run time does not wait for a good reading
+        rested = None if switched else self._rest(now, signal, actual, kw)
         if rested is not None:
             return rested
-        # 1b. plausibility: a reading that jumps more than signal_valid.max_step
-        # from the last accepted one is held until the NEXT sample confirms it
-        # (a one-sample artefact never reaches a step — not even a fast one;
-        # a real jump costs one poll interval of delay). A single
-        # Solar API reading 30 V too high on all three phases, with the grid
-        # meter at the true voltage, would put the Emergency step on.
-        if r.kind in ('steps', 'trim'):
-            guard = self._guard(_f(signal), new_sample)
-            if guard is not None:
-                return self._ignored(now, guard, signal, actual, kw)
+        if not believed:
+            return self._ignored(now, 'sample outside the valid range' if not valid else guard or 'a reading without a time',
+                                 signal, actual, kw)
         # back from stale: restore the pre-stale state BEFORE computing the
         # desired — _desired's dead-band branch keeps `self.state`, and with
         # the restore after it, recovering straight into the dead band yielded
@@ -1659,8 +1683,9 @@ class RuleState:
             return self._act(now, 'hold', f'for {int(waited)}/{int(r.timing.for_s)} s towards {towards}', signal, actual)
         # no windup: one adjustment at a time, each sent (or would-be, in
         # shadow) and its rate-limit window over before the next
-        if self.pending and direction > 0 and self._kept_since is not None and self._is_on(self.want) is False:
-            # the demand came back while its stop waited (keep_on_while): the stop is taken back
+        if self.pending and direction > 0 and self._is_on(self.want) is False \
+                and (self._kept_since is not None or (self._was_on() and self._least_run(now) > 0)):
+            # the demand came back while its stop waited (keep_on_while, min_on_s): the stop is taken back (KEEP-4)
             was = self.commanded if self._is_on(self.commanded) else self._want_for({r.param: held}) if held is not None else None
             was = self._apply_clamp(was, self._wall, None)
             if was is not None and self._is_on(was):
@@ -1738,11 +1763,23 @@ class RuleState:
         self._deb_target, self._deb_count, self._trim, self._trim_count = None, 0, None, 0
         if self.state == 'forced':
             self.state = NORMAL                       # the rule decides again from here
+            if self.pending and self.want != self.commanded:
+                self.unask()
 
-    def _forced_eval(self, now: float, signal, actual, kw, age: Optional[float] = None) -> Optional[Decision]:
+    def unask(self) -> None:
+        """What a force asked for and never sent (a timer held it) ends with it: back to what was sent
+        last, and only a ceiling lower than that is still to go out (FORCE-END-1)."""
+        self.want = self._under(dict(self.commanded), self.ceiling(self._wall)) if self.commanded else None
+        self.pending, self._urgent = self.want != self.commanded, False
+
+    def _forced_eval(self, now: float, signal, actual, kw, age: Optional[float] = None,
+                     switched: bool = False) -> Optional[Decision]:
         if self._wall >= self.forced['until']:
             self._end_force()
             return None
+        rested = None if switched else self._rest(now, signal, actual, kw)
+        if rested is not None:
+            return rested                            # the longest run is the equipment's: a person's force keeps to it
         # the operator's ceiling still caps it; the motor's timers (minimum
         # stop, starts per hour) still hold a start — _act applies them
         # one whose time is up ends as without the force: on a signal that is believed (CLAMP-5)
@@ -1774,21 +1811,33 @@ class RuleState:
         new = self._trim_next(cur, v, direction)
         return self._trim_label(new, direction, abs(new - cur) > 1e-9), {r.param: new}
 
-    def _guard(self, v: Optional[float], new_sample: bool) -> Optional[str]:
+    def _guard(self, v: Optional[float], new_sample: bool,
+               inputs: Optional[Dict[str, Tuple[Any, Optional[float]]]] = None) -> Optional[str]:
         """The plausibility guard. None = the sample is accepted (or the guard is
-        off); otherwise the reason the sample is being held."""
+        off); otherwise the reason the sample is being held. With ``inputs``, the
+        next sample is one where every input that moved was read again: of three
+        phases, one may have jumped while the oldest stamp is another's."""
         ms = _f((self.rule.signal_valid or {}).get('max_step'))
         if v is None or ms is None or ms <= 0:
             return None
+        inputs = inputs or {}
+        if self._accepted is None or abs(v - self._accepted) <= ms:
+            if new_sample or self._suspect is None or inputs:
+                self._accepted, self._suspect, self._accepted_in = v, None, inputs      # plausible against the last accepted
+                return None
+            return self._suspect_reason
+        was = self._suspect_in
+        moved = [n for n, (x, _t) in inputs.items() if n in self._accepted_in and self._accepted_in[n][0] != x]
+        if moved and self._suspect is not None:
+            new_sample = all(n in was and inputs[n][1] is not None and was[n][1] is not None and inputs[n][1] > was[n][1] for n in moved)
+        elif moved:
+            new_sample = True                            # its oldest input is the same, this one is not
         if not new_sample:                               # the same reading as last tick
             return self._suspect_reason if self._suspect is not None else None
-        if self._accepted is None or abs(v - self._accepted) <= ms:
-            self._accepted, self._suspect = v, None      # plausible against the last accepted
-            return None
         if self._suspect is not None and abs(v - self._suspect) <= ms:
-            self._accepted, self._suspect = v, None      # a second sample agrees: it is real
+            self._accepted, self._suspect, self._accepted_in = v, None, inputs          # a second sample agrees: it is real
             return None
-        self._suspect = v
+        self._suspect, self._suspect_in = v, inputs
         self.guarded += 1
         self._suspect_reason = (f'implausible jump {v - self._accepted:+g} against {self._accepted:g} '
                                 f'(max step {ms:g}) — waiting for the next sample')
@@ -1881,10 +1930,20 @@ class RuleState:
             # a read-back taken before the rule's last write is what the device
             # held BEFORE it: matching it says nothing about what it holds now
             # (RULE-RB-1 — a unit sat at 70 % while the rule wanted 80)
-            if fresh and self._read_after_write(now, actual_age_s) \
-                    and isinstance(self.want.get(p), (int, float)) and _num(actual) is not None \
-                    and abs(_num(actual) - float(self.want[p])) <= r.tolerance \
-                    and (self.holds is None or self.holds(self.want)):
+            held = fresh and self._read_after_write(now, actual_age_s) \
+                and isinstance(self.want.get(p), (int, float)) and _num(actual) is not None \
+                and abs(_num(actual) - float(self.want[p])) <= r.tolerance \
+                and (self.holds is None or self.holds(self.want))
+            proof = (self.proves is None or self.proves(self.want)) if held else False
+            if proof is None and not self._urgent:
+                # the value is there, what goes with it has not been read: asked for, for a while, then written
+                self._unproven_since = now if self._unproven_since is None else self._unproven_since
+                if now - self._unproven_since < PROVE_WAIT_S:
+                    return Decision(ts, 'sweep', 'the value is there — reading the rest of the command',
+                                    self.state, signal, self.want, actual, changed)
+            else:
+                self._unproven_since = None
+            if proof:
                 # the device already holds it: nothing to send, nothing to burn on the wire
                 self._note_sent(now, self.want)
                 self.pending, self.commanded = False, dict(self.want)
@@ -1934,6 +1993,8 @@ class RuleState:
         # closed loop: only when we have commanded something and can read it back
         if self.commanded is None or not isinstance(self.want.get(p), (int, float)):
             return say('idle', 'holding')
+        if '_readback' in r.target and not r.target['_readback']:
+            return say('idle', 'holding — the device has no register that says it')      # CLAMP-12
         unlike = isinstance(actual, Unlike)
         if not fresh or (_num(actual) is None and not unlike):
             self.drift_since = None
@@ -1994,12 +2055,16 @@ class RuleState:
         while row and not held:
             held, row = str(row[1] or '').startswith(HOLD_TAG), (row[2] if len(row) > 2 else None)
         if paused:
+            self._was_paused = True
             return held or self.after_hold
         if held:
             self.paused_until = self.paused_by = self.paused_before = None
         elif not self.after_hold:
+            if self._was_paused:
+                self._was_paused = False
+                self._take_run()
             return False
-        self.after_hold = False
+        self.after_hold = self._was_paused = False
         c = self.channel() if self.channel is not None else None
         if c is not None and c.on is not None:
             self._found_on, self.on_since, self.off_since = c.on, c.on_since, c.off_since
@@ -2009,6 +2074,15 @@ class RuleState:
         self._switched = self._rest_until = self.drift_since = None
         self.confirmed, self.readback_floor, self._ask_again = False, now, True      # a read-back from before says nothing
         return False
+
+    def _take_run(self) -> None:
+        """A pause by a person or by another controller is over (QS-22): whoever had the target may have
+        stopped and started it, so the longest run, and the rule's own shortest run and stop, are counted
+        from what the motor really did. Who is paused, and for how long, is as it was."""
+        c = self.channel() if self.channel is not None and self.rule.mode == 'armed' and self.rule.timing.max_on_s else None
+        if c is not None and c.on is not None:
+            self._found_on, self.on_since, self.off_since = c.on, c.on_since, c.off_since
+            self._rest_until = None
 
     def note_switch(self, params: Dict[str, Any], now: float) -> None:
         """A switch writes this value here. Written again, it is on (or off) since the first time."""
@@ -2020,11 +2094,11 @@ class RuleState:
     def _read_after_write(self, now: float, actual_age_s: Optional[float]) -> bool:
         """The read-back was sampled after the rule's last write (its
         decision, and its answer or flight as the runtime reports them through
-        ``readback_floor``). Nothing written since load: any read-back counts.
+        ``readback_floor``). Nothing written since load: any dated read-back counts.
         A read-back of unknown age cannot prove it."""
         floor = max((t for t in (self.last_cmd_ts, self.readback_floor) if t is not None), default=None)
         if floor is None:
-            return True
+            return self._dated
         return actual_age_s is not None and now - actual_age_s > floor
 
     def _boot_wait(self, now: float, fresh: bool, actual: Any) -> Optional[str]:

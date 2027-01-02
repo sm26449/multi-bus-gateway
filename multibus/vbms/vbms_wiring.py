@@ -19,7 +19,7 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Union
 
 from multibus.core.expressions import newest_of
 from multibus.vbms.vbms_manager import VbmsManager
@@ -31,6 +31,7 @@ _GROUP_STALE_MULT = 2.5          # same spirit as the vmeter bound
 # topics read back from the retained-topic inventory, at most (R2D-TELE-1): a few instances of a
 # few dozen fields each are the real size; a file beyond this is not trusted past the bound
 MAX_RETAINED_INVENTORY = 4096
+MAX_OLD_PATTERNS = 8
 MAX_INVENTORY_BYTES = 1024 * 1024            # a larger file is not read at all (review L5)
 _WRITE_FAIL_LOG_S = 600                       # an inventory write failure is said this often
 
@@ -166,6 +167,7 @@ class VbmsStatePublisher:
         self._manager = manager
         self._publisher_of = publisher_of
         self._topic_pattern = topic_pattern
+        self._old_patterns: List[str] = []      # those of an earlier process with topics still to be taken back
         self._interval_s = interval_s
         self._heartbeat = heartbeat
         self._stop = threading.Event()
@@ -191,20 +193,27 @@ class VbmsStatePublisher:
         self._load_inventory()
 
     # ── the retained-topic inventory on disk (R2D-TELE-1) ───────────────────────────────
-    def _instance_of(self, topic: Any) -> Optional[str]:
-        """The Virtual BMS id whose field ``topic`` is under the topic pattern, or None — a
-        topic read back from the file is withdrawn only when it is one of ours."""
+    def _instances_of(self, topic: Any) -> Set[str]:
+        """The Virtual BMS ids whose field ``topic`` is under the topic pattern, now or as an
+        earlier process had it; empty: not one of ours — a topic read back from the file is
+        withdrawn only when it is."""
+        found = (self._under(pattern, topic) for pattern in (self._topic_pattern, *self._old_patterns))
+        return {iid for iid in found if iid}
+
+    @staticmethod
+    def _under(pattern: str, topic: Any) -> Optional[str]:
         from multibus.vbms.vbms_registry import _SLUG
         if not isinstance(topic, str) or "+" in topic or "#" in topic:
             return None
-        head, _sep, tail = self._topic_pattern.partition("{device}")
+        head, _sep, tail = pattern.partition("{device}")
         if not _sep or not topic.startswith(head):
             return None
         iid, sep, field = topic[len(head):].partition(tail + "/")
         return iid if sep and field and _SLUG.match(iid) else None
 
     def _inventory_doc(self) -> Dict[str, Any]:
-        return {"retained": {i: sorted(t) for i, t in sorted(self._known.items())}}
+        return {"retained": {i: sorted(t) for i, t in sorted(self._known.items())},
+                "patterns": [self._topic_pattern, *self._old_patterns]}
 
     def _load_inventory(self) -> None:
         """Read back what an earlier process left retained. A damaged or oversized file is an
@@ -228,11 +237,17 @@ class VbmsStatePublisher:
             return
         if not isinstance(data, dict):
             return
+        # the patterns those topics were published under: after a change of it (or of the gateway's
+        # id in it) the old topics are still ours to take back
+        patterns = data.get("patterns") if isinstance(data.get("patterns"), list) else []
+        self._old_patterns = [x for x in dict.fromkeys(x for x in patterns if isinstance(x, str))
+                              if x != self._topic_pattern and x.count("{device}") == 1
+                              and not x.startswith("{device}")][:MAX_OLD_PATTERNS]
         budget = MAX_RETAINED_INVENTORY
         retained = data.get("retained") if isinstance(data.get("retained"), dict) else {}
         for iid, topics in retained.items():
             for t in topics if isinstance(topics, list) else ():
-                if budget and self._instance_of(t) == iid:
+                if budget and iid in self._instances_of(t):
                     self._known.setdefault(iid, set()).add(t)
                     budget -= 1
         if not budget:
@@ -248,9 +263,15 @@ class VbmsStatePublisher:
         for iid, topics in self._retained.items():
             if not topics <= self._known.get(iid, set()):
                 self._known[iid] = self._known.get(iid, set()) | topics
-        owed_ids = {self._instance_of(t) for t in self._owed}
+        owed_ids = {i for t in self._owed for i in self._instances_of(t)}
         for iid in [i for i in self._known if i not in self._retained and i not in owed_ids]:
             del self._known[iid]
+        if self._old_patterns:                          # what was under an earlier one and is taken back
+            for iid, topics in self._known.items():
+                self._known[iid] = {t for t in topics if self._under(self._topic_pattern, t) or t in self._owed}
+            left = {t for topics in self._known.values() for t in topics}
+            self._old_patterns = [x for x in self._old_patterns
+                                  if any(self._under(x, t) and not self._under(self._topic_pattern, t) for t in left)]
 
     def _save_inventory(self) -> None:
         """Write the inventory when it changed: atomically (tmp + fsync + replace, 0600 like
@@ -290,12 +311,12 @@ class VbmsStatePublisher:
             live = set(self._device_ids())
         except Exception:                               # noqa: BLE001 — unknown: spare everything
             logger.exception("vbms: device ids unavailable — no retained withdrawal this cycle")
-            live = {self._instance_of(t) for t in self._owed}
-        spared = {t for t in self._owed if self._instance_of(t) in live or self._instance_of(t) is None}
+            live = {i for t in self._owed for i in self._instances_of(t)}
+        spared = {t for t in self._owed if not self._instances_of(t) or self._instances_of(t) & live}
         if not spared:
             return
         self._owed -= spared
-        ids = {self._instance_of(t) for t in spared} - {None} - self._spared
+        ids = {i for t in spared for i in self._instances_of(t) & live} - self._spared
         if ids:
             self._spared |= ids
             logger.warning("vbms: retained topics of %s left alone — the id is a configured device "
@@ -360,6 +381,7 @@ class VbmsStatePublisher:
                 "min_packs": st["min_packs"], "data_state": st["data_state"],
                 "transmitting": st["transmitting"], "last_error": st["last_error"],
                 "limits_missing": st["limits_missing"],
+                "limits_vetoed": st["limits_vetoed"],
                 "temps_missing": st["temps_missing"],
                 "left_out": st["left_out"],
             }, retain=True, heartbeat=self._heartbeat)

@@ -106,7 +106,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <td><span class="pv-name">${this._esc(this._labelWord(v.label || v.name, v.name))}</span><span class="field-hint pv-where">${this._esc(this._pvWhere(v))}</span></td>
                 <td class="pv-val">${this._esc(this._pvValue(v.value))}</td>
                 <td>${this._esc(v.unit || '')}</td>
-                <td><span class="pv-q is-${this._esc(v.quality)}">${this._esc(this._pvQualityWord(v.quality))}</span>${v.note ? `<span class="field-hint"> ${this._esc(v.note)}</span>` : ''}</td>
+                <td><span class="pv-q is-${this._esc(v.quality)}">${this._esc(this._pvQualityWord(v.quality))}</span>${v.note ? `<span class="field-hint"> ${this._esc(this._codedSaid([v.note], [v.note_code])[0])}</span>` : ''}</td>
                 <td>${this._esc(v.group || '')}</td></tr>`).join('')}</tbody></table></div>`;
     },
 
@@ -164,7 +164,7 @@ Object.assign(JanitzaMonitor.prototype, {
         else if (v === 'ok') line = `<i aria-hidden="true" class="bi bi-check-circle"></i> ${this._esc(t('pv.ok', 'Read.'))}`;
         else if (v === 'none') line = `<i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(view.mode === 'listen'
             ? t('pv.noneListen', 'Nothing heard — is the master polling? Is the address right?') : t('pv.none', 'Nothing answered.'))}`;
-        else line = `<i aria-hidden="true" class="bi bi-x-circle"></i> ${this._esc(view.error || t('pv.failed', 'The check failed.'))}`;
+        else line = `<i aria-hidden="true" class="bi bi-x-circle"></i> ${this._esc(this._codedSaid([view.error], [view.error_code])[0] || t('pv.failed', 'The check failed.'))}`;
         const h = M.heard(view);
         const budget = b.max_requests ? t('pv.budget', '{n} of {max} requests, {ms} ms', { n: b.requests || 0, max: b.max_requests, ms: b.ms ?? '—' }) : '';
         // nothing came back: why, then what to look at, the likeliest first
@@ -212,8 +212,9 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _pvWarningsHtml(view) {
         // the one the user answered is said in the page's words, not the API's
-        const w = ((view || {}).warnings || []).map(x => (/\(confirm_open\)$/.test(x)
-            ? this.t('pv.openedAnyway', 'Read at your request, although another program may use this address.') : x));
+        const said = this._codedSaid((view || {}).warnings, (view || {}).warning_codes);
+        const w = ((view || {}).warnings || []).map((x, i) => (/\(confirm_open\)$/.test(x)
+            ? this.t('pv.openedAnyway', 'Read at your request, although another program may use this address.') : said[i]));
         if (!w.length) return '';
         return `<ul class="pv-warnings">${w.map(x => `<li class="field-hint"><i aria-hidden="true" class="bi bi-info-circle"></i> ${this._esc(x)}</li>`).join('')}</ul>`;
     },

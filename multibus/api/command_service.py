@@ -34,12 +34,13 @@ from fastapi import HTTPException, Request
 from multibus.control.commands import (CommandDef, assign_channels, normalize_params,
                                         parse_command_def, parse_payload)
 from multibus.control.command_dispatch import Job as _CmdJob
-from multibus.control.command_transport import (CommandTransports,
+from multibus.control.command_transport import (CommandTransports, lease_wire,
                                                 modbus_driver_of as _modbus_driver_of,
                                                 mqtt_driver_of as _mqtt_driver_of,
                                                 writes_elsewhere)
 from multibus.control.lanes import BusBusy as _BusBusy
 from multibus.control.quick_actions import RunId
+from multibus.control.write_lease import LeaseNotKept
 from multibus.core import prerequisites as prereq
 from multibus.core.config.models import writing_template
 from multibus.devices.validation import (CHANNEL_OVERRIDE_KEYS,
@@ -467,7 +468,8 @@ class CommandService:
                    # travels with the job — the budget is the stopping thread's own
                    'deadline': _budget_deadline() if _is_revert else None,
                    'pause': _pause, 'outside': outside, 'is_revert': _is_revert, 'transport': transport,
-                   'regs': {**(kept['regs'] if kept is not None else {}), **{r.name: r for r in (tpl.registers if tpl else [])}},
+                   # a lease that ends as it was taken brings its own registers: they win (LEASE-MAP-1)
+                   'regs': {**{r.name: r for r in (tpl.registers if tpl else [])}, **(kept['regs'] if kept is not None else {})},
                    'channel': cid,
                    'max_age_s': float(((c.get('channels') or {}).get(cid) or {}).get('max_age_s')
                                       or DEFAULT_MAX_AGE_S)}
@@ -702,6 +704,8 @@ class CommandService:
                             # it broke with its frames on their way: nobody knows what the device took
                             if ctx.pop('lease_token', None) is not None:
                                 _arm_command_lease(ctx, _first_address(ctx), _lease_asked(ctx)[0])
+                            if ctx.get('sending'):
+                                _stamp(ctx, {'status': 'error', 'maybe_applied': True})
                             ctx.pop('unhold', lambda: None)()
                             raise
                         if res.get('status') not in ('success', 'unverified'):
@@ -712,6 +716,9 @@ class CommandService:
                 return 422, {'status': 'rejected', 'reason': f"command definition: {e}"}
             except _BusBusy as e:
                 return 409, {'status': 'cancelled', 'reason': str(e)}
+            except LeaseNotKept as e:
+                logger.error("COMMAND REFUSED: device=%s %s %s via %s — %s", dev_cfg.id, cmd.name, norm, via, e)
+                return 503, {'status': 'rejected', 'reason': f"{e} — nothing written"}
             except _Stopped as e:
                 return _dropped(ctx, *(e.args or ('stopped', "stopped before it was sent — nothing written")))
             if queued_ms is not None:
@@ -742,21 +749,22 @@ class CommandService:
                     if (wider is not None and wider['def'].safe and wider.get('channel') == ctx['channel']
                             and not {w.get('register') for w in wider['def'].writes} <= {w.get('register') for w in cmd.writes}):
                         holder = wider['def']
+            named = {x.get(k) for part, k in ((holder.guard, 'read'), (holder.writes, 'register'), (holder.verify, 'read')) for x in part}
+            named |= {getattr(ctx['regs'].get(n), 'scale_from', '') for n in named}
+            named_regs = {n: r for n, r in ctx['regs'].items() if n in named}
             meta = {'device': dev_cfg.id, 'register_type': 'command', 'address': addr,
                     'data_type': 'command', 'scale': 1.0, 'offset': 0.0,
                     'safe_value': holder.safe.get('value'), 'lease_ms': lease * 1000,
-                    'command': holder.name,
+                    'command': holder.name, 'wire': lease_wire(ctx['client']),
                     # what its end needs, should the binding or the template offer it no more (QA-M6)
                     'safe': dict(holder.safe), 'recipe': holder.to_dict(),
+                    'regs': [r.to_dict() for r in named_regs.values()],          # also after a crash (UPG-A9)
                     # a quick action's: what says it is active (ADR-0080)
                     **({'run': str(ctx['id'])} if isinstance(ctx.get('id'), RunId) else {})}
-            named = {x.get(k) for part, k in ((holder.guard, 'read'), (holder.writes, 'register'), (holder.verify, 'read')) for x in part}
-            named |= {getattr(ctx['regs'].get(n), 'scale_from', '') for n in named}
             # stopped while its frames were going out: its time is over at once (QA-M7)
             time_s = 0 if margin_s <= 0 and _is_stopped(ctx) else lease + margin_s
             return _lease_mgr.arm(dev_cfg.id, 'command', addr, int(time_s * 1000),
-                                  _make_command_lease_revert(dev_cfg.id, holder.name, meta,
-                                                             {n: r for n, r in ctx['regs'].items() if n in named}),
+                                  _make_command_lease_revert(dev_cfg.id, holder.name, meta, named_regs),
                                   provisional=margin_s > 0, meta=meta)
 
         class _Stopped(Exception):
@@ -777,6 +785,12 @@ class CommandService:
             if got is not None:
                 raise _Stopped(*got)
             _lease_before_send(ctx)
+            ctx['sending'] = True
+            if ctx['rt'] is not None:
+                try:
+                    ctx['rt'].channel_intend(ctx['dev'], ctx['cmd'].name, ctx['norm'])
+                except Exception as e:  # noqa: BLE001 — a stop goes out whatever the disk says
+                    logger.warning("channel of %s %s: %s", ctx['dev'].id, ctx['cmd'].name, e)
 
         def _lease_before_send(ctx) -> None:
             """Under the bus lock, checks passed, before the first frame: the dead-man goes to disk now,
@@ -798,10 +812,16 @@ class CommandService:
             gap between the lock released and the stamp (CMD-Q-8, mirror)."""
             rt, via = ctx['rt'], ctx['via']
             ctx['stamped'] = True
-            if res.get('status') not in ('success', 'mismatch', 'unverified') or rt is None:
+            if rt is None:
                 return
             try:
-                if res.get('already_set') and not via.startswith('rule:'):
+                if res.get('status') not in ('success', 'mismatch', 'unverified'):
+                    if res.get('maybe_applied') or int(res.get('frames_sent') or 0) > 0:
+                        # sent and not answered, or sent in part: the motor may have stopped or started (CMD-CHAN-1)
+                        rt.channel_note(ctx['dev'], ctx['cmd'].name, ctx['norm'], unsure=True)
+                    elif ctx.get('sending'):
+                        rt.channel_unsent(ctx['dev'], ctx['cmd'].name)
+                elif res.get('already_set') and not via.startswith('rule:'):
                     # nothing went out: the pace is not stamped, an unknown
                     # on/off is learnt without a start (CMD-Q-5, review 10)
                     rt.channel_reconcile(ctx['dev'], ctx['cmd'].name, ctx['norm'])

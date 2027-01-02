@@ -736,7 +736,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 ? t('bridges.scanProgress', '{done}/{total} asked · {n} answered', { done: st.done, total: st.total, n: st.found.length }) + left
                 : st.state === 'cancelling' ? t('bridges.scanStopping', 'Stopping after the question it is asking…')
                 : st.state === 'cancelled' ? t('bridges.scanStopped', 'Stopped at {done} of {total} · {n} answered', { done: st.done, total: st.total, n: st.found.length })
-                : st.state === 'failed' ? `${t('bridges.scanFailed', 'Scan failed')}: ${st.error}`
+                : st.state === 'failed' ? `${t('bridges.scanFailed', 'Scan failed')}: ${this._codedSaid([st.error], [st.error_code])[0]}`
                 : this.tn('bridges.scanDone', st.found.length, 'Done — {n} slaves answered.');
             box.innerHTML = this._busScanTable(bridgeId, port, st.found);
         }, true);

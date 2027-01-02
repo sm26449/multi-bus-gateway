@@ -46,13 +46,13 @@ Object.assign(JanitzaMonitor.prototype, {
         this._ovBusy = true;
         try {
             const d = await this._getJson('/api/overview', 8000);
-            // two readings of one moment can disagree for a cycle (a load that just started):
-            // said only when it lasts
+            // two readings of one moment can disagree for a cycle (a load that just started): said as a
+            // fault only when it lasts. Until then the last picture that agreed stays whole, with its
+            // time: part of it beside newer figures would be a balance that never was (UI-04)
             const off = d.roles.load && d.roles.load.state === 'disagree';
             this._ovOff = off ? (this._ovOff || 0) + 1 : 0;
-            if (off && this._ovOff < 3 && this._ov) { d.roles.load = this._ov.roles.load; d.balance = this._ov.balance; }
-            this._ov = d;
-            this._ovAt = Date.now();
+            this._ovKept = off && this._ovOff < 3 && !!this._ov;
+            if (!this._ovKept) { this._ov = d; this._ovAt = Date.now(); }
             this._ovLost = false;
         } catch (e) { this._ovLost = true; } finally { this._ovBusy = false; }
         this.renderOverview();
@@ -165,6 +165,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const unsaid = admin && (d.unsaid || []).length
             ? `<div class="eo-note">${this._esc(this.t('eo.unsaid', 'To see where the power goes, say what answers for: {roles}.', { roles: d.unsaid.map(r => this._ovName(r)).join(', ') }))}</div>` : '';
         this._morph(box, `<div class="eo-tiles">${tiles}</div>${d.balance ? this._ovBars(d.balance) : ''}${unsaid}
+            ${this._ovKept && !late ? `<div class="eo-note" role="status">${this._esc(this.t('eo.kept', 'Values of {time}: the newest readings do not agree yet, they are read again.', { time: new Date(this._ovAt).toLocaleTimeString(this._loc()) }))}</div>` : ''}
             ${late ? `<div class="eo-note eo-warn">${this._esc(this.t('eo.late', 'The gateway does not answer: these are the last values.'))}</div>` : ''}
             ${admin ? `<button type="button" class="btn btn-ghost btn-sm eo-edit" data-key="setup" data-ov-setup ${this._ib(this.t('eo.edit', 'Set up the energy overview'))}><i aria-hidden="true" class="bi bi-sliders"></i></button>` : ''}`);
     },
@@ -326,6 +327,7 @@ Object.assign(JanitzaMonitor.prototype, {
             this.closeOverviewSetup();
             this._ovToday = null;
             this._ovTodayAt = 0;
+            this._ovOff = 3;                          // what it showed was of the setup before: not kept
             this.showToast('success', this.t('eo.title', 'Energy overview'), this.t('common.saved', 'Saved'));
             await this.refreshOverview();
         } catch (e) { this._ovSay(this._loadWhy(e), 'error'); } finally { btns.forEach(b => { b.disabled = false; }); }

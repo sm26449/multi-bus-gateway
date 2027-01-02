@@ -75,13 +75,16 @@ STORES = (
     Store('sessions.json', 'no', False, "who is logged in"),
     Store('write_leases.json', 'no', False, "running write leases"),
     Store('rules_state.json', 'no', False, "where each rule is now"),
+    Store('rules_state.bak.json', 'no', False, "its second copy, read when the first is damaged"),
     Store('rule_versions.json', 'no', False, "what each rule was before: a history of this machine"),
     Store('sequences_running.json', 'no', False, "the sequence that runs now"),
     Store('quick_presses.json', 'no', False, "the last presses of the quick actions, so that one sent again is not run again"),
     Store('drm_state.json', 'no', False, "the grid operator's last order and the log of them: a history of this machine"),
+    Store('drm_state.bak.json', 'no', False, "its second copy, read when the first is damaged"),
     Store('updates.json', 'no', False, "the newest versions known, and which one is not to be said again"),
     Store('influx_buffer.jsonl', 'no', False, "measurements waiting for the database"),
     Store('mqtt_clears_owed.json', 'no', False, "topics still to clear on the broker"),
+    Store('day_counters.json', 'no', False, "since when each day counter is read from where it is now"),
     Store('ha_discovery_cleared.json', 'no', False, "Home Assistant entities already taken back"),
     Store('endpoint_topics.json', 'no', False, "topics the installations used"),
     Store('alertd_episodes.json', 'no', False, "alerts that are open now"),
@@ -267,7 +270,7 @@ class ControlPlan:
                 out['added'].append(rid)
             elif here.get('mode') == 'armed':
                 out['same' if _definition(here) == _definition(new) else 'kept_armed'].append(rid)
-            elif {**here, 'mode': new.get('mode')} == new:
+            elif (here if key != 'rules' else {**here, 'mode': new.get('mode')}) == new:
                 out['same'].append(rid)
             elif key != 'rules':
                 out['kept'].append(rid)

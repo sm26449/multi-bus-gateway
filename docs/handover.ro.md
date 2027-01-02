@@ -45,6 +45,9 @@ un om de întreținere la altul.
 
 - [ ] Un backup **cu secrete**, păstrat de noul proprietar în afara mașinii, plus
       `.env`. Ce nu conține: [operations.md](operations.md#what-to-back-up) (EN).
+- [ ] Dacă există pagina de noduri ESP: backupul ei separat, pe care niciun backup al
+      gateway-ului nu îl conține ([cum](operations.md#what-to-back-up), EN). Fără el,
+      plăcile trebuie instalate din nou prin USB.
 - [ ] Istoricul, dacă îl vrea:
       [comenzile](operations.md#the-history-and-the-other-volumes) (EN). Spune-i
       cât se păstrează: **Setări → InfluxDB → Cât se păstrează istoricul**.

@@ -3,6 +3,8 @@
 """RP-1: a device that stopped by itself is stopped for its channel too: the start that follows waits for
 the minimum stop time and counts as a start. Only a stop is learnt, and only from readings taken after
 the channel's last write."""
+import json
+
 import pytest
 
 from multibus.control.arbiter import ChannelState
@@ -60,6 +62,22 @@ def test_the_start_after_a_stop_by_itself_waits_and_counts(tmp_path, command, va
         go(5)
     assert len(drive.writes) > n and ch.on is True
     assert ch.starts_last_h(rt._mono()) == 2                         # the second start is a start
+
+
+@needs_tc
+def test_a_stop_that_was_only_read_is_on_disk_at_once(tmp_path):
+    """Not at the next save a minute later: a restart in between would start the motor again at once."""
+    live = dict(RUN[2])
+    rt, drive, go, ch = _running(tmp_path, 'run', 1, live, {'min_off_s': 60, 'max_starts_per_h': 30})
+    go(5)
+    live['command_word'] = 1.0
+
+    def saved():
+        return json.loads((tmp_path / 'rules_state.json').read_text())['_channels']['channels']['vfd1\tmotor']['on']
+    assert saved() is True
+    for _ in range(4):
+        go(2.5)
+    assert ch.on is False and saved() is False
 
 
 @needs_tc

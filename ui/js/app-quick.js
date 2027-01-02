@@ -63,7 +63,7 @@ Object.assign(JanitzaMonitor.prototype, {
         now.forEach(a => {
             if (held.has(a.id) && !a.holding) said.push(this.t('qa.say.resumed', '{name}: the rules decide again', { name: a.label }));
             if (!old.has(a.id) || old.get(a.id) === a.state) return;
-            said.push(a.state === 'idle' ? this.t('qa.say.ended', '{name}: ended', { name: a.label }) : `${a.label}: ${this._qaLine(a)}`);
+            said.push(a.state === 'idle' ? (a.readback ? `${a.label}: ${this._qaLine(a)}` : this.t('qa.say.ended', '{name}: ended', { name: a.label })) : `${a.label}: ${this._qaLine(a)}`);
         });
         if (said.length) document.getElementById('quickLive').textContent = said.join('. ');
     },
@@ -87,6 +87,19 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         return (this._qaIcons = names.size ? names : new Set(this._QA_ICONS));
     },
+
+    // what an icon is called in the page's language, and every word it is found by (UI-24): the
+    // dictionary lists them by the parts of its English name, "sun soare solar; battery …"
+    _qaIconWords(name) {
+        if (this._qaWordsOf !== this._lang) {
+            this._qaWordsOf = this._lang;
+            this._qaWordMap = Object.fromEntries(this.t('qa.f.iconWords', '').split(';').map(x => x.trim().split(/\s+/)).map(([k, ...w]) => [k, w]));
+        }
+        const parts = name.split('-'), of = p => this._qaWordMap[p] || [];
+        return { said: parts.map(p => (this._lang && this._lang !== 'en' && of(p)[0]) || p).join(' '),
+                 find: this._foldText([name, ...parts.flatMap(of)].join(' ')) };
+    },
+    _foldText(s) { return String(s).toLowerCase().normalize('NFD').replace(/\p{M}/gu, ''); },
 
     _qaValue(p) { return this._cmdValueText(p, p.value); },
     // the values with their words, as the command's own form has them: "Forward (1)", never a bare 1
@@ -170,6 +183,41 @@ Object.assign(JanitzaMonitor.prototype, {
         return s ? !(s.press && a.state === 'active' && this._qaAt > s.at) : a.state === 'sending';
     },
 
+    // what the device was read to have since, and how long ago, never what was sent: "the device has 0 Hz (read 4 s ago)".
+    // What was confirmed at the press is said with the time of the press
+    _qaHas(rb) {
+        const rows = rb?.units || [], n = rows.length, late = (Date.now() - (this._qaAt || Date.now())) / 1000;
+        const num = u => {
+            const p = this._qaWords(u.params).find((x, i, l) => x.name === 'value' || l.length === 1) || (u.params || [])[0];
+            return u.plain && p ? this._qaValue({ ...p, value: +u.value.toFixed(3) }) : `${this._labelWord(u.field, u.field)} ${this._fmtNum(u.value, 2)}`;
+        };
+        const aged = (v, s) => `${v} (${this.t('rules.readAgo', 'read {ago}', { ago: this._ago(Math.max(0, s + late)) })})`, val = u => aged(num(u), u.age_s);
+        if (!n) return '';
+        const bad = rows.filter(u => u.ok === false), open = rows.filter(u => u.ok == null);
+        if (bad.length && ['stopped', 'ended'].includes(rb.what)) return this.t('qa.rb.notSafe', 'not the safe value: {list}', { list: bad.map(u => `${this._qaUnits([u.device])} ${val(u)}`).join(', ') });
+        if (bad.length) return n === 1 ? this.t('qa.rb.other', 'the device has {v}, not what was sent', { v: val(bad[0]) })
+            : this.t('qa.rb.others', 'not what was sent: {list}', { list: bad.map(u => `${this._qaUnits([u.device])} ${val(u)}`).join(', ') });
+        if (n === 1 && open.length && rows[0].why !== 'none' && rows[0].value != null) return this.t('qa.rb.part', 'the device has {v}, the rest of the check is not known', { v: val(rows[0]) });
+        if (open.length) {
+            const unsaid = open.filter(u => !u.confirmed_at), on = n > 1 ? ` (${this._qaUnits((unsaid.length ? unsaid : open).map(u => u.device))})` : '';
+            if (!unsaid.length) {
+                const t = { t: this._ruleClock(open[0].confirmed_at) };
+                return (open.some(u => u.why === 'silent') ? this.t('qa.rb.confirmedOld', 'confirmed at {t}, no recent reading', t) : this.t('qa.rb.confirmed', 'confirmed at {t}', t)) + on;
+            }
+            return ({ wait: this.t('qa.rb.wait', 'waiting for the device to be read'), silent: this.t('qa.rb.silent', 'the device did not confirm it') }[unsaid[0].why]
+                || this.t('qa.rb.none', 'this command is not read back')) + on;
+        }
+        const said = aged([...new Set(rows.map(num))].join(' / '), Math.max(...rows.map(u => u.age_s)));
+        return n === 1 ? this.t('qa.rb.has', 'the device has {v}', { v: said }) : this.t('qa.rb.have', 'the {n} devices have {v}', { n, v: said });
+    },
+
+    // once it is over, for a while: when, and what the device has
+    _qaOver(a) {
+        const rb = a.readback, p = { t: this._ruleClock(rb.at) };
+        const head = rb.what === 'stopped' ? this.t('qa.rb.stopped', 'Stopped at {t}', p) : rb.what === 'sent' ? this.t('qa.rb.sent', 'Sent at {t}', p) : this.t('qa.rb.ended', 'Ended at {t}', p);
+        return [head, this._qaHas(rb)].filter(Boolean).join(', ');
+    },
+
     // the state, in words
     _qaLine(a) {
         if (this._qaIsSending(a)) return this.t('qa.sending', 'Sending…');
@@ -186,6 +234,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (a.type === 'switch') return [this._qaSwitch(a), a.state === 'failed' ? this._qaFailed(a.last) : '', this._qaHeld(a)].filter(Boolean).join('. ');
         if (a.state === 'failed') return this._qaFailed(a.last);
         if (a.last?.status === 'taken_over') return this.t('qa.takenOver', 'Ended early: something else wrote this');
+        if (a.readback && a.state === 'idle') return this._qaOver(a);
         return this._qaDoes(a);
     },
 
@@ -200,14 +249,15 @@ Object.assign(JanitzaMonitor.prototype, {
         const sending = !preview && this._qaIsSending(a), on = a.state === 'active' && !sending, sw = a.type === 'switch';
         const state = sending ? 'sending' : a.problem && !on ? 'gone' : a.state;
         const looks = !preview && document.body.classList.contains('role-viewer');
-        const off = preview || looks || !!a.problem, wait = sending || (!preview && a.sending);     // wait: it keeps the keyboard's place
+        const off = preview || looks || !!a.problem || !!this._cmdNoCredential(), wait = sending || (!preview && a.sending);     // wait: it keeps the keyboard's place
         const mark = sending ? '<span class="qa-spin" aria-hidden="true"></span>'
             : `<i aria-hidden="true" class="bi bi-${this._esc(this._qaIcon(a.icon))}"></i>`;
         const sign = state === 'failed' || state === 'gone' ? '<i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ' : '';
         const line = this._qaLine(a), known = sw && typeof a.switch?.on === 'boolean', isOn = known && a.switch.on;
         // beside the state: what Stop will write, or what the button or the switch acts on
         const safe = on && !sw && !a.active?.returning && a.safe ? this._qaSafe(a.safe, a.writes) : '';
-        const more = preview && !a.command_label ? '' : safe ? this.t('qa.stopWrites', 'Stop writes {safe}', { safe }) : line !== this._qaDoes(a) && !a.problem ? this._qaDoes(a) : '';
+        const has = on && !a.active?.returning && a.readback ? this._qaHas(a.readback) : '';
+        const more = preview && !a.command_label ? '' : safe || has ? [has && has[0].toLocaleUpperCase() + has.slice(1), safe && this.t('qa.stopWrites', 'Stop writes {safe}', { safe })].filter(Boolean).join('. ') : line !== this._qaDoes(a) && !a.problem ? this._qaDoes(a) : '';
         const title = this._esc([line, a.last?.status === 'failed' ? a.last.reason : ''].filter(Boolean).join('\n'));
         const inner = `<span class="qa-chip">${mark}</span>
                 <span class="qa-text"><span class="qa-name">${this._esc(a.label)}</span><span class="qa-line">${sign}${this._esc(line)}</span>${more ? `<span class="qa-more">${this._esc(more)}</span>` : ''}</span>`;
@@ -219,9 +269,9 @@ Object.assign(JanitzaMonitor.prototype, {
         const held = sw && !preview && a.holding;
         const body = (sw ? (known || a.problem || preview ? go(`role="switch" aria-checked="${isOn}" ${press(isOn ? 'off' : 'on')}`, `<span class="qa-rail${isOn ? ' on' : ''}" aria-hidden="true"></span>`)
                 : `${still}<div class="qa-two">${one('on', this.t('qa.sw.turnOn', 'Turn on'))}${one('off', this.t('qa.sw.turnOff', 'Turn off'))}</div>`)
-            : on && !preview ? still + (this.currentPage === 'actions' ? this._qaStopBtn(a, looks) : '') : go(press()))
+            : on && !preview ? still + (this.currentPage === 'actions' ? this._qaStopBtn(a, looks || this._cmdNoCredential()) : '') : go(press()))
             + (held && !looks ? `<div class="qa-two"><button type="button" class="btn btn-ghost btn-sm" data-key="resume" ${this._act('quickStop', [a.id])}${wait ? ' disabled' : ''} aria-label="${this._esc(`${this.t('qa.resume', 'Resume the rules now')}: ${a.label}`)}"><i aria-hidden="true" class="bi bi-play-fill"></i> ${this._esc(this.t('qa.resume', 'Resume the rules now'))}</button></div>` : '');
-        return `<div class="qa-tile qa-c-${this._esc(a.color)} qa-${state}${isOn ? ' qa-ison' : ''}${sw && !known && !a.problem && !preview || held ? ' qa-ask' : ''}" data-key="${this._esc(a.id)}" data-qa="${this._esc(a.id)}">
+        return `<div class="qa-tile qa-c-${this._esc(a.color)} qa-${state}${isOn ? ' qa-ison' : ''}${sw && !known && !a.problem && !preview || held ? ' qa-ask' : ''}${!preview && this._cmdNoCredential() ? ' qa-shut' : ''}" data-key="${this._esc(a.id)}" data-qa="${this._esc(a.id)}">
             ${body}
         </div>`;
     },
@@ -231,8 +281,8 @@ Object.assign(JanitzaMonitor.prototype, {
         const looks = document.body.classList.contains('role-viewer'), sending = this._qaIsSending(a), ending = a.active?.returning;
         return `<div class="qa-now qa-c-${this._esc(a.color)}${ending ? ' qa-ending' : ''}" data-key="now-${this._esc(a.id)}" data-now="${this._esc(a.id)}">
             <span class="qa-chip"><i aria-hidden="true" class="bi bi-${ending ? 'exclamation-triangle' : this._esc(this._qaIcon(a.icon))}"></i></span>
-            <span class="qa-text"><a class="qa-name" href="#/actions">${this._esc(a.label)}</a><span class="qa-line">${this._esc(this._qaLine(a))}</span></span>
-            ${looks ? '' : this._qaStopBtn(a, sending)}
+            <span class="qa-text"><a class="qa-name" href="#/actions">${this._esc(a.label)}</a><span class="qa-line">${this._esc([this._qaLine(a), !sending && !ending && a.readback ? this._qaHas(a.readback) : ''].filter(Boolean).join(', '))}</span></span>
+            ${looks ? '' : this._qaStopBtn(a, sending || this._cmdNoCredential())}
         </div>`;
     },
 
@@ -249,8 +299,10 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // what the reader must know about what is shown
     _qaNotes() {
+        // nobody can press without it: said before the press, as the device's own Write button says it (F16)
+        const shut = this._qa?.length && !document.body.classList.contains('role-viewer') ? this._cmdNoCredential() : '';
         const late = this._qaLost && this._qa && Date.now() - (this._qaAt || 0) > 15000;
-        return (late ? `<div class="eo-note eo-warn">${this._esc(this.t('qa.late', 'The gateway does not answer: this is the last known state.'))}</div>` : '')
+        return (shut ? `<div class="eo-note eo-warn" data-key="shut">${this._isAdminView() ? `<a href="#/config/security">${this._esc(shut)}</a>` : this._esc(shut)}</div>` : '') + (late ? `<div class="eo-note eo-warn">${this._esc(this.t('qa.late', 'The gateway does not answer: this is the last known state.'))}</div>` : '')
             + (this._qaError ? `<div class="eo-note eo-warn">${this._esc(this.t('qa.fileBad', 'The saved actions cannot be read: {why}', { why: this._qaError }))}</div>` : '');
     },
 
@@ -264,8 +316,8 @@ Object.assign(JanitzaMonitor.prototype, {
         const box = document.getElementById('quickDash'), all = this._qa || [], now = all.filter(a => a.state === 'active');
         const rows = this._ovVisible() ? all.filter(a => a.dashboard && a.state !== 'active') : [];      // an active one is a line already
         box.hidden = !now.length && !rows.length;
-        this._morph(box, box.hidden ? '' : now.map(a => this._qaNow(a)).join('') + this._qaGroups(rows) + this._qaNotes()
-            + (rows.length && document.body.classList.contains('role-viewer') ? this._qaLooks() : ''));
+        this._morph(box, box.hidden ? '' : now.map(a => this._qaNow(a)).join('') + (rows.length && document.body.classList.contains('role-viewer') ? this._qaLooks() : '')
+            + this._qaNotes() + this._qaGroups(rows));               // why they cannot be pressed is read before them, as on their page
     },
 
     _qaLooks() { return `<div class="eo-note" data-key="looks">${this._esc(this.t('qa.viewer', 'Your account can only look: an operator can press these.'))}</div>`; },
@@ -304,7 +356,8 @@ Object.assign(JanitzaMonitor.prototype, {
                 if (!d.plan) throw new Error(d.problem ? this._qaProblem(d.problem) : '');
                 version = d.version;
                 const said = way === 'on' ? this.t('qa.sw.askOn', 'Turn on {name}?', { name: d.label }) : way === 'off' ? this.t('qa.sw.askOff', 'Turn off {name}?', { name: d.label }) : d.label;
-                if (!await this.confirmAction({ title: said, careful: true, details: [...this._qaPlanLines({ ...d, plan: way === 'off' ? d.plan_off : d.plan }),
+                const plan = way === 'off' ? d.plan_off : d.plan, blocked = this._qaRefused(plan);
+                if (!await this.confirmAction({ title: said, careful: true, blocked, details: [...this._qaPlanLines({ ...d, plan }).filter(x => x !== blocked),
                     d.state === 'failed' ? this.t('qa.ask.last', 'Last time it failed: {why}', { why: `${this._qaWhy(d.last)}. ${this.t('qa.ask.tech', 'Technical text')}: ${d.last.reason || '–'}` }) : ''], confirmLabel: way === 'on' ? this.t('qa.sw.turnOn', 'Turn on') : way === 'off' ? this.t('qa.sw.turnOff', 'Turn off') : this.t('qa.send', 'Send now') })) return;
             } catch (e) { this.showToast('error', a.label, this._loadWhy(e)); return; } finally { this._qaAsking = false; }
         }
@@ -358,6 +411,14 @@ Object.assign(JanitzaMonitor.prototype, {
         if (document.activeElement && document.activeElement !== document.body) return;
         const page = document.getElementById(`${this.currentPage}Page`);
         (page?.querySelector(`[data-qa="${CSS.escape(id)}"] button:not(:disabled), [data-now="${CSS.escape(id)}"] .qa-stop:not(:disabled)`) || page)?.focus({ preventScroll: true });
+    },
+
+    // every device of it is held by a rule this press does not pause: the gateway will refuse it
+    _qaRefused(p) {
+        if (!p || p.kind === 'sequence' || !p.units.length || !p.units.every(x => x.owner && (x.safety_holder || !(p.pause_s || p.pause_rules)))) return '';
+        const held = [...new Set(p.units.map(x => x.safety_holder).filter(Boolean))];
+        return held.length ? this.t('qa.ask.safetyHolds', 'The safety rule {list} holds this now: this press will be refused. Nothing pauses a safety rule.', { list: held.join(', ') })
+            : this.t('qa.ask.owned', 'The rule {list} controls this now: this press will be refused. An administrator can let this action pause it.', { list: [...new Set(p.units.map(x => x.owner))].join(', ') });
     },
 
     // the confirmation: what is written, for how long, what comes after, who else is there
@@ -570,7 +631,7 @@ Object.assign(JanitzaMonitor.prototype, {
             <fieldset class="qe-set"><legend>${e(this.t('qa.f.look', 'How it looks'))}</legend>
                 <div class="qe-colors" role="radiogroup" aria-label="${e(this.t('qa.f.color', 'Colour'))}">${this._QA_COLORS.map(c => `<label class="qe-color qa-c-${c}" title="${e(this._qaColorName(c))}"><input type="radio" name="qe-color" value="${c}" aria-label="${e(this._qaColorName(c))}"${c === this._qe.color ? ' checked' : ''}><span aria-hidden="true"><i class="bi bi-check-lg"></i></span></label>`).join('')}</div>
                 <div class="form-group"><label class="form-label" for="qe-find">${e(this.t('qa.f.icon', 'Icon'))}</label>
-                    <input class="input" id="qe-find" type="search" autocomplete="off" placeholder="${e(this.t('qa.f.find', 'Search in English: battery, sun, fan'))}">
+                    <input class="input" id="qe-find" type="search" autocomplete="off" placeholder="${e(this.t('qa.f.find', 'Search: battery, sun, fan'))}">
                     <div id="qe-icons" class="qe-icons" role="radiogroup" aria-label="${e(this.t('qa.f.icon', 'Icon'))}"></div><div class="field-hint" id="qe-found" role="status"></div></div>
                 <div class="form-group"><label class="form-label" for="qe-group">${e(this.t('qa.f.group', 'Group'))}</label>
                     <input class="input" id="qe-group" maxlength="30" autocomplete="off" list="qe-groups" value="${e(a?.group || '')}"><datalist id="qe-groups">${groups.map(g => `<option value="${e(g)}"></option>`).join('')}</datalist></div>
@@ -722,13 +783,13 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     _qeIcons() {
-        const find = document.getElementById('qe-find').value.trim().toLowerCase(), words = find.split(/[\s-]+/).filter(Boolean);
+        const find = this._foldText(document.getElementById('qe-find').value.trim()), words = find.split(/[\s-]+/).filter(Boolean);
         const all = this._qaIconNames(), q = this._qe;
-        let hits = words.length ? [...all].filter(n => words.every(w => n.includes(w))) : this._QA_ICONS.filter(n => all.has(n));
+        let hits = words.length ? [...all].filter(n => { const all1 = this._qaIconWords(n).find; return words.every(w => all1.includes(w)); }) : this._QA_ICONS.filter(n => all.has(n));
         const n = hits.length;
         hits = hits.slice(0, 80);
         if (!words.length && !hits.includes(q.icon)) hits.unshift(q.icon);
-        document.getElementById('qe-icons').innerHTML = hits.map(x => `<label class="qe-icon" title="${this._esc(x)}"><input type="radio" name="qe-icon" value="${this._esc(x)}" aria-label="${this._esc(x.replace(/-/g, ' '))}"${x === q.icon ? ' checked' : ''}><i aria-hidden="true" class="bi bi-${this._esc(x)}"></i></label>`).join('');
+        document.getElementById('qe-icons').innerHTML = hits.map(x => `<label class="qe-icon" title="${this._esc(x)}"><input type="radio" name="qe-icon" value="${this._esc(x)}" aria-label="${this._esc(this._qaIconWords(x).said)}"${x === q.icon ? ' checked' : ''}><i aria-hidden="true" class="bi bi-${this._esc(x)}"></i></label>`).join('');
         document.getElementById('qe-found').textContent = !words.length ? this.t('qa.f.more', 'Search to choose from all {n} icons.', { n: all.size })
             : !n ? this.t('qa.f.noIcon', 'No icon has that name.') : n > 80 ? this.t('qa.f.first', 'The first {k} of {n}: write more to narrow it.', { k: 80, n }) : this.t('qa.f.found', 'Found: {n}', { n });
     },

@@ -25,18 +25,21 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
+from dataclasses import replace
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from fastapi.responses import StreamingResponse
 
+from multibus.catalog.canonical_fields import field_meta
 from multibus.codec.value_decode import num_field, with_nums
 from multibus.core import clock
 from multibus.core.csv_cells import STYLES, attachment
 from multibus.core.cut_short import cut
 from multibus.outputs import history_csv, history_export
-from ._shared import history_db, history_source, influx_failed
+from ._shared import device_influx, history_db, history_source, influx_failed
 
 
 logger = logging.getLogger(__name__)
@@ -60,6 +63,8 @@ def build(ctx) -> APIRouter:
             "values": with_nums(values),
             "device": device or config.primary_id,
             "timestamp": last_update['timestamp'],
+            # the clock the entries' own `ts` is read on: a page tells their age with it
+            "now": time.time(),
         }
 
     @r.get("/api/values/{address}")
@@ -190,12 +195,45 @@ def build(ctx) -> APIRouter:
             seen[nm] = {"name": nm, "label": lbl, "unit": ""}
         return list(seen.values())
 
+    def _past(device: str, group: str = "") -> List[Dict]:
+        """What this device, or this installation in its totals, recorded and has no more (F12): another
+        template, a row taken out. The label and the unit are the dictionary's, which its names promise;
+        '' where the name is not in it. Raises when the database does not answer."""
+        pub = ctx.influxdb_publisher
+        dev = config.get_device(device or config.primary_id)
+        if pub is None or not pub.config.enabled:
+            return []
+        if dev is None and not (device and config.get_raw_endpoint(device) is not None):
+            return []
+        now = {x["name"] for x in _history_registers(device)["registers"]}
+        bucket, tag = device_influx(config, device)
+        out = []
+        for name in (pub.names_kept(bucket, dev.influxdb_device_tag) if dev is not None else pub.totals_kept(bucket, tag, group)):
+            if name not in now:
+                meta = field_meta(name) or {}
+                out.append({"name": name, "label": meta.get("label") or name, "unit": meta.get("unit") or ""})
+        return out
+
+    def _past_source(src, device: str):
+        """Where a measurement of the past is read: always by the device's own tag. The primary is
+        read without one, and a name it no longer measures may be another device's in the same bucket."""
+        dev = config.get_device(device or config.primary_id)
+        return src if src.device_tag or dev is None else replace(src, device_tag=dev.influxdb_device_tag)
+
     @r.get("/api/history/registers")
-    async def history_registers(device: str = Query(default="")):
+    async def history_registers(device: str = Query(default=""), past: bool = Query(default=False), group: str = Query(default="")):
         """Registers with InfluxDB enabled — for the history view's picker.
         ``device`` selects a non-primary device's register set (Tier 2), or a
-        ENDPOINT's aggregate series."""
-        return _history_registers(device)
+        ENDPOINT's aggregate series. ``past=true`` adds ``past``: what the device, or
+        the installation in its totals, recorded before and has no more (``group``: of a
+        later group, as for ``/api/history``)."""
+        out = _history_registers(device)
+        if past:
+            try:
+                out["past"] = await asyncio.to_thread(_past, device, group)
+            except Exception as e:  # noqa: BLE001 — what it measures today is known without the database
+                raise influx_failed(ctx.influxdb_publisher._not_answered(e))
+        return out
 
     def _history_registers(device: str) -> Dict:
         dev = config.get_device(device) if device else None
@@ -240,6 +278,8 @@ def build(ctx) -> APIRouter:
         device's bucket + tag (Tier 2)."""
         influxdb_publisher = history_db(ctx)
         src = history_source(config, device)
+        if not src.device_tag and name not in {x["name"] for x in _history_registers(device)["registers"]}:
+            src = _past_source(src, device)
         # off the event loop: a slow/hung InfluxDB must not stall the whole API
         res = await asyncio.to_thread(influxdb_publisher.query_history,
                                       name, start, stop, every, fn, measurement,
@@ -268,6 +308,13 @@ def build(ctx) -> APIRouter:
             asked = history_csv.ask(start, stop, every, clock.zone(), clock.now())
             known = {x["name"]: x for x in _history_registers(device)["registers"]}
             missing = [n for n in names if n not in known]
+            if missing:                                  # not measured today: it may have been before
+                try:
+                    known.update((x["name"], x) for x in await asyncio.to_thread(_past, device, group))
+                except Exception as e:  # noqa: BLE001
+                    raise influx_failed(pub._not_answered(e))
+                src = _past_source(src, device)
+                missing = [n for n in names if n not in known]
             if missing:
                 raise history_csv.BadQuestion("unknown", f"no history is kept of: {', '.join(missing)[:200]}", names=missing[:5])
         except history_csv.BadQuestion as e:

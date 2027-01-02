@@ -207,3 +207,52 @@ def test_a_pack_without_a_capacity_does_not_weigh_one_amp_hour(cap):
     packs = [{k: v for k, v in p.items() if v is not None} for p in packs]
     out = aggregate_bank(packs)
     assert out["soc"] == 50 and out["total_capacity"] == 280
+
+
+# ── the audit of 2027-01-01: C13, C14 ────────────────────────────────────────
+
+@pytest.mark.parametrize('field, limit, says', [(CCL, 'maxchgcurt', 90), (DCL, 'maxdiscurt', 135)])
+def test_a_pack_that_says_zero_keeps_its_veto_when_another_reading_goes(field, limit, says):
+    """C13: without its current the pack was left out, and its "no current" with it."""
+    m, inst, store, clock, _sel = _bank({"a": "seplos_bms_v3_rtu_tap", "b": "seplos_bms_v3_rtu_tap"})
+    _settle(m, inst, clock, 300)
+    store["a", limit] = 0
+    assert _wire(inst, _settle(m, inst, clock, 1), field) == 0
+    del store["a", "current"]
+    v = _settle(m, inst, clock, 200)
+    assert m.state(inst)["packs_live"] == 1 and "a" in m.state(inst)["left_out"]
+    assert _wire(inst, v, field) == 0 and m.state(inst)["limits_vetoed"] == {field: ["a"]}
+    assert _wire(inst, v, DCL if field == CCL else CCL) > 0               # the other side is not touched
+    store["a", limit] = VALUES[limit]                                     # it allows again: up the ramp, from the one that is counted
+    assert 0 <= _wire(inst, _settle(m, inst, clock, 1), field) <= 2
+    assert _wire(inst, _settle(m, inst, clock, 200), field) == says and m.state(inst)["limits_vetoed"] == {}
+    store["a", limit] = 0
+    _settle(m, inst, clock, 1)
+    for key in [k for k in store if k[0] == "a"]:                         # a pack that is silent altogether is gone, as before
+        del store[key]
+    assert _wire(inst, _settle(m, inst, clock, 200), field) == says
+
+
+def test_of_two_limits_one_zero_is_a_no_also_without_the_other():
+    m, inst, store, clock, _sel = _bank({"a": "seplos_bms_v3_rtu_tap", "b": "seplos_bms_v3_rtu_tap"})
+    from multibus.vbms.vbms_manager import PackMap
+    got = {"x": 0, "y": None}
+    m.read_value = lambda _d, f: got[f]
+    assert m._read_pack(PackMap({"x": "ccl", "y": "ccl"}), "a")["ccl"] == 0
+    got["x"] = 5
+    assert "ccl" not in m._read_pack(PackMap({"x": "ccl", "y": "ccl"}), "a")
+
+
+@pytest.mark.parametrize('name, value, sent', [
+    (CCL, 20.06, 20.0), (DCL, 20.06, 20.0), (CCL, 56.3, 56.3), ('charge_voltage_limit', 56.38, 56.3),
+    ('discharge_voltage_limit', 44.02, 44.1), ('discharge_voltage_limit', 44.1, 44.1), ('charge_voltage_limit', 57.6, 57.6)])
+def test_a_limit_is_rounded_to_the_safe_side_in_the_unit_of_its_frame(name, value, sent):
+    """C14: 20.06 A went out as 20.1."""
+    _m, inst, _s, _c, _sel = _bank({"a": "seplos_bms_v3_rtu_tap"})
+    assert _wire(inst, {name: value}, name) == pytest.approx(sent)
+
+
+def test_no_limit_of_one_decimal_is_lowered_by_the_way_numbers_are_kept():
+    _m, inst, _s, _c, _sel = _bank({"a": "seplos_bms_v3_rtu_tap"})
+    for i in range(0, 6000):
+        assert round(_wire(inst, {CCL: i / 10}, CCL) * 10) == i

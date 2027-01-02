@@ -57,13 +57,13 @@ def test_metrics_exposition_format_and_series(tmp_path):
     assert 'gateway_device_reads_total{device="umg512",result="error"} 2' in body
     assert 'gateway_device_health{device="umg512"} 1' in body
     assert "gateway_scrape_timestamp_seconds" in body
-    # HELP/TYPE emise o singură dată per metrică
+    # HELP and TYPE once for each metric
     assert body.count("# TYPE gateway_device_up gauge") == 1
 
 
 @needs_tc
 def test_metrics_open_when_auth_enabled(tmp_path):
-    # scraperele nu se pot loga — /metrics rămâne accesibil ca /health
+    # scrapers cannot log in: /metrics stays reachable like /health
     from multibus import auth as _a
     client = make(tmp_path, auth_yaml=f"""
 ui:
@@ -73,9 +73,9 @@ ui:
     password: "{_a.hash_password('pw')}"
 """)
     assert client.get("/api/values").status_code in (401, 200) and \
-           client.get("/api/values").status_code == 401      # gate activ
+           client.get("/api/values").status_code == 401      # the gate is on
     assert client.get("/metrics").status_code == 200          # exempt
-    assert client.get("/health").status_code in (200, 503)    # exempt (ca înainte)
+    assert client.get("/health").status_code in (200, 503)    # exempt (as before)
 
 
 @needs_tc

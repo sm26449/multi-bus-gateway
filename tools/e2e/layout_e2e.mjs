@@ -165,12 +165,12 @@ try {
             parts.slice(i + 1).forEach(b => { if (a.r.left < b.r.right - 1 && b.r.left < a.r.right - 1 && a.r.top < b.r.bottom - 1 && b.r.top < a.r.bottom - 1) hit.push(a.n + ' × ' + b.n); }); });
           return { hit, height: document.querySelector('.titlebar').offsetHeight };
         });
-        if (h.hit.length || h.height > 112) broken.push([w, h.height, h.hit.slice(0, 2)]);
+        if (h.hit.length || h.height > (w <= 768 ? 56 : 112)) broken.push([w, h.height, h.hit.slice(0, 2)]);
       }
       check(lang + ' the header: nothing over another, 600 to 1500 px', !broken.length, { widths: broken.map(b => b[0]).join(' '), first: broken[0] });
       await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(100);
       const hh = await page.evaluate(() => document.querySelector('.titlebar').offsetHeight);
-      check(lang + ' the header on a phone: two rows at most', hh <= 112, hh);
+      check(lang + ' the header on a phone: one row', hh === 56, hh);
     }
     for (const p of pages) {
       await page.setViewportSize({ width: 1440, height: 900 });

@@ -406,7 +406,7 @@ enum:  0 = Idle · 1 = Charging · 2 = Discharging</pre>
                 ${this._advField(t('calc.decimals', 'Decimals'), this._advIn(P('decimals'), 'int', c.decimals, { type: 'number', label: 'decimals', style: 'max-width:80px' }))}
                 ${this._advField(t('calc.pollGroup', 'Poll group'), this._advSel(P('poll_group'), 'str', c.poll_group, groups, { label: 'poll group' }))}
                 ${this._advField(t('adv.calc.category', 'Section'), this._advSel(P('category'), 'str', c.category,
-                    [['', '—']].concat(Object.entries(this._tplEdit.data.categories || {}).map(([k, v]) => [k, (v && v.label) || k]),
+                    [['', '—']].concat(Object.entries(this._tplEdit.data.categories || {}).map(([k, v]) => [k, this._catName(k, v && v.label) || k]),
                         // filled from the dictionary, not declared yet: declared on save
                         c.category && !(c.category in (this._tplEdit.data.categories || {})) ? [[c.category, `${c.category} (${t('adv.calc.newSection', 'new')})`]] : []), { label: 'category' }),
                     t('adv.calc.categoryHint', 'Where it is listed — and its InfluxDB measurement when nothing else names one.'))}

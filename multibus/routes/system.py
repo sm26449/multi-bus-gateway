@@ -58,23 +58,30 @@ def build(ctx) -> APIRouter:
             raise HTTPException(status_code=422, detail={"errors": [f"stream: one of {', '.join(STREAMS)}"]})
         return s
 
+    def _result(s: str) -> str:
+        from multibus.core.audit import RESULTS
+        if s and s not in RESULTS:
+            raise HTTPException(status_code=422, detail={"errors": [f"result: one of {', '.join(RESULTS)}"]})
+        return s
+
     @r.get("/api/audit")
     async def get_audit(request: Request, limit: int = 100, q: str = "", user: str = "",
-                        stream: str = "people"):
+                        stream: str = "people", result: str = ""):
         """The audit trail (who changed what, when). With auth on this is
         ADMIN-only — it contains usernames, IPs and redacted change payloads,
         none of a viewer's business. ``stream``: ``people`` (default: configuration,
         identity, everything a person does), ``machine`` (command runs, raw writes,
-        companion alerts) or ``all`` (ADR-0057, A5-07)."""
+        companion alerts) or ``all`` (ADR-0057, A5-07). ``result``: only ``ok``,
+        ``checked`` (a preview: nothing was changed), ``failed`` or ``denied``."""
         if auth_state.enabled and getattr(request.state, "role", None) != "admin":
             raise HTTPException(status_code=403,
                                 detail="the audit trail requires the admin role")
         return {"entries": ctx.audit_log.recent(min(max(1, limit), 500),
-                                                q=q[:100], user=user[:40], stream=_stream(stream))}
+                                                q=q[:100], user=user[:40], stream=_stream(stream), result=_result(result))}
 
     @r.get("/api/audit/export.csv")
-    async def export_audit_csv(request: Request, stream: str = "people"):
-        """The audit as CSV (same admin gate and ``stream`` as the JSON view).
+    async def export_audit_csv(request: Request, stream: str = "people", q: str = "", user: str = "", result: str = ""):
+        """The audit as CSV (same admin gate and filters as the JSON view).
         The times are the gateway's own zone (Settings → General), with the
         offset said: the container's clock is UTC, the page's is not."""
         if auth_state.enabled and getattr(request.state, "role", None) != "admin":
@@ -91,11 +98,11 @@ def build(ctx) -> APIRouter:
 
         buf = _io.StringIO()
         w = csv.writer(buf)
-        w.writerow(["time", "user", "ip", "action", "target", "status", "detail"])
-        for e in reversed(ctx.audit_log.recent(10000, stream=_stream(stream))):
+        w.writerow(["time", "user", "ip", "action", "target", "status", "result", "detail"])
+        for e in reversed(ctx.audit_log.recent(10000, q=q[:100], user=user[:40], stream=_stream(stream), result=_result(result))):
             w.writerow([clock.local(e.get("ts", 0)).isoformat(sep=" ", timespec="seconds"),
                         _safe(e.get("user", "")), _safe(e.get("ip", "")), _safe(e.get("action", "")),
-                        _safe(e.get("target", "")), _safe(e.get("status", "")), _safe(e.get("detail", ""))])
+                        _safe(e.get("target", "")), _safe(e.get("status", "")), _safe(e.get("result", "")), _safe(e.get("detail", ""))])
         from fastapi.responses import Response as _Resp
         return _Resp(content=buf.getvalue(), media_type="text/csv",
                      headers={"Content-Disposition": 'attachment; filename="audit.csv"'})

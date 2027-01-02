@@ -96,7 +96,7 @@ def _signal(rnd, raw):
     return round(v, 2)
 
 
-def _drive(seed, raw_a, raw_b, mod_a, mod_b, ticks=240, fail=True, clamps=True):
+def _drive(seed, raw_a, raw_b, mod_a, mod_b, ticks=240, fail=True, clamps=True, forces=(0, 1, 50, 80)):
     """Run two engines on the same random script, each against its own
     device; yield each tick's pair. The script never depends on what either
     engine decided, so both see exactly the same inputs."""
@@ -114,13 +114,14 @@ def _drive(seed, raw_a, raw_b, mod_a, mod_b, ticks=240, fail=True, clamps=True):
         a_age = 999.0 if r > 0.9 else rnd.choice([0.5, 5.0, 30.0])
         x = rnd.random()
         y = rnd.random()                              # how a send this tick ends
-        cmax, cfor, fval = rnd.choice([60, 70, 90]), rnd.choice([10, 100]), rnd.choice([0, 1, 50, 80])
+        cmax, cfor, fval = rnd.choice([60, 70, 90]), rnd.choice([10, 100]), rnd.choice(forces or [0] * 4)
         for st in (a, b):                              # the same knobs on both
             if x < 0.03:
                 if clamps:
                     st.set_clamp(cmax, WALL0 + t + cfor) if x < 0.02 else st.clear_clamp()
             elif x < 0.035:
-                st.force({'value': fval}, WALL0 + t + 20)
+                if forces:
+                    st.force({'value': fval}, WALL0 + t + 20)
             elif x < 0.04:
                 st.paused_until = WALL0 + t + 15
             elif x < 0.045:
@@ -161,7 +162,10 @@ def test_without_the_keys_the_engine_is_the_baseline(shape, keys):
     for seed in range(40):
         # without ceilings: since CLAMP-1 (3.120.0) one cuts at the next evaluation, the baseline
         # waited for the rule's own next decision — with them, the two sides are today's engine
-        for a, b, da, db, t in _drive(seed, raw, raw_b, base, new, clamps=False):
+        # nor forces: since FORCE-END-1 (3.120.1) one that was never sent ends with its time
+        for a, b, da, db, t in _drive(seed, raw, raw_b, base, new, clamps=False, forces=None):
+            if b.guarded or (b.rule.kind == 'trim' and b.state == 'stale'):
+                break        # since 3.120.1 a rejected jump keeps nothing fresh (GUARD-1), and a stale spell starts a trim's wait again
             _same(a, b, da, db, t)
             if isinstance(b, new.RuleState):
                 assert b.rearm_urgent() is False       # off: never re-arms
@@ -243,7 +247,8 @@ def test_with_the_keys_the_rule_is_never_less_protective(shape, keys):
     step_values = {float(s['value']) for s in raw['steps']}
     for seed in range(60):
         wire = None
-        for a, b, da, db, t in _drive(1000 + seed, raw, _with(raw, on), new, new, fail=False):
+        # (a forced value is not a step's, so that the wire tells them apart)
+        for a, b, da, db, t in _drive(1000 + seed, raw, _with(raw, on), new, new, fail=False, forces=(0, 1, 45, 85)):
             if wire is None:                          # what the devices held before any write
                 wire = [da.actual, db.actual]
             for i, d in enumerate((da, db)):

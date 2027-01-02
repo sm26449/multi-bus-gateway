@@ -24,11 +24,12 @@ control/raw_writes.py set.
 """
 from __future__ import annotations
 
+import json
 import time
 from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, runtime_checkable
 
 from multibus.codec.value_decode import numeric_value
-from multibus.control.commands import evaluate as _cmd_eval, run_command, run_mqtt_command
+from multibus.control.commands import _exact, evaluate as _cmd_eval, run_command, run_mqtt_command
 from multibus.core.protocols import store_key
 from multibus.core.config import NETWORK_PROTOCOLS, SERIAL_PROTOCOLS
 from multibus.core.config.models import device_wire_identity, writing_source
@@ -76,6 +77,35 @@ def mqtt_driver_of(client: Any) -> Any:
         return client
     got = _writing_part(client, ('mqtt',), 'wait_for')
     return got[1] if got is not None else None
+
+
+def lease_wire(client: Any) -> str:
+    """Which equipment a write through this running client reaches, as a lease's record keeps it; "" when
+    it cannot say. A serial unit is named by its number only: the port's name changes with the plug, and
+    is another one on a partner gateway. An MQTT one by its topics: the broker may be each gateway's own."""
+    got = _writing_part(client, _POLLED_MODBUS, 'connection') or _writing_part(client, ('mqtt',), 'wait_for')
+    if got is None:
+        return ''
+    src = got[0]
+    proto = str(getattr(src, 'protocol', '') or 'tcp').lower()
+    if proto == 'mqtt':
+        m = getattr(src, 'mqtt_in', None) or {}
+        return f"mqtt {m.get('topic')} {json.dumps(m.get('vars') or {}, sort_keys=True, default=str)}"
+    c = getattr(src, 'connection', None)
+    if c is None:
+        return ''
+    if proto in SERIAL_PROTOCOLS:
+        return f"serial unit {getattr(c, 'unit_id', '')}"
+    return f"{getattr(c, 'host', '')}:{getattr(c, 'port', '')} unit {getattr(c, 'unit_id', '')}"
+
+
+def check_lease_wire(kept: str, client: Any, device_id: str) -> None:
+    """A lease ends on the equipment it was taken on. Under the same name there may be another one since
+    (an edited file, a restored configuration): RuntimeError, so the lease stays and the alarm says why."""
+    now = lease_wire(client)
+    if kept and now and kept != now:
+        raise RuntimeError(f"the lease was taken on {kept} and device {device_id} is now {now} — nothing written: "
+                           "set the safe value by hand")
 
 
 def writes_elsewhere(dev_cfg: Any, client: Any, applied_wire: Optional[Dict[str, tuple]] = None,
@@ -228,7 +258,7 @@ class ModbusCommandTransport:
             if every <= 0 or now - float(e['mono']) > 2 * every:
                 return None
             try:
-                want, got = float(_cmd_eval(w.get('value'), norm)), float(numeric_value(e['value']))
+                want, got = _exact(_cmd_eval(w.get('value'), norm)), _exact(numeric_value(e['value']))
             except (TypeError, ValueError, ArithmeticError):
                 return None
             tol = next((float(v.get('tolerance', 0) or 0) for v in cmd.verify if v.get('read') == r.name), 0.0)

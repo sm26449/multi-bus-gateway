@@ -258,6 +258,32 @@ def test_a_force_nobody_saw_does_not_go_out_with_the_arming(tmp_path):
     assert client.post("/api/rules/ov-inv1/mode", json={'mode': 'armed', 'forced_until': until}).status_code == 200
 
 
+@needs_tc
+def test_a_ceiling_nobody_saw_does_not_change_what_the_arming_sends(tmp_path):
+    """F05: the ceiling cuts a force too, so the one on screen is part of what is confirmed."""
+    cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)})
+    client.post("/api/rules/ov-inv1/mode", json={'mode': 'shadow'})
+    arm = lambda top: client.post("/api/rules/ov-inv1/mode", json={'mode': 'armed', 'ceiling': top}).status_code     # noqa: E731
+    assert client.post("/api/rules/ov-inv1/clamp", json={'max': 40, 'expires_s': 7200}).status_code == 200
+    assert arm(None) == arm(60) == 409 and arm('x') == 422 and rt.rules['ov-inv1'].mode == 'shadow'
+    assert arm(40) == 200
+    client.post("/api/rules/ov-inv1/mode", json={'mode': 'shadow'})
+    client.delete("/api/rules/ov-inv1/clamp")
+    assert arm(40) == 409 and arm(None) == 200
+
+
+@needs_tc
+def test_a_decision_keeps_what_it_drove(tmp_path):
+    """F09: the rule may drive another command, in another unit, when the decision is read."""
+    cfg, app, client, clock, rt = _rule_app(tmp_path, {'pv-u1': _Inverter(sf=-2)})
+    for _ in range(3):
+        _feed(app, clock, 'pv-u1', {'voltage_l1_n': 252.6, 'voltage_l2_n': 230, 'voltage_l3_n': 231, 'power_limit_pct': 100})
+        rt.tick(clock())
+        clock.t += 2
+    d = client.get("/api/rules/ov-inv1/decisions").json()['decisions'][0]
+    assert (d['device'], d['command'], d['param'], d['unit']) == ('pv-u1', 'power_limit', 'value', '%')
+
+
 def test_a_write_that_failed_is_made_with_the_next_change(tmp_path):
     v = RuleVersions(tmp_path / 'none' / 'rule_versions.json')
     v.seen({'a': {'id': 'a', 'n': 1}}, 1.0)

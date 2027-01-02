@@ -24,7 +24,7 @@ TAKEOVER_WARMUP_S = 10.0  # a gateway that took over waits this long before its 
 class Lifecycle:
     """The restart + role-change/take-over hooks (ADR-0038)."""
 
-    def __init__(self, *, app, config, registry, alert_mgr, event_log, gw_role, _lease_mgr, _pub, rest_push_manager, _cmd_dispatch, _make_command_lease_revert, _make_lease_revert, _apply_rest_push, _start_device_client, _sync_device_discovery, _publish_attribute_meta):
+    def __init__(self, *, app, config, registry, alert_mgr, event_log, gw_role, _lease_mgr, _pub, rest_push_manager, _cmd_dispatch, _lease_revert_of, _apply_rest_push, _start_device_client, _sync_device_discovery, _publish_attribute_meta):
         def _restart_devices(device_ids: List[str]) -> List[str]:
             """Rebuild the running client of these devices from the CURRENT config
             (a bridge's new host, a template's new word order)."""
@@ -139,13 +139,8 @@ class Lifecycle:
                 try:
                     left_ms = int(max(0.0, float(m.get('remaining_s') or 0) - age) * 1000)
                     meta = {k: v for k, v in m.items() if k != 'remaining_s'}
-                    if m.get('command'):
-                        rv = _make_command_lease_revert(m['device'], m['command'], meta)
-                    else:
-                        rv = _make_lease_revert(m['device'], m['register_type'], int(m['address']), m['data_type'],
-                                                float(m['scale']), m['safe_value'], off=float(m.get('offset', 0.0) or 0.0))
-                    _lease_mgr.arm(m['device'], m['register_type'], int(m['address']), max(1, left_ms), rv,
-                                   meta=meta, fire_now=left_ms <= 0)
+                    _lease_mgr.arm(m['device'], m['register_type'], int(m['address']), max(1, left_ms),
+                                   _lease_revert_of(meta), meta=meta, fire_now=left_ms <= 0)
                     logger.warning("take-over: write lease of %s @%s goes on here (%.1f s left)",
                                    m['device'], m.get('address'), left_ms / 1000)
                 except Exception as e:  # noqa: BLE001

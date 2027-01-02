@@ -30,6 +30,16 @@ Object.assign(JanitzaMonitor.prototype, {
     // kind: 'site' | 'installations' | 'devices'
     async _loadAttributes(kind, id, host) {
         if (!host) return;
+        // one section at a time: what was drawn earlier takes no click until the answer is here (an
+        // editor opened on it would be wiped), and an answer overtaken by another one draws nothing
+        const seq = this._attrSeq = (this._attrSeq || 0) + 1;
+        this._attrHost = host;
+        host.inert = true;
+        try { await this._attrDraw(kind, id, host, () => seq === this._attrSeq); }
+        finally { if (seq === this._attrSeq || host !== this._attrHost) host.inert = false; }
+    },
+
+    async _attrDraw(kind, id, host, mine) {
         const t = (k, d) => this.t(k, d);
         const catalog = await this._attrCatalogGet();
         let data;
@@ -38,20 +48,25 @@ Object.assign(JanitzaMonitor.prototype, {
             data = await r.json();
             if (!r.ok) throw new Error((data.detail?.errors || [data.detail || r.status]).join('; '));
         } catch (e) {
-            host.innerHTML = `<p class="field-error">${this._esc(e.message)}</p>`;
+            if (mine()) host.innerHTML = `<p class="field-error">${this._esc(e.message)}</p>`;
             return;
         }
-        this._attrState = { kind, id, host, data, catalog, editing: null };
+        if (!mine()) return;
+        const state = { kind, id, host, data, catalog, editing: null };
         let extra = '';
         if (kind === 'site') {
             try {
-                this._attrAll = await this._getJson('/api/attributes');
-                extra = this._attrSiteExtrasHtml(this._attrAll);
+                const all = await this._getJson('/api/attributes');
+                if (!mine()) return;
+                this._attrAll = all;
+                extra = this._attrSiteExtrasHtml(all);
             } catch (e) {                    // never a made-up "off": what is published is not known here
+                if (!mine()) return;
                 this._attrAll = null;
                 extra = this._loadFailed(t('attr.privacyFailed', 'The privacy settings could not be read'), e);
             }
         }
+        this._attrState = state;
         host.innerHTML = this._attrHtml(data, catalog) + extra;
     },
 

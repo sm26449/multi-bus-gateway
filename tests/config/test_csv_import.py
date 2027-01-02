@@ -185,3 +185,49 @@ def test_yaml_reads_a_factor_as_csv_does():
                    "- {reg: 4, name: d, gain: 0}\n- {reg: 5, name: e, scale: 10, gain: 0.5}\n")
     assert {x['name']: x['scale'] for x in r['registers']} == {'a': 10.0, 'b': 10.0, 'c': 1.0}
     assert [x.split(':')[0] for x in r['refused']] == ['d', 'e'] and [x['op'] for x in r['scaling']] == ['multiply', 'divide']
+
+
+# ── what a wrong table or word order would read (audit 2027-01, F06 and F07) ──
+
+MAP = 'address,name,unit,type,scale,{h},fc\n52,total_active_power,W,uint32,10,{o},{fc}\n'
+
+
+@pytest.mark.parametrize('fc, table', [('04', 'input'), ('FC04', 'input'), ('0x04', 'input'), ('fc 4', 'input'), ('Input Register', 'input'),
+                                       ('03', None), ('3/6/16', None), ('0x03, 0x10', None), ('02', 'discrete'), ('01/05', 'coil')])
+def test_a_function_code_is_read_as_vendors_write_it(fc, table):
+    if ',' in fc:
+        fc = f'"{fc.replace("0x10", "16")}"'
+    got = parse_csv(MAP.format(h='note', o='', fc=fc))
+    assert got['registers'][0].get('register_type') == table and not got['refused']
+
+
+@pytest.mark.parametrize('fc', ['43', 'analog', '3/4'])
+def test_a_table_that_is_not_understood_is_refused_not_read_from_the_holding_registers(fc):
+    got = parse_csv(MAP.format(h='note', o='', fc=fc))
+    assert got['registers'] == [] and 'holding (FC3)' in got['refused'][0]
+
+
+def test_a_block_column_may_be_a_chapter_of_the_manual():
+    text = 'address,name,block\n1,a,Grid\n2,b,Battery\n'
+    assert len(parse_csv(text)['registers']) == 2
+    assert parse_csv(text.replace('Grid', 'input').replace('Battery', 'input'))['registers'][0]['register_type'] == 'input'
+
+
+@pytest.mark.parametrize('head', ['word_order', 'Byte Order', 'endianness'])
+@pytest.mark.parametrize('said, order', [('CDAB', 'little'), ('word-swapped', 'little'), ('ABCD', 'big'), ('DCBA', 'dcba')])
+def test_the_word_order_the_file_gives_is_kept(head, said, order):
+    assert parse_csv(MAP.format(h=head, o=said, fc=4))['byte_order'] == order
+
+
+def test_two_word_orders_or_an_unclear_one_stop_the_import():
+    two = MAP.format(h='word_order', o='CDAB', fc=4) + '54,b,W,uint32,1,ABCD,4\n'
+    assert 'CDAB (line 2) and ABCD (line 3)' in parse_csv(two)['errors'][0]
+    assert 'little endian' in parse_csv(MAP.format(h='word_order', o='little endian', fc=4))['errors'][0]
+    one = MAP.format(h='word_order', o='CDAB', fc=4) + '54,b,W,uint16,1,AB,4\n'      # one register: no word order
+    assert parse_csv(one)['byte_order'] == 'little'
+
+
+def test_a_yaml_map_follows_the_same_reading_of_the_table():
+    rows = 'registers:\n- {name: a, address: 1, fc: "04"}\n- {name: b, address: 2, fc: "3/4"}\n- {name: c, address: 3}\n'
+    got = parse_yaml(rows)
+    assert [(r['name'], r.get('register_type')) for r in got['registers']] == [('a', 'input'), ('c', None)] and 'b:' in got['refused'][0]

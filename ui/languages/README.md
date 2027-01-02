@@ -26,6 +26,24 @@ fine** — translate what you can and ship it.
    left of the colon, e.g. `nav.dashboard`) — they bind to the UI.
 4. Reload the page. Your language is in the selector.
 
+## What the templates say (`terms/<code>.json`)
+
+Measurement names, value names, notes and hints come from the device
+templates in English. `terms/<code>.json` says them in the page's language;
+it is display only: the API, MQTT, InfluxDB and Home Assistant keep the
+template's own words, and a name a person typed is never touched.
+
+The file is **generated**, do not edit it. Write the words in
+`tools/e2e/labels/<code>.json` (the sentences of the templates' descriptions
+in `tools/e2e/labels/about/<code>.json`, each once), then run
+`node tools/e2e/template_labels.mjs --write`. A "#" in a name stands for a
+number ("Voltage L#"). A name with no line stays in English.
+The page does not wait for it: it is asked for on its own
+(`/api/languages/<code>/terms`) after the first numbers are drawn, and kept by
+the browser until the next version. Without it the names stay in English.
+`node tools/e2e/known_ui_test.mjs`, `tools/e2e/late_words_e2e.mjs` and
+`tests/ui/test_template_names_in_romanian.py` check it.
+
 ## Conventions
 
 - Keys are namespaced by area: `nav.*`, `status.*`, `common.*`,

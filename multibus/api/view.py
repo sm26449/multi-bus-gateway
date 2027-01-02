@@ -68,6 +68,8 @@ class DeviceView:
                 entry['bridge_port'] = (_raw.get('connection') or {}).get('bridge_port') or dev_cfg.connection.port
             regs = config.unit_registers(dev_cfg, shared=True)   # every source's selection, one entry per name (read only)
             entry['selected_registers'] = len(regs)
+            # …and the values it computes: the editor lists both (UI-17). From the loaded formulas: no file is read
+            entry['calculated_registers'] = sum(1 for e in calc_engine.store.get(dev_cfg.id, []) if not e.get('_linked'))
             # an energy counter to chart (the Energy tab means nothing without one)
             _E_UNITS = ('wh', 'kwh', 'mwh', 'varh', 'kvarh', 'vah', 'kvah', 'mvah')
             entry['energy_fields'] = sum(1 for r in regs if str(getattr(r, 'unit', '') or '').lower() in _E_UNITS
@@ -352,6 +354,8 @@ class DeviceView:
                            else getattr(src.connection, 'timeout', None))
                 out.append({
                     'id': src.id, 'protocol': proto, 'address': address,
+                    # the page says "· unit N" of the address in its own language
+                    **({'unit': src.connection.unit_id} if proto not in ('http', 'mqtt') else {}),
                     'template': src.template or dev_cfg.template,
                     'enabled': bool(getattr(src, 'enabled', True)),
                     'interval_s': min(ivals) if ivals else None,

@@ -57,16 +57,16 @@ def clients(tmp_path):
 @needs_tc
 def test_operator_live_actions_allowed(clients):
     op = clients.op
-    # unelte de comisionare
+    # commissioning tools
     assert op.post("/api/bus-trace/config", json={"enabled": False}).status_code == 200
     assert op.get("/api/bus-trace").status_code == 200
-    # probe pe device fake → 400 (nu e Modbus), NU 403 — politica a lăsat-o să treacă
+    # a probe of the fake device → 400 (not Modbus), NOT 403: the policy let it through
     assert op.post("/api/diagnostics/probe",
                    json={"device": "umg512", "address": 0}).status_code == 400
-    # query one-shot (clientul fake nu e disponibil → 503, nu 403)
+    # a one-shot query (the fake client is not available → 503, not 403)
     r = op.post("/api/query/register", json={"address": 1, "data_type": "uint16"})
     assert r.status_code in (500, 503) and r.status_code != 403
-    # logout permis
+    # logout is allowed
     assert op.post("/api/auth/logout").status_code == 200
 
 
@@ -83,11 +83,11 @@ def test_operator_config_denied_and_audited(clients):
         r = op.post(path, json=body)
         assert r.status_code == 403, f"{path} → {r.status_code}"
     assert op.delete("/api/config/snapshots/nope").status_code == 403
-    # audit-ul (admin) vede refuzurile pe numele operatorului
+    # the audit (admin) lists the refusals under the operator's name
     ents = admin.get("/api/audit?limit=50").json()["entries"]
     denied = [e for e in ents if e["status"].startswith("denied") and e["user"] == "ops"]
     assert any(e["action"] == "POST /api/config/mqtt" for e in denied)
-    # operatorul nu citește audit-ul și nu exportă secrete
+    # an operator does not read the audit and does not export secrets
     assert op.get("/api/audit").status_code == 403
     assert op.get("/api/config/export?include_secrets=true").status_code == 403
 
@@ -96,10 +96,10 @@ def test_operator_config_denied_and_audited(clients):
 def test_status_and_hierarchy(clients):
     st = clients.op.get("/api/auth/status").json()
     assert st["role"] == "operator" and st["has_operator"] is True
-    # viewer-ul rămâne read-only inclusiv pe acțiunile live permise operatorului
+    # a viewer stays read-only, also for the live actions an operator may do
     assert clients.viewer.post("/api/bus-trace/config",
                                json={"enabled": False}).status_code == 403
-    # adminul poate tot
+    # an admin may do everything
     assert clients.admin.post("/api/bus-trace/config",
                               json={"enabled": False}).status_code == 200
 
@@ -107,7 +107,7 @@ def test_status_and_hierarchy(clients):
 @needs_tc
 def test_operator_password_stripped_from_sanitized_export(clients):
     admin = clients.admin
-    r = admin.get("/api/config/export")          # fără secrete
+    r = admin.get("/api/config/export")          # without secrets
     assert r.status_code == 200
     import io
     import zipfile

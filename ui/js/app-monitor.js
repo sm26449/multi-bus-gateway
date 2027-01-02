@@ -123,11 +123,7 @@ Object.assign(JanitzaMonitor.prototype, {
         for (const { id: catName, name: displayName, regs: items } of categories) {
 
             // Filter by search
-            const filteredItems = items.filter(item => {
-                if (!this.monitorSearch) return true;
-                const searchStr = `${item.name} ${item.label || ''} ${item.description || ''} ${item.unit || ''}`.toLowerCase();
-                return searchStr.includes(this.monitorSearch);
-            });
+            const filteredItems = items.filter(item => this._labelFound(this.monitorSearch, item.label || item.description || this._humanizeKey(item.name), item.name, item.description, item.unit));
 
             if (filteredItems.length === 0) continue;
 
@@ -448,7 +444,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     <div class="tooltip-row">
                         <span class="tooltip-color" style="background:${info.color}"></span>
                         <span class="tooltip-name">${this._esc(this._labelWord(info.name, info.field))}</span>
-                        <span class="tooltip-value">${this._esc(closest.text ?? closest.value.toFixed(2))} ${this._esc(info.unit)}</span>
+                        <span class="tooltip-value">${this._esc(closest.text ?? this._fmtNum(closest.value, 2, true))} ${this._esc(info.unit)}</span>
                     </div>
                 `);
             }
@@ -585,7 +581,7 @@ Object.assign(JanitzaMonitor.prototype, {
         this.updateMonitorLegend();
         this.updateDropzoneHint();
 
-        this.showToast('success', this.t('toast.added', 'Added'), `${data.description || data.name} ${this.t('toast.toMonitor', 'added to monitor')}`);
+        this.showToast('success', this.t('toast.added', 'Added'), `${this._labelWord(data.description || data.name, data.name)} ${this.t('toast.toMonitor', 'added to monitor')}`);
     },
 
     removeFromMonitor(address) {
@@ -624,7 +620,7 @@ Object.assign(JanitzaMonitor.prototype, {
     // a cell of the table: a time as it is written, a number with its decimals
     _monText(v, text = typeof v?.value === 'string' ? v.value : undefined) {
         const num = this._liveNum(v);
-        return num === null ? '--' : text ?? num.toFixed(3);
+        return num === null ? '--' : text ?? this._fmtNum(num, 3, true);
     },
 
     updateMonitorTable() {
@@ -855,7 +851,7 @@ Object.assign(JanitzaMonitor.prototype, {
             ctx.fillStyle = theme.textFaint;
             ctx.font = '11px Inter, sans-serif';
             ctx.textAlign = 'right';
-            ctx.fillText(val.toFixed(1), marginLeft - 8, y + 4);
+            ctx.fillText(this._fmtNum(val, 1, true), marginLeft - 8, y + 4);
         }
 
         // Vertical grid lines (zoomed)
@@ -931,7 +927,7 @@ Object.assign(JanitzaMonitor.prototype, {
             ctx.fillStyle = theme.text;
             ctx.font = '12px Inter, sans-serif';
             ctx.textAlign = 'right';
-            ctx.fillText(this.t('monitor.zoomHint', '{x}x (scroll to zoom, drag to pan, double-click to reset)', { x: this.monitorZoom.toFixed(1) }), width - marginRight, marginTop - 5);
+            ctx.fillText(this.t('monitor.zoomHint', '{x}x (scroll to zoom, drag to pan, double-click to reset)', { x: this._fixed(this.monitorZoom, 1) }), width - marginRight, marginTop - 5);
         }
 
         // Store graph params for tooltip

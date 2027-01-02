@@ -21,6 +21,8 @@
 //                                                         → Promise<object|null>
 //   askValue({title, message, …one field's props, submit}) → Promise<value|null>
 //
+// blocked (confirmAction): why it will surely be refused; said, and OK is off.
+// details: lines of text; one given as a function is said again every second.
 // submit (optional) runs on OK with the button busy; a returned string is an
 // error shown in the dialog, which stays open. stop (optional): Cancel while
 // submit runs calls it, and submit is to return soon. One dialog at a time — a second
@@ -152,9 +154,10 @@ Object.assign(JanitzaMonitor.prototype, {
             const det = $('appDialogDetails');
             det.replaceChildren(...(o.details || []).map(d => {
                 const li = document.createElement('li');
-                li.textContent = d;
+                li.textContent = this._dialogSays(d);
                 return li;
             }));
+            this._dialogTick(this._dlg, det);
             det.hidden = !(o.details && o.details.length);
             const box = $('appDialogFields');
             box.replaceChildren(...fields.map((f, i) => this._dialogField(f, i)));
@@ -164,7 +167,9 @@ Object.assign(JanitzaMonitor.prototype, {
             const ok = $('appDialogOk');
             ok.className = `btn btn-sm ${o.danger ? 'btn-danger' : 'btn-primary'}`;
             ok.textContent = o.confirmLabel || this.t('dialog.confirm', 'Confirm');
-            ok.disabled = !!o.typed;
+            // blocked: what it asks for will surely be refused; the reason stands where a refusal would
+            ok.disabled = !!(o.typed || o.blocked);
+            if (o.blocked) this._dialogError(o.blocked);
             const cancel = $('appDialogCancel');
             cancel.textContent = o.cancelLabel || this.t('common.cancel', 'Cancel');
             cancel.disabled = false;
@@ -181,13 +186,24 @@ Object.assign(JanitzaMonitor.prototype, {
             };
             modal._onClose = () => this._dialogDone(cancelled);
             const first = box.querySelector('input, select');
-            this.openModal('appDialog', { focus: first || (o.danger || o.careful ? cancel : ok) });
+            this.openModal('appDialog', { focus: first || (o.danger || o.careful || o.blocked ? cancel : ok) });
             document.dispatchEvent(new CustomEvent('mbg:dialog', { detail: {
-                kind, title: o.title || '', message: o.message || '', details: o.details || [],
+                kind, title: o.title || '', message: o.message || '', details: (o.details || []).map(d => this._dialogSays(d)),
                 danger: !!o.danger, typed: o.typed || null,
                 fields: fields.filter(f => !f.typed).map(f => ({ name: f.name, kind: f.kind, label: f.label || '',
                     initial: f.initial ?? '', min: f.min, max: f.max, required: f.required !== false })),
             } }));
+    },
+
+    // a detail that changes while the dialog is open (the age of a reading) is given as a function
+    _dialogSays(d) { return typeof d === 'function' ? d() : d; },
+
+    _dialogTick(st, box) {
+        if (!st.o.details.some(d => typeof d === 'function')) return;
+        const tick = setInterval(() => {
+            if (this._dlg !== st) { clearInterval(tick); return; }
+            st.o.details.forEach((d, i) => { if (typeof d === 'function' && box.children[i]) box.children[i].textContent = d(); });
+        }, 1000);
     },
 
     _dialogField(f, i) {
@@ -337,7 +353,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async _dialogOk() {
         const st = this._dlg;
-        if (!st || st.busy) return;
+        if (!st || st.busy || st.o.blocked) return;
         const values = this._dialogRead();
         if (!values) return;
         const submit = st.o.submit;

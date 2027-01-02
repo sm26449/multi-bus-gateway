@@ -494,7 +494,7 @@ def test_json_view_sum_worst_member():
 
 def _provider(values):
     def p(name):
-        return values.get(name)          # (value, ts) sau None
+        return values.get(name)          # (value, ts) or None
     return p
 
 
@@ -506,19 +506,19 @@ def test_quality_block_words_fresh_and_stale():
                       _provider(vals), on_stale="fail", quality_block=True)
     vm._rebuild_block()
     w = words_at(vm, QUALITY_BASE)
-    assert w[0] == 1 and w[1] == 1                      # versiune, stare ok
+    assert w[0] == 1 and w[1] == 1                      # version, state ok
     assert (w[2], w[3], w[4], w[5]) == (2, 0, 0, 2)     # fresh/stale/missing/total
-    assert (w[6] << 16 | w[7]) <= 1                     # vârstă ~0s
+    assert (w[6] << 16 | w[7]) <= 1                     # age ~0 s
 
-    vals["b"] = (50.0, now - 999)          # b devine stale
+    vals["b"] = (50.0, now - 999)          # b becomes stale
     vm._rebuild_block()
     w = words_at(vm, QUALITY_BASE)
-    assert w[1] == 2 and (w[2], w[3]) == (1, 1)         # degradat
+    assert w[1] == 2 and (w[2], w[3]) == (1, 1)         # degraded
 
-    vals["a"] = (50.0, now - 999)          # totul stale
+    vals["a"] = (50.0, now - 999)          # everything stale
     vm._rebuild_block()
     w = words_at(vm, QUALITY_BASE)
-    assert w[1] == 3 and w[2] == 0                      # stale, nimic fresh
+    assert w[1] == 3 and w[2] == 0                      # stale, nothing fresh
 
 
 def test_no_word_tearing_under_concurrency():
@@ -593,8 +593,8 @@ def test_quality_block_legacy_state_zero_and_never_age():
     vm = VirtualMeter(T([live(100, "a")]), _provider({}), quality_block=True)
     vm._rebuild_block()
     w = words_at(vm, QUALITY_BASE)
-    assert w[0] == 1 and w[1] == 0                      # legacy → stare 0
-    assert (w[6] << 16 | w[7]) == 0xFFFFFFFF            # nicio valoare vreodată
+    assert w[0] == 1 and w[1] == 0                      # legacy → state 0
+    assert (w[6] << 16 | w[7]) == 0xFFFFFFFF            # never a value
 
 
 def test_quality_block_default_off_and_overlap_guard():
@@ -602,7 +602,7 @@ def test_quality_block_default_off_and_overlap_guard():
     vm = VirtualMeter(T([live(100, "a")]), _provider({}))
     vm._rebuild_block()
     assert words_at(vm, QUALITY_BASE) is None           # default: absent
-    # hartă care se suprapune cu blocul → blocul se dezactivează singur
+    # a map that overlaps the block → the block switches itself off
     vm2 = VirtualMeter(T([live(QUALITY_BASE + 2, "a")]), _provider({}),
                        quality_block=True)
     assert vm2.quality_block is False

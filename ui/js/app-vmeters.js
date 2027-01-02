@@ -74,10 +74,18 @@ Object.assign(JanitzaMonitor.prototype, {
             ? `<span class="sink-pill bad" title="${this.t('vmeter.downTip', 'enabled but not serving — crashed or failed to start')}">${this.t('vmeter.down', 'down')}</span>`
             : (m.enabled ? `<span class="sink-pill warn">${this.t('vmeter.starting', 'starting…')}</span>`
                          : `<span class="sink-pill off">${this.t('vmeter.disabled', 'disabled')}</span>`);
+        // what the source says, not the words a client gets: those are scaled and rounded by the
+        // template, and may be withheld (UI-06)
+        const how = k => {
+            const s = (m.preview_state || {})[k];
+            return !s || s.quality === 'missing' ? '' : s.quality === 'good' ? this._ago(s.age_s)
+                : s.age_s == null ? this.t('vmeter.srcNoTime', 'its time is not known') : this.t('vmeter.srcOld', 'old: {ago}', { ago: this._ago(s.age_s) });
+        };
         const prev = Object.entries(m.preview || {})
             .map(([k, v]) => `<tr><td style="padding:2px 10px 2px 0;color:var(--text-secondary);">${this._esc(k)}</td>`
                 + `<td style="padding:2px 0;text-align:right;font-variant-numeric:tabular-nums;">`
-                + `${v === null || v === undefined ? '—' : (typeof v === 'number' ? v.toFixed(2) : this._esc(v)) + ((m.preview_units || {})[k] ? ` ${this._esc(m.preview_units[k])}` : '')}</td></tr>`)
+                + `${v === null || v === undefined ? '—' : (typeof v === 'number' ? this._fmtNum(v, 2, true) : this._esc(this._valueWord(v))) + ((m.preview_units || {})[k] ? ` ${this._esc(m.preview_units[k])}` : '')}</td>`
+                + `<td class="field-hint${(m.preview_state || {})[k]?.quality === 'stale' ? ' st-warn-t' : ''}" style="padding:2px 0 2px 12px;">${this._esc(how(k))}</td></tr>`)
             .join('');
         const conns = m.connections || [];
         const connRows = conns.length
@@ -108,7 +116,7 @@ Object.assign(JanitzaMonitor.prototype, {
               <button data-admin class="btn btn-ghost btn-sm" data-vm-del="${mid}"><i aria-hidden="true" class="bi bi-trash"></i> ${t('common.delete', 'Delete')}</button>
             </div>`;
         const live = prev
-            ? `<div style="font-size:13px;"><div style="color:var(--text-secondary);margin-bottom:6px;">${this.t('vmeter.liveServed', 'Live values served (source → served value)')}</div><table>${prev}</table></div>`
+            ? `<div style="font-size:13px;"><div style="color:var(--text-secondary);margin-bottom:6px;">${this.t('vmeter.liveSource', 'Source readings')}</div><p class="field-hint" style="margin:0 0 8px;">${this.t('vmeter.liveSourceHint', 'What the source device says, before the template scales and rounds it. What a client was sent is under Logs, at Decode.')}</p><table>${prev}</table></div>`
             : `<p style="color:var(--text-secondary);">${this.t('msg.noLiveValues', "No live values yet.")}</p>`;
         return { badge, summary, overview, live };
     },
@@ -120,8 +128,8 @@ Object.assign(JanitzaMonitor.prototype, {
         const { badge, summary, overview, live } = this._vmCardParts(m);
         return `
         <div class="settings-card vm-acc" data-mid="${mid}" style="margin-bottom:12px;">
-          <div class="settings-card-header vm-acc-head" tabindex="0" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;">
-            <div class="vm-head-l" style="display:flex;align-items:center;gap:10px;min-width:0;">
+          <div class="settings-card-header vm-acc-head" style="display:flex;justify-content:space-between;align-items:center;cursor:pointer;">
+            <div class="vm-head-l" role="button" tabindex="0" aria-expanded="false" style="display:flex;align-items:center;gap:10px;min-width:0;">
               <i aria-hidden="true" class="bi bi-chevron-right vm-acc-chev" style="transition:transform .15s ease;color:var(--text-secondary);"></i>
               <h3 style="margin:0;font-size:15px;min-width:0;overflow-wrap:anywhere;"><i aria-hidden="true" class="bi bi-hdd-network"></i> ${this._esc(m.name || m.template)}</h3>
               <span class="dev-chip" title="${t('vmeter.sourceDevice', 'Source device')}"><i aria-hidden="true" class="bi bi-arrow-left-short"></i>${this._esc(devName(m.device))}</span>
@@ -165,6 +173,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const card = [...el.querySelectorAll('.vm-acc')].find(c => c.dataset.mid === mid);
             if (!card) continue;
             card.querySelector('.vm-acc-body').hidden = false;
+            card.querySelector('.vm-head-l').setAttribute('aria-expanded', 'true');
             card.querySelector('.vm-acc-chev').style.transform = 'rotate(90deg)';
             if (sub && sub !== 'overview') this._switchVmSub(card, mid, sub);
         }
@@ -246,10 +255,10 @@ Object.assign(JanitzaMonitor.prototype, {
         // ── Templates section (define / edit / delete) ──
         const tmplCards = templates.map(t => `
             <div class="settings-card" style="margin-bottom:10px;">
-              <div class="settings-card-body" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
-                <div><b>${this._esc(t.name)}</b><br>
+              <div class="settings-card-body" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;">
+                <div style="flex:1 1 220px;min-width:0;overflow-wrap:anywhere;"><b>${this._esc(t.name)}</b><br>
                   <span style="color:var(--text-secondary);font-size:12px;">id <code>${this._esc(t.id)}</code> · ${this._esc(t.kind)} · ${t.registers} ${this._esc(this.t('vmeter.measurements', 'measurements'))}</span></div>
-                <div style="display:flex;gap:8px;">
+                <div style="display:flex;flex-wrap:wrap;gap:8px;">
                   <button data-admin class="btn btn-ghost btn-sm" data-vm-edit="${this._esc(t.id)}"><i aria-hidden="true" class="bi bi-pencil"></i> ${this.t('common.edit', 'Edit')}</button>
                   <button class="btn btn-ghost btn-sm" data-vm-export="${this._esc(t.id)}" ${this._ib(this.t('templates.exportOne', 'Export template'), t.name || t.id)}><i aria-hidden="true" class="bi bi-download"></i></button>
                   <button data-admin class="btn btn-ghost btn-sm" data-vm-tpldel="${this._esc(t.id)}" ${this._ib(this.t('common.delete', 'Delete'), t.name || t.id)}><i aria-hidden="true" class="bi bi-trash"></i></button>
@@ -275,7 +284,8 @@ Object.assign(JanitzaMonitor.prototype, {
               .vm-log-row.active{background:rgba(59,130,246,.16);}
               .vm-log-row.err{background:rgba(192,57,43,.06);}
               .vm-log-row .vm-view{opacity:0;color:#3b82f6;font-weight:600;white-space:nowrap;transition:opacity .1s;}
-              .vm-log-row:hover .vm-view,.vm-log-row.active .vm-view{opacity:1;}
+              .vm-log-row:is(:hover,:focus-within,.active) .vm-view{opacity:1;}
+              @media (hover:none){.vm-log-row .vm-view{opacity:1;}}
             </style>
             <div class="config-main-tabs" id="vmSubtabs">
               <button class="config-main-tab active" data-vmtab="meters"><i aria-hidden="true" class="bi bi-hdd-network"></i> ${this.t('vmeter.tab.meters', 'Meters')}</button>
@@ -313,16 +323,20 @@ Object.assign(JanitzaMonitor.prototype, {
         el.querySelectorAll('.vm-acc').forEach(card => {
             const mid = card.dataset.mid;
             const head = card.querySelector('.vm-acc-head');
+            const lead = card.querySelector('.vm-head-l');
             const body = card.querySelector('.vm-acc-body');
             const chev = card.querySelector('.vm-acc-chev');
             const toggle = () => {
                 const opening = body.hidden;
                 body.hidden = !opening;
+                lead.setAttribute('aria-expanded', String(opening));
                 if (chev) chev.style.transform = opening ? 'rotate(90deg)' : '';
                 if (!opening) this._stopVmPolls();       // collapsed → stop its pollers
             };
             head.addEventListener('click', (e) => { if (!e.target.closest('.vm-head-r')) toggle(); });
-            head.addEventListener('keydown', (e) => {
+            // the part that opens it is a button of its own, beside the switch: a key on the
+            // switch is the switch's (UI-11)
+            lead.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
             });
             // per-meter sub-tabs
@@ -424,7 +438,7 @@ Object.assign(JanitzaMonitor.prototype, {
             <div class="form-group">
                 <label class="form-label" for="${px}Fallback">${t('vmeter.fallbackDevice', 'Secondary source device (failover)')}</label>
                 <select id="${px}Fallback" class="input"></select>
-                ${hint('vmeter.fallbackHint', 'Optional. If the source device goes stale, each register transparently falls back to this twin device (same canonical field). Recovers to the source the moment it returns. Pick a device on a DIFFERENT physical path for real redundancy.')}
+                ${hint('vmeter.fallbackHint', 'Optional. If the source device goes stale, each register transparently falls back to this twin device (same canonical field). Recovers to the source the moment it returns. Pick a device on a DIFFERENT physical path for real redundancy. Energy counters never switch: they keep their last value for as long as the source device is silent, so do not bill by them during an outage.')}
             </div>
             <div class="form-row">
                 <div class="form-group">
@@ -786,7 +800,7 @@ Object.assign(JanitzaMonitor.prototype, {
                   <td style="padding:3px 10px 3px 0;">${res}</td>
                   <td style="padding:3px 10px 3px 0;color:var(--text-secondary);font-variant-numeric:tabular-nums;">${q.lat_us}µs</td>
                   <td style="padding:3px 10px 3px 0;font-family:monospace;font-size:12px;color:var(--text-secondary);">${this._esc(resp)}</td>
-                  <td style="padding:3px 0;text-align:right;"><button type="button" class="btn btn-ghost btn-sm vm-view" aria-label="${this._esc(this.t('vmeter.decodeRow', 'Decode this read'))} · ${q.addr}">${this._esc(this.t('vmeter.decode', 'Decode'))}</button></td></tr>`;
+                  <td style="padding:3px 0;text-align:right;"><button type="button" class="btn btn-ghost btn-sm vm-view" aria-label="${this._esc(this.t('vmeter.decodeRow', 'Decode this read'))} · ${t} · ${q.addr}">${this._esc(this.t('vmeter.decode', 'Decode'))}</button></td></tr>`;
             }).join('');
             // redrawn every 2 s: the reader's place and the button under the keyboard stay
             const top = out.firstElementChild?.scrollTop || 0;
@@ -835,11 +849,11 @@ Object.assign(JanitzaMonitor.prototype, {
             if (d.error) { out.innerHTML = `<p style="color:var(--text-secondary);">${this._esc(d.error)}</p>`; return; }
             const upt = d.first_ts ? Math.max(1, Math.round(Date.now() / 1000 - d.first_ts)) : 0;
             const rps = upt ? d.total / upt : 0;
-            const kb = (n) => n > 1024 ? (n / 1024).toFixed(1) + ' KB' : n + ' B';
+            const kb = (n) => n > 1024 ? this._fmtNum(n / 1024, 1) + ' KB' : n + ' B';
             const cards = [
                 [this.t('vmeter.statTotal', 'Total requests'), d.total, ''],
                 [this.t('vmeter.statErrors', 'Errors'), d.errors, d.errors ? 'var(--danger-text)' : 'var(--success-text)'],
-                [this.t('vmeter.statRate', 'Average rate'), rps.toFixed(2) + '/s', ''],
+                [this.t('vmeter.statRate', 'Average rate'), this._fmtNum(rps, 2) + '/s', ''],
                 [this.t('vmeter.statRx', 'Received'), kb(d.bytes_rx), ''],
                 [this.t('vmeter.statTx', 'Sent'), kb(d.bytes_tx), ''],
                 [this.t('vmeter.statUptime', 'Uptime'), upt + ' s', ''],
@@ -1070,7 +1084,7 @@ Object.assign(JanitzaMonitor.prototype, {
             || [{ device: '', label: this.t('vmeter.srcLive', 'Live values'), sources: this._vmSources }];
         const optFor = (s, val) => {
             const v = (s.value === null || s.value === undefined) ? '—'
-                : (typeof s.value === 'number' ? s.value.toFixed(1) : s.value);
+                : (typeof s.value === 'number' ? this._fmtNum(s.value, 1) : this._esc(this._valueWord(s.value)));
             return `<option value="${this._esc(val)}" ${val === reg.source ? 'selected' : ''}>`
                 + `${this._esc(s.name)} — ${this._esc(s.label || '')} (${v}${s.unit ? ' ' + this._esc(s.unit) : ''})</option>`;
         };

@@ -13,6 +13,7 @@ import time
 
 from multibus.api.driver_names import _driver_reg_names
 from multibus.control.drm import ID as DRM
+from multibus.control.drm import NAMES as DRM_NAMES
 from multibus.transports.driver import RegisterReadable
 
 logger = logging.getLogger("multibus.api")  # preserve caplog logger name
@@ -39,7 +40,9 @@ class RulesSeq:
                 return hit[1]
             dcfg = config.get_device(dev_id)
             if dcfg is None:
-                if dev_id != DRM and not any(str(p.get('id')) == dev_id for p in (config.endpoints or [])):
+                if dev_id == DRM:
+                    names = set(DRM_NAMES)         # one that has no value now is still a name
+                elif not any(str(p.get('id')) == dev_id for p in (config.endpoints or [])):
                     names = False
                 else:
                     from multibus.devices.endpoint_aggregator import latest_totals

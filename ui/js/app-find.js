@@ -80,7 +80,7 @@ Object.assign(JanitzaMonitor.prototype, {
     // the person typing may think in the other)
     _KIND_WORDS: {
         meter: 'meter contor', inverter: 'inverter invertor', battery: 'battery bms baterie acumulator',
-        site: 'system gx sistem site', heat_pump: 'heat pump pompa caldura', drive: 'drive vfd variator convertizor',
+        site: 'system gx sistem site', heat_pump: 'heat pump pompa caldura', drive: 'drive vfd variable frequency variator convertizor frecventa',
         ups: 'ups', charger: 'charger ev incarcator statie incarcare', sensor: 'sensor senzor',
         other: 'other altele',
     },

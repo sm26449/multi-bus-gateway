@@ -25,7 +25,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _amBatch() {
         const s = this._ad.s;
-        if (!s.batch) s.batch = { units: [], found: [], key: '', mode: '', rows: [], heard: null,
+        if (!s.batch) s.batch = { units: [], found: [], scan: null, mode: '', rows: [], heard: null,
                                   shared: { enabled: true, ha_discovery_enabled: true, bucket: '' },
                                   range: { from: 1, to: 32 }, conn: null, state: '', note: '' };
         return s.batch;
@@ -61,7 +61,7 @@ Object.assign(JanitzaMonitor.prototype, {
             onChange: () => { this._amSyncKey(); this._adFooter(); },
             addressExtra: (form, st, how) => this._amPanelHtml(form, st, how),
         });
-        b.state = b.state === 'running' ? '' : b.state;
+        if (this._amAsking()) b.state = '';
     },
 
     // what the steps hold, into the state (Next, Back, the rail, the dirty test)
@@ -95,16 +95,20 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!ad.cs) return '';
         let w = {};
         try { w = ad.cs.wire() || {}; } catch (e) { return ''; }
-        const keep = ['protocol', 'serial_port', 'host', 'port', 'bridge', 'bridge_port', 'mode', 'bus_mode'];
+        const keep = ['protocol', 'serial_port', 'baudrate', 'parity', 'bytesize', 'stopbits', 'host', 'port', 'bridge', 'bridge_port', 'mode', 'bus_mode'];
         return JSON.stringify(keep.map(k => w[k] ?? null));
     },
 
+    // asked for, or running: one scan at a time, and none is started beside it
+    _amAsking() { return ['starting', 'running'].includes(this._amBatch().state); },
+
+    // another connection now: the scan of the one before is stopped and what it found goes (B01)
     _amSyncKey() {
-        const b = this._amBatch();
-        const key = this._amConnKey();
-        if (b.key && key && b.key !== key && b.state !== 'running') {
-            b.found = []; b.units = []; b.key = ''; b.note = ''; b.heard = null;
-        }
+        const b = this._amBatch(), key = this._amConnKey();
+        if (!b.scan || !key || b.scan.key === key) return false;
+        this._amStop();
+        Object.assign(b, { scan: null, job: null, state: '', found: [], units: [], rows: [], note: '', warn: '', heard: null });
+        return true;
     },
 
     // ── the panel in the address question ────────────────────────────────
@@ -121,7 +125,7 @@ Object.assign(JanitzaMonitor.prototype, {
         else if (how.seplos && form.M.bus_mode === 'poll') why = t('am.why.seplosPoll', 'Seplos packs are not scanned with questions: listen while the master pack polls, or type each pack\'s DIP-switch address.');
         else if (!role && !how.seplos) why = t('am.why.role', 'Say first whether anything else polls this bus (Master or Listen-only).');
         else if (how.seplos && !form.M.bus_mode) why = t('am.why.role', 'Say first whether anything else polls this bus (Master or Listen-only).');
-        const running = b.state === 'running';
+        const running = this._amAsking();
         const listenOnly = listen && !asks;
         const btn = (mode, label, icon, desc) => {
             const off = !!why || (mode === 'poll' ? !asks : !listen) || running;
@@ -144,7 +148,7 @@ Object.assign(JanitzaMonitor.prototype, {
             <div class="am-actions">
               ${btn('poll', t('am.scan', 'Scan this bus'), 'bi-broadcast-pin', t('am.scanDesc', 'asks each address, reads only'))}
               ${btn('listen', t('am.listen', 'Listen for addresses'), 'bi-ear', t('am.listenDesc', 'transmits nothing'))}
-              ${running ? `<button type="button" class="btn btn-ghost btn-sm" data-am="stop">${this._esc(t('am.stop', 'Stop'))}</button>` : ''}
+              ${b.state === 'running' ? `<button type="button" class="btn btn-ghost btn-sm" data-am="stop">${this._esc(t('am.stop', 'Stop'))}</button>` : ''}
             </div>
             ${asks ? range : ''}
             <p class="field-hint" id="adManyWhy">${this._esc(why || (asks ? t('am.scanHint', 'Reads only (FC3/FC4, the device identification FC43), one address at a time through the bus\'s own connection: the devices on it keep reading in between.')
@@ -192,7 +196,7 @@ Object.assign(JanitzaMonitor.prototype, {
             <tbody>${rows}</tbody></table></div>
             <p class="am-go"><button type="button" class="btn btn-primary btn-sm" data-am="go" id="adManyGo"
                 ${n ? '' : `aria-disabled="true" data-am-why="${this._esc(t('am.why.none', 'Tick the units to add.'))}"`}>
-                ${this._esc(this.tn('am.addN', n, 'Add {n} selected'))} <i aria-hidden="true" class="bi bi-arrow-right"></i></button></p>`;
+                ${this._esc(this._amStopsScan() ? t('am.stopAdd', 'Stop and add found units') : this.tn('am.addN', n, 'Add {n} selected'))} <i aria-hidden="true" class="bi bi-arrow-right"></i></button></p>`;
     },
 
     _amRedraw() {
@@ -210,7 +214,7 @@ Object.assign(JanitzaMonitor.prototype, {
     async _amStart(mode) {
         const t = (k, d, p) => this.t(k, d, p);
         const ad = this._ad, b = this._amBatch();
-        if (!ad.cs || b.state === 'running') return;
+        if (!ad.cs || this._amAsking()) return;
         this._amCollect(ad.s);
         if (mode === 'poll' && !this._amRangeOk(b.range)) {
             b.note = t('am.rangeBad', 'Nothing was sent: the addresses are whole numbers from 1 to 247, the first not above the last.');
@@ -225,19 +229,27 @@ Object.assign(JanitzaMonitor.prototype, {
         const body = { connection: conn, mode };
         if (mode === 'poll') Object.assign(body, { from: b.range.from, to: b.range.to });
         else body.seconds = 15;
-        b.note = mode === 'poll' ? t('am.starting', 'Starting the scan…') : t('am.listening', 'Listening…');
-        this._amRedraw();
-        const { job, d, declined, error } = await this._scanStart('/api/bus-scan', body);
-        // the dialog was closed while the start was asked
-        if (this._ad !== ad || !ad.open) { if (job) this._scanStop(job); return; }
-        if (!job) {
-            b.note = declined ? t('am.notSent', 'Nothing was sent.') : error;
-            if (error) ad.shell.say(b.note);
-            return this._amRedraw();
-        }
-        Object.assign(b, { state: 'running', mode, job, found: [], units: [], key: this._amConnKey(), heard: null,
-                           warn: (d.warnings || []).join(' ') });
+        // what is asked, said before it is sent: an answer for anything else is not taken
+        const scan = { key: this._amConnKey(), mode, from: body.from, to: body.to };
+        Object.assign(b, { scan, mode, state: 'starting', job: null, found: [], units: [], heard: null, warn: '',
+                           note: mode === 'poll' ? t('am.starting', 'Starting the scan…') : t('am.listening', 'Listening…') });
         this._amRefreshPanel();
+        this._adFooter();
+        ad.shell.say(b.note);          // the last scan's "Done" is not this one's
+        const { job, d, declined, error } = await this._scanStart('/api/bus-scan', body);
+        const mine = this._ad === ad && ad.open;
+        if (mine && b.scan === scan && this._amSyncKey()) { this._amRefreshPanel(); this._adFooter(); }
+        // the dialog was closed, or another connection chosen, while the start was asked
+        if (!mine || b.scan !== scan) { if (job) this._scanStop(job); return; }
+        if (!job) {
+            Object.assign(b, { scan: null, state: '', note: declined ? t('am.notSent', 'Nothing was sent.') : error });
+            if (error) ad.shell.say(b.note);
+            this._amRefreshPanel();
+            return this._adFooter();
+        }
+        Object.assign(b, { state: 'running', job, warn: this._codedSaid(d.warnings, d.warning_codes).join(' ') });
+        this._amRefreshPanel();
+        this._adFooter();
         this._amTick(job);
     },
 
@@ -263,7 +275,8 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         const { st, error } = await this._scanPoll(job);
         if (this._ad !== ad || b.job !== job) return;
-        if (error) { b.state = 'failed'; b.note = error; this._amRefreshPanel(); ad.shell.say(error); return; }
+        if (this._amSyncKey()) { this._amRefreshPanel(); this._adFooter(); return; }
+        if (error) { b.state = 'failed'; b.note = error; this._amRefreshPanel(); ad.shell.say(error); this._adFooter(); return; }
         b.found = st.found || [];
         b.units = b.units.filter(u => b.found.some(f => f.unit_id === u && !f.device));
         // a scan counts the units that answered (an address a device has is listed, never asked)
@@ -278,13 +291,19 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         b.state = st.state;
         b.heard = st.heard || null;
-        const warn = (st.warnings || []).join(' ');
-        b.note = st.state === 'failed' ? `${t('bridges.scanFailed', 'Scan failed')}: ${st.error || warn}`
+        const warn = this._codedSaid(st.warnings, st.warning_codes).join(' ');
+        b.note = st.state === 'failed' ? `${t('bridges.scanFailed', 'Scan failed')}: ${this._codedSaid([st.error], [st.error_code])[0] || warn}`
             : [b.mode === 'poll' ? this.tn('am.done', n, 'Done — {n} unit(s) answered.') : this.tn('am.doneListen', n, 'Done — {n} address(es) heard.'),
                st.state === 'cancelled' ? t('am.stopped', '(stopped)') : '', warn].filter(Boolean).join(' ');
         this._amRefreshPanel();
         ad.shell.say(b.note);
         this._adFooter();
+    },
+
+    // going on from here while the bus is still asked: that ends the scan, and the button says so (F23)
+    _amStopsScan() {
+        const b = this._amBatch();
+        return b.state === 'running' && b.units.length > 0;
     },
 
     _amStop() {
@@ -379,7 +398,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     ${r.why ? `<span class="field-error" id="adUWhy-${i}">${this._esc(r.why)}</span>` : ''}</td></tr>`;
         }).join('');
         const sh = b.shared;
-        return `<p class="field-hint">${this._esc(t('am.unitsLead', '{n} unit(s) on {where}. Each becomes a device of its own; the id names its topics and history and is fixed after creation.', { n: rows.length, where: conn }))}</p>
+        return `<p class="field-hint">${this._esc(t('am.unitsLead', '{n} unit(s) on {where}. Each becomes a device of its own; the id names its topics and history and is fixed after creation. The installation wizard makes new devices of its own: it does not take over these, or their history.', { n: rows.length, where: conn }))}</p>
             <div class="am-table-wrap"><table class="tplu-table am-units" id="adUnitsTable">
               <caption class="sr-only">${this._esc(t('am.unitsCaption', 'The units to add'))}</caption>
               <thead><tr><th scope="col">${this._esc(t('bridges.colUnit', 'Unit'))}</th><th scope="col">${this._esc(t('devices.wizard.name', 'Device name'))}</th>
@@ -423,11 +442,22 @@ Object.assign(JanitzaMonitor.prototype, {
         if (st) st.textContent = this._amTallyText();
     },
 
-    // leaving the connection: what the rows will be created on
+    // leaving the connection: what the rows will be created on. False when the ticked units were not
+    // found on it: nothing goes on with them
     _amLeaveConn() {
         const ad = this._ad, b = this._amBatch();
-        try { b.conn = ad.cs.wire(); } catch (e) { b.conn = null; }
+        if (!b.scan || b.scan.key !== this._amConnKey()) {
+            this._amSyncKey();
+            b.units = [];
+            b.note = this.t('am.otherConn', 'These units were found on another connection. Scan this one.');
+            this._amRefreshPanel();
+            this._adFooter();
+            ad.shell.say(b.note);
+            return false;
+        }
+        b.conn = ad.cs.wire();
         if (b.state === 'running') this._amStop();
+        return true;
     },
 
     // Create: every row checked here, then a dry run for each, then the

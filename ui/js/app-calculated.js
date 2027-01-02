@@ -54,7 +54,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _calcFmt(v) {
         if (typeof v !== 'number') return String(v);
-        return Number.isInteger(v) ? String(v) : v.toFixed(Math.min(4, 3));
+        return this._fmtNum(v, 3);
     },
 
     _calcRender() {
@@ -62,7 +62,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!host || this._calc.failed) return;
         const t = this.t.bind(this);
         const builtinOpts = this._calc.presets.map(p =>
-            `<option value="${this._esc(p.id)}">${this._esc(p.label)}</option>`).join('');
+            `<option value="${this._esc(p.id)}">${this._esc(this._saidText(p.label))}</option>`).join('');
         const userOpts = this._calc.userTemplates.map(p =>
             `<option value="user:${this._esc(p.id)}">${this._esc(p.label || p.name)}</option>`).join('');
         const presetOpts = `<optgroup label="${t('calc.presets', 'Presets')}">${builtinOpts}</optgroup>`
@@ -89,7 +89,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 <div class="calc-saved">
                     <div class="calc-saved-head">${t('calc.yourList', 'Your calculated measurements')} (${this._calc.items.length})</div>
                     ${this._calcListHtml()}
-                    ${this._calc.items.length ? `<p class="field-hint"><i aria-hidden="true" class="bi bi-broadcast"></i> ${t('calc.alsoIn', 'These also appear in Monitor, MQTT, InfluxDB and the JSON output — like any real measurement.')}</p>` : ''}
+                    ${this._calc.items.length ? `<p class="field-hint" style="margin-top:10px;"><i aria-hidden="true" class="bi bi-broadcast"></i> ${t('calc.alsoIn', 'These also appear in Monitor, MQTT, InfluxDB and the JSON output — like any real measurement.')}</p>` : ''}
                 </div>
             </div>
         </div>`;
@@ -132,9 +132,9 @@ Object.assign(JanitzaMonitor.prototype, {
             // cards (same flow as the dropdown's Use), not a bare line of text.
             const cards = (this._calc.presets || []).slice(0, 3).map(pr => `
                 <button data-admin type="button" class="calc-preset-card" ${this._act('calcApplyPreset', [pr.id])}>
-                    <span class="calc-preset-name">${this._esc(pr.label || pr.name)}</span>
+                    <span class="calc-preset-name">${this._esc(this._saidText(pr.label || pr.name))}</span>
                     <code class="calc-preset-expr">${this._esc(pr.template || pr.expr || '')}</code>
-                    <span class="calc-preset-hint">${this._esc(pr.hint || '')}</span>
+                    <span class="calc-preset-hint">${this._esc(this._saidText(pr.hint))}</span>
                 </button>`).join('');
             return `<div class="calc-empty">
                 <div class="calc-empty-title">${t('calc.emptyTitle', 'No calculated measurements yet')}</div>
@@ -149,6 +149,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     <span class="reg-name-mono">${this._esc(c.name)}</span>
                     <span class="calc-row-val" id="calcVal${i}">—</span>
                     <span class="calc-unit">${this._esc(c.unit || '')}</span>
+                    <span class="field-hint" id="calcAge${i}"></span>
                 </div>
                 <code class="calc-expr">${this._esc(c.expr)}</code>
                 <div class="calc-row-actions">
@@ -158,23 +159,44 @@ Object.assign(JanitzaMonitor.prototype, {
             </div>`).join('') + `</div>`;
     },
 
+    // Each calc register's REAL running value from the live store (by name) — works for
+    // stateful (prev/dt) formulas too, which a one-shot test can't. Asked again while the
+    // tab is on screen: a number read once stood there as the present one (UI-03)
     async _calcRefreshValues() {
-        // Show each calc register's REAL running value from the live store (by name)
-        // — works for stateful (prev/dt) formulas too, which a one-shot test can't.
-        if (!this._calc.items.length) return;
-        try {
-            const d = await fetch(`/api/values?device=${encodeURIComponent(this._calc.deviceId)}`).then(r => r.json());
-            const byName = {};
-            for (const v of Object.values(d.values || {})) if (v && v.name) byName[v.name] = v.value;
-            this._calc.items.forEach((c, i) => {
-                const cell = document.getElementById('calcVal' + i);
-                if (!cell) return;
-                const val = byName[c.name];
-                const has = typeof val === 'number';
-                cell.textContent = has ? '= ' + this._calcFmt(val) : '—';
-                cell.className = 'calc-row-val' + (has ? ' ok' : '');
-            });
-        } catch (e) { /* leave dashes */ }
+        const mine = this._calc;
+        clearTimeout(this._calcTimer);
+        if (!mine || !mine.items.length) return;
+        if (!document.hidden && this._calcShown()) {
+            try {
+                const d = await this._getJson(`/api/values?device=${encodeURIComponent(mine.deviceId)}`, 8000);
+                if (this._calc !== mine) return;             // another device was opened meanwhile
+                mine.live = {};
+                for (const v of Object.values(d.values || {})) if (v && v.name) mine.live[v.name] = { ...v, at: this._readAt(d, v) };
+                mine.liveAt = Date.now();
+            } catch (e) { if (this._calc !== mine) return; }
+            this._calcPaintValues();
+        }
+        clearTimeout(this._calcTimer);
+        if (document.getElementById('calcVal0')) this._calcTimer = setTimeout(() => this._calcRefreshValues(), 3000);
+    },
+
+    _calcShown() {
+        const cell = document.getElementById('calcVal0');
+        return !!cell && cell.offsetParent !== null;
+    },
+
+    _calcPaintValues() {
+        const C = this._calc, lost = !!C.live && Date.now() - C.liveAt > 15000;
+        C.items.forEach((c, i) => {
+            const cell = document.getElementById('calcVal' + i), when = document.getElementById('calcAge' + i);
+            if (!cell) return;
+            const v = (C.live || {})[c.name], has = v != null && v.value !== null && v.value !== undefined && v.value !== '';
+            const old = has ? this._oldFor(v.at, v.interval) : null, held = has && (old != null || lost);
+            // the formula's own unit stays; a text (a state) is said in words (UI-14)
+            cell.textContent = !has ? '—' : typeof v.value === 'number' ? '= ' + this._calcFmt(v.value) : this._displayValue(v.value, { unit: c.unit }).text;
+            cell.className = 'calc-row-val' + (held ? ' held-value' : has ? ' ok' : '');
+            if (when) when.textContent = old != null ? this.t('held.last', 'last value {ago}', { ago: this._ago(old) }) : held ? this.t('fleet.lastKnown', 'last known') : '';
+        });
     },
 
     _calcEditorHtml() {
@@ -248,7 +270,7 @@ Object.assign(JanitzaMonitor.prototype, {
             `<option value="${this._esc(f.name)}">${this._esc(f.name)}${f.unit ? ' (' + this._esc(f.unit) + ')' : ''}</option>`)).join('');
         const rows = ed.preset.inputs.map(inp => `
             <div class="form-group">
-                <label class="form-label">${this._esc(inp.label)} <code>{${this._esc(inp.key)}}</code></label>
+                <label class="form-label">${this._esc(this._saidText(inp.label))} <code>{${this._esc(inp.key)}}</code></label>
                 <select class="input" data-bindkey="${this._esc(inp.key)}" data-action="calcBindPreset" data-on="change">${fieldOpts}</select>
             </div>`).join('');
         return `<div class="calc-bind"><div class="calc-palette-label">${this.t('calc.bindInputs', 'Bind preset inputs to your fields')}</div>

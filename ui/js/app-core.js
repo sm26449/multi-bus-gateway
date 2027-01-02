@@ -23,7 +23,7 @@ class JanitzaMonitor {
     constructor() {
         this.ws = null;
         this.currentValues = {};
-        this.valueHistory = {};  // Pentru chart widget - stochează ultimele N valori
+        this.valueHistory = {};  // for the chart widget: the last N values
         this.allRegisters = {};
         this.selectedRegisters = [];
         this.currentPage = 'dashboard';
@@ -35,7 +35,7 @@ class JanitzaMonitor {
         this._firstRunShown = false;
         this.registerSearchPage = 1;
         this.registersPerPage = 50;
-        this.maxHistoryPoints = 60;  // 60 puncte pentru chart
+        this.maxHistoryPoints = 60;  // 60 points for a chart
 
         // Config page state
         this.configTab = 'all';
@@ -187,6 +187,11 @@ Object.assign(JanitzaMonitor.prototype, {
                     : this.theme;
                 icon.className = effectiveTheme === 'dark' ? 'bi bi-moon-fill' : 'bi bi-sun-fill';
             }
+            // in the phone's menu it has words: which one is chosen, and it is called that
+            const word = document.getElementById('themeWord'), inMenu = !!this._navPlaces;
+            const say = this.t('theme.is', 'Theme: {name}', { name: { dark: this.t('theme.dark', 'dark'), light: this.t('theme.light', 'light') }[this.theme] || this.t('theme.auto', 'as the device') });
+            if (word) word.textContent = say;
+            toggle.setAttribute('aria-label', inMenu ? say : this.t('tip.theme', 'Toggle theme'));
         }
     },
 
@@ -221,7 +226,17 @@ Object.assign(JanitzaMonitor.prototype, {
     // a refusal that carries its reason as a code (core/why.py): the sentence, in the page's language
     _whySaid(det) {
         const w = det && typeof det === 'object' && det.why;
-        return w && w.code ? this.t('why.' + w.code, det.error || det.detail || (det.errors || []).join(' ') || w.code, w) : '';
+        return w && w.code ? this.t('why.' + w.code, det.error || det.detail || (det.errors || []).join(' ') || w.code, this._whyVals(w)) : '';
+    },
+
+    // sentences the server sends with their codes beside them (the same order), in the page's language
+    _codedSaid(texts, codes) {
+        return (texts || []).map((s, i) => { const c = (codes || [])[i]; return c && c.code ? this.t('why.' + c.code, s, this._whyVals(c)) : s; });
+    },
+    // the values of a code: one that is a sentence itself ({code, text, …}), or a list of them, in words
+    _whyVals(c) {
+        const say = v => (Array.isArray(v) ? v.map(say).join('; ') : v && v.code ? this.t('why.' + v.code, v.text, this._whyVals(v)) : v);
+        return Object.fromEntries(Object.entries(c).map(([k, v]) => [k, say(v)]));
     },
 
     _errMsg(x) {
@@ -752,10 +767,24 @@ Object.assign(JanitzaMonitor.prototype, {
         return '';
     },
 
+    // the labels the Janitza template gives its categories are Romanian without diacritics, and saved
+    // selections and exports hold them: they stay there, and each page says cat.given.<category>.
+    // Another label of the same category is somebody's own, shown as written
+    _CATS_GIVEN: {
+        voltage_line_neutral: 'Linie-Neutru (L-N)', voltage_line_line: 'Linie-Linie (L-L)', current_phase: 'Per faza',
+        current_sum: 'Suma/Total', current_sequence: 'Secventa', power_active: 'Activa P (W)',
+        power_reactive: 'Reactiva Q (var)', power_apparent: 'Aparenta S (VA)', power_distortion: 'Distorsiune D',
+        energy_active: 'Activa (Wh)', energy_reactive: 'Reactiva (varh)', thd_harmonics_interharmonics: 'Interarmonice',
+        quality_symmetry: 'Simetrie', quality_crest_factor: 'Factor de cresta', quality_peak_values: 'Valori de varf',
+        statistics_mean: 'Valori medii (AVG)', statistics_min: 'Valori minime (MIN)', statistics_max: 'Valori maxime (MAX)',
+        config_transformer: 'Transformator', config_other: 'Altele',
+    },
+
     // what a category is called on screen: the template's own label for it,
     // else the dictionary's name, else its key made readable ("power_factor"
     // → "Power factor") — one naming for every list grouped by category
     _catName(cat, label) {
+        if (label && Object.hasOwn(this._CATS_GIVEN, cat) && this._CATS_GIVEN[cat] === label) return this.t('cat.given.' + cat, label);
         if (label) return this._labelWord(label, cat);
         const c = String(cat || 'other');
         return this._catWord(c) || (c.charAt(0).toUpperCase() + c.slice(1)).replace(/_/g, ' ');
@@ -811,7 +840,9 @@ Object.assign(JanitzaMonitor.prototype, {
     async setLanguage(code, persist = true) {
         code = code || 'en';
         const seq = this._langSeq = (this._langSeq || 0) + 1;
+        const kept = this._termsKept(code) ? this._termsAsk(code) : null;
         const words = await this._fetchLang(code);
+        const terms = kept && await Promise.race([kept, new Promise(r => setTimeout(r, 200))]);
         if (seq !== this._langSeq) return;           // another one was chosen meanwhile
         if (!words && persist) {                     // the page stays as it is, and says so
             this.showToast('error', this.t('lang.failed', 'The language did not load'), this.t('err.noAnswer', 'the gateway did not answer'));
@@ -822,6 +853,10 @@ Object.assign(JanitzaMonitor.prototype, {
         this._t = sel;
         this._tEn = _en || sel;
         this._lang = code;
+        this._termsComing = null;
+        this._termsAwaited = null;
+        if (terms) sel._terms = terms;
+        else if (sel._hasTerms) { this._termsComing = kept; this._termsWatch(); }
         if (persist) this._stSave('mbg-lang', code);
         document.documentElement.lang = code;
         this.applyTranslations();
@@ -833,6 +868,111 @@ Object.assign(JanitzaMonitor.prototype, {
             await this._redrawPage();
             this._routeAnnounce?.({ focus: false });      // the tab's title is words too
         }
+        if (persist) this._termsLate();
+    },
+
+    // ── what the templates say, in this language (ui/languages/terms/<code>.json) ──
+    // Names, words of values, notes, descriptions: as heavy as the dictionary, so it is an answer
+    // of its own. The first time it is asked for after the first numbers are drawn, and the page is
+    // drawn again once when it comes; without it the names stay English. The browser keeps it until
+    // the next build: from then on it comes with the dictionary and nothing is drawn twice.
+    _termsKept(code) {
+        const build = document.querySelector('meta[name="mbg-build"]')?.content;
+        return !!build && this._stLoad('mbg-terms', '') === `${code} ${build}`;
+    },
+    async _termsAsk(code) {
+        const build = document.querySelector('meta[name="mbg-build"]')?.content || '';
+        try {
+            const r = await this._fetchT(`/api/languages/${code}/terms${build ? '?v=' + build : ''}`, { priority: 'low' }, 60000);
+            const words = r.ok ? await r.json() : null;
+            if (words && build) this._stSave('mbg-terms', `${code} ${build}`);
+            return words;
+        } catch (e) { return null; }
+    },
+    // until it comes: which words were drawn without it, and where the user typed
+    _termsWatch() {
+        const asked = new Map();
+        this._termsAwaited = (...a) => { if (asked.size < 20000) asked.set(a.join('\n'), a); };
+        this._termsAwaited.asked = asked;
+        if (this._termsTyped) return;
+        this._termsTyped = new Set();
+        document.addEventListener('input', this._termsInput = e => this._termsTyped.add(e.target), true);
+    },
+    async _termsLate() {
+        const seq = this._langSeq, sel = this._t;
+        if (!sel || !sel._hasTerms || sel._terms || this._termsSeq === seq) return;
+        this._termsSeq = seq;
+        const words = await (this._termsComing || this._termsAsk(this._lang));
+        if (seq !== this._langSeq) return;
+        const asked = [...(this._termsAwaited?.asked.values() || [])];
+        this._termsAwaited = this._termsComing = null;
+        if (words) {
+            sel._terms = words;
+            const find = this._findState?.('templates');               // the search of Templates goes by these names too
+            if (find?.items?.length) { this._tplDeepIndex(find); if (this._findWords(find.q).length && this.currentPage === 'templates') this._tplFindApply(); }
+            const late = asked.filter(([fn, s, name]) => this[fn](s, name) !== s).map(a => a[1]);
+            // drawn again only when one of them is on the page (or a chart, whose words cannot be read)
+            if (late.length && this._onPage(late)) await this._namesAgain(seq);
+        }
+        if (seq !== this._langSeq) return;
+        document.removeEventListener('input', this._termsInput, true);
+        this._termsTyped = null;
+    },
+
+    _onPage(words) {
+        const page = document.querySelector('.page.active');
+        if (!page) return false;
+        const all = [page.textContent, ...[...page.querySelectorAll('[title], [aria-label]')].flatMap(el => [el.title, el.getAttribute('aria-label') || ''])].join('\n');
+        return !!page.querySelector('canvas') || words.some(w => all.includes(w));
+    },
+
+    // may the page be drawn again by itself? Not under a dialog or a menu, nor over something typed or edited
+    _pageHeld() {
+        const a = document.activeElement;
+        return !!(document.querySelector('.modal.active, .mbg-menu:not([hidden]), .cbx-pop:not([hidden])')
+            || (a && a.matches('input:not([type=checkbox]):not([type=radio]), select, textarea, [contenteditable]'))
+            || [...(this._termsTyped || [])].some(el => el.isConnected && el.value && el.getClientRects().length)
+            || this._devEdit?.open || this._ddvEditing || this._cfgDirtyForms?.().length || this._secDirty
+            || String(window.getSelection?.() || ''));
+    },
+
+    // the page drawn again where it is: the same scroll, focus and opened details. It waits while the
+    // page is held; another page opened meanwhile has the words already
+    async _namesAgain(seq) {
+        const where = () => location.hash.split('?')[0], at = where();
+        while (this._pageHeld()) {
+            await new Promise(r => setTimeout(r, 400));
+            if (seq !== this._langSeq || where() !== at) return;
+        }
+        const page = document.querySelector('.page.active');
+        if (!page) return;
+        // an element by its id, else by its place on the page
+        const placeOf = el => {
+            const p = [];
+            for (; el && el !== page; el = el.parentElement) {
+                if (el.id) return ['#' + CSS.escape(el.id), p];
+                p.unshift([...el.parentElement.children].indexOf(el));
+            }
+            return [null, p];
+        };
+        const find = ([id, p]) => p.reduce((el, i) => el?.children[i], id ? document.querySelector(id) : page);
+        const a = document.activeElement, focus = a && a !== page && page.contains(a) ? placeOf(a) : null;
+        const open = [...page.querySelectorAll('details[open]')].map(placeOf), y = this._scrollTop();
+        let moved = false;                         // the user went on: nothing is put back any more
+        const went = () => { moved = true; }, on = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+        on.forEach(e => window.addEventListener(e, went, { capture: true, passive: true }));
+        try {
+            await this._redrawPage();
+            // a page may fill in steps: put back until it stays so for 0.3 s, 3 s at most
+            for (let i = 0, still = 0; i < 60 && still < 6 && !moved; i++) {
+                let ok = true;
+                for (const d of open) { const el = find(d); if (el?.tagName === 'DETAILS') el.open = true; }
+                if (focus && !page.contains(document.activeElement)) { const el = find(focus); if (el) el.focus({ preventScroll: true }); else ok = false; }
+                if (Math.abs(this._scrollTop() - y) > 1) { this._scrollTo(y); ok = ok && Math.abs(this._scrollTop() - y) <= 1; }
+                still = ok ? still + 1 : 0;
+                await new Promise(r => setTimeout(r, 50));
+            }
+        } finally { on.forEach(e => window.removeEventListener(e, went, { capture: true })); }
     },
 
     // what is on screen, drawn again where it is: same device, same tab, and
@@ -876,6 +1016,13 @@ Object.assign(JanitzaMonitor.prototype, {
             .replace(/&lt;br\s*\/?&gt;/g, '<br>');
     },
 
+    // the phone header names the open page: its entry in the menu, or its own heading when it has none (UI-NAV-1)
+    _navCaption(page = this.currentPage) {
+        const lbl = document.getElementById('navCurrentLabel'), tab = document.querySelector(`.nav-tab[data-page="${page}"]`);
+        const name = (tab?.querySelector('span') || document.getElementById(page + 'Page')?.querySelector('h1, h2'))?.textContent.trim() || tab?.getAttribute('aria-label');
+        if (lbl && name) lbl.textContent = name;
+    },
+
     applyTranslations() {
         this._helpMark?.();               // the "?" of each page's title, before its words are set
         document.querySelectorAll('[data-i18n]').forEach(el => {
@@ -902,7 +1049,10 @@ Object.assign(JanitzaMonitor.prototype, {
             if (el.dataset.i18nOrigAria === undefined) el.dataset.i18nOrigAria = el.getAttribute('aria-label') || '';
             el.setAttribute('aria-label', this.t(el.getAttribute('data-i18n-aria'), el.dataset.i18nOrigAria));
         });
+        this.updateThemeIcons();
         this._signDraw();                 // the menu's sign says it in the new language too
+        this._drmNotice?.();
+        this._navCaption();
     },
 
     // Secondary tab bars (.config-main-tabs): tab semantics + selection state
@@ -986,7 +1136,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!menu || menu.hidden) return;
         btn = btn || document.querySelector(`[aria-controls="${CSS.escape(menu.id)}"]`);
         const st = menu.style, kept = menu.scrollTop;
-        for (const k of ['position', 'left', 'right', 'top', 'bottom', 'maxHeight', 'overflowY']) st[k] = '';
+        this._menuUnplace(menu);
         if (!btn || getComputedStyle(menu).position !== 'absolute') return;
         Object.assign(st, { position: 'fixed', left: '0', top: '0', right: 'auto', bottom: 'auto' });
         const b = btn.getBoundingClientRect(), m = menu.getBoundingClientRect();
@@ -1012,6 +1162,10 @@ Object.assign(JanitzaMonitor.prototype, {
         st.left = `${x - m.left}px`;
         st.top = `${y - m.top}px`;
         menu.scrollTop = kept;
+    },
+
+    _menuUnplace(menu) {
+        for (const k of ['position', 'left', 'right', 'top', 'bottom', 'maxHeight', 'overflowY']) menu.style[k] = '';
     },
 
     // the page moved under an open menu: it follows its button, and closes
@@ -1179,11 +1333,14 @@ Object.assign(JanitzaMonitor.prototype, {
         this.initQuick();
         this.updateDashboard();
         this.renderDashDeviceChips();
+        this._termsLate();                           // the first numbers are on screen: now the names
 
         // Start status polling (stopped by _sessionLost)
         this._statusTimer = setInterval(() => this.loadStatus(), 5000);
         // the address says where to go (a link, a reload); from now on it follows the view
-        if (this._routeStart) await this._routeStart();
+        // (that is no pick from the menu: one opened while the page was starting stays open)
+        this._starting = true;
+        try { if (this._routeStart) await this._routeStart(); } finally { this._starting = false; }
     },
 
     // GETs of the start, sent at once: the first fetch() of each address takes
@@ -1225,14 +1382,30 @@ Object.assign(JanitzaMonitor.prototype, {
         const nav = document.getElementById('mainNav');
         if (!btn || !nav || btn._wired) return;
         btn._wired = true;
+        const phone = window.matchMedia('(max-width: 768px)');
+        // the sheet of a phone ends above the status line: that says whether the gateway answers
+        const fit = () => nav.style.setProperty('--nav-bottom', `${document.querySelector('.statusbar')?.offsetHeight || 0}px`);
         const open = (yes) => {
             const show = yes === undefined ? btn.getAttribute('aria-expanded') !== 'true' : yes;
+            const inside = nav.contains(document.activeElement);
             btn.setAttribute('aria-expanded', String(show));
+            if (show && phone.matches) fit();
             nav.classList.toggle('nav-open', show);
-            if (show) nav.querySelector('.nav-tab')?.focus();
+            if (!show) { if (phone.matches && (inside || yes === undefined)) btn.focus(); return; }
+            const here = phone.matches && nav.querySelector('.nav-tab[aria-current="page"]:not(.nav-submenu-btn)');
+            (here || nav.querySelector('.nav-tab'))?.focus();
+            if (here) here.scrollIntoView({ block: 'nearest' });
         };
         this._navClose = () => { if (btn.getAttribute('aria-expanded') === 'true') open(false); };
         btn.addEventListener('click', () => open());
+        // past its last entry, or back past its button, the focus would be on the page the sheet covers
+        document.addEventListener('focusin', (e) => {
+            if (phone.matches && e.target !== btn && !nav.contains(e.target)) this._navClose();
+        });
+        window.addEventListener('resize', () => { if (phone.matches && btn.getAttribute('aria-expanded') === 'true') fit(); });
+        const shape = () => { this._navClose(); this._navShape(phone.matches); };
+        phone.addEventListener('change', shape);
+        shape();
         document.addEventListener('click', (e) => {
             if (btn.getAttribute('aria-expanded') !== 'true') return;
             if (!nav.contains(e.target) && !btn.contains(e.target)) open(false);
@@ -1241,6 +1414,52 @@ Object.assign(JanitzaMonitor.prototype, {
             if (e.key === 'Escape' && btn.getAttribute('aria-expanded') === 'true') {
                 e.preventDefault(); open(false); btn.focus();
             }
+        });
+    },
+
+    // The phone's menu: what is opened most often first, then the other pages under the title of their group, then the
+    // language, the theme and the sign-out. The elements themselves are moved, and go back to their places on a wider screen.
+    _navShape(phone) {
+        const nav = document.getElementById('mainNav'), at = id => document.getElementById(id);
+        if (!nav || !!this._navPlaces === phone) return;
+        const menus = [...nav.querySelectorAll('.nav-submenu')];
+        if (phone) {
+            this._navPlaces = [];
+            const move = (el, to, before = null) => {
+                if (!el || !to) return;
+                const mark = document.createComment('');
+                el.replaceWith(mark);
+                this._navPlaces.push([el, mark]);
+                to.insertBefore(el, before);
+            };
+            const rest = nav.firstChild;             // the five stand before whatever was first
+            for (const page of ['dashboard', 'actions', 'alarms', 'rules', 'status']) move(nav.querySelector(`.nav-tab[data-page="${page}"]`), nav, rest);
+            move(at('langSelect'), at('navLang'));
+            move(at('themeToggle'), at('navTheme'));
+            move(at('logoutBtn'), at('navOut'));
+        } else {
+            for (const [el, mark] of this._navPlaces.reverse()) mark.replaceWith(el);
+            this._navPlaces = null;
+        }
+        // flattened, a group of links is a group with a title, not a menu that opens
+        for (const m of menus) {
+            this._menuUnplace(m);                  // where it floated on the other width: it would leave the sheet
+            m.setAttribute('role', phone ? 'group' : 'menu');
+            m.setAttribute('aria-labelledby', m.id.replace(/Menu$/, phone ? 'Title' : ''));
+        }
+        for (const a of nav.querySelectorAll('.nav-tab[href]')) {
+            if (!phone && a.closest('.nav-submenu')) a.setAttribute('role', 'menuitem'); else a.removeAttribute('role');
+        }
+        this._navGroups();
+        this.updateThemeIcons();
+    },
+
+    // a page inside a group lights up the group's own button too
+    _navGroups() {
+        document.querySelectorAll('.nav-submenu-btn').forEach(btn => {
+            const holds = !!document.getElementById(btn.getAttribute('aria-controls'))?.querySelector('.nav-tab.active');
+            btn.classList.toggle('active', holds);
+            if (holds) btn.setAttribute('aria-current', 'page'); else btn.removeAttribute('aria-current');
         });
     },
 
@@ -1284,22 +1503,10 @@ Object.assign(JanitzaMonitor.prototype, {
             if (activeTab.getAttribute('role') === 'tab') activeTab.setAttribute('aria-selected', 'true');
             else activeTab.setAttribute('aria-current', 'page');
             // a destination inside a task submenu → light up that submenu's trigger too
-            document.querySelectorAll('.nav-submenu-btn').forEach(btn => {
-                const menu = document.getElementById(btn.getAttribute('aria-controls'));
-                const holds = !!(menu && menu.contains(activeTab));
-                btn.classList.toggle('active', holds);
-                if (holds) btn.setAttribute('aria-current', 'page'); else btn.removeAttribute('aria-current');
-            });
-            // keep the mobile disclosure's current-section label in sync
-            const lbl = document.getElementById('navCurrentLabel');
-            const name = activeTab.querySelector('span')?.textContent?.trim();
-            if (lbl && name) lbl.textContent = name;
-            if (this._navClose) this._navClose();   // close the mobile menu after a pick
-        } else {                                    // a page with no menu entry: its own heading (UI-NAV-1)
-            const lbl = document.getElementById('navCurrentLabel');
-            const own = document.getElementById(page + 'Page')?.querySelector('h1, h2')?.textContent?.trim();
-            if (lbl && own) lbl.textContent = own;
+            this._navGroups();
+            if (this._navClose && !this._starting) this._navClose();   // close the mobile menu after a pick
         }
+        this._navCaption(page);
 
         // leaving Devices: an open device page stops its log poll and sends
         // the pages it embedded (Monitor, History…) home — before the pages
@@ -1313,6 +1520,7 @@ Object.assign(JanitzaMonitor.prototype, {
         document.getElementById(`${page}Page`)?.classList.add('active');
 
         this.currentPage = page;
+        this._drmNotice?.();
         if (this.updatePollGroupsStatus) this.updatePollGroupsStatus();   // the footer follows the page
 
         // stop any virtual-meter observability polling when leaving the page
@@ -1604,6 +1812,11 @@ Object.assign(JanitzaMonitor.prototype, {
             minimumFractionDigits: d, maximumFractionDigits: d });
     },
 
+    // a number with just these decimals, the mark between them that of the page's language (no grouping)
+    _fixed(v, least, most = least) {
+        return Number(v).toLocaleString(this._loc(), { minimumFractionDigits: least, maximumFractionDigits: most, useGrouping: false });
+    },
+
     _esc(s) {
         return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;')
             .replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -1625,6 +1838,16 @@ Object.assign(JanitzaMonitor.prototype, {
     _ago(s) {
         const t = this._span(s);
         return !t ? '' : s < 1 ? this.t('common.justNow', 'just now') : this.t('common.agoShort', '{t} ago', { t });
+    },
+
+    // when an entry of an /api/values answer was read, on this browser's clock: the gateway's may differ
+    _readAt(d, v) { return v?.ts && d?.now ? Date.now() - Math.max(0, d.now - v.ts) * 1000 : null; },
+
+    // how old it is, in seconds, once that is worth saying: three of its own rounds missed, a minute at
+    // the least. null while it is fresh, or when its time is not known
+    _oldFor(at, interval) {
+        const s = at == null ? 0 : (Date.now() - at) / 1000;
+        return s > Math.max(60, 3 * (interval || 100)) ? s : null;
     },
 
     // The values shown for this device are the last ones received (it is down or
@@ -1649,7 +1872,42 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // a word a device says as its value ("Heat", "Off"), in the page's language;
     // a word the dictionary does not hold is shown as it came
-    _valueWord(v) { return this._termWord('vw.', String(v)) || String(v); },
+    _valueWord(v) {
+        const s = String(v), own = (this._t || {})._terms?.values || {};
+        this._termsAwaited?.('_valueWord', s);
+        const word = x => this._termWord('vw.', x) || (Object.hasOwn(own, x) ? own[x] : '');
+        const whole = word(s);
+        if (whole || !s.includes(', ')) return whole || s;
+        // the names of the bits that are set, joined by the gateway: a name may hold a comma itself.
+        // Said in words only when each of them is known (or is a code, as "F12")
+        const parts = s.split(', '), out = [];
+        for (let i = 0; i < parts.length;) {
+            let j = parts.length, w = '';
+            while (j > i && !(w = word(parts.slice(i, j).join(', ')))) j--;
+            if (!w && !/^[A-Z]{0,3}\d+$/.test(parts[i])) return s;
+            out.push(w || parts[i]);
+            i = Math.max(j, i + 1);
+        }
+        return out.join(', ');
+    },
+
+    // a sentence of a built-in template or preset (a note, a hint, what a poll group reads), in the
+    // page's language; one that somebody wrote is shown as written
+    _saidText(s) {
+        const own = (this._t || {})._terms?.texts, said = String(s ?? '');
+        this._termsAwaited?.('_saidText', said);
+        if (!own || !said) return said;
+        let h = 0x811c9dc5;                        // textKey of tools/e2e/label_terms.mjs
+        for (let i = 0; i < said.length; i++) h = Math.imul(h ^ said.charCodeAt(i), 0x01000193);
+        const k = (h >>> 0).toString(36);
+        return Object.hasOwn(own, k) ? own[k] : said;
+    },
+
+    // the address of a source, "· unit N" said in the page's language (`unit`: sent beside it)
+    _addrSaid(r) {
+        const a = String(r.address || ''), end = ` · unit ${r.unit}`;
+        return r.unit != null && a.endsWith(end) ? `${a.slice(0, -end.length)} · ${this.t('cs.bus.unit', 'unit {n}', { n: r.unit })}` : a;
+    },
 
     // the name of a measurement, a group or a command as its template gives it
     // (English), in the page's language: the common ones are in the dictionary,
@@ -1660,13 +1918,40 @@ Object.assign(JanitzaMonitor.prototype, {
     // so a name somebody typed is always shown as typed.
     _labelWord(label, name) {
         const s = String(label ?? ''), own = window.TEMPLATE_LABELS || {};
-        if (!Object.hasOwn(own, s) || !own[s].includes(String(name ?? ''))) return s;
-        return this._labelHas(s) || s;
+        if (Object.hasOwn(own, s) && (own[s].includes(String(name ?? '')) || (own[s].includes('*') && this._labelStd(s, name)))) return this._labelHas(s) || s;
+        this._termsAwaited?.('_labelWord', s, name);
+        return this._labelMade(s, String(name ?? '')) || s;
+    },
+    // a measurement read under its standard name (current_l1 for the maker's _ILN[0]) keeps the label of
+    // its template: that label is translated too, when the two speak of the same phase (U03)
+    _labelStd(label, name) {
+        const n = String(name ?? '');
+        return !!window.STANDARD_FIELDS?.has(n) && (n.match(/l\d/g) || []).every(p => label.toLowerCase().includes(p));
+    },
+    // is this measurement what was typed? By the name that is shown, the English one and the technical
+    // one, whatever the case and the accents
+    _labelFound(q, label, name, ...more) {
+        if (!q) return true;
+        const text = this._fold([name, label, this._labelWord(label, name), ...more].join(' '));
+        return this._findWords(q).every(w => text.includes(w));
+    },
+    // the other names of the templates (ui/languages/terms/<code>.json, made by
+    // tools/e2e/label_terms.mjs): "#" is a number of the label, kept in its place; the names
+    // that carry it stand beside it, {0} the first of those numbers, {0-} that less one
+    _labelMade(s, name) {
+        const own = (this._t || {})._terms?.labels;
+        if (!own) return '';
+        const k = Object.hasOwn(own, s) ? s : s.replace(/\d+/g, '#');
+        if (!Object.hasOwn(own, k)) return '';
+        const nums = s.match(/\d+/g) || [], n = name.replace(/\[\d+\]/g, '[*]');
+        if (!(own[k][1].includes('*') && this._labelStd(s, name)) && !own[k][1].some(f => f.replace(/\{(\d+)(-?)\}/g, (_m, i, less) => (less ? nums[i] - 1 : nums[i])) === n)) return '';
+        let i = 0;
+        return own[k][0].replace(/#/g, () => nums[i++] ?? '#');
     },
     _labelHas(s) {
         const whole = this._termWord('mw.', s);
         if (whole) return whole;
-        const which = s.match(/\b(?:L[123](?:[-–]?N|[-–]L[123])?|(?:PV)?\d+)\b/g) || [];
+        const which = s.match(/\b(?:L[1-4](?:[-–]?N|[-–]L[1-4])?|(?:PV)?\d+)\b/g) || [];
         const word = which.length === 1 && this._termWord('mw.', s.replace(which[0], ' '));
         return word ? `${word} ${which[0]}` : '';
     },
@@ -1689,8 +1974,15 @@ Object.assign(JanitzaMonitor.prototype, {
             .replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
     },
 
+    // a question to a device, asked once: pressed again before the answer, by key or pointer, it is the same one
+    _askOnce(key, run) {
+        const open = this._askedNow ||= new Map();
+        if (!open.has(key)) open.set(key, run().finally(() => open.delete(key)));
+        return open.get(key);
+    },
+
     // the actions that write: see _actBusy in the dispatcher
-    _ONCE: /^_?(save|submit|create|delete|import|upload|apply|restore)[A-Z]|[a-z](Save|Create|Delete|Revoke|Upload|Import|Apply|ImportRun)$/,
+    _ONCE: /^_?(save|submit|create|delete|import|upload|apply|restore)[A-Z]|[a-z](Save|Create|Delete|Revoke|Upload|Import|Apply|ImportRun)$|^(ackAlarm|ackAllAlarms|drmReset|drmMakeRule|endRuleForce|endRulePause|setRuleMode|setRuleEnabled|cancelSequence)$/,
     _actBusy: new Set(),
 
     // Delegated actions: elements rendered with a data-action attribute dispatch
@@ -1749,7 +2041,12 @@ Object.assign(JanitzaMonitor.prototype, {
             if (!key || typeof run?.then !== 'function') return;
             this._actBusy.add(key);
             el.setAttribute('aria-busy', 'true');
-            const over = () => { this._actBusy.delete(key); el.removeAttribute('aria-busy'); };
+            // the page may have drawn it again meanwhile (_act says it waits): every one of it is free again
+            const over = () => {
+                this._actBusy.delete(key);
+                el.removeAttribute('aria-busy');
+                document.querySelectorAll('[data-action][aria-busy="true"]').forEach(x => { if (x.dataset.action + (x.dataset.args || '') === key) x.removeAttribute('aria-busy'); });
+            };
             run.then(over, over);
         };
         document.addEventListener('click', (ev) => dispatch(ev, 'click'));
@@ -1805,7 +2102,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 ? ` <a href="${this._esc(n.link)}" target="_blank" rel="noopener">${this.t('common.moreInfo', 'More')} <i aria-hidden="true" class="bi bi-box-arrow-up-right"></i></a>` : '';
             return `<div class="tpl-note ${warn ? 'warn' : ''}" role="note">
                 <i aria-hidden="true" class="bi ${warn ? 'bi-exclamation-triangle' : 'bi-info-circle'}"></i>
-                <div><span class="tpl-note-text">${this._esc(n.text)}</span>${link}${fields ? `<div class="tpl-note-fields">${fields}</div>` : ''}</div>
+                <div><span class="tpl-note-text">${this._esc(this._saidText(n.text))}</span>${link}${fields ? `<div class="tpl-note-fields">${fields}</div>` : ''}</div>
             </div>`;
         }).join('')}</div>`;
     },
@@ -1813,7 +2110,7 @@ Object.assign(JanitzaMonitor.prototype, {
     // The warning notes that name `field` (a row or a command) — one line.
     _tplNoteFor(notes, field) {
         return (notes || []).filter(n => n && n.level === 'warning' && (n.fields || []).includes(field))
-            .map(n => n.text).join(' · ');
+            .map(n => this._saidText(n.text)).join(' · ');
     },
 
     // A register's identity: its address IN ITS TABLE. coil 0, holding 0 and
@@ -1939,6 +2236,8 @@ Object.assign(JanitzaMonitor.prototype, {
     _act(method, args = [], opts = {}) {
         let s = `data-action="${method}"`;
         if (args.length) s += ` data-args="${this._esc(JSON.stringify(args))}"`;
+        // drawn again while its answer is awaited: it still says so
+        if (this._actBusy.has(method + (args.length ? JSON.stringify(args) : ''))) s += ' aria-busy="true"';
         if (opts.el) s += ' data-with-el';
         if (opts.value) s += ' data-with-value';
         if (opts.on) s += ` data-on="${this._esc(opts.on)}"`;

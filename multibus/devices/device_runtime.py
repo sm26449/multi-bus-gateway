@@ -303,7 +303,8 @@ def build_device_client(config, template_registry, dev_cfg, allow_nonlan=False):
             driver = driver_for(config, template_registry, dev_cfg, src, regs, groups, allow_nonlan)
             # the same when its selection is replaced while it runs (HYG-RELOAD-1)
             driver.prepare_registers = hygiene_of(template_registry, src.template or dev_cfg.template)
-            driver.day_known = keeper(dev_cfg.id, src)      # a day's total outlives its poller (ADR-0085)
+            # a day's total outlives its poller (ADR-0085)
+            driver.day_known = keeper(dev_cfg.id, src, template_registry.byte_order_for(src.template or dev_cfg.template))
             parts.append((src, driver))
             if (src.protocol or '').lower() in TAPPABLE:
                 # what this source does while the gateway is standby: listen

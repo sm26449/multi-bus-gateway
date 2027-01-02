@@ -234,7 +234,7 @@ Object.assign(JanitzaMonitor.prototype, {
     // its own, or the menu sign's (/api/attention)
     _stJudge(D, failed, sample) {
         return StatusModel.assess({
-            now: Date.now() / 1000, sample, status: D.status, health: D.health, vm: (D.vm && D.vm.instances) || [], res: D.res,
+            now: Date.now() / 1000, one: v => this._fixed(v, 1), sample, status: D.status, health: D.health, vm: (D.vm && D.vm.instances) || [], res: D.res,
             rules: D.rules && D.rules.rules, sequences: D.sequences && D.sequences.sequences,
             bridges: D.bridges && D.bridges.bridges, opcua: D.opcua, alerts: D.alerts, events: D.events,
             fleet: D.fleet, fleetFailed: !!failed.fleet,
@@ -321,6 +321,7 @@ Object.assign(JanitzaMonitor.prototype, {
     _stWhat(i) {
         const w = i.what || {};
         if (w.alarm) return this._alarmText(w.alarm);
+        if (w.drm) return this.t(w.k, w.d, { by: this._drmBy(w.drm.by) }) + w.gaps.map(([m, how]) => ' · ' + this._drmGap(m, how, true)).join('');
         if ((w.alarms || []).length) return this._alarmsSaid(w.alarms);
         const why = w.of ? DeviceState.why(w.of, this.t.bind(this)) : w.extra;
         return this.t(w.k, w.d, w.p) + (why ? ' · ' + why : '');
@@ -596,7 +597,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 op.error && [t('status.errors', 'Errors'), this._esc(op.error), 'st-bad'],
             ]) + (op.running ? '' : fix('opcua')) : op && op.unavailable ? `<div class="st-out-off">${t('status.unavailable', 'not available')}</div>` : offLine('opcua', settings)}</div>`;
 
-        const kb = n => n == null ? '—' : n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 1024 ? (n / 1024).toFixed(1) + ' KB' : n + ' B';
+        const kb = n => n == null ? '—' : n > 1048576 ? this._fixed(n / 1048576, 1) + ' MB' : n > 1024 ? this._fixed(n / 1024, 1) + ' KB' : n + ' B';
         const vmRows = insts.map(i => {
             const peers = (Array.isArray(i.connections) ? i.connections : []).map(c => `${c.ip}:${c.port}`).join(', ') || (typeof i.peers === 'string' ? i.peers : '');
             const word = !i.enabled ? 'disabled' : i.waits_for_active ? 'standby' : i.running ? (i.state === 'ok' || !i.state ? 'ok' : 'stale') : 'stopped';
@@ -799,10 +800,13 @@ Object.assign(JanitzaMonitor.prototype, {
         });
         const gw = news.find(x => x.project === 'gateway'), how = news.length ? `${news.map(x => `
             <p class="field-hint" style="margin:10px 0 6px;">${x.project === 'nodes'
-                ? t('updates.howNodes', 'The ESP nodes service, in its own directory (multi-bus-gateway-esphome):')
+                ? t('updates.howNodesHere', 'The ESP nodes page, started with docker-compose.esp.yml: in the directory of the gateway:')
                 : t('updates.howText', 'Nothing is installed by itself. In the directory with docker-compose.yml, from the published image:')}</p>
-            <pre class="code-block" style="margin:0;">${this._esc(x.project === 'nodes' ? 'git pull\ndocker compose build\ndocker compose up -d'
-                : `sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=${x.latest}' >> .env\ndocker compose pull multi-bus-gateway\ndocker compose up -d multi-bus-gateway`)}</pre>`).join('')}
+            <pre class="code-block" style="margin:0;">${this._esc(x.project === 'nodes'
+                ? `sed -i '/^#* *MBG_ESP_VERSION=/d' .env && echo 'MBG_ESP_VERSION=${x.latest}' >> .env\ndocker compose pull mbg-esphome esphome-compiler\ndocker compose up -d`
+                : `sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=${x.latest}' >> .env\ndocker compose pull multi-bus-gateway\ndocker compose up -d multi-bus-gateway`)}</pre>${x.project === 'nodes' ? `
+            <p class="field-hint" style="margin:10px 0 6px;">${t('updates.howNodes', 'Installed from its own source directory instead (multi-bus-gateway-esphome), there:')}</p>
+            <pre class="code-block" style="margin:0;">${this._esc('git pull\ndocker compose build\ndocker compose up -d')}</pre>` : ''}`).join('')}
             ${gw ? `<p class="field-hint" style="margin:6px 0 0;"><a class="st-guide" href="https://github.com/sm26449/multi-bus-gateway/blob/v${this._esc(gw.latest)}/docs/upgrade-guide.md" target="_blank" rel="noopener noreferrer">${t('updates.guide', 'Upgrade guide')}</a></p>` : ''}
             ${gw && m.pills.automation.armed ? `<p class="field-hint" style="margin:6px 0 0;">${this._esc(t('updates.armed', 'Rules are armed here. A restart makes a rule with steps start again from its first one: look at the state of the rules first and choose a quiet moment.'))}</p>` : ''}` : '';
         return `<div class="st-card" data-key="versions"><div class="st-card-title"><i aria-hidden="true" class="bi bi-box-seam"></i> ${t('updates.title', 'Versions')}</div>
@@ -1067,6 +1071,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (!!this._signLost === lost) return;
         this._signLost = lost;
         this._signDraw();
+        this._drmNotice?.();
     },
 
     _signDraw() {
@@ -1210,6 +1215,8 @@ Object.assign(JanitzaMonitor.prototype, {
             // Store for status page
             this.status = status;
             this._paintDeviceStates();
+            this._statusAt = Date.now();
+            this._drmNotice?.();
             this._signJudge();
             this._loadAttention();
 

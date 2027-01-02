@@ -102,7 +102,7 @@ try {
   await page.waitForSelector('#appDialog.active');
   await page.waitForTimeout(80);
   check('red dialog: focus starts on Cancel', (await active(page)) === 'appDialogCancel', await active(page));
-  check('red dialog: an armed rule names what happens to its target', /value=100|keeps the values/.test((await openDialog(page)).message), (await openDialog(page)).message);
+  check('red dialog: an armed rule names what happens to its target', /safe values now: 100 %|keeps the values/.test((await openDialog(page)).message), (await openDialog(page)).message);
   await page.keyboard.press('Enter');
   await page.waitForTimeout(300);
   check('red dialog: Enter on Cancel cancels', !(await isOpen(page)) && (await api('/api/rules')).rules.some(r => r.id === 'ov-inv1'));

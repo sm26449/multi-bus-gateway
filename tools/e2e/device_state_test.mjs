@@ -25,6 +25,7 @@ const cases = [
   [{ health: 'degraded', health_cause: 'bogus' }, {}, 'degraded'],
   [{ health: 'stale' }, {}, 'stale'],
   [{ health: 'ok' }, {}, 'ok'],
+  [{ health: 'ok', health_cause: 'waiting' }, { slow: true }, 'waiting'],       // connected, and no reading yet
   [{ health: 'ok' }, { slow: true }, 'slow'],                     // the Status page's latency streak
   [{ health: 'down', asleep: true }, {}, 'asleep'],
   [{ health: 'down' }, { standby: true }, 'standby'],

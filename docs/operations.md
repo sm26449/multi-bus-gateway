@@ -14,7 +14,7 @@ touches your configuration (the loader is additive-forward across 3.x — see
 
 ```bash
 # published image: pin the release in .env, pull it, restart on it
-sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.120.0' >> .env
+sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.120.1' >> .env
 docker compose pull multi-bus-gateway
 docker compose up -d multi-bus-gateway
 
@@ -22,7 +22,7 @@ docker compose up -d multi-bus-gateway
 git pull && docker compose build multi-bus-gateway && docker compose up -d multi-bus-gateway
 ```
 
-`MBG_VERSION` accepts a version (`3.120.0`), a minor line (`3.120`) or
+`MBG_VERSION` accepts a version (`3.120.1`), a minor line (`3.120`) or
 `latest`; `docker compose build` ignores it. Naming the service keeps the
 bundled broker/InfluxDB untouched. Running the RTU bridge? It carries the
 same tag, so pull and restart it in the same breath:
@@ -35,27 +35,40 @@ After the restart the new version is at the bottom of every page of the UI
 
 ## Rolling back
 
-Going **backwards** is the one operation that can lose settings — silently,
-on the first save from the older version (it rewrites `config.yaml` with
-only the keys it knows). So:
+An older version does not know what a newer one added. Started on the newer
+`config` directory it leaves those settings out, and says nothing: an armed
+rule can lose a protection it was given (*Do not stop while…*, for example)
+and **stays armed**. The first save then drops them from the files. So an
+older image always goes with the `config` directory from **before** the
+update. Keep both at every update: with the gateway stopped,
+`cp -a config config-before-X.Y.Z`.
 
-1. Take a snapshot first: **System → Settings → Backup & Restore → Snapshots &
-   Rollback → Create** (or rely on the automatic one the last change took).
-2. Pin the previous tag in `.env` (so a later `up -d` does not move forward
-   again) and restart:
+1. Read what your version needs in the
+   [upgrade guide](upgrade-guide.md) (for 3.120:
+   [going back to 3.105.1](upgrade-guide.md#from-31051-to-31200)).
+2. Put the armed rules in shadow and end the actions that are active, so that
+   each device is at its safe values. Look at the devices, not only at the page.
+3. Stop the gateway and change the directory and the version **together**:
    ```bash
-   sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.101.0' >> .env
+   docker compose stop multi-bus-gateway
+   mv config config-of-the-newer-version
+   cp -a config-before-X.Y.Z config
+   sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.105.1' >> .env
    docker compose pull multi-bus-gateway
    docker compose up -d multi-bus-gateway
    ```
-   The older version logs `config.yaml was written by gateway 3.120.0 but
-   3.101.0 is running — settings introduced after 3.101.0 are preserved on
-   load but will be DROPPED by the next save from this version`, raises a
-   `config-downgrade` alert and flags `/api/status → config.written_by_newer`.
-   Actions that are active end at the restart, with their safe values, also under
-   a version that has no Actions page; a rule they had paused drives again.
-3. If a later save on the old version dropped something, go back to the
-   newer tag and **restore the snapshot** from the same page.
+   Put your older version in place of 3.105.1. The pin in `.env` also keeps a later `up -d` from moving forward again.
+4. Check the devices and every rule, one by one. The rules are armed or in
+   shadow **as they were before the update**; what you changed since is in
+   `config-of-the-newer-version`.
+
+**No copy from before the update?** Put every rule in shadow and lock the
+writes (*Settings → Security*) before you change the version, then compare each
+rule with what you want before you arm it. The older version logs
+`config.yaml was written by gateway … settings introduced after … will be
+DROPPED by the next save`, raises a `config-downgrade` alert and flags
+`/api/status → config.written_by_newer`. A snapshot taken on the newer
+version is for going forward again: restore it there, never on the older one.
 
 ## What to back up
 
@@ -89,7 +102,7 @@ itself:
 | `audit.jsonl`, `audit-machine.jsonl` | what people did, what programs did (each 2 MB × 6 files) | no: copy them if you need them | no |
 | `events.jsonl`, `alarms.json` | the event log, the alarm list with its history | no | no |
 | `snapshots/` | the restore points: automatic, manual, last known good | no | — |
-| `sessions.json`, `write_leases.json`, `rules_state.json`, `influx_buffer.jsonl` and other working files | what the gateway remembers while it runs | no: worthless or wrong elsewhere | no |
+| `sessions.json`, `write_leases.json`, `rules_state.json` with its second copy `rules_state.bak.json`, `influx_buffer.jsonl` and other working files | what the gateway remembers while it runs | no: worthless or wrong elsewhere | no |
 
 The export names what it left out in its `manifest.json` (`not_included`),
 and the page says it after the download.
@@ -104,6 +117,14 @@ Two ways to capture it, both valid:
 - **A copy of the directory** — `tar czf mbg-config-$(date +%F).tgz config`
   while the gateway runs is fine (every writer is atomic), but stop it first
   if you want `sessions.json` and the Influx buffer consistent too.
+
+**With the ESP nodes page** ([install.md, section J](install.md#j-esp-nodes-boards-installed-from-the-browser)) there
+is one more backup to make, because no backup of the gateway has it: on that page, **Activity → Download a backup**
+(admin). The zip holds each board's wiring and names, the kept builds, and the passwords the boards were built with, so
+keep it where `.env` is kept. Without it a board keeps working, but it can only be changed by installing it again over
+USB. To put it back, follow
+[that project's steps](https://github.com/sm26449/multi-bus-gateway-esphome/blob/main/docs/history.md#backup-and-restore),
+then open the page and see that every board is listed, online, and with its version.
 
 ### The history and the other volumes
 

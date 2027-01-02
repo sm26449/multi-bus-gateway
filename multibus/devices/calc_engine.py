@@ -268,10 +268,14 @@ class CalcEngine:
             got = latest_totals(endpoint_id)
             if not got:
                 return {}
-            agg, wall, mono, interval = got
-            ts = datetime.fromtimestamp(wall).isoformat()
-            return {k: (v, ts, mono, interval, None, wall) for k, v in agg.items()
-                    if isinstance(v, (int, float)) and not isinstance(v, bool)}
+            agg, wall, mono, interval = got[:4]
+            own = got[4] if len(got) > 4 else {}          # values measured at a time of their own (drm.room_pct)
+            out = {}
+            for k, v in agg.items():
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    w, m = own.get(k, (wall, mono))
+                    out[k] = (v, datetime.fromtimestamp(w).isoformat(), m, interval, None, w)
+            return out
         this_map = _index(this_store)
         others: Dict[str, Dict] = {}
 

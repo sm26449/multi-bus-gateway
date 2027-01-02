@@ -419,6 +419,7 @@ def build(ctx) -> APIRouter:
 
     BYTE_ORDERS = ("big", "little", "badc", "dcba")
     from ..core.config import REGISTER_MAP_PROTOCOLS
+    from ..core.protocols import ORDER_LETTERS
     TRANSPORTS = REGISTER_MAP_PROTOCOLS + ("http", "mqtt")
 
     def _protocol_from(payload: Dict, meta: Dict) -> Dict:
@@ -453,7 +454,7 @@ def build(ctx) -> APIRouter:
         """Convert a CSV register map into a device-template PREVIEW (not saved).
         The UI reviews register_count/warnings/validation_errors, then POSTs the
         returned device_template to /api/device-templates/upload to save it."""
-        from ..catalog.csv_import import parse_csv
+        from ..catalog.csv_import import how_read, parse_csv
         from ..catalog.device_template import validate_template
         csv_text = str(payload.get('csv', '') or '')
         if not csv_text.strip():
@@ -477,9 +478,12 @@ def build(ctx) -> APIRouter:
             "source_document": "CSV import",
             "registers": parsed['registers'],
         }}
-        proto = _protocol_from(payload, {})
+        proto = _protocol_from(payload, {'byte_order': parsed['byte_order']})
         if proto:
             tpl["device_template"]["protocol"] = proto
+        if parsed['byte_order'] and proto.get('byte_order') != parsed['byte_order']:
+            parsed['warnings'].insert(0, f"the file says the word order is {ORDER_LETTERS[parsed['byte_order']]}; "
+                                         f"{ORDER_LETTERS[proto['byte_order']]} was chosen and is used")
         return {
             "device_template": tpl,
             "register_count": len(parsed['registers']),
@@ -487,6 +491,7 @@ def build(ctx) -> APIRouter:
             "refused": parsed['refused'],
             "scaling": parsed['scaling'],
             "columns": parsed['columns'],
+            "read_as": how_read(parsed['registers'], proto.get('byte_order', '')),
             "validation_errors": validate_template(tpl),
         }
 
@@ -497,6 +502,7 @@ def build(ctx) -> APIRouter:
         write envelope pass through. The UI reviews register_count/warnings/
         validation_errors, then POSTs the returned device_template to
         /api/device-templates/upload to save it."""
+        from ..catalog.csv_import import how_read
         from ..catalog.yaml_import import parse_yaml
         from ..catalog.device_template import validate_template
         yaml_text = str(payload.get('yaml', '') or '')
@@ -529,6 +535,7 @@ def build(ctx) -> APIRouter:
             "warnings": parsed['warnings'],
             "refused": parsed['refused'],
             "scaling": parsed['scaling'],
+            "read_as": how_read(parsed['registers'], proto.get('byte_order', '')),
             "validation_errors": validate_template(tpl),
         }
 

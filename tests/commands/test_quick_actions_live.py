@@ -66,7 +66,7 @@ def test_a_withdrawn_lease_leaves_everything_as_it_was(tmp_path):
     assert _until(lambda: not lm._inflight) and lm._spell[KEY]['attempts'] == 1
 
     def state():
-        return copy.deepcopy((lm._leases, lm._spell, lm._failing, lm._inflight, lm._returning)), lm.snapshot(), \
+        return copy.deepcopy((lm._leases, lm._spell, lm._failing, lm._inflight)), lm.snapshot(), \
             lm.leases_of(['pump']), lm.export_mirror(), lm.load_persisted()
     lm._leases[KEY]['expiry'] = time.monotonic() - 5
     before = state()
@@ -172,6 +172,30 @@ def test_the_safe_value_removed_during_a_lease_and_a_crash_after_it(tmp_path):
 
 
 @needs_tc
+def test_a_command_and_its_registers_gone_before_the_start_after_a_crash(tmp_path):
+    """UPG-A9: the record has all its end needs; the map in the new process knows neither."""
+    app, client, rt, drive, ck = _drive_app(tmp_path)
+    assert client.post('/api/devices/vfd1/commands/run_at', json={'value': 20, 'lease_s': 600}).json()['lease_armed'] is True
+    app.state.lease_manager.stop(revert_now=False)
+    path = tmp_path / 'write_leases.json'
+    rows = json.loads(path.read_text())
+    gone = {w['register'] for w in rows[0]['recipe']['writes']}
+    from multibus.catalog.device_template import TemplateRegistry
+    real = TemplateRegistry.get
+
+    def get(self, tid):
+        tpl = real(self, tid)
+        if tpl is not None and 'run_at' in (tpl.commands or {}):
+            tpl.commands.pop('run_at')
+            tpl.registers = [r for r in tpl.registers if r.name not in gone]
+        return tpl
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(TemplateRegistry, 'get', get)
+        app2, _c = _again(app, drive, rt)
+        assert _until(lambda: _freqs(drive)[-1] == 0 and not app2.state.lease_manager.snapshot())
+
+
+@needs_tc
 def test_a_lease_kept_by_an_older_version_still_ends_and_an_older_one_reads_ours(tmp_path):
     app, client, rt, drive, ck = _drive_app(tmp_path)
     assert client.post('/api/devices/vfd1/commands/run_at', json={'value': 20, 'lease_s': 600}).json()['lease_armed'] is True
@@ -179,7 +203,7 @@ def test_a_lease_kept_by_an_older_version_still_ends_and_an_older_one_reads_ours
     path = tmp_path / 'write_leases.json'
     row, = json.loads(path.read_text())
     old = {'device', 'register_type', 'address', 'data_type', 'scale', 'offset', 'safe_value', 'lease_ms', 'command'}
-    assert set(row) - old == {'safe', 'recipe'} and row['safe'] == {'value': 0}      # 3.105.1 asks for its own keys only
+    assert set(row) - old == {'safe', 'recipe', 'regs', 'wire'} and row['safe'] == {'value': 0}      # 3.105.1 asks for its own keys only
     path.write_text(json.dumps([{k: v for k, v in row.items() if k in old}]))
     app2, _c = _again(app, drive, rt)
     assert _until(lambda: _freqs(drive)[-1] == 0 and not app2.state.lease_manager.snapshot())

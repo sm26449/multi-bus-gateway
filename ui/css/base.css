@@ -223,7 +223,10 @@ body {
     transition: all 0.2s;
 }
 
-/* the mobile "Navigation" disclosure — shown only on phones (media query below) */
+/* only in the phone's menu */
+.nav-title, .nav-prefs, .pref-word { display: none; }
+
+/* the "Navigation" disclosure — shown where the row does not fit (media queries below) */
 .nav-disclosure {
     display: none;
     align-items: center;
@@ -487,6 +490,10 @@ body {
     opacity: 0.4;
     cursor: not-allowed;
 }
+
+/* sent, its answer awaited: it keeps its place and the keyboard's, and takes no second press */
+.btn[aria-busy="true"] { opacity: 0.6; cursor: progress; }
+.btn[aria-busy="true"]::after { content: "\f41f"; font-family: "bootstrap-icons"; line-height: 1; }
 
 /* Action Buttons */
 .btn-action {
@@ -971,7 +978,7 @@ body:has(#ddvEditBar:not([hidden])) .toast-container { top: auto; bottom: 52px; 
 }
 
 /* the Restore dialog */
-.restore-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.restore-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .restore-row {
     display: flex; gap: 12px; align-items: flex-start; justify-content: space-between;
     padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius);
@@ -1215,23 +1222,30 @@ body:has(#ddvEditBar:not([hidden])) .toast-container { top: auto; bottom: 52px; 
 }
 
 @media (max-width: 768px) {
-    .titlebar {
-        flex-wrap: wrap;
-        gap: 8px 10px;
-        padding: 8px 12px 6px;
-    }
-    /* Two clean rows on a phone: brand + controls on row 1, the menu and the
-       status sign on row 2. */
-    .logo { font-size: 13px; }
-    .logo i { font-size: 18px; }
-    .titlebar-right { display: contents; }
-    .titlebar-left { flex: 1 1 auto; }
-    .nav-group { order: 3; flex: 1 1 60%; }
-    .nav-disclosure { width: 100%; min-width: 0; }
-    .nav-group .nav-tabs { right: 0; min-width: 0; }
-    .status-sign { order: 4; }
+    /* One row on a phone: the menu with the name of this page, and the status sign. The brand, the
+       language, the theme and the sign-out leave it (the last three are in the menu). */
+    .titlebar { --bar: 56px; height: var(--bar); flex: none; gap: 8px; padding: 0 12px; }
+    .titlebar-left, .titlebar-right > :is(.lang-select, .theme-toggle, .logout-btn) { display: none; }
+    .nav-group { position: static; }
+    .nav-disclosure { flex: 1 1 auto; min-width: 0; font-size: 16px; }
     .status-sign::after { content: none; }
-    .lang-select { width: var(--tap); padding: 0 11px; font-size: 16px; appearance: none; text-overflow: clip; }   /* its flag; the list has the names */
+    /* the menu: a sheet from under that row down to the status line, which says the connection
+       (--nav-bottom: its height, set when the sheet opens) */
+    .nav-group .nav-tabs { top: 56px; left: 0; right: 0; bottom: var(--nav-bottom, 0px); min-width: 0; max-height: none; border: 0; border-radius: 0;
+        box-shadow: none; background: var(--bg-window); padding: 8px 12px 16px; overscroll-behavior: contain; z-index: 200; }
+    .nav-tab { min-height: 48px; font-size: 15px; gap: 10px; flex: none; }
+    .nav-group .nav-tabs.nav-open .nav-submenu.mbg-menu { display: flex !important; flex-direction: column; flex: none; gap: 2px; position: static; min-width: 0; max-width: none; max-height: none;
+        padding: 0; margin: 0; border: 0; box-shadow: none; background: none; overflow: visible; }
+    .nav-title { display: block; margin: 14px 0 2px; padding: 8px 9px 4px; border-top: 1px solid var(--border-light); color: var(--text-secondary); font-size: 12.5px; font-weight: 600; }
+    .nav-tab.nav-help { margin-top: 10px; }
+    .nav-prefs { display: flex; flex-direction: column; flex: none; gap: 4px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border-light); }
+    .nav-pref { display: flex; align-items: center; gap: 12px; padding: 0 9px; }
+    .nav-pref label { flex: none; font-size: 15px; color: var(--text-secondary); }
+    .nav-pref .lang-select { flex: 1 1 auto; min-width: 0; min-height: 48px; font-size: 16px; }
+    .nav-pref .theme-toggle, .nav-pref .logout-btn.visible { display: flex; width: 100%; min-height: 48px; justify-content: flex-start; gap: 10px; padding: 0 12px; font-size: 15px; }
+    .nav-pref .pref-word { display: inline; }
+    /* apart from the theme: nobody signs out by a finger that slipped */
+    .nav-out:has(.logout-btn.visible) { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--border-light); }
 
     .form-row {
         flex-direction: column;
@@ -1256,6 +1270,7 @@ body:has(#ddvEditBar:not([hidden])) .toast-container { top: auto; bottom: 52px; 
     .section-header h2 { flex: 1 1 100%; }
     .section-header .header-actions {
         flex: 1 1 100%;
+        min-width: 0;          /* as narrow as the screen, whatever the picker in it asks for */
         display: flex;
         flex-wrap: wrap;
         gap: 8px;
@@ -1285,7 +1300,7 @@ body:has(#ddvEditBar:not([hidden])) .toast-container { top: auto; bottom: 52px; 
         justify-content: space-between;
         padding-left: 24px;    /* aligns under the name, past the chevron */
     }
-    .vm-acc-head .vm-head-summary { white-space: normal; }
+    .vm-acc-head .vm-head-summary { white-space: normal !important; min-width: 0; }      /* over its own style: at 320 px it pushed the switch off the card */
 }
 
 /* ── Login overlay ─────────────────────────────────────────────────────── */
@@ -1462,9 +1477,10 @@ body.role-operator [data-admin] { display: none !important; }
 /* a heading takes the focus on arrival, so a screen reader says where one is;
    it is no control, and draws no frame (every control keeps its own) */
 :is(h1, h2, h3, h4)[tabindex="-1"]:focus { outline: none; }
-.energy-controls input[type="month"] { width: 190px; }
+#energyPage .energy-controls input[type="month"] { width: 200px; min-width: 200px; flex: none; }      /* "February 2027" and its button, also at a phone's 16 px */
 .energy-controls .cbx { flex: 1 1 200px; max-width: 320px; }
 .page-lead { margin: 6px 0 0; color: var(--text-secondary); font-size: 13px; line-height: 1.5; max-width: 760px; }
+.page-lead + #sequencesContent { margin-top: 14px; }
 .route-missing p { margin: 0 0 12px; color: var(--text-secondary); }
 
 /* the device page folds its template's notes into one line */

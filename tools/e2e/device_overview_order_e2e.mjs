@@ -33,7 +33,7 @@ try {
     return { hasSnap: iSnap >= 0, hasTechDetails: /<details class="ddv-tech">/.test(html),
              snapBeforeTech: iSnap >= 0 && iTech >= 0 && iSnap < iTech,
              sourceInsideTech: iSource > iTech && iTech >= 0,
-             techHasFacts: /Template/.test(html) && /Measurements polled/.test(html) };
+             techHasFacts: /Template/.test(html) && /Measurements/.test(html) };
   });
 
   check('the live-values region (#ddvSnapshot) is present', r.hasSnap);

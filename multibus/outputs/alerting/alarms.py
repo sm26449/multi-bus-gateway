@@ -15,7 +15,9 @@ When it is over:
 * one that is repeated while it lasts (latency, buffer): after QUIET_S without a repeat;
 * a one-time event (a role change): at once. It only waits to be seen;
 * a statement nobody will take back (a rule that cannot act, a lease that was dropped): it stays
-  active until it is acknowledged, unless whoever said it says it is ``over``. Not known is never "over".
+  active until it is acknowledged, unless whoever said it says it is ``over``. Not known is never "over";
+* a stop of the plant (``drm:stop``): only when whoever said it says so. Seen is not ended; asked for by somebody
+  else too, it has to be seen again.
 
 Changes are only marked here, under the lock; ``flush`` writes them, from the harvester and after an
 acknowledge, so no request and no rule ever waits for the disk.
@@ -37,6 +39,7 @@ FILE_NAME = 'alarms.json'
 MAX_ACTIVE, MAX_HISTORY = 500, 500
 QUIET_S = 60.0
 _RANK = {'warn': 1, 'error': 2}
+_STANDS = 'drm:stop'
 _EDGE = ('thr:', 'lease:')                       # cleared by an 'info' of the same key
 # over by the time it is said: a measured disturbance, a run a restart cut short (AUD-PQ-1)
 _ONCE = ('pq_', 'sequence:')
@@ -53,6 +56,8 @@ def _severity(s: Any) -> Optional[str]:
 
 
 def _kind(key: str, severity: str, transition: bool, episode: Optional[str]) -> str:
+    if key == _STANDS:
+        return 'standing'
     if episode:
         return 'episode'
     if key.startswith(_EDGE):
@@ -75,8 +80,8 @@ def about(key: str, device: Optional[str] = None) -> Optional[Dict[str, str]]:
     kind = {'rule': 'rule', 'rule-fail': 'rule', 'sequence': 'sequence', 'vmeter': 'virtual_meter'}.get(head)
     if kind and first:
         return {'type': kind, 'id': first}
-    if head == 'rules':
-        return {'type': 'rules', 'id': ''}
+    if head in ('rules', 'drm'):
+        return {'type': head, 'id': ''}
     if not device and head in ('dev', 'lat', 'thr', 'lease', 'alarm'):
         device = first
     if not device and key.startswith('pq_'):
@@ -170,7 +175,7 @@ class AlarmList:
             kind = _kind(key, sev, transition, episode)
             ctx = {k: v for k, v in (context or {}).items() if v is not None}
             if cur is not None and not cur.get('cleared') and kind != 'event':
-                worse = _RANK[sev] > _RANK.get(cur['severity'], 0)
+                worse = _RANK[sev] > _RANK.get(cur['severity'], 0) or kind == 'standing' and message != cur['message']
                 cur.update(last=now, message=message, severity=sev, episode=episode, context=ctx, kind=kind,
                            carried=False)
                 if worse:

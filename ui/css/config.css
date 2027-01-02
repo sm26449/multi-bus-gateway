@@ -312,6 +312,7 @@ section:not(:empty) + .settings-card { margin-top: 14px; }
 /* Calculated measurements (device Calculated tab) */
 .calc-toolbar { display:flex; align-items:flex-end; gap:16px; flex-wrap:wrap; margin:12px 0; }
 .calc-preset { display:flex; align-items:center; gap:6px; }
+@media (max-width: 400px) { .calc-preset { flex-wrap: wrap; } .calc-preset .btn { flex: none; } }
 .input-sm { padding:4px 8px; font-size:12px; height:auto; }
 .calc-empty, .calc-loading { color:var(--text-tertiary); font-size:13px; padding:10px 0; }
 .calc-saved { margin-top:18px; padding-top:14px; border-top:1px solid var(--border-light); }
@@ -422,6 +423,7 @@ section:not(:empty) + .settings-card { margin-top: 14px; }
 
 /* ==================== TOGGLE SWITCH ==================== */
 .toggle-switch {
+    flex: none;
     position: relative;
     display: inline-block;
     width: 44px;
@@ -505,11 +507,6 @@ section:not(:empty) + .settings-card { margin-top: 14px; }
 
 .env-override::before {
     content: "⚠️ ";
-}
-
-/* ==================== CONFIG TAB CONTENT ==================== */
-.config-tab-content {
-    animation: fadeIn 0.2s ease;
 }
 
 /* ==================== RESPONSIVE ==================== */
@@ -683,6 +680,7 @@ section:not(:empty) + .settings-card { margin-top: 14px; }
    own fields scroll (on a phone the whole dialog used to scroll away) */
 #plantWizardModal > .modal-content { display: flex; flex-direction: column; overflow: hidden; }
 #plantWizardModal > .modal-content > .modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-top: 0; }
+@media (min-width: 769px) { #plantWizardModal .form-row > .form-group { min-width: 150px; } }       /* "Invertoare" is read whole */
 #plantWizardModal .modal-body > .wizard-steps {
     position: sticky; top: 0; z-index: 2; background: var(--bg-secondary); margin: 0 -20px 14px; padding: 14px 20px 0;
 }
@@ -704,6 +702,9 @@ section:not(:empty) + .settings-card { margin-top: 14px; }
     font-variant-numeric: tabular-nums; background: var(--bg-secondary); border: 2px solid var(--border);
     color: var(--text-tertiary); z-index: 1; transition: .18s;
 }
+@media (max-width: 400px) { .wizard-step { min-width: 0; padding-inline: 1px; text-transform: none; letter-spacing: 0; } }      /* four words beside each other */
+@media (max-width: 600px) { #plantWizardModal td code { overflow-wrap: anywhere; } }
+@media (max-width: 400px) { #plantWizardModal td { font-size: 12px; text-transform: none; letter-spacing: 0; } }
 .wizard-step.active { color: var(--accent-text); }
 .wizard-step.active .wizard-step-num { border-color: var(--accent); background: var(--accent); color: var(--on-accent); box-shadow: 0 0 0 4px var(--accent-tint); }
 .wizard-step.done { color: var(--text-secondary); }
@@ -933,7 +934,8 @@ body.role-viewer .tpl-update-viewer { display: inline; }
 #tplUpdateModal .modal-content { max-width: 760px; }
 @media (max-width: 600px) {
     .tpl-update-notice { flex-wrap: wrap; }
-    .tplu-table th:nth-child(2), .tplu-table td:nth-child(2) { display: none; }
+    /* the update dialog's second column is the kind of change; the scan's and the units' second one says which unit */
+    #tplUpdateModal .tplu-table th:nth-child(2), #tplUpdateModal .tplu-table td:nth-child(2) { display: none; }
 }
 
 /* ── changed elsewhere (ADR-0030): the device page's 412 banner ─────────── */
@@ -1494,7 +1496,7 @@ th[aria-sort="ascending"] .find-sort, th[aria-sort="descending"] .find-sort { co
 /* one Save: the edit bar's (the register view's own Save stays out of it) */
 #deviceDetailView.ddv-full #saveRegistersBtn { display: none !important; }
 .ddv-editparts { flex: 0 0 auto; display: inline-flex; flex-wrap: nowrap; }
-.ddv-editparts .seg-btn { border: 0; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex-wrap: nowrap; flex: 0 0 auto; }
+.ddv-editparts .seg-btn { border: 0; background: transparent; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex-wrap: nowrap; flex: 0 0 auto; }
 .ddv-editparts.seg { margin-bottom: 0; }
 /* the part shown: pressed, said and seen (not by colour alone: a bar under it) */
 .ddv-editparts .seg-btn[aria-pressed="true"] { background: var(--accent); color: var(--bg-primary);
@@ -1790,6 +1792,8 @@ th[aria-sort="ascending"] .find-sort, th[aria-sort="descending"] .find-sort { co
 .ad-lead { margin: 0; }
 .ad-top .find-chip[hidden] { display: none; }      /* its words come with the count */
 .ad-search { width: 100%; margin: 0 0 10px; }
+#adQ + #adModels { margin-bottom: 14px; }       /* while searching it stands above the types */
+.ad-chip[hidden] { display: none; }
 .ad-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
 .ad-chip[aria-checked="true"] { background: var(--accent-tint); border-color: var(--accent); color: var(--accent-text, var(--accent)); font-weight: 600; }
 .ad-chip[aria-checked="true"] .find-chip-n { color: inherit; }

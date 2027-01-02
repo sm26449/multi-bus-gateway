@@ -9,7 +9,7 @@ An upgrade is just a new image over the same mounted config:
 
 ```bash
 # published image (default): pin the release in .env, pull it, restart on it
-sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.120.0' >> .env
+sed -i '/^#* *MBG_VERSION=/d' .env && echo 'MBG_VERSION=3.120.1' >> .env
 docker compose pull multi-bus-gateway
 docker compose up -d multi-bus-gateway
 
@@ -19,9 +19,9 @@ git pull && docker compose build multi-bus-gateway && docker compose up -d multi
 
 The line in `.env` holds for every later `docker compose up`; `latest` follows
 the newest release. (Written in front of one command, `MBG_VERSION=…` counts for that
-command only.) **Rolling back** is the same with the previous version — read the
-downgrade warning below first, then restore the matching config snapshot
-(§Snapshots) if the newer version had migrated your config.
+command only.) **Rolling back** needs the `config` directory from before
+the update as well, so copy it first, with the gateway stopped: the steps are in
+[operations.md → Rolling back](operations.md#rolling-back).
 
 Your configuration lives outside the container (`./config` bind mount:
 `config.yaml`, per-device register selections, templates, virtual meters,
@@ -341,6 +341,26 @@ page refuses inputs until the device is added again under another id.
    sequence perhaps after its first commands, and the first save drops the newer settings.
 3. Start 3.105.1 and look at the rules before you arm anything.
 
+## From 3.120.0 to 3.120.1
+
+| Where | Before | Now |
+|---|---|---|
+| A sequence with a command that was not confirmed (*unverified*) | the next command ran | it aborts and undoes, unless a `wait_until` or `check` on that device came true in between, or the step says `unverified: continue` ([rules.md](rules.md#310-sequences-commands-in-order)) |
+| The rule that follows the page DRM | `drm.export_limit_w` and the meter, with its sign | works as it is; `drm.room_pct` as its signal follows the sign and is safe when the meter goes silent ([rules.md](rules.md#316-one-order-for-the-whole-plant-drm)) |
+| DRM with an input that was never read | the connection limit held | the order is not known: nothing raises the inverters, and `export_limit_w` is `null` in the API and over MQTT |
+| `PUT /api/drm` while a contact is closed | saved at once | 409 with `effects` when it acts at once; send it again with `accept` |
+| Ending a stop | the contact had to be known as released | its board has to answer and show it released |
+| A Virtual BMS with a pack left out that says 0 A | the other packs went on | that side stays 0 for the bank |
+| `override_s` or `force` over MQTT on a rule of the `safety` layer | it paused or forced the rule | refused, with an alert; `clamp` and `enabled: false` are as before, and so are the page and the API |
+| A rule whose device holds the value, but whose other registers (an enable flag) are not read | it counted as held | asked for, and after 30 s written once |
+| A write with a lease while the disk is full or broken | written, the lease only in memory | 503, nothing written; stops and safe values still go out |
+| A lease that ended, and the device reads another value than the safe one | closed | asked again, more and more seldom, with an alarm |
+| `max_on_s` of a rule | not looked at during a force or without a reading | holds then too |
+| A CSV or YAML map with a table it does not know (`fc` = `43`), or two word orders | read as holding registers, ABCD | the row is left out, or the import stops, and says why |
+| Two solar sources that read the same device | counted twice | counted once; the next save of the setup asks to remove one |
+
+Going back to 3.120.0: put a rule that reads `drm.room_pct` in shadow first, or write the older signal in it. 3.120.0 does not know the name, and the rule would only hold.
+
 ## Downgrade warning
 
 Going back to an older version is where data can be lost — **silently**:
@@ -351,13 +371,12 @@ Going back to an older version is where data can be lost — **silently**:
   option you had enabled — is **dropped without a warning**. The same applies
   to newer per-register options in the register files.
 
-So before downgrading:
+- A rule is read without the options the older version does not know, and an
+  armed one **stays armed without them**.
 
-1. Take a snapshot (**System → Settings → Backup & Restore → Snapshots & Rollback → Create**) or download a
-   backup export.
-2. Downgrade and run.
-3. If something newer went missing after a save on the old version, restore the
-   snapshot once you're back on the newer version.
+So an older version is started only on the `config` directory from before the
+update: the steps are in
+[operations.md → Rolling back](operations.md#rolling-back).
 
 ## Snapshots and the boot seatbelt
 

@@ -68,7 +68,10 @@ for (const [name, opts] of Object.entries(SETTINGS)) {
   if (await later.count()) await later.first().click().catch(() => {});
   const pages = await page.evaluate(() => window.app._ROUTE_PAGES);
 
-  for (const id of ['langSelect', 'themeToggle']) { const why = await seen('#' + id, { centre: true }); check(`${name}: ${id}`, !why, why); }
+  const inMenu = !await page.locator('#langSelect').isVisible();          // a phone: both are in the menu
+  if (inMenu) await page.click('#navDisclosure');
+  for (const id of ['langSelect', 'themeToggle']) { if (inMenu) await page.locator('#' + id).scrollIntoViewIfNeeded(); const why = await seen('#' + id, { centre: true }); check(`${name}: ${id}`, !why, why); }
+  if (inMenu) await page.click('#navDisclosure');
 
   // ── the menus at the top, by the pointer
   const fold = page.locator('#navDisclosure');

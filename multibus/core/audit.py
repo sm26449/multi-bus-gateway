@@ -94,6 +94,18 @@ _MACHINE_ROUTE = re.compile(
     r"^POST /api/(devices/[^/]+/(write|commands/.+|actions/power_limit)"
     r"|endpoints/[^/]+/groups/[^/]+/(commands/.+|actions/power_limit))$")
 STREAMS = ("people", "machine", "all")
+RESULTS = ("ok", "checked", "failed", "denied")
+# a sign-in that did not succeed, in the words the sign-in writes
+_DENIED = ("denied", "invalid", "locked", "401", "403", "unknown credential", "verification failed", "account gone", "refused")
+
+
+def result_of(entry: Dict) -> str:
+    """One word for how it ended. ``checked``: a preview that passed, nothing was changed (F17)."""
+    s = str(entry.get("status") or "").lower()
+    if s == "ok":
+        return "checked" if entry.get("checked") else "ok"
+    action = str(entry.get("action") or "").lower()
+    return "denied" if any(w in s for w in _DENIED) or action.startswith(("login", "passkey")) else "failed"
 
 
 def is_machine(action: str) -> bool:
@@ -132,9 +144,10 @@ class AuditLog:
         return [base, *(base.with_name(f"{base.name}.{i}") for i in range(1, self.keep + 1))]
 
     def append(self, *, user: str, ip: str, action: str, target: str = "",
-               status: str = "ok", detail: Any = None) -> None:
+               status: str = "ok", detail: Any = None, checked: bool = False) -> None:
         """Record one action. Never raises — an audit failure must not break
-        the request it describes (it is logged loudly instead)."""
+        the request it describes (it is logged loudly instead). ``checked``:
+        it only asked what a change would do; nothing was stored or sent."""
         try:
             # a target that IS a URL (device/builder actions) may carry
             # credentials — store its redacted form, like detail values
@@ -143,6 +156,8 @@ class AuditLog:
             entry = {"ts": round(time.time(), 3), "user": user or "-",
                      "ip": ip or "-", "action": action[:200],
                      "target": target[:200], "status": status[:40]}
+            if checked:
+                entry["checked"] = True
             if detail is not None:
                 s = json.dumps(redact_obj(detail), ensure_ascii=False)
                 entry["detail"] = s[:_MAX_DETAIL]
@@ -201,8 +216,9 @@ class AuditLog:
                 yield e
 
     def recent(self, limit: int = 100, *, q: str = "",
-               user: str = "", stream: str = "all") -> List[Dict]:
-        """Newest entries first, optionally filtered by substring / user.
+               user: str = "", stream: str = "all", result: str = "") -> List[Dict]:
+        """Newest entries first, optionally filtered by substring / user / how it
+        ended (:func:`result_of`, which each entry carries as ``result``).
         ``stream``: ``people`` (audit.jsonl), ``machine`` or ``all`` (both,
         merged by time)."""
         ql = q.lower()
@@ -215,6 +231,9 @@ class AuditLog:
             if user and e.get("user") != user:
                 continue
             if ql and ql not in json.dumps(e, ensure_ascii=False).lower():
+                continue
+            e["result"] = result_of(e)
+            if result and e["result"] != result:
                 continue
             out.append(e)
             if len(out) >= limit:

@@ -83,7 +83,9 @@ Object.assign(JanitzaMonitor.prototype, {
     ],
 
     _ruleWhy(reason, r) {
-        let s = String(reason || '');
+        // all that was asked for, as the engine lists it ("want revert_s 0, value 80"), in the rule's own words
+        let s = String(reason || '').replace(/: want ([a-z_]\w* -?\d+(?:\.\d+)?(?:, [a-z_]\w* -?\d+(?:\.\d+)?)*)(?![\w.])/gi, (_m, list) =>
+            ': want ' + this._ruleAsks(r, Object.fromEntries(list.split(', ').map(x => x.split(' ')).map(([k, v]) => [k, Number(v)]))));
         for (const [re, key, en, state] of this._RULE_WHYS) {
             s = s.replace(re, (...m) => {
                 const v = {};
@@ -113,6 +115,13 @@ Object.assign(JanitzaMonitor.prototype, {
         return `${v}${a.unit ? ' ' + a.unit : ''}`;
     },
 
+    // a decision in the words of what the rule drove then. What it drives today may be another command with
+    // another unit (F09); one recorded before the command was kept with it has no unit, not today's
+    _ruleThen(r, e) {
+        const a = r.asks || {}, same = e.command === r.target?.command && (e.unit || '') === (a.unit || '') && (!e.param || e.param === a.param);
+        return { ...r, signal_unit: e.command ? e.signal_unit || '' : '', asks: same ? a : { param: e.param || a.param, unit: e.command ? e.unit || '' : '' } };
+    },
+
     // what the device holds: outside what the command may send it is the device's own number, without the command's unit
     _ruleHas(r, v) {
         const a = r?.asks || {};
@@ -124,15 +133,16 @@ Object.assign(JanitzaMonitor.prototype, {
     _ruleBlind(r) {
         return r.on_stale === 'safe' ? this.t('rules.p.l.staleSafe', 'it asks for the safe values')
             : r.on_stale == null || r.on_stale === 'hold' ? this.t('rules.p.l.staleHold', 'it keeps its last value')
-                : this.t('rules.p.l.staleValue', 'it asks for {v}', { v: typeof r.on_stale === 'object' ? this._fmtWant(r.on_stale) : this._ruleVal(r, Number(r.on_stale)) });
+                : this.t('rules.p.l.staleValue', 'it asks for {v}', { v: typeof r.on_stale === 'object' ? this._fmtWant(r.on_stale, true) : this._ruleVal(r, Number(r.on_stale)) });
     },
 
     // everything it sends: the value first, the command's other parameters after
-    _ruleAsks(r, w) {
+    // (`all`: a timer that is off is said too, where the sentence is about what then happens)
+    _ruleAsks(r, w, all) {
         const p = r?.asks?.param;
-        if (!w || !p || !(p in w)) return this._fmtWant(w);
-        const { [p]: v, ...rest } = w;
-        return this._ruleVal(r, v) + (Object.keys(rest).length ? ` (${this._fmtWant(rest)})` : '');
+        if (!w || !p || !(p in w)) return this._fmtWant(w, all);
+        const { [p]: v, ...rest } = w, set = Object.entries(rest).some(([k, x]) => all || !['revert_s', 'ramp_s'].includes(k) || Number(x) !== 0);
+        return this._ruleVal(r, v) + (set ? ` (${this._fmtWant(rest, all)})` : '');
     },
 
     // a decision's time: with its day when that is not today
@@ -196,10 +206,11 @@ Object.assign(JanitzaMonitor.prototype, {
     async _loadRules(quiet = false) {
         const el = document.getElementById('rulesContent');
         if (!el) return;
-        const t = (k, d) => this.t(k, d);
+        const t = (k, d) => this.t(k, d), n = this._rulesAsked = (this._rulesAsked || 0) + 1;
         let rules;
         try { rules = (await this._getJson('/api/rules')).rules || []; }
         catch (e) {
+            if (n < (this._rulesTaken || 0)) return;
             // a page that shows a rule says it on that page
             const box = this._ruleOpen ? document.getElementById('rulePage') : el;
             if (this._rules && box.children.length && !box.querySelector(':scope > [role="alert"]')) this._markOld(box, e);
@@ -207,7 +218,10 @@ Object.assign(JanitzaMonitor.prototype, {
                 `<button type="button" class="btn btn-ghost btn-sm" ${this._act('_loadRules', [])}>${t('common.retry', 'Try again')}</button>`));
             return;
         }
+        if (n < (this._rulesTaken || 0)) return;       // asked before the one shown: older than it
+        this._rulesTaken = n;
         this._rules = rules;
+        this._rulesAt = this._mono();                  // what the ages and the times left in it count from
         for (const id of ['rulesContent', 'rulePage']) document.getElementById(id)?.querySelector(':scope > .load-old')?.remove();
         this._drawRules();
         if (this._ruleOpen) await this._loadRulePage(quiet);
@@ -306,6 +320,41 @@ Object.assign(JanitzaMonitor.prototype, {
     // is it in effect: what was decided, not what the formula says (it may still wait for its time)
     _ruleOn(r) { return r.live?.state === 'true'; },
 
+    // How long a force, a pause or a ceiling still lasts: the gateway says it with each answer, and the page counts on from
+    // there by the time that passed here. Its clock and the gateway's are never compared: a phone may be minutes off (R05).
+    _mono() { return performance.now() / 1000; },
+    _rulesAge() { return Math.max(0, this._mono() - (this._rulesAt ?? Infinity)); },
+    _ruleLeft(u, what) { const s = u?.[`${what}_left_s`]; return s == null ? null : Math.max(0, s - this._rulesAge()); },
+    _ruleUntil(ts, left) { return `${this._ruleClock(ts)} (${this.t('rules.left', '{time} left', { time: this._span(left) })})`; },
+
+    // what a person holds it with now: a force, a pause, or both
+    _rulePaused(r) { return Object.values(r?.live?.units || {}).some(u => this._ruleLeft(u, 'paused') > 0); },
+    _ruleHeldBy(r) { return [this._ruleForced(r) ? 'force' : '', this._rulePaused(r) ? 'pause' : ''].filter(Boolean); },
+
+    // a force set or ended, and no evaluation since: what it asks for is then not what it last decided
+    _ruleTurn(r) {
+        if (this._ruleIdle(r)) return '';
+        if (this._ruleForced(r)) return r.turn === 'force' || Object.values(r.live.units).some(u => u.forced && !['forced', 'resting'].includes(u.state)) ? 'force' : '';
+        return r.turn === 'end_force' ? 'end' : '';
+    },
+    _ruleAsked(r, u) {
+        if (this._ruleTurn(r) !== 'force' || !(this._ruleLeft(u, 'forced') > 0)) return u;
+        const k = r.asks?.param, top = this._ruleCeiling(r)?.max, want = { ...u.want, ...u.forced.params };
+        if (typeof top === 'number' && want[k] > top) want[k] = top;
+        return { ...u, want, state: 'forced', since: null };
+    },
+    // when that is: "in 2 s"
+    _ruleNext(r) {
+        const s = r.next_in_s == null ? null : Math.ceil(r.next_in_s - this._rulesAge());
+        return s == null || s < 1 ? this.t('rules.turn.now', 'in a moment') : this.t('rules.turn.in', 'in {n} s', { n: s });
+    },
+    // read once more right after it
+    _ruleAfterTurn(id) {
+        if (this._turnTimer) { clearTimeout(this._turnTimer); this._turnTimer = null; }
+        const r = (this._rules || []).find(x => x.id === id);
+        if (r && this._ruleTurn(r)) this._turnTimer = setTimeout(() => { if (this.currentPage === 'rules') this._loadRules(true); }, ((r.next_in_s || 1) + 0.7) * 1000);
+    },
+
     _ruleEach(r, say) {
         return [...new Set(Object.values(r.live?.units || {}).map(say).filter(Boolean))].join(' / ') || '—';
     },
@@ -317,18 +366,28 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _ruleNum1(v) { return typeof v === 'number' ? v.toLocaleString(this._loc(), { maximumFractionDigits: 2 }) : String(v ?? '—'); },
 
+    // a person's force and pause on one unit, each with its end: under a pause a force sends nothing (R04)
+    _ruleStands(r, u) {
+        const t = (k, d, p) => this.t(k, d, p), forced = this._ruleLeft(u, 'forced'), paused = this._ruleLeft(u, 'paused'), out = [];
+        if (forced > 0) {
+            const top = this._ruleForceCut(r, u), p = { v: this._ruleAsk1(r, u.forced.params), at: this._ruleUntil(u.forced.until, forced), top };
+            out.push(top ? t('rules.now.forcedCut', 'forced to {v} until {at}, but its ceiling cuts it to {top}', p) : t('rules.now.forced', 'forced to {v} until {at}', p));
+        }
+        if (paused > 0) out.push(t(...(forced > 0 ? ['rules.now.pausedToo', 'paused until {at}: nothing is sent while the pause lasts'] : ['rules.now.paused', 'paused until {at}']), { at: this._ruleUntil(u.paused_until, paused) }));
+        return out;
+    },
+
     // what holds a unit from what the rule wants: someone's pause, a forced value, another rule
     _ruleHolds(r) {
         const t = (k, d, p) => this.t(k, d, p), out = [];
         for (const [dev, u] of Object.entries(r.live?.units || {})) {
-            const on = Object.keys(r.live.units).length > 1 ? `${this._devName(dev)}: ` : '';
-            if (u.forced && u.forced.until * 1000 > Date.now()) out.push(on + t('rules.now.forced', 'forced to {v} until {at}', { v: this._ruleAsk1(r, u.forced.params), at: this._ruleClock(u.forced.until) }));
-            else if (u.paused_until && u.paused_until * 1000 > Date.now()) out.push(on + t('rules.now.paused', 'paused until {at}', { at: this._ruleClock(u.paused_until) }));
+            const on = Object.keys(r.live.units).length > 1 ? `${this._devName(dev)}: ` : '', stands = this._ruleStands(r, u);
+            if (stands.length) out.push(...stands.map(x => on + x));
             else if (u.yielding_to) out.push(on + t('rules.now.yields', 'the rule {rule} decides here now', { rule: (this._rules || []).find(x => x.id === u.yielding_to)?.label || u.yielding_to }));
             if (u.kept_on) out.push(on + (r.keep_on_while ? t('rules.now.keptWhile', 'its stop waits while {f}', { f: this._rpText ? this._rpText(r.keep_on_while, this._rp?.id === r.id ? this._rp.now : null) : r.keep_on_while }) : t('rules.now.kept', 'its stop waits for what is under way')));
             if (u.refused) out.push(on + this._ruleRefused(r, u.refused));
             if (u.failures) out.push(on + t('rules.now.failures', '{n} commands failed in a row', { n: u.failures }));
-            if (u.clamp) out.push(on + t('rules.now.clamp', 'limited to {v} at most', { v: this._ruleVal(r, u.clamp.max) }) + (u.clamp.expires_at ? ` ${t('rules.until', 'until')} ${this._ruleClock(u.clamp.expires_at)}` : ''));
+            if (u.clamp) out.push(on + t('rules.now.clamp', 'limited to {v} at most', { v: this._ruleVal(r, u.clamp.max) }) + (u.clamp.expires_at ? ` ${t('rules.until', 'until')} ${this._ruleUntil(u.clamp.expires_at, this._ruleLeft(u, 'clamp'))}` : ''));
         }
         return out;
     },
@@ -362,6 +421,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (lv.error) return lv.error;
         if ((r.inputs || []).length) return this._ruleInputText(r.inputs[0]);
         const holds = this._ruleHolds(r);
+        if (this._ruleTurn(r) === 'end' && !this._rulePaused(r)) holds.unshift(t('rules.turn.ended', 'the force has ended; the rule decides again {when}', { when: this._ruleNext(r) }));
         if (holds.length) return holds.join('; ');
         if (lv.state === 'stale') return this._ruleAsleep(r) ? t('rules.now.asleep', 'What it reads is asleep; {what}', { what: this._ruleBlind(r) }) : t('rules.now.noInput', 'No fresh input: {what}', { what: this._ruleBlind(r) });
         const since = u.since ? ` (${t('rules.now.since', 'since {at}', { at: this._ruleClock(u.since) })})` : '';
@@ -379,7 +439,7 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _ruleRowHtml(r) {
         const t = (k, d) => this.t(k, d), why = this._ruleNow(r), age = Object.values(r.live?.units || {}).map(u => u.actual_age_s).filter(x => x != null);
-        const want = this._ruleIdle(r) ? '—' : this._ruleEach(r, u => this._ruleAsk1(r, u.want)), lit = !!this._pendingFocus?.done && this._pendingFocus.sel === `[data-rule="${CSS.escape(String(r.id))}"]`;
+        const want = this._ruleIdle(r) ? '—' : this._ruleEach(r, u => this._ruleAsk1(r, this._ruleAsked(r, u).want)), lit = !!this._pendingFocus?.done && this._pendingFocus.sel === `[data-rule="${CSS.escape(String(r.id))}"]`;
         return `<a class="rl-row rl-grid${lit ? ' st-highlight' : ''}" href="#/rules/${encodeURIComponent(r.id)}" data-key="r:${this._esc(r.id)}" data-rule="${this._esc(r.id)}">
             <span class="rl-name">${this._esc(r.label || r.id)}</span>
             <span class="rl-mode">${this._rulePill(r)}</span>
@@ -387,6 +447,13 @@ Object.assign(JanitzaMonitor.prototype, {
             <span class="rl-has" title="${this._esc(this._tipActual())}"><span class="rl-lab">${t('rules.actual', 'Device has')}</span> ${this._esc(this._ruleEach(r, u => u.actual == null ? '' : this._ruleHas(r, u.actual)))}${age.length ? ` <span class="field-hint">${this._esc(this._ago(Math.max(...age)))}</span>` : ''}</span>
             <span class="rl-why" title="${this._esc(why)}">${this._esc(why)}</span>
             <i aria-hidden="true" class="bi bi-chevron-right rl-chev"></i></a>`;
+    },
+
+    // beside the link, not in it: the way out of a force or a pause
+    _ruleRowEnd(r) {
+        const held = this._ruleHeldBy(r), btn = (fn, icon, word) => `<button type="button" class="btn btn-secondary btn-sm" data-key="${fn}" aria-label="${this._esc(`${word}: ${r.label || r.id}`)}" ${this._act(fn, [r.id])}><i aria-hidden="true" class="bi ${icon}"></i> ${this._esc(word)}</button>`;
+        return !held.length ? '' : `<div class="rl-end" data-admin>${held.map(k => (k === 'force' ? btn('endRuleForce', 'bi-arrow-counterclockwise', this.t('rules.forceEnd', 'End the force'))
+            : btn('endRulePause', 'bi-play-circle', this.t('rules.pauseEnd', 'End the pause')))).join(' ')}</div>`;
     },
 
     // grouped by what they drive; the rules that drive nothing are one line
@@ -399,7 +466,7 @@ Object.assign(JanitzaMonitor.prototype, {
         }
         const text = (g, r) => [g.key, g.name, g.cmd, r.id, r.label, ...(r.reads || []).flatMap(d => [d, this._devName(d)])].join(' ').toLowerCase();
         // the item is around the link: a link that is a list item is no longer said as a link
-        const item = r => `<div role="listitem" data-key="i:${this._esc(r.id)}">${this._ruleRowHtml(r)}</div>`;
+        const item = r => `<div role="listitem" data-key="i:${this._esc(r.id)}">${this._ruleRowHtml(r)}${this._ruleRowEnd(r)}</div>`;
         let html = '';
         for (const g of [...groups.values()].sort((a, b) => a.name.localeCompare(b.name) || a.cmd.localeCompare(b.cmd))) {
             const hit = g.all.filter(r => this._ruleIn(r, f) && (!q || text(g, r).includes(q)));
@@ -444,7 +511,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const yn = x => x ? this.t('rules.yes', 'yes') : this.t('rules.no', 'no');
             return `${this.t('rules.when', 'When')} ${yn(sig[0])} · ${this.t('rules.untilShort', 'until')} ${yn(sig[1])}`;
         }
-        return typeof sig === 'number' ? sig.toFixed(1) : String(sig);
+        return typeof sig === 'number' ? this._fmtNum(sig, 1) : String(sig);
     },
 
     // days as people read them on the card (translated), or as the field
@@ -489,9 +556,14 @@ Object.assign(JanitzaMonitor.prototype, {
         return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
     },
 
-    _fmtWant(w) {
+    // the device's own timer and its ramp are said in words, and only when they are set; the rest by its name
+    _fmtWant(w, all) {
         if (!w) return '—';
-        return Object.entries(w).map(([k, v]) => `${k} ${v}`).join(', ');
+        const said = Object.entries(w).filter(([k, v]) => all || !(['revert_s', 'ramp_s'].includes(k) && Number(v) === 0)).map(([k, v]) =>
+            (k === 'revert_s' && Number(v) > 0 ? this.t('rules.timerOn', 'device timer {time}', { time: this._ruleSecs(Number(v)) })
+                : k === 'revert_s' ? this.t('rules.timerOff', 'device timer off')
+                : k === 'ramp_s' && Number(v) ? `${this._labelWord('Ramp', k).toLowerCase()} ${this._ruleSecs(Number(v))}` : `${k} ${v}`));
+        return said.join(', ') || ('revert_s' in w ? this.t('rules.timerOff', 'device timer off') : '—');
     },
 
     _ruleTargetText(r) {
@@ -557,11 +629,17 @@ Object.assign(JanitzaMonitor.prototype, {
     // unless the rule says to leave the device as it is
     _ruleLeaveText(r) {
         const t = (k, d, p) => this.t(k, d, p);
-        const safe = Object.entries(r.safe_params || {}).map(([k, v]) => `${k}=${v}`).join(', ');
-        return (r.on_disable || (r.raw || {}).on_disable || 'safe') === 'hold' || !safe
-            ? t('rules.disarmHold', '{target} keeps the values it has now.', { target: this._ruleTargetText(r) })
-            : t('rules.disarmSafe', '{target} is sent its safe values now: {safe}.', { target: this._ruleTargetText(r), safe });
+        const target = this._ruleTargetText(r);
+        if (!this._ruleGoesSafe(r)) return t('rules.disarmHold', '{target} keeps the values it has now.', { target });
+        const rivals = r.rivals || [], many = Object.keys(r.live?.units || {}).length > 1;
+        return [t('rules.disarmSafe', '{target} is sent its safe values now: {safe}.', { target, safe: this._ruleAsks(r, r.safe_params, true) }),
+                t('rules.disarmEnds', 'What the rule asked for until now ends with that.'),
+                // the engine leaves the setting to them: a promise of a write would be false there (F15)
+                rivals.length ? t('rules.disarmLeft', 'Not where another armed rule asks for something on the same setting: {list}. There nothing is written and that rule keeps it.',
+                    { list: rivals.map(x => `${x.label || x.rule}${many && x.units?.length ? ` (${x.units.map(d => this._devName(d)).join(', ')})` : ''}`).join('; ') }) : ''].filter(Boolean).join('\n');
     },
+
+    _ruleGoesSafe(r) { return (r.on_disable || (r.raw || {}).on_disable || 'safe') !== 'hold' && Object.keys(r.safe_params || {}).length > 0; },
 
     // what a rule writes and when, in full: read before it is armed
     _ruleDoes(r) {
@@ -620,7 +698,7 @@ Object.assign(JanitzaMonitor.prototype, {
     _ruleIfLost(r, cmd) {
         const t = (k, d, p) => this.t(k, d, p), out = [];
         if (r.kind !== 'schedule' || r.when) {
-            const safe = this._fmtWant(r.safe_params || {}) || '—', p = { s: r.stale_after_s, safe, value: r.on_stale };
+            const safe = this._ruleAsks(r, r.safe_params, true), p = { s: r.stale_after_s, safe, value: this._ruleIsNum(r.on_stale) ? this._ruleVal(r, Number(r.on_stale)) : r.on_stale };
             out.push(r.on_stale === 'safe' ? t('rules.lost.safe', 'Signal lost for {s} s: it asks for the safe values ({safe}).', p)
                 : this._ruleIsNum(r.on_stale) ? t('rules.lost.value', 'Signal lost for {s} s: it asks for {value}.', p)
                     : t('rules.lost.hold', 'Signal lost for {s} s: it keeps asking for its last value.', p));
@@ -629,7 +707,7 @@ Object.assign(JanitzaMonitor.prototype, {
         out.push(!cmd ? t('rules.dead.unknown', 'Gateway stopped: not known what the device does; the command could not be read.')
             : n > 0 && timers.length === 1 ? t('rules.dead.timer', 'Gateway stopped: the device\'s own timer is set to end the value {n} s after the last write.', { n })
                 : n > 0 ? t('rules.dead.mixed', 'Gateway stopped: the device\'s own timer depends on the value asked for: {list} s after the last write (0 = no timer, the value stays).', { list: timers.join(' / ') })
-                    : timers.length ? t('rules.dead.off', 'Gateway stopped: the device\'s own timer is off (revert_s 0), so the last value stays until something else writes it.')
+                    : timers.length ? t('rules.dead.off', 'Gateway stopped: the device\'s own timer is off, so the last value stays until something else writes it.')
                         : cmd.refresh_s ? t('rules.dead.refresh', 'Gateway stopped: the value is no longer written again every {n} s; the device drops it in its own time.', { n: cmd.refresh_s })
                             : t('rules.dead.none', 'Gateway stopped: the command sets no timer in the device, so the last value stays until something else writes it.'));
         const units = Object.entries(r.live?.units || {}), blind = units.filter(([, u]) => u.actual == null).map(([d]) => d);
@@ -645,14 +723,14 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = (k, d, p) => this.t(k, d, p);
         const r = (this._rules || []).find(x => x.id === id);
         if (!r) return;
-        const title = `${r.label || r.id}`, seen = this._ruleSeen(r), held = this._ruleForceEnds(r);      // what is confirmed is this version, with this force
+        const title = `${r.label || r.id}`, seen = this._ruleSeen(r), held = this._ruleForceEnds(r), top = this._ruleCeiling(r)?.max ?? null;      // what is confirmed is this version, with this force and this ceiling
         const lost = mode === 'armed' ? this._ruleIfLost(r, await this._ruleCommandOf(r)) : '';
         if (mode === 'armed' && !await this.confirmAction({
             title: t('rules.armTitle', 'Arm {name}', { name: title }),
             message: (r.enabled === false
                 ? t('rules.armDisabledConfirm', 'It is disabled: it writes to {target} once enabled.', { target: this._ruleTargetSaid(r) })
                 : t('rules.armConfirm', 'It will write to {target}.', { target: this._ruleTargetSaid(r) })) + '\n' + this._ruleDoes(r)
-                + '\n\n' + [this._ruleForcedSays(r), this._ruleRivals(r.rivals), lost].filter(Boolean).join('\n'),
+                + '\n\n' + [this._ruleForcedSays(r), this._ruleCeilingSays(r), this._ruleRivals(r.rivals), lost].filter(Boolean).join('\n'),
             careful: true,
             confirmLabel: t('rules.armGo', 'Arm'),
         })) return;
@@ -664,9 +742,9 @@ Object.assign(JanitzaMonitor.prototype, {
         if (this._ruleBusy) return;                    // one change at a time: a second click is not a second request
         this._ruleBusy = true;
         try {
-            const d = await this._ruleArmOp(`/api/rules/${encodeURIComponent(id)}/mode`, mode === 'armed' ? { mode, forced_until: held } : { mode }, 'POST', mode === 'armed' ? seen : {});
+            const d = await this._ruleArmOp(`/api/rules/${encodeURIComponent(id)}/mode`, mode === 'armed' ? { mode, forced_until: held, ceiling: top } : { mode }, 'POST', mode === 'armed' ? seen : {});
             if (!d) return;
-            this._toastReleasing(r, d.releasing, d.release_warning);
+            this._toastReleasing(r, d.releasing, d.release_warning, mode !== 'armed', d.release_why);
         } catch (e) { this._opError(t('nav.rules', 'Rules'), e); }
         finally { this._ruleBusy = false; }
         this._loadRules();
@@ -678,11 +756,11 @@ Object.assign(JanitzaMonitor.prototype, {
         const t = (k, d, p) => this.t(k, d, p);
         const r = (this._rules || []).find(x => x.id === id);
         if (!r || this._ruleBusy) return;
-        const seen = this._ruleSeen(r), held = this._ruleForceEnds(r);
+        const seen = this._ruleSeen(r), held = this._ruleForceEnds(r), top = this._ruleCeiling(r)?.max ?? null;
         if (r.mode === 'armed' && !await this.confirmAction(enabled ? {
             title: t('rules.enableTitle', 'Enable {name}', { name: r.label || r.id }),
             message: t('rules.enableConfirm', 'It is armed: it will write to {target} again.', { target: this._ruleTargetSaid(r) })
-                + ['\n' + this._ruleDoes(r), this._ruleForcedSays(r), this._ruleRivals(r.rivals)].filter(Boolean).join('\n\n'),
+                + ['\n' + this._ruleDoes(r), this._ruleForcedSays(r), this._ruleCeilingSays(r), this._ruleRivals(r.rivals)].filter(Boolean).join('\n\n'),
             confirmLabel: t('rules.enableGo', 'Enable'), careful: true,
         } : {
             title: t('rules.disableTitle', 'Disable {name}', { name: r.label || r.id }),
@@ -692,9 +770,9 @@ Object.assign(JanitzaMonitor.prototype, {
         if (this._ruleBusy) return;
         this._ruleBusy = true;
         try {
-            const d = await this._ruleArmOp(`/api/rules/${encodeURIComponent(id)}/enable`, enabled ? { enabled, forced_until: held } : { enabled }, 'POST', enabled ? seen : {});
+            const d = await this._ruleArmOp(`/api/rules/${encodeURIComponent(id)}/enable`, enabled ? { enabled, forced_until: held, ceiling: top } : { enabled }, 'POST', enabled ? seen : {});
             if (!d) return;
-            this._toastReleasing(r, d.releasing, d.release_warning);
+            this._toastReleasing(r, d.releasing, d.release_warning, !enabled, d.release_why);
         } catch (e) {
             this.showToast('error', this.t('nav.rules', 'Rules'), e.message);
         } finally { this._ruleBusy = false; }
@@ -703,18 +781,21 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // leaving armed sends the safe values in the background: say so, and to
     // which units — and what could not be sent back (`release_warning`)
-    _toastReleasing(r, units, warning = '') {
+    _toastReleasing(r, units, warning = '', left = false, why = null) {
+        // nothing queued and nothing to warn about: the promise of the question did not need a write
+        if (left && r.mode === 'armed' && r.enabled !== false && !warning && !(units || []).length && this._ruleGoesSafe(r))
+            this.showToast('info', r.label || r.id, this.t('rules.releaseNone', 'No safe value was sent: the device already holds it, or the rule had not changed anything.'), 8000);
         if (units && units.length) this.showToast('info', r.label || r.id, this.t('rules.releasing',
             'Returning {units} to their safe values in the background; Status → Events says when each is done.',
             { units: units.join(', ') }), 8000);
         if (warning) this.showToast('warning', `${r.label || r.id} — ${this.t('rules.releaseWarnTitle', 'not returned to safe')}`,
-            String(warning), 15000);
+            why && why.length ? this._codedSaid(why.map(() => String(warning)), why).join('; ') : String(warning), 15000);
     },
 
     async deleteRule(id) {
         const t = (k, d, p) => this.t(k, d, p);
         const r = (this._rules || []).find(x => x.id === id);
-        let releasing = null, warning = '';
+        let releasing = null, warning = '', why = null;
         if (!r || !await this.confirmAction({
             title: t('rules.deleteTitle', 'Delete rule {target}', { target: r.label || id }),
             message: r.mode === 'armed' && r.enabled !== false ? t('rules.deleteArmed', 'It is armed.') + '\n' + this._ruleLeaveText(r) : '',
@@ -722,12 +803,12 @@ Object.assign(JanitzaMonitor.prototype, {
             submit: async () => {
                 try {
                     const d = await this._ruleOp(`/api/rules/${encodeURIComponent(id)}`, null, 'DELETE', this._ruleSeen(r));
-                    releasing = d.releasing; warning = d.release_warning || '';
+                    releasing = d.releasing; warning = d.release_warning || ''; why = d.release_why;
                     return null;
                 } catch (e) { return e.message; }
             },
         })) return;
-        this._toastReleasing(r, releasing, warning);
+        this._toastReleasing(r, releasing, warning, false, why);
         if (this._ruleOpen?.id === id) this.showAutomations('rules');      // its page is gone with it
         this._loadRules();
     },
@@ -738,23 +819,30 @@ Object.assign(JanitzaMonitor.prototype, {
         return this._ruleOp(url, body, method, headers).then(() => null, e => e.message);
     },
 
+    // why what is set here writes nothing yet
+    _ruleQuiet(r) {
+        return r.mode !== 'armed' ? this.t('rules.forceShadow', 'The rule is in shadow: it will write nothing.')
+            : r.enabled === false ? this.t('rules.forceDisabled', 'The rule is disabled: it will write nothing until it is enabled.') : '';
+    },
+
     async openRuleClamp(id) {
         const t = (k, d, p) => this.t(k, d, p);
         const r = (this._rules || []).find(x => x.id === id);
-        const now = Object.values(r?.live?.units || {}).find(u => u.clamp)?.clamp, takes = r?.asks?.allowed || [];
+        const a = r?.asks || {}, now = Object.values(r?.live?.units || {}).find(u => u.clamp)?.clamp, takes = a.allowed || [];
         // in force, but not in the list any more: shown as it is, and not a choice (UI-CLAMP-1)
         const gone = now && takes.length && !takes.some(v => String(v) === String(now.max)) ? String(now.max) : null;
         const url = `/api/rules/${encodeURIComponent(id)}/clamp`;
         await this.askValues({
             title: t('rules.clampTitle', 'Clamp {name}', { name: r?.label || id }),
             message: t('rules.clampHint', 'A ceiling on what the rule may ask for, for a stated time'),
+            details: [r ? t('rules.clampOn', 'It caps what the rule asks of {target}', { target: this._ruleTargetSaid(r) }) : '', this._ruleCeilingSays(r), r ? this._ruleQuiet(r) : ''],
             fields: [
                 { name: 'max', label: t('rules.clampAsk', 'Ceiling'), required: false,
                   // a command with a list: a ceiling is one of its values
                   ...(takes.length ? { kind: 'select', initial: now ? String(now.max) : '', validate: v => (gone !== null && v === gone ? t('rules.clampGoneAsk', 'The command does not take this ceiling any more. Pick another one, or — to remove it.') : ''),
                       options: [{ value: '', label: '—' }, ...(gone !== null ? [{ value: gone, label: t('rules.clampGone', '{v} (no longer accepted)', { v: this._ruleVal(r, now.max) }) }] : []),
-                          ...takes.map(v => ({ value: String(v), label: this._ruleVal(r, v) }))] } : { initial: now ? now.max : '' }),
-                  hint: t('rules.clampEmpty', 'Empty clears the clamp.') },
+                          ...takes.map(v => ({ value: String(v), label: this._ruleVal(r, v) }))] } : { unit: a.unit, min: a.min, max: now && now.max > a.max ? undefined : a.max, initial: now ? now.max : '' }),
+                  hint: [takes.length ? '' : this._dialogRangeHint({ kind: 'number', unit: a.unit, min: a.min, max: a.max }), t('rules.clampEmpty', 'Empty clears the clamp.')].filter(Boolean).join('. ') },
                 { name: 'hours', label: t('rules.clampHours', 'For how many hours'), unit: 'h', min: 0, initial: 2, required: false,
                   hint: t('rules.clampForever', 'Empty = until cleared.') },
             ],
@@ -766,15 +854,23 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     async openRuleOverride(id) {
-        const t = (k, d, p) => this.t(k, d, p);
-        const r = (this._rules || []).find(x => x.id === id);
+        const t = (k, d, p) => this.t(k, d, p), find = () => (this._rules || []).find(x => x.id === id);
+        let r = find();
         await this.askValue({
             title: t('rules.overrideTitle', 'Pause {name}', { name: r?.label || id }),
             message: t('rules.overrideHint', 'Pause the rule so you or another system can command its target'),
             label: t('rules.overrideAsk', 'For how many minutes'), unit: 'min', min: 0, max: 1440, initial: 15,
             hint: t('rules.overrideLift', '0 lifts the pause.'),
             confirmLabel: t('rules.overrideGo', 'Pause'),
-            submit: m => this._ruleSend(`/api/rules/${encodeURIComponent(id)}/override`, { seconds: m * 60 }),
+            submit: async m => {
+                // 0 lifts the pause this form was opened on; another one by now is said, and lifted by a second press
+                try { await this._ruleOp(`/api/rules/${encodeURIComponent(id)}/override`, { seconds: m * 60, ...(m ? {} : { seen: r?.live?.pause_id || '' }) }); return null; }
+                catch (e) {
+                    const said = await this._ruleNotEnded(id, e);
+                    r = find();
+                    return said;
+                }
+            },
         });
         this._loadRules();
     },
@@ -848,9 +944,9 @@ Object.assign(JanitzaMonitor.prototype, {
             <div class="form-group"><label class="form-label" for="rlPreset">${t('rules.fromPreset', 'Start from')}</label>
                 <select id="rlPreset" class="input" ${this._act('_rulePresetPicked', [], { el: true, on: 'change' })}>
                     <option value="">${t('rules.blank', 'a blank rule')}</option>
-                    ${presets.map((p, i) => `<option value="${i}" ${fromPreset && fromPreset.device === p.device && fromPreset.preset === p.preset ? 'selected' : ''}>${this._esc(`${p.device_name} · ${p.label}`)}</option>`).join('')}
+                    ${presets.map((p, i) => `<option value="${i}" ${fromPreset && fromPreset.device === p.device && fromPreset.preset === p.preset ? 'selected' : ''}>${this._esc(`${p.device_name} · ${this._labelWord(p.label, p.preset)}`)}</option>`).join('')}
                 </select>
-                <div class="field-hint">${this._esc(fromPreset?.description || t('rules.presetHint', 'Examples from the templates of your devices. A rule always starts in shadow: it decides and logs, it writes nothing until you arm it.'))}</div>
+                <div class="field-hint">${this._esc(this._saidText(fromPreset?.description) || t('rules.presetHint', 'Examples from the templates of your devices. A rule always starts in shadow: it decides and logs, it writes nothing until you arm it.'))}</div>
             </div>` : '';
         // two views of one rule (ADR-0051): the form, and the rule as YAML —
         // one footer, one save path
@@ -868,6 +964,12 @@ Object.assign(JanitzaMonitor.prototype, {
         // unsaved = the rule the editor would send differs from what it opened
         // with (a YAML → Form redraw is not an edit by itself)
         if (modal) modal._dirty = () => this._ruleDirty();
+        if (modal && !modal._rlVerdict) {
+            modal._rlVerdict = true;
+            modal.addEventListener('input', () => this._ruleVerdictCheck());
+            modal.addEventListener('change', () => this._ruleVerdictCheck());
+            modal.addEventListener('click', () => setTimeout(() => this._ruleVerdictCheck()));      // a row added or taken out
+        }
         this.openModal('ruleModal');
         let last = '';
         try { last = localStorage.getItem('mbg.rules.view') || ''; } catch (e) { last = ''; }
@@ -1213,6 +1315,7 @@ Object.assign(JanitzaMonitor.prototype, {
             ed.formEdited = false;
         }
         ed.view = which;
+        this._ruleVerdictGone();
         try { localStorage.setItem('mbg.rules.view', which); } catch (e) { /* a private window */ }
         document.getElementById('rlFormPane').hidden = which !== 'form';
         document.getElementById('rlYamlPane').hidden = which !== 'yaml';
@@ -1397,18 +1500,24 @@ Object.assign(JanitzaMonitor.prototype, {
 
     async openRuleForce(id) {
         const t = (k, d, p) => this.t(k, d, p);
-        const r = (this._rules || []).find(x => x.id === id), a = r?.asks || {};
+        // named before it is sent: what it writes, on which units, what was last read
+        // of them and when, in which unit and between which bounds
+        await this._loadRules(true);
+        const r = (this._rules || []).find(x => x.id === id), a = r?.asks || {}, at = this._rulesAt ?? this._mono(), cut = t('rules.forceCut', 'A higher value is cut to it.');
+        // the ceiling this form shows goes with the value: with another one by now nothing is sent, and it is asked again (R02)
+        let top = this._ruleCeiling(r)?.max ?? null, says = top === null ? '' : `${this._ruleCeilingSays(r)} ${cut}`;
         const url = `/api/rules/${encodeURIComponent(id)}/force`;
-        // named before it is sent: what it writes, on which units, what they
-        // hold now, in which unit and between which bounds
         const units = Object.entries(r?.live?.units || {});
+        const read = ([dev, u]) => (u.actual == null || u.actual_age_s == null
+            ? t('rules.forceNotRead', '{unit}: what it holds is not known', { unit: this._devName(dev) })
+            : () => t('rules.forceRead', '{unit}: last read {value}, {ago}', { unit: this._devName(dev), value: this._ruleHas(r, u.actual), ago: this._ago(u.actual_age_s + Math.max(0, this._mono() - at)) }));
         await this.askValues({
             title: t('rules.forceTitle', 'Force {name}', { name: r?.label || id }),
             message: t('rules.forceHint', 'Ask for a value for a while (run for an hour), then the rule decides again'),
             details: [r ? t('rules.forceOn', 'It writes to {target}', { target: this._ruleTargetSaid(r) }) : '',
-                ...units.map(([dev, u]) => t('rules.forceNow', '{unit} holds now: {value}', { unit: dev, value: u.actual == null ? '—' : this._ruleHas(r, u.actual) })),
-                r && r.mode !== 'armed' ? t('rules.forceShadow', 'The rule is in shadow: it will write nothing.')
-                    : r?.enabled === false ? t('rules.forceDisabled', 'The rule is disabled: it will write nothing until it is enabled.') : ''].filter(Boolean),
+                ...units.map(read),
+                r ? () => says || t('rules.forceNoCeiling', 'No ceiling is set: the value goes out as typed.') : '',
+                r ? this._ruleQuiet(r) : ''].filter(Boolean),
             fields: [
                 (a.allowed || []).length ? { name: 'value', kind: 'select', label: t('rules.forceAsk', 'Value'), options: [{ value: '', label: '—' }, ...a.allowed.map(v => ({ value: String(v), label: this._ruleVal(r, v) }))] }
                     : { name: 'value', label: t('rules.forceAsk', 'Value'), unit: a.unit, min: a.min, max: a.max },
@@ -1416,25 +1525,88 @@ Object.assign(JanitzaMonitor.prototype, {
                 },
             ],
             confirmLabel: t('rules.forceGo', 'Force'),
-            submit: v => this._ruleSend(url, { value: Number(v.value), seconds: v.minutes * 60 }, 'POST', this._ruleSeen(r)),
+            submit: async v => {
+                try { await this._ruleOp(url, { value: Number(v.value), seconds: v.minutes * 60, ceiling: top }, 'POST', this._ruleSeen(r)); return null; }
+                catch (e) {
+                    if (e.status !== 409 || e.detail?.ceiling === undefined) return e.message;
+                    top = e.detail.ceiling;
+                    says = top === null ? '' : `${t('rules.ceilingNow', 'Ceiling in force now: {v} at most.', { v: this._ruleVal(r, top) })} ${cut}`;
+                    const p = { v: this._ruleVal(r, e.detail.effective), top: top === null ? '' : this._ruleVal(r, top) };
+                    return top === null ? t('rules.forceTopGone', 'Not sent: the ceiling was removed meanwhile. Now {v} would go out. Press again to force it.', p)
+                        : t('rules.forceTopNew', 'Not sent: the ceiling is {top} now, so {v} would go out. Press again to force it.', p);
+                }
+            },
         });
-        this._loadRules();
+        await this._loadRules();
+        this._ruleAfterTurn(id);
     },
 
-    _ruleForced(r) { return Object.values(r?.live?.units || {}).some(u => u.forced && u.forced.until * 1000 > Date.now()); },
+    _ruleForced(r) { return Object.values(r?.live?.units || {}).some(u => this._ruleLeft(u, 'forced') > 0); },
 
-    _ruleForceEnds(r) { return Math.max(0, ...Object.values(r?.live?.units || {}).map(u => u.forced?.until || 0).filter(x => x * 1000 > Date.now())); },
+    _ruleForceEnds(r) { return Math.max(0, ...Object.values(r?.live?.units || {}).filter(u => this._ruleLeft(u, 'forced') > 0).map(u => u.forced.until)); },
 
     // a force set earlier goes out as soon as the rule may write
     _ruleForcedSays(r) {
-        const u = Object.values(r?.live?.units || {}).find(x => x.forced && x.forced.until * 1000 > Date.now());
-        return u ? this.t('rules.forcedFirst', 'It is forced: until {at} it sends {v}, not what it decides.', { at: this._ruleClock(u.forced.until), v: this._ruleAsk1(r, u.forced.params) }) : '';
+        const u = Object.values(r?.live?.units || {}).find(x => this._ruleLeft(x, 'forced') > 0);
+        if (!u) return '';
+        const p = { at: this._ruleClock(u.forced.until), v: this._ruleAsk1(r, u.forced.params), top: this._ruleForceCut(r, u) };
+        if (this._ruleLeft(u, 'paused') > 0) return this.t('rules.forcedPaused', 'It is forced to {v} until {at}, and paused until {end}: nothing is sent while the pause lasts.', { ...p, end: this._ruleClock(u.paused_until) });
+        return p.top ? this.t('rules.forcedCut', 'It is forced to {v} until {at}, but its ceiling cuts that: it sends {top}, not what it decides.', p)
+            : this.t('rules.forcedFirst', 'It is forced: until {at} it sends {v}, not what it decides.', p);
+    },
+
+    // the operator's ceiling in force, as the engine judges it: on a rule with steps it outlives its time
+    // until the signal is under the release
+    _ruleCeiling(r) {
+        const u = Object.values(r?.live?.units || {}).find(x => x.clamp);
+        return u && (!u.clamp.expires_at || this._ruleLeft(u, 'clamp') > 0 || r.kind === 'steps') ? u.clamp : null;
+    },
+
+    _ruleCeilingSays(r) {
+        const c = this._ruleCeiling(r);
+        return !c ? '' : c.expires_at ? this.t('rules.ceilingUntil', 'Ceiling in force until {at}: {v} at most.', { v: this._ruleVal(r, c.max), at: this._ruleClock(c.expires_at) })
+            : this.t('rules.ceilingOpen', 'Ceiling in force until it is cleared: {v} at most.', { v: this._ruleVal(r, c.max) });
+    },
+
+    // what a force comes to under that ceiling; '' when it is not cut (F05)
+    _ruleForceCut(r, u) {
+        const v = u.forced?.params?.[r.asks?.param], top = u.clamp && this._ruleCeiling(r)?.max;
+        return typeof v === 'number' && typeof top === 'number' && v > top ? this._ruleVal(r, top) : '';
+    },
+
+    // the force and the pause that stand on its units now, in words
+    _ruleStanding(r) { return [...new Set(Object.values(r?.live?.units || {}).flatMap(u => this._ruleStands(r, u)))].join('; '); },
+
+    // the gateway ended nothing, because another one stands there by now: read again, and said
+    async _ruleNotEnded(id, e) {
+        if (e.status !== 409 || !e.detail?.now) return e.message;
+        const was = this._rules;
+        await this._loadRules();
+        const now = this._rules === was ? '' : this._ruleStanding((this._rules || []).find(x => x.id === id));
+        return now ? this.t('rules.endOther', 'Not ended: it changed meanwhile. Now it is {what}.', { what: now }) : e.message;
+    },
+
+    // It ends the force or the pause this page shows, and no other (R01). What is left of the two is said.
+    async _ruleEnd(id, kind, send, said) {
+        const r = (this._rules || []).find(x => x.id === id), name = r?.label || id;
+        try { await send(r?.live?.[`${kind}_id`] || ''); } catch (e) {
+            this.showToast(e.detail?.now ? 'warning' : 'error', name, await this._ruleNotEnded(id, e));
+            return;
+        }
+        await this._loadRules();
+        const left = this._ruleStanding((this._rules || []).find(x => x.id === id));
+        this.showToast('success', name, left ? said(left) : said());
     },
 
     async endRuleForce(id) {
-        const r = (this._rules || []).find(x => x.id === id), err = await this._ruleSend(`/api/rules/${encodeURIComponent(id)}/force`, null, 'DELETE');
-        this.showToast(err ? 'error' : 'success', r?.label || id, err || this.t('rules.forceEnded', 'The force has ended: the rule decides again.'));
-        this._loadRules();
+        await this._ruleEnd(id, 'force', seen => this._ruleOp(`/api/rules/${encodeURIComponent(id)}/force?seen=${encodeURIComponent(seen)}`, null, 'DELETE'),
+            what => (what ? this.t('rules.forceEndedStill', 'The force has ended. Now it is {what}.', { what }) : this.t('rules.forceEnded', 'The force has ended: the rule decides again.')));
+        this._ruleAfterTurn(id);
+    },
+
+    async endRulePause(id) {
+        await this._ruleEnd(id, 'pause', seen => this._ruleOp(`/api/rules/${encodeURIComponent(id)}/override`, { seconds: 0, seen }),
+            what => (what ? this.t('rules.pauseEndedStill', 'The pause has ended. Now it is {what}.', { what }) : this.t('rules.pauseEnded', 'The pause has ended: the rule decides again.')));
     },
 
     _ruleOnStaleChanged(value) {
@@ -1740,7 +1912,29 @@ Object.assign(JanitzaMonitor.prototype, {
         return out;
     },
 
+    // what the active view holds, as one text
+    _ruleDraft() {
+        if (this._ruleEdit?.view === 'yaml') return document.getElementById('rlYaml')?.value ?? '';
+        const errs = this._ruleFormErrors, draft = this._ruleCanon(this._ruleFromForm());
+        this._ruleFormErrors = errs;
+        return draft;
+    },
+
+    // a verdict is of the draft it was asked for: it goes with the first change, and the
+    // answer to an older question is not painted (F14)
+    _ruleVerdictGone() {
+        const ed = this._ruleEdit;
+        if (!ed) return;
+        ed.checked = null;
+        for (const id of ['rlPreview', 'rlYamlCheck']) { const out = document.getElementById(id); if (out) out.textContent = ''; }
+    },
+
+    _ruleVerdictCheck() {
+        if (this._ruleEdit?.checked != null && this._ruleDraft() !== this._ruleEdit.checked) this._ruleVerdictGone();
+    },
+
     async previewRule() {
+        this._ruleVerdictGone();
         const out = document.getElementById('rlPreview');
         const body = this._ruleFromForm();
         if (this._ruleFormErrors.length) {
@@ -1752,9 +1946,11 @@ Object.assign(JanitzaMonitor.prototype, {
 
     // the YAML view's Check: the same as the form's preview, on the YAML
     async checkRuleYaml() {
-        const out = document.getElementById('rlYamlCheck');
-        let body;
-        try { body = await this._ruleYamlRule(); } catch (e) { return; }
+        this._ruleVerdictGone();
+        const out = document.getElementById('rlYamlCheck'), ed = this._ruleEdit || {}, asked = ed.checked = this._ruleDraft();
+        let body = null;
+        try { body = await this._ruleYamlRule(); } catch (e) { if (ed.checked !== asked) out.textContent = ''; }
+        if (!body || ed.checked !== asked) return;       // refused, said there; or typed in meanwhile
         await this._ruleCheckInto(out, body);
     },
 
@@ -1763,12 +1959,13 @@ Object.assign(JanitzaMonitor.prototype, {
     // what Save would refuse), then what the rule would see and want now
     async _ruleCheckInto(out, body) {
         const t = (k, d) => this.t(k, d);
-        const id = this._ruleEdit?.id;
+        const ed = this._ruleEdit || {}, id = ed.id, asked = ed.checked = this._ruleDraft(), old = () => this._ruleEdit !== ed || ed.checked !== asked;
         let would;
         try {
             would = id ? await this._ruleOp(`/api/rules/${encodeURIComponent(id)}?dry_run=true`, body, 'PUT')
                        : await this._ruleOp('/api/rules?dry_run=true', body);
         } catch (e) {
+            if (old()) return;
             const errs = Array.isArray(e.detail?.errors) ? e.detail.errors : [e.message];
             out.innerHTML = `<span style="color:var(--danger-text);">${this._esc(errs.map(x => this._ruleErrText(x)).join(' · '))}</span>`;
             return;
@@ -1781,6 +1978,7 @@ Object.assign(JanitzaMonitor.prototype, {
                           create: t('rules.checkCreate', 'Valid — Save will add the rule (in shadow).') }[would?.would] || '';
         try {
             const p = await this._ruleOp('/api/rules/validate', body);
+            if (old()) return;
             if (p.errors) { out.innerHTML = `<span style="color:var(--danger-text);">${this._esc(p.errors.map(e => this._ruleErrText(e)).join(' · '))}</span>`; return; }
             const units = Object.entries(p.units || {}).map(([d, u]) => `${d}: ${u.actual ?? '—'}`).join(', ');
             const ins = p.inputs || [];
@@ -1790,7 +1988,7 @@ Object.assign(JanitzaMonitor.prototype, {
                 : this._fmtSig(p.signal);
             out.innerHTML = (verdict ? `<span data-rl-check-ok style="display:block;color:var(--success-text,#1e7e34);">${this._esc(verdict)}</span>` : '')
                 + this._ruleInputsHtml(ins, 'warn') + this._esc(`${t('rules.now', 'Now')}: ${sig} → ${this._ruleState(p.state)}, ${t('rules.want', 'Want')} ${this._ruleAsks(would, p.want)}${units ? ` · ${t('rules.actual', 'Actual')} ${units}` : ''}${p.stale ? ` · ${t('rules.staleNow', 'stale')}` : ''}`);
-        } catch (e) { out.innerHTML = `<span style="color:var(--danger-text);">${this._esc(this._ruleErrText(e.message))}</span>`; }
+        } catch (e) { if (!old()) out.innerHTML = `<span style="color:var(--danger-text);">${this._esc(this._ruleErrText(e.message))}</span>`; }
     },
 
     // Save, from either view: one path (ADR-0051) — the same "nothing
@@ -1850,7 +2048,7 @@ Object.assign(JanitzaMonitor.prototype, {
             this._ruleTuneErrors(e.detail?.fields);
             return;
         }
-        if (prev) this._toastReleasing(prev, d.releasing, d.release_warning);
+        if (prev) this._toastReleasing(prev, d.releasing, d.release_warning, false, d.release_why);
         // advisory, never a refusal (ADR-0059): saved, and told what to watch
         if (Array.isArray(d.warnings) && d.warnings.length)
             this.showToast('warning', this.t('rules.savedWarnTitle', 'Saved — please check'), d.warnings.join('\n'));

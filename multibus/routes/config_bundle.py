@@ -271,6 +271,8 @@ def build(ctx) -> APIRouter:
         # runs inside the reload, before its registry resync binds the locked config
         _lock_fn = config.force_lock_all_writes
 
+        _before = await asyncio.to_thread(ctx.started_with)      # as it runs now, before its files are replaced
+
         def _import_on_disk():
             # the shared bundle-apply (ADR-0041): validate → pre-op snapshot →
             # write → reload. Merge import (replace_config=False): sanitized
@@ -314,6 +316,9 @@ def build(ctx) -> APIRouter:
             summary["note"] = ("imported; the legacy primary device (primary_device) "
                                "changed — restart the gateway to apply it")
         summary["restart_required"] = _restart
+        # by name: those that go on reading the way they did before this import (F20)
+        summary["restart_devices"] = await asyncio.to_thread(ctx.keep_old, _before)
+        summary["primary_changed"] = bool(_reload_state['primary_changed'])
         summary["write_locked_forced"] = bool(lock_writes)
         summary["would_unlock"] = unlock
         logger.info(f"config import ({'writes LOCKED' if lock_writes else 'writes kept'}): {summary}")

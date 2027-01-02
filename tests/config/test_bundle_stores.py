@@ -232,6 +232,12 @@ def test_a_quick_action_that_is_here_is_not_replaced_and_a_broken_one_is_named(t
     assert [x['id'] for x in p.quick_actions['refused']] == ['x']
 
 
+def test_the_same_quick_action_is_said_to_be_the_same(tmp_path):
+    (tmp_path / 'quick_actions.yaml').write_text(yaml.safe_dump({'quick_actions': [QUICK]}))
+    p = _plan(tmp_path, _zip(**{'control__quick_actions_yaml': yaml.safe_dump({'quick_actions': [QUICK]})}))
+    assert (p.quick_actions['same'], p.quick_actions['kept'], p.files) == (['charge'], [], {})
+
+
 def test_a_restore_point_with_a_broken_quick_action_is_refused(tmp_path):
     good, bad = (_zip(**{'quick_actions_yaml': yaml.safe_dump({'quick_actions': [x]})}) for x in (QUICK, {**QUICK, 'color': '#f00'}))
     with zipfile.ZipFile(io.BytesIO(good)) as z:

@@ -16,7 +16,7 @@
 #
 """Multi-Bus Gateway package."""
 
-__version__ = "3.120.0"
+__version__ = "3.120.1"
 __author__ = "sm26449"
 
 # No eager re-exports. Importing ``multibus`` (or any ``multibus.x``) must not

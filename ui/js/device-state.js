@@ -21,13 +21,14 @@
         asleep:       { level: 'neutral',  icon: 'bi-moon-fill',                  en: 'Asleep' },
         standby:      { level: 'neutral',  icon: 'bi-pause-circle',               en: 'Standby' },
         disabled:     { level: 'neutral',  icon: 'bi-dash-circle',                en: 'Disabled' },
+        waiting:      { level: 'neutral',  icon: 'bi-hourglass',                  en: 'Waiting for the first reading' },
         idle:         { level: 'neutral',  icon: 'bi-circle',                     en: 'Nothing to read' },
         ok:           { level: 'ok',       icon: 'bi-check-circle-fill',          en: 'Reading' },
     };
     // what a state counts as, in every "n of m online" of the page: read (or
     // not read on purpose), not responding, listening and hearing nothing,
     // waiting for a first value, switched off
-    const GROUPS = { down: 'offline', stale: 'listening', idle: 'waiting', disabled: 'disabled' };
+    const GROUPS = { down: 'offline', stale: 'listening', idle: 'waiting', waiting: 'waiting', disabled: 'disabled' };
     const LEVEL_RANK = { critical: 3, warning: 2, neutral: 1, ok: 0 };
     const CAUSES = ['partial', 'slow', 'reconnecting'];
 
@@ -48,7 +49,7 @@
         if (opts.standby) return 'standby';
         const h = String(d.health || d.data_health || 'idle');
         if (h === 'degraded') return CAUSES.includes(d.health_cause) ? d.health_cause : 'degraded';
-        if (h === 'ok') return opts.slow ? 'slow' : 'ok';
+        if (h === 'ok') return d.health_cause === 'waiting' ? 'waiting' : opts.slow ? 'slow' : 'ok';
         return STATES[h] ? h : 'idle';
     }
 

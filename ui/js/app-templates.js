@@ -227,7 +227,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const src = full.source_document
             ? `<div style="overflow-wrap:anywhere;font-size:12px;color:var(--text-secondary);margin-bottom:8px;"><i aria-hidden="true" class="bi bi-journal-check"></i> ${t('templates.source', 'Source')}: ${this._esc(full.source_document)}</div>` : '';
         const desc = full.description
-            ? `<details style="margin-bottom:10px;"><summary style="cursor:pointer;font-size:12.5px;color:var(--text-secondary);">${t('templates.details', 'Details / provenance')}</summary><p style="font-size:12.5px;color:var(--text-secondary);margin:6px 0 0;">${this._esc(full.description)}</p></details>` : '';
+            ? `<details style="margin-bottom:10px;"><summary style="cursor:pointer;font-size:12.5px;color:var(--text-secondary);">${t('templates.details', 'Details / provenance')}</summary><p style="font-size:12.5px;color:var(--text-secondary);margin:6px 0 0;">${this._esc(this._saidText(full.description))}</p></details>` : '';
         const also = this._tplViewAlso(full);
         const firstHead = modbus ? t('templates.address', 'Address') : mqtt ? t('templates.topic', 'Topic') : t('templates.jsonPath', 'JSON path');
         const sorted = modbus ? regs.slice().sort((a, b) => (a.address - b.address)) : regs;
@@ -457,8 +457,13 @@ Object.assign(JanitzaMonitor.prototype, {
                     ? this.t('csv.multiply', 'Column “{col}”: the raw value is multiplied. Example, {name}: raw {raw} × {factor} = {value}', said)
                     : this.t('csv.divide', 'Column “{col}”: the raw value is divided. Example, {name}: raw {raw} ÷ {factor} = {value}', said))}</li>`;
             }).join('');
+            // the table and the word order it will be read with: a wrong one gives a credible wrong value
+            const ra = res.read_as || {}, tables = Object.entries(ra.tables || {});
+            const readAs = tables.length ? this.t('csv.readAs', 'Read as: {tables}. Word order of values longer than one register: {order}', {
+                tables: tables.map(([k, n]) => `${n} × ${this.t('csv.table.' + k, k)}`).join(', '), order: ra.word_order }) : '';
             box.innerHTML = `<div class="settings-card" style="padding:10px 12px;overflow-wrap:anywhere;">
                 <div><b style="color:${verr.length ? 'var(--danger-text,#c0392b)' : 'var(--success-text,#1a8f4c)'};">${res.register_count}</b> ${this.t('csv.parsed', 'measurements parsed')}${(res.columns && res.columns.length) ? ` · ${this.t('csv.cols', 'columns')}: ${res.columns.map(c => this._esc(c)).join(', ')}` : ''}</div>
+                ${readAs ? `<div id="csvReadAs" style="margin-top:4px;font-size:13px;">${this._esc(readAs)}</div>` : ''}
                 ${scaling ? `<ul id="csvScaling" style="margin:6px 0 0;padding-left:18px;font-size:13px;">${scaling}</ul>` : ''}
                 ${refused.length ? `<div id="csvRefused" style="color:var(--danger-text,#c0392b);font-size:12.5px;margin-top:6px;">${this._esc(this.tn('csv.refusedN', refused.length, '{n} rows are not imported: their factor cannot be used.'))}<br>${refused.slice(0, 20).map(w => this._esc(w)).join('<br>')}</div>` : ''}
                 ${canonLine}
@@ -850,7 +855,7 @@ Object.assign(JanitzaMonitor.prototype, {
         </div>
         <datalist id="tplCanonList">${(this._canonicalNames || []).map(n => {
             const f = this._canonicalFields[n];
-            return `<option value="${this._esc(n)}">${this._esc(f.description || '')}</option>`;
+            return `<option value="${this._esc(n)}">${this._esc(this._labelWord(f.description, n))}</option>`;
         }).join('')}</datalist>
         <datalist id="tplCatList">${cats.map(c => `<option value="${this._esc(c)}"></option>`).join('')}</datalist>
         <datalist id="tplGroupList">${groups.map(g => `<option value="${this._esc(g)}"></option>`).join('')}</datalist>
@@ -1533,7 +1538,7 @@ Object.assign(JanitzaMonitor.prototype, {
               ${rows.map(([n, f]) => `<tr>
                 <td><code>${this._esc(n)}</code>${f.user ? ` <span class="sink-pill ok">${t('fields.yours', 'yours')}</span>` : ''}${f.counter ? ` <span class="sink-pill" title="${this._esc(t('fields.counterHint', 'a lifetime counter'))}">Σ</span>` : ''}</td>
                 <td>${this._esc(f.unit || '—')}</td><td>${this._esc(f.measurement)}</td>
-                <td><code>${this._esc(f.mqtt_topic)}</code></td><td>${this._esc(f.description || '')}</td>
+                <td><code>${this._esc(f.mqtt_topic)}</code></td><td>${this._esc(this._labelWord(f.description, n))}</td>
                 <td style="white-space:nowrap;">${f.user ? `<button data-admin class="btn btn-ghost btn-sm" ${this._act('editUserField', [n])} aria-label="${t('common.edit', 'Edit')}"><i aria-hidden="true" class="bi bi-pencil"></i></button>
                   <button data-admin class="btn btn-ghost btn-sm" ${this._act('deleteUserField', [n])} aria-label="${t('common.delete', 'Delete')}"><i aria-hidden="true" class="bi bi-trash"></i></button>` : ''}</td></tr>`).join('')}
               </tbody></table></div>`;

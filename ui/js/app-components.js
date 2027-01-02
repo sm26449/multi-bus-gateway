@@ -158,7 +158,7 @@ Object.assign(JanitzaMonitor.prototype, {
                             <input id="compName" class="input" maxlength="80" autocomplete="off"></div>
                         <div class="form-group"><button data-admin type="button" class="btn btn-primary btn-sm" data-action="addComponentUi"><i aria-hidden="true" class="bi bi-plus-lg"></i> ${t('components.add', 'Add component')}</button></div>
                     </div>
-                    <div class="field-hint" id="compInstanceHint">${this._esc(first.instance_hint || '')}</div>
+                    <div class="field-hint" id="compInstanceHint">${this._esc(this._saidText(first.instance_hint))}</div>
                 </div>` : ''}
             </div>
         </div>`;
@@ -169,7 +169,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const lab = document.getElementById('compInstanceLabel');
         const hint = document.getElementById('compInstanceHint');
         if (lab) lab.textContent = x.instance_label || this.t('components.instance', 'Instance');
-        if (hint) hint.textContent = x.instance_hint || '';
+        if (hint) hint.textContent = this._saidText(x.instance_hint);
     },
 
     // a write to the parent device `id` (its tag sent and kept: ADR-0030)

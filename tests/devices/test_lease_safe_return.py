@@ -372,7 +372,6 @@ def test_a_mismatch_the_sweeper_saw_is_no_confirmation_while_someone_waits():
     threading.Timer(0.2, gate.set).start()
     left = m.release({'d'}, timeout_s=3)
     assert [x['address'] for x in left] == [1] and 'another value' in left[0]['reason']
-    assert m._returning == {}
 
 
 @needs_tc

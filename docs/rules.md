@@ -86,7 +86,7 @@ is never stale: the clock has no age.
 | `off_for_s` | the same wait for a change to the off value, when it should differ: `for_s: 600, off_for_s: 0` starts after ten minutes and stops at once. Letting go (`else: null`, "no opinion") counts as off. Absent = `for_s`. `debounce` still counts, and `min_on_s` still holds |
 | `min_on_s` | once started, the target runs at least this long |
 | `min_off_s` | once stopped, it stays off at least this long |
-| `max_on_s` | after this long on, it stops and rests `min_off_s`, whatever the signal says |
+| `max_on_s` | after this long on, it stops and rests `min_off_s`, whatever the signal says, also during a force and while the signal cannot be read. After a pause it is counted from the start the motor really had, whoever made it |
 | `max_starts_per_h` | starts in any 60 minutes, at most |
 | `keep_on_max_s` | how long `keep_on_while` (below) may hold a stop: 60 to 7200, 1200 when absent |
 
@@ -156,6 +156,11 @@ for `off_value`.
   under a force too.
 - A ceiling under the rule's `off_value` is refused, and so is one under what
   a rest after `max_on_s` asks for: it would keep the target on (3.120).
+- **A force and a pause at once:** nothing is sent while the pause lasts. The page
+  shows both, each with its own button to end it.
+- **Somebody else changed it meanwhile:** the page ends only the force or the pause
+  that it shows, and says what stands now. If the ceiling changed while the form was
+  open, nothing is forced: the form shows the value that would go out, press again.
 - On a rule in shadow, it only says what it would do.
 
 The card's **Today** column shows the run time and the starts of the day
@@ -383,22 +388,28 @@ Two cautions for any compressor:
 
 A pump or a fan on a frequency drive should use the export and nothing
 more. `steps` jumps between fixed speeds. `trim` keeps nudging:
-- while the export is over 500 W, it raises the speed by 2 Hz;
-- while it is under 100 W, it lowers it;
+- while the export is over a quarter of what the motor can draw, it raises the
+  speed, by 2 Hz at most;
+- while it is under a twentieth of it, it lowers the speed;
 - in between, it holds;
 - under 15 Hz it stops (`off_value: 0`), and it restarts at 15 Hz when the export
-  climbs past 500 W again.
+  climbs past a quarter again.
+
+**The signal is in percents of the motor's rated power, not in watts.** Divide by
+that power in hundreds of watts: 22 for a motor of 2.2 kW. Then nothing else in
+the rule depends on its size.
 
 ```yaml
 - id: vfd-surplus
   label: Drive follows the solar surplus
   target: { device: vfd1, command: run_at }   # Delta VFD-EL: 0 Hz = stop
   kind: trim
-  signal: "-site-meter.power_active_total"    # export as a positive number
-  above: 500                                  # raise while over this
-  below: 100                                  # lower while under this; hold in between
-  step: 2                                     # Hz per adjustment, at most
-  # gain: 0.004                               # optional: 0.004 Hz per W past the threshold, capped at step
+  signal: "-site-meter.power_active_total / 22"   # the export, in % of a 2.2 kW motor: write your own
+  signal_unit: "% of the motor's power"
+  above: 25                                   # raise while over this
+  below: 5                                    # lower while under this; hold in between
+  gain: 0.1                                   # Hz for each percent past the threshold …
+  step: 2                                     # … and this many at most
   min: 15
   max: 50
   start: 15                                   # where it starts from off
@@ -419,6 +430,14 @@ How it moves:
 - **Proportional (`gain`).** The change is gain × the distance past the
   threshold, at most `step`: small corrections near the band, full steps
   far from it. Without `gain`, every adjustment is a full `step`.
+- **Why a gain, and percents.** A step that changes the power by more than the
+  band is wide never comes to rest: it goes over, then under, for ever. Near
+  full speed 2 Hz are about 12 % of a pump's power: 260 W of 2.2 kW, but
+  900 W of 7.5 kW, and two or three steps are on their way when the meter and
+  the drive answer late. This example said 500 W, 100 W and a fixed step until
+  3.120.1, and it swung on a simulated 7.5 kW pump. As it stands now it comes
+  to rest with answers up to half a minute late. A rule you made from the old
+  one: change the signal, the two thresholds and the gain, in shadow first.
 - **It starts from what the device holds.** A rule armed on a drive
   already at 30 Hz goes on from 30, not from `start`. After a stale spell
   with `on_stale: safe`, it starts again from the read-back. Arming after a
@@ -483,9 +502,10 @@ off by itself:
   label: Pool pump · solar surplus, 10:00-16:00
   target: { device: vfd1, command: run_at }
   kind: trim
-  signal: '-site-meter.power_active_total if between("10:00", "16:00") else 0'
-  above: 500
-  below: 100
+  signal: '-site-meter.power_active_total / 22 if between("10:00", "16:00") else 0'   # % of a 2.2 kW motor (§3.6)
+  above: 25
+  below: 5
+  gain: 0.1
   step: 2
   min: 15
   max: 50
@@ -571,6 +591,9 @@ again it is sent, without a new debounce.
   safety ones.
 - While a safety rule has an opinion, the command is refused:
   `safety rule '…' holds this channel now`.
+- Over MQTT a safety rule can be capped or disabled, not paused or forced
+  (3.120.1): the attempt is refused, with an alert. *Pause…* and *Force…* on
+  the page still work, for who is signed in.
 - A person on site uses the device's own keypad.
 
 **The channel's own protection.** The template can say what the equipment
@@ -607,6 +630,9 @@ the gateway asks again on what the rule decided:
   over it (3.120): nothing is written, urgent wants included; the next
   evaluation asks for the ceiling. Asked once more after the command's own
   reads, right before its first frame.
+- **superseded** — the rule asks for something else by now (3.120.1): that is
+  what goes out, at the next evaluation.
+- **expired** — the write is of a force whose time is up (3.120.1).
 - **held** — something else wrote the channel since the rule decided (a
   refresh, a dead-man's revert, another rule's release) and its pace or
   timers hold it now. Not for urgent wants.
@@ -709,7 +735,16 @@ on_abort:                          # in this order, every step tried
 - `check`: test an expression now.
 
 `wait_until` and `check` take `else: continue` instead of the default
-abort.
+abort. The run then goes on, and says what was not true.
+
+**A command that was not confirmed** (*unverified*: written, and its read-back did not
+answer) lets no other command run after it. The run goes on once a later `wait_until` or
+`check` that reads the same device comes true, as in the example; else it aborts and undoes.
+When it was the last command nothing waits for it: the run ends as done, with the warning.
+Put a `wait_until` or a `check` after it where that is not enough.
+Where you accept that risk, write `unverified: continue` on the step:
+`- { command: { device: fan, name: start }, unverified: continue }`. A command that has no
+read-back at all runs as before. In every one of these cases the run carries a warning on its card.
 
 **How it runs:**
 - **Each command meets every gate** of a command: writes allowed, bounds,
@@ -719,6 +754,8 @@ abort.
   step, then undoes.
 - **One run per sequence and one sequence per device at a time.** A second
   start is refused in words.
+- **Cancel holds until the end,** also during the last command: the run is then
+  *cancelled* and undoes. So does a run that is past `max_duration_s` when its last step returns.
 - **States** in words: *running*, *undoing*, *done*, *aborted* (with the
   step and the reason), *cancelled*.
 - **A dry run** goes through every command without writing (each one still
@@ -844,8 +881,8 @@ module with inputs that this gateway reads (here `io`, a Waveshare relay module 
 - **After a restart of the gateway with the contacts not readable,** the rule does not know the last order and asks for nothing. The inverters keep the limit they
   hold, unless another rule raises it. The alert that the module does not answer comes after about two minutes. Four open contacts raise none.
 - **What was asked, and when,** is on the rule's page (*History*), in InfluxDB (`rule_event`) and in the audit. That is not the energy lost: at night a limit costs nothing.
-- **This is not a certified plant controller.** Where the rules ask for one (in the EU, plants under RfG type B and
-  above, or what your connection contract names), it has to be one. Ask before you rely on this.
+- **This is not a certified plant controller.** What your plant must have depends on the national rules, the grid operator's own
+  requirements and your connection contract, not only on its size. Ask the grid operator before you rely on this.
 
 ### 3.14 The grid operator's limit, in watts
 
@@ -938,7 +975,8 @@ there is room. One rule for each load. Here a boiler of 3 kW and a car charger o
 
 On the page **DRM** you say what each input of the grid operator's equipment means: *reduce the export by X %* or *export at most X %*, always of
 the connection limit (the attribute *Largest export allowed* of the meter at the connection). The gateway makes one number of it, `drm.export_limit_w`:
-the connection limit while nothing is asked, less while an order stands. So the export cap and the operator's order are **one rule**:
+the connection limit while nothing is asked, less while an order stands. Beside it stands `drm.room_pct`: the room left under that limit, in whole percents of the
+connection limit, under 0 when the export is over it. So the export cap and the operator's order are **one rule**:
 
 ```yaml
 - id: export-limit
@@ -946,9 +984,9 @@ the connection limit while nothing is asked, less while an order stands. So the 
   layer: safety
   target: { endpoint: pv, group: inverters, command: power_limit }
   kind: trim
-  # the room left under the limit, in % of the connection limit; this meter reads export as negative
+  # the room left under the limit, by the meter and the sign set in its attributes
   # whole percents, so it ends just under the limit and rests there
-  signal: "floor(100 * (drm.export_limit_w + umg512.power_active_total) / max(drm.connection_limit_w, 1000))"
+  signal: drm.room_pct
   signal_unit: "% of the connection limit"
   below: 0
   above: 7
@@ -960,10 +998,18 @@ the connection limit while nothing is asked, less while an order stands. So the 
   safe_params: { value: 100, revert_s: 0 }
   timing: { every_s: 5, debounce: 2, min_interval_s: 15, reassert_s: 120 }
   stale_after_s: 30
-  on_stale: hold
+  on_stale: hold                # the meter silent while nothing is asked; during an order drm.room_pct goes to -100
   on_disable: safe
 ```
 
+- **The sign of the meter is not written in the rule.** `drm.room_pct` takes it from the meter's attributes (*What this meter's positive power means*), so a meter set the other way turns the rule with it.
+  A rule made before 3.120.1 has the sign in its signal and still works; the page DRM warns when it no longer agrees with the meter. Put it in shadow, write `drm.room_pct`, watch it, arm it.
+- **The meter goes silent.** *During an order,* after 30 s `drm.room_pct` is −100: the inverters go down step by step, to 0 % in about two and a half minutes, and an alarm says so.
+  When a load on site is switched off, the export rises and nobody sees it, so zero is the only limit that is sure to keep any order. They come back by themselves once the meter is read.
+  *Without an order* the limit they have stays (`on_stale: hold`) and the alarm comes after about two minutes: stopping the plant for each pause of a meter would cost more than it protects.
+  Where the connection limit itself must hold without a meter, write `on_stale: 0`; the inverters then go to 0 % at each loss, and for a moment after each start of the gateway.
+- **An input that was never read** may be asking for less, so the order is *not known*. Until it is read, `drm.room_pct` never rises above 0: the rule can lower the inverters and not raise them. For a rule of the older kind
+  `drm.export_limit_w` then has a value only while the export is over it. Without any input set up, nothing of this applies.
 - **Nothing in it depends on the size of the plant.** Change the connection limit in the meter's attributes and the rule follows.
 - **Inverters that can give more than three times the limit** need a smaller `gain`, 0.3: each percent they move is a larger part of what is allowed.
 - **How long it takes:** a step of 10 % about every 15 s, so about two minutes from full power down to a quarter on a simulated plant.
@@ -971,8 +1017,8 @@ the connection limit while nothing is asked, less while an order stands. So the 
 - **A battery of a plant that has one** needs a rule of its own, or its energy manager does it: while `drm.order_active == 1 or drm.stop == 1` it charges from the surplus and feeds
   nothing into the grid. When the order is **0 %** the inverters are not let up for the battery: there is no room under a limit of zero.
 - **`min: 0`,** else an order under the minimum cannot be met.
-- **What can be read:** `drm.export_limit_w`, `drm.connection_limit_w`, `drm.order_pct`, `drm.order_active`, `drm.order_known` (0 while an input was never read), `drm.stop` and `drm.disconnect`. A stop is not an order in percent: `order_active` stays 0 with it.
-- **The board is silent, or the gateway restarts:** the last order known stands, and after two minutes an alert says that the board is not read.
+- **What can be read:** `drm.room_pct`, `drm.export_w` (what goes into the grid now, positive for export), `drm.export_limit_w`, `drm.connection_limit_w`, `drm.order_pct`, `drm.order_active`, `drm.order_known` (0 while an input was never read), `drm.stop` and `drm.disconnect`. A stop is not an order in percent: `order_active` stays 0 with it.
+- **The board is silent, or the gateway restarts:** the last order known stands, and after two minutes an alert says that the board is not read. A contact is taken for released only while its board answers.
 
 **One input that stops everything.** An input can also mean *stop the plant* (`drm.stop`) or *leave the grid* (`drm.disconnect`, which stops it too). Both stay after the contact is
 released, until a person ends them on the page. Two rules carry them out: the inverters first, then the contactor, which opens with little or no current.
@@ -1004,6 +1050,8 @@ released, until a person ends them on the page. Two rules carry them out: the in
   on_disable: hold
 ```
 
+- **To end a stop, the contact must be seen released:** its board answers and says so. If the board is broken, take the input out on the page, then end the stop.
+  A stop is also kept when the file that remembers it is damaged; if nothing of it can be read and a stop input is set up, the plant is held stopped until a person ends it.
 - **This is an operating stop, not the emergency stop of a machine or of a building.** That one is a wired button that opens a contactor with no program between them. Let the
   same button do both: one contact block in the wire, one on the input, so the gateway knows and tells.
 - **`plant-stop` needs `export-limit` armed beside it:** after the stop it lets go, and the inverters go back to the limit they had, which the export limit then corrects.

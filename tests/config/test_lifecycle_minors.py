@@ -1,6 +1,6 @@
 # Multi-Bus Gateway — multi-protocol Modbus/HTTP/MQTT acquisition gateway.
 # Copyright (C) 2024-2026 Stefan Maldaianu <stefan@multibus.dev>  — AGPL-3.0-or-later
-"""Lifecycle hardening (external audit, backlog §I 'mărunte'):
+"""Lifecycle hardening (external audit, backlog §I, the small ones):
 
 - start_polling is serialized + idempotent — a boot racing an Apply (or a
   double Apply) must never leave a DOUBLED poller set polling every group

@@ -159,6 +159,7 @@ def build(ctx) -> APIRouter:
                     "lock_writes_default": True}
         # runs inside the reload, before its registry resync binds the locked config
         _lock_fn = config.force_lock_all_writes
+        _before = ctx.started_with()          # as it runs now, before its files are replaced
         try:
             with zipfile.ZipFile(io.BytesIO(_bytes)) as zf:
                 # the shared bundle-apply (ADR-0041): validate → pre-op snapshot →
@@ -193,6 +194,8 @@ def build(ctx) -> APIRouter:
         restart_required = any(not d.primary for d in config.devices) or _reload_state['primary_changed']
         resp = {"status": "ok", "restored": sid, "restart_required": restart_required,
                 "write_locked_forced": bool(lock_writes), "would_unlock": unlock,
+                # by name: those that go on reading the way they did before this restore (F20)
+                "restart_devices": ctx.keep_old(_before), "primary_changed": bool(_reload_state['primary_changed']),
                 **summary, "dangling": _dangling_after_restore(f"snapshot {sid} restore")}
         if _rotated:
             return _reissued_response(request, resp)

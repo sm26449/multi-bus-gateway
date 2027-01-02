@@ -37,7 +37,7 @@
 
     const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
     // what an entry says about the moment, not about what is stored
-    const VOLATILE = new Set(['running', 'meters_status', 'selected_registers', 'energy_fields',
+    const VOLATILE = new Set(['running', 'meters_status', 'selected_registers', 'calculated_registers', 'energy_fields',
                               'labels', 'kind_source', 'components', 'connection_spec', 'source_specs',
                               'status', 'stats', 'health', 'online', 'age_s', 'can']);
 
@@ -78,6 +78,7 @@
         // one request at a time, in order: each write sends the tag the
         // answer before it returned (two quick toggles never send one tag twice)
         let queue = Promise.resolve();
+        let loads = 0;
         const enqueue = (job) => {
             const p = queue.then(job, job);
             queue = p.then(() => undefined, () => undefined);
@@ -162,10 +163,12 @@
             clear() { store.open(null, null, null); },
 
             // the device as stored now, with its tag; null when it cannot be read
+            // (overtaken by a later load: answered, but the page holds the later one)
             async load(id) {
+                const mine = ++loads;
                 const got = await read(id);
                 if (!got) return null;
-                store.open(id, got.entry, got.etag);
+                if (mine === loads) store.open(id, got.entry, got.etag);
                 return got.entry;
             },
 

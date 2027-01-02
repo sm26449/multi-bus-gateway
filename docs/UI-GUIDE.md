@@ -37,7 +37,11 @@ The top bar is the same everywhere: **Dashboard** · **Actions** · **Analysis �
 *Experimental*, DRM, Point list, Installation check, Templates) ·
 **Automations** · **System ▾** (Diagnostics, Settings) · **Status** · **?**
 (Help). A group opens a small menu. The language and the theme (light / dark)
-are on the right. On a phone the row folds into one button, **Navigation menu**.
+are on the right. On a narrow screen the row folds into one button, **Navigation menu**.
+On a phone the header is one row: that button, with the name of the page you are
+on, and the state sign. Its menu fills the screen: Dashboard, Actions, Alarms,
+Automations and Status first, then the other pages under the title of their group,
+then the language, the theme and, apart from them, the sign-out.
 The bar at the bottom shows whether the page is connected to the gateway, the
 reading rates (Realtime / Normal / Slow), the time of the last update and the
 version.
@@ -58,6 +62,9 @@ seen. The name of the source leads to its page (device, bridge, rule, virtual
 meter, Settings), and **Acknowledge** says that you have seen it. **Assets →
 Point list** puts the values of all devices in one table, each with its address
 and quality, and exports them as CSV or as an acceptance report.
+
+When the grid operator asks for a stop (**Assets → DRM**), a notice stays at the
+top of every page until somebody ends it.
 
 ---
 
@@ -419,7 +426,8 @@ the bus of a bridge, **Use** from the discovery and from **Found (n)**, ⋯ →
 model marked *preview, untested* has not been tried on a device yet. There are
 three other ways: *I don't know the model — start from the connection*, *It
 doesn't communicate — measured by other meters* and *Many of the same on one
-bus* (you scan the bus, tick the units and add them in one go).
+bus* (you scan the bus, tick the units and add them in one go). While you search,
+the models found are right under the field and the types with none are hidden.
 
 ![Connection: the port, the role, the protocol, the line](img/guide-en/23-add-device-connection.png)
 
@@ -556,7 +564,9 @@ A click opens the page of the rule:
   differences and asks for a confirmation.
 
 At the top are **Edit** and, depending on the state of the rule, **Arm…** (in
-shadow) or **Pause…** (armed). **Force…**, **Clamp…**, disabling, copying,
+shadow) or **Pause…** (armed). While the rule is forced or paused, the first
+button is **End the force** or **End the pause**, also in the list; when it is both,
+both are there and nothing is sent. **Force…**, **Clamp…**, disabling, copying,
 exporting and deleting are in **⋯**. A rule in steps also has the section
 **Advanced / tuning** in the editor, with its times for starting and stepping
 down.
@@ -623,8 +633,10 @@ What you ask of the plant most often, one press away. There are two kinds:
 
 When you press, a message says what is written, where, for how long and what
 comes next; **Send now** confirms. While it is active, the action shows the time
-left and **Stop**. If writes are off or a rule already holds the device, the
-press is refused and says why.
+left, what the device has, and **Stop**. For ten minutes after that the tile says
+how it ended: "Stopped at 21:32, the device has 0 Hz", or that the device did not
+confirm. If a rule holds the device and the action does not pause it, the message
+says so and **Send now** is off.
 
 An administrator makes them with **Add action** (only from enabled commands, see
 §21) and changes their order, edits or deletes them from **Manage**. **Show on
@@ -737,19 +749,22 @@ whether it asks when it is closed or open, and what it asks:
   **End the stop** on this page, also after the contact is released.
 
 The circle in front shows the contact now, and is filled while it asks. **Add
-input** adds as many as you need, from one board or several. When several are
+input** adds another, up to 256, from one board or several. When several are
 active, the smallest limit holds.
 
-The page itself writes to no device. **The rules that carry it out** names the
-rules that do, and whether they are armed. While there is none, the button
+The page itself writes to no device. **The rules that read the order** names
+them, what each writes to, and whether they are armed; only a test shows that every
+inverter obeys. While there is none, the button
 **Create the export rule, in shadow** makes it; watch it, then arm it from its
-page (§22). The two stops need a rule each (MANUAL.md §5.8).
+page (§22). Until one is armed, the page says at the top that nothing keeps the
+limit. The two stops need a rule each (MANUAL.md §5.8).
 
 **What was asked** is the log: when, what, the limit, how much was exported then
 and, under **Under the limit after**, how many seconds it took. In the picture
 contact 3 asks for at most 50 %, and the export came down in 152 s. The rule
-goes down in steps, so count on a few minutes, not on an instant. *not seen*
-means that the export has not come under the limit yet.
+goes down in steps, so count on a few minutes, not on an instant. The time is
+that of the first reading taken after the order that was at or under the limit,
+with nothing added to it. *not seen* means that there was none yet.
 
 Without a board that has digital inputs, the page only says which one to add.
 
@@ -761,9 +776,9 @@ Without a board that has digital inputs, the page only says which one to add.
   can also test, run commands and write to devices, but does not change the
   configuration. An *admin* can do everything, the audit trail and the security
   included.
-- **Theme**: the sun / moon button at the top right. The first time, the theme
+- **Theme**: the sun / moon button at the top right (on a phone: in the menu). The first time, the theme
   of the system is used.
-- **Language**: Romanian and English. Another one is added by copying a file
+- **Language**: Romanian and English, at the top right (on a phone: in the menu). Another one is added by copying a file
   from `ui/languages/`.
 - **Further reading**: [MANUAL.md](MANUAL.md), [API.md](API.md),
   [rules.md](rules.md), [opcua.md](opcua.md), and this guide in Romanian,

@@ -127,3 +127,15 @@ def test_save_allows_text_source_on_string_row(tmp_path):
                               "source_kind": "live", "source": "status"}]}
     out = mgr.save_template("m2", payload)
     assert out.get("saved") is True
+
+
+def test_a_source_reading_says_how_old_it_is():
+    """UI-06 (outside audit 2027-01): the page printed the source's readings as what was served,
+    an hour-old one like a fresh one."""
+    now = time.monotonic()
+    fed = {"power": (-19599.68, now - 3600), "status": (1, now)}
+    st = _vm(_rows(), lambda n: fed.get(n)).preview_state()
+    assert st["status"]["quality"] == "good" and st["status"]["age_s"] < 5
+    assert st["power"]["quality"] == "stale" and st["power"]["age_s"] >= 3600
+    fed["power"] = None
+    assert _vm(_rows(), lambda n: fed.get(n)).preview_state()["power"] == {"age_s": None, "quality": "missing"}

@@ -103,7 +103,9 @@ def test_a_restart_traced_from_the_read_back_to_the_state(tmp_path):
     assert 'waiting up to 60 s for the read-back' in reason
     st = json.loads([x for x in mq.sent if x[0] == 'mbg/rules/ov-inv1/state'][-1][1])
     assert st['decision'] == 'sweep' and 'waiting up to 60 s for the read-back' in st['reason']
-    _ticks(app, clock, rt, 3, {**LOW, 'power_limit_pct': 100})   # the read-back lands: 100
+    _ticks(app, clock, rt, 3, {**LOW, 'power_limit_pct': 100})   # the read-back lands: 100, its flag not yet
+    assert inv.writes == [] and not rt.states[('ov-inv1', 'pv-u1')].confirmed
+    _ticks(app, clock, rt, 3, {**LOW, 'power_limit_pct': 100, 'power_limit_enabled': 0})
     assert inv.writes == []
     st = rt.states[('ov-inv1', 'pv-u1')]
     assert st.commanded['value'] == 100 and st.confirmed

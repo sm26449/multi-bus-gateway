@@ -338,13 +338,13 @@ def plan_windows(rows, intervals: Dict[str, float], max_read: int, max_gap: int 
             t = _table(r)
             n = parser.get_register_count(getattr(r, 'data_type', '') or 'uint16')
             if t not in ('holding', 'input'):
-                skipped.append((r, "a coil or discrete input: the preview reads registers only (FC3/FC4)"))
+                skipped.append((r, _why.reason('pv_skip_bits')))
                 continue
             if any(lo <= r.address + n - 1 and r.address <= hi for lo, hi in setup_ranges):
-                skipped.append((r, "exists only after the template's setup write, which a preview never sends"))
+                skipped.append((r, _why.reason('pv_skip_setup')))
                 continue
             if n > max_read:
-                skipped.append((r, f"{n} registers: longer than one read ({max_read})"))
+                skipped.append((r, _why.reason('pv_skip_long', n=n, max=max_read)))
                 continue
             if (cur is not None and cur.table == t and r.address <= cur.end + max(0, max_gap)
                     and max(cur.end, r.address + n) - cur.start <= max_read):
@@ -623,23 +623,22 @@ def foreign_client(env: Env, host: str, port: int) -> Tuple[str, str]:
     p = int(port or 0)
     b = _declared_bridge(env, host, p)
     if b is None:
-        return 'unknown', f"{host}:{port} is not a bridge this gateway knows, so whether another program is " \
-                          f"connected to it cannot be asked"
+        return 'unknown', _why.reason('client_no_bridge', where=f"{host}:{port}")
     name = b.get('name') or b.get('id')
     if (TYPES.get(str(b.get('type') or ''), {}) or {}).get('discovery') != 'api':
-        return 'unknown', f"bridge '{name}' ({b.get('type')}) cannot say which client it serves"
+        return 'unknown', _why.reason('client_unsaid', bridge=name, type=b.get('type'))
     if env.diag is None:
-        return 'unknown', f"bridge '{name}' was not asked: its diagnostics are not running"
+        return 'unknown', _why.reason('client_diag_off', bridge=name)
     try:
         v = env.diag.port_view(b.get('id'), p)
     except Exception:  # noqa: BLE001
-        return 'unknown', f"bridge '{name}': its diagnostics could not be read"
+        return 'unknown', _why.reason('client_diag_unread', bridge=name)
     st = (v or {}).get('stats') if isinstance(v, dict) else None
     if not isinstance(v, dict) or not isinstance(st, dict):
-        return 'unknown', f"bridge '{name}' was not asked yet about port {p}"
+        return 'unknown', _why.reason('client_not_asked', bridge=name, port=p)
     age = time.time() - float(v.get('sampled_ts') or 0)
     if age > STALE_DIAG_S:
-        return 'unknown', f"bridge '{name}''s last answer about port {p} is {int(age)} s old"
+        return 'unknown', _why.reason('client_old', bridge=name, port=p, s=int(age))
     c = st.get('client')
     addr = (c or {}).get('address') if isinstance(c, dict) else (c if isinstance(c, str) else None)
     if addr:
@@ -689,7 +688,7 @@ def _check_open(env: Env, plan: Plan, host: str, port: int, bus: str, confirm: b
                               f"send confirm_open: true to open it anyway", bus=bus, client='unknown',
                          unknown=said, where=plan.where, asks='network')
         plan.confirm_open = True
-        plan.warnings.append(f"opened {plan.where} although {said} (confirm_open)")
+        plan.warnings.append(_why.reason('scan_opened', where=plan.where, said=said))
 
 
 def prepare(env: Env, conn: Dict[str, Any], template_id: str, *, seconds=None, unit=None,
@@ -785,7 +784,7 @@ def prepare(env: Env, conn: Dict[str, Any], template_id: str, *, seconds=None, u
     plan.line = {'baud': int(conn.get('baudrate') or 9600),
                  'serial': proto in SERIAL_PROTOCOLS + BUS_OVER_TCP_PROTOCOLS + VIRTUAL_MAP_PROTOCOLS + ('rtu_tap',)}
     if not plan.rows:
-        plan.warnings.append(f"template '{tid}' has no rows a new device would read (pick registers after saving)")
+        plan.warnings.append(_why.reason('pv_no_rows', template=tid))
 
     confirm = confirm_open is True
     if kind == 'modbus':
@@ -866,9 +865,9 @@ def _keep_line(plan: Plan, holder_id: str, line: Dict[str, Any], edited: set) ->
                             f"{k} is {line.get(k)} — a preview cannot change it; save the device to change the "
                             f"line" for k in said], holder=holder_id, line={k: line.get(k) for k in said})
     plan.shared_line = dict(line)
-    plan.warnings.append(
-        f"read through {holder_id}'s connection: its line ({line['baudrate']} Bd, {line['bytesize']}"
-        f"{line['parity']}{line['stopbits']}) and timeout ({line['timeout']} s) were used")
+    plan.warnings.append(_why.reason(
+        'scan_line', holder=holder_id, timeout=line['timeout'],
+        line=f"{line['baudrate']} Bd, {line['bytesize']}{line['parity']}{line['stopbits']}"))
 
 
 def _check_tty(env: Env, plan: Plan, serial_port: str, bus: str, confirm: bool) -> None:
@@ -890,14 +889,14 @@ def _check_tty(env: Env, plan: Plan, serial_port: str, bus: str, confirm: bool) 
         if want not in {canonical_serial(n) for n in names if n}:
             continue
         if p.get('base_state') == 'busy':
-            said = f"{serial_port} is open in another process ({', '.join(p.get('processes') or []) or '?'})"
+            said = _why.reason('port_held', where=serial_port, who=', '.join(p.get('processes') or []) or '?')
             if not confirm:
                 raise refuse(409, f"{said} — opening it beside that program would mix two masters on the line. "
                                   f"Nothing was sent; send confirm_open: true to open it anyway", bus=bus,
                              client='unknown', unknown=said, where=serial_port, asks='serial',
                              processes=list(p.get('processes') or []))
             plan.confirm_open = True
-            plan.warnings.append(f"opened {serial_port} although {said} (confirm_open)")
+            plan.warnings.append(_why.reason('scan_opened', where=serial_port, said=said))
         return
 
 
@@ -1095,8 +1094,11 @@ class Job:
                     'load': {'share_now': self.plan.share_now, 'share_added': None},
                     'line_kind': line_kind(self.plan), 'why': self.why})
         out.update(self.answer)
+        # beside each sentence its code and values (None: none), for a page in another language
+        out['warning_codes'] = _why.wires(out['warnings'])
         if self.error:
             out['error'] = self.error
+            out['error_code'] = _why.wires([self.error])[0]
         return out
 
 
@@ -1235,10 +1237,11 @@ def _run(job: Job, on_done) -> None:
             box['final'] = 'cancelled' if job.cancel.is_set() else 'done'
         except GuardRefusal as e:                  # a bug, never the wire: said and stopped
             logger.error("preview %s: refused by its own guard — %s", job.id, e)
-            box['error'] = f"refused by the preview's guard: {e}"
+            box['error'] = _why.reason('pv_guard', error=e)
         except Exception as e:  # noqa: BLE001 — a preview never takes the gateway down
             logger.warning("preview %s failed: %s", job.id, e, exc_info=True)
-            box['error'] = str(e)
+            own = e.args[0] if len(e.args) == 1 else None
+            box['error'] = own if getattr(own, 'code', '') else str(e)      # a sentence of ours keeps its code
         finally:
             finished.set()
 
@@ -1256,8 +1259,7 @@ def _run(job: Job, on_done) -> None:
         job.cancel.set()
         job.abandoned = True
         final = 'cancelled' if stopped else 'failed'
-        job.error = "" if stopped else (f"the preview did not finish within {wall:g} s — stopped (a request is stuck on "
-                     f"{job.plan.where or job.plan.key}); the bus was left to its devices")
+        job.error = "" if stopped else _why.reason('pv_stuck', s=f"{wall:g}", where=job.plan.where or job.plan.key)
         logger.warning("preview %s: %s", job.id, job.error or 'stopped while a request of it was waiting')
     job.final = final
     with _LOCK:
@@ -1288,9 +1290,9 @@ def _common_warnings(values: List[Dict[str, Any]]) -> List[str]:
             and not isinstance(v['value'], bool)]
     out = []
     if len(nums) >= 3 and all(n == 0 for n in nums):
-        out.append("every value read is 0 — check the model, the unit address or the byte order")
+        out.append(_why.reason('pv_all_zero'))
     if any(v['quality'] in ('byte_swap_suspect', 'out_of_range') for v in values):
-        out.append("some values look wrong: byte order or scale? Compare them with the device's own display")
+        out.append(_why.reason('pv_odd'))
     return out
 
 
@@ -1405,10 +1407,10 @@ def _run_modbus(job: Job) -> None:
         if stop['why'] or job.cancel.is_set():
             return False
         if not _wire_allowed():
-            stop['why'] = "the gateway became standby — the preview stopped (its partner is on the wire)"
+            stop['why'] = _why.reason('pv_standby')
             return False
         if time.monotonic() > deadline:
-            stop['why'] = "the preview ran out of time — it stopped"
+            stop['why'] = _why.reason('pv_deadline')
             return False
         words, err = _read_window(mc, guard, w.table, w.start, w.count, unit, deadline=deadline)
         if hand_back > 0:
@@ -1424,16 +1426,14 @@ def _run_modbus(job: Job) -> None:
         if err == 'no_connection':
             # now: the connection is closed, and its reason gone, when the check ends
             stop['said'] = mc.why if getattr(mc.why, 'code', '') == 'no_turn' else mc._why_failed('connection', 'not opened')
-            stop['why'] = (f"no connection to {plan.where} (or no turn on the shared bus within "
-                           f"{getattr(mc.config, 'endpoint_wait_s', 10):g} s) — nothing more was asked")
+            stop['why'] = _why.reason('pv_no_connection', where=plan.where,
+                                      s=f"{getattr(mc.config, 'endpoint_wait_s', 10):g}")
         elif err == 'no_answer':
-            stop['why'] = (f"no answer from unit {unit} on {plan.where} — check the address; the preview "
-                           f"stopped after one silent request")
+            stop['why'] = _why.reason('pv_no_answer', unit=unit, where=plan.where)
         elif err == 'deadline':
-            stop['why'] = "the preview ran out of time — it stopped"
+            stop['why'] = _why.reason('pv_deadline')
         elif err == 'bus_unwell':
-            stop['why'] = (f"{plan.where} is already missing answers — the preview does not add to it; "
-                           f"nothing was sent")
+            stop['why'] = _why.reason('pv_bus_unwell', where=plan.where)
         return False
 
     identity: Dict[str, Any] = {'template': tpl.id, 'fingerprint': 'none', 'suggested': None,
@@ -1492,9 +1492,7 @@ def _run_modbus(job: Job) -> None:
             'no_answer': _why.reason('no_answer', unit=unit, where=plan.where),
             'illegal_address': _why.reason('exception', unit=unit, where=plan.where, exc=2)}.get(stop['err']))
     if len(windows) > asked and not job.cancel.is_set() and not stop['why']:
-        warnings.append(f"{asked} of {len(windows)} reads were made within the budget of "
-                        f"{plan.max_requests} request(s) (Settings → preview.max_requests): the rest is "
-                        f"shown as not read in this check")
+        warnings.append(_why.reason('pv_budget', asked=asked, total=len(windows), max=plan.max_requests))
     decoded = decode_cache([r for w in windows for r in w.rows], cache, errors, plan.byte_order)
     values = []
     for i, w in enumerate(windows):
@@ -1504,10 +1502,12 @@ def _run_modbus(job: Job) -> None:
                 q = 'not_asked'                    # the budget or a stop came first: no fault of the device
             values.append(_value(r, v, q, address=r.address, register_type=w.table))
     for r, why in skipped:
-        values.append(_value(r, None, 'not_asked', address=r.address, register_type=_table(r), note=why))
+        values.append(_value(r, None, 'not_asked', address=r.address, register_type=_table(r), note=why,
+                             note_code=_why.wire(why)))
     if skipped:
-        warnings.append(f"{len(skipped)} row(s) not read by a preview: "
-                        + "; ".join(sorted({why for _r, why in skipped})))
+        said = sorted({why for _r, why in skipped})
+        warnings.append(_why.reason('pv_skipped', f"{len(skipped)} row(s) not read by a preview: " + "; ".join(said),
+                                    n=len(skipped), reasons=said))
     warnings += _common_warnings(values)
     line = dict(plan.line)
     if not line.get('serial'):
@@ -1635,8 +1635,7 @@ def _run_seplos(job: Job) -> None:
             if client.poll_once(cid2):
                 answered.add(cid2)
             elif client.stats.timeouts > silent:
-                why = (f"no answer from pack {client.unit_id} on {plan.where} — check the address; the preview "
-                       f"stopped after one silent request")
+                why = _why.reason('pv_no_pack', unit=client.unit_id, where=plan.where)
                 break
             _sleep(YIELD_S, job.cancel)                # the line back to the devices between two turns
     finally:
@@ -1653,8 +1652,7 @@ def _run_seplos(job: Job) -> None:
         job.why = _why.wire(getattr(bus, 'open_error', '') if getattr(getattr(bus, 'open_error', ''), 'code', '')
                              else _why.reason('no_answer', unit=client.unit_id, where=plan.where))
     if len(cmds) > len(asked) and not job.cancel.is_set():
-        warnings.append(f"{len(asked)} of {len(cmds)} commands were asked within the budget of "
-                        f"{plan.max_requests} request(s)")
+        warnings.append(_why.reason('pv_budget_cmds', asked=len(asked), total=len(cmds), max=plan.max_requests))
     values = _seplos_values(plan, client)
     warnings += _common_warnings(values)
     line = dict(plan.line)
@@ -1701,9 +1699,9 @@ def _run_seplos_listen(job: Job) -> None:
     if not heard:
         job.why = _why.wire(_unheard(lst.open_error, plan))
     if lst.open_error:
-        warnings.append(f"{lst.name}: {lst.open_error}")
+        warnings.append(_why.reason('scan_listen_error', where=lst.name, error=lst.open_error))
     elif not lst.frames:
-        warnings.append(f"{lst.name} was silent for {plan.seconds:g} s — master pack off? A/B swapped? the line?")
+        warnings.append(_why.reason('pv_silent_pack', where=lst.name, s=f"{plan.seconds:g}"))
     values = _seplos_values(plan, client)
     warnings += _common_warnings(values)
     job.answer = {
@@ -1762,11 +1760,11 @@ def _run_tap(job: Job) -> None:
     if not n_heard:
         job.why = _why.wire(_unheard(reader.open_error, plan))
     if reader.open_error:
-        warnings.append(f"{reader.port}: {reader.open_error}")
+        warnings.append(_why.reason('scan_listen_error', where=reader.port, error=reader.open_error))
     elif not reader.frames:
-        warnings.append(f"{reader.port} was silent for {plan.seconds:g} s — master off? A/B swapped? the line?")
+        warnings.append(_why.reason('scan_silent', where=reader.port, s=f"{plan.seconds:g}"))
     elif not n_heard:
-        warnings.append(f"the bus is live but the master did not ask unit {unit} within {plan.seconds:g} s")
+        warnings.append(_why.reason('pv_not_asked', unit=unit, s=f"{plan.seconds:g}"))
     warnings += _common_warnings(values)
     job.answer = {
         'values': values,
@@ -1794,7 +1792,7 @@ def _run_can(job: Job) -> None:
     if can_client.listen_only(ch) is not True:
         # asked again once the socket is open: the interface may have changed
         car.close()
-        raise RuntimeError(f"{ch} is no longer in listen-only mode — closed before anything was read")
+        raise RuntimeError(_why.reason('pv_can_mode', where=ch))
     try:
         end = time.monotonic() + plan.seconds
         while time.monotonic() < end and not job.cancel.is_set():
@@ -1837,9 +1835,9 @@ def _run_can(job: Job) -> None:
     if not wanted & set(last):
         job.why = _why.wire(_unheard('', plan))
     if not frames:
-        warnings.append(f"{plan.where}: no frame in {plan.seconds:g} s — the bus idle, the bitrate, the wiring?")
+        warnings.append(_why.reason('pv_can_silent', where=plan.where, s=f"{plan.seconds:g}"))
     if errors:
-        warnings.append(f"{errors} error or remote frame(s) on {plan.where}")
+        warnings.append(_why.reason('pv_can_errors', n=errors, where=plan.where))
     warnings += _common_warnings(values)
     job.answer = {
         'values': values,
@@ -1887,7 +1885,7 @@ def _run_http(job: Job) -> None:
     if not got:
         job.why = res.get('why') or _why.wire(_why.reason('no_values', where=plan.where))
     if not res.get('ok'):
-        warnings.append(f"{plan.where}: {res.get('message', 'no answer')}")
+        warnings.append(_why.reason('scan_listen_error', where=plan.where, error=res.get('message', 'no answer')))
     warnings += _common_warnings(values)
     job.answer = {
         'values': values,
@@ -1920,7 +1918,7 @@ def _run_mqtt(job: Job) -> None:
         link = cd.open_link(plan.conn)
         if link is None:
             job.why = _why.wire(_why.reason('broker_away', where=plan.where))
-            raise RuntimeError(f"{plan.where} could not be reached within {cd.CONNECT_S:g} s")
+            raise RuntimeError(_why.reason('pv_unreached', where=plan.where, s=f"{cd.CONNECT_S:g}"))
     taps = []
 
     def feed(msg):
@@ -1938,9 +1936,8 @@ def _run_mqtt(job: Job) -> None:
                 return
             topic = inp.resolve_topic(ka['topic'])
             ok, err = link.publish(topic, ka.get('first_payload', ''))
-            warnings.append(f"sent the template's keepalive to the broker ({topic}), as the running device "
-                            f"would — it asks the device to publish, it changes nothing"
-                            if ok else f"the template's keepalive could not be sent: {err}")
+            warnings.append(_why.reason('pv_keepalive', topic=topic) if ok
+                            else _why.reason('pv_keepalive_failed', error=err))
         types = cd.discoverable(dict(getattr(plan.template, 'components', None) or {}))
         if types:
             components = cd.listen(link, types, dict(inp.vars or {}), cfg.COMPONENT_INSTANCE_RE, plan.seconds,
@@ -1968,8 +1965,7 @@ def _run_mqtt(job: Job) -> None:
     heard_topics = {inp._reg_topic(r) for r in plan.rows if r.name in heard}
     if not heard:
         job.why = _why.wire(_unheard('', plan))
-        warnings.append(f"no value on the template's topics within {plan.seconds:g} s — the topic, the "
-                        f"variables, retained-only messages (accept_retained is off)?")
+        warnings.append(_why.reason('pv_no_value', s=f"{plan.seconds:g}"))
     warnings += _common_warnings(values)
     job.answer = {
         'values': values,

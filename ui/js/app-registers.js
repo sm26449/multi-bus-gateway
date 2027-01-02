@@ -158,7 +158,7 @@ Object.assign(JanitzaMonitor.prototype, {
         const v = (this._regLive || {})[name];
         if (!v || v.value == null) return '<span style="color:var(--text-tertiary,#8a94a0);">—</span>';
         const num = typeof v.value === 'number'
-            ? (Number.isInteger(v.value) ? String(v.value) : Number(v.value.toFixed(3)).toString())
+            ? (Number.isInteger(v.value) ? String(v.value) : this._fixed(v.value, 0, 3))
             : this._esc(this._valueWord(v.value));
         const age = v.ts ? Math.max(0, Math.round(Date.now() / 1000 - v.ts)) : null;
         const held = this._heldDev(this._regDeviceIdOrNull() || this._primaryDeviceId());
@@ -188,12 +188,8 @@ Object.assign(JanitzaMonitor.prototype, {
         if (queryBtn) queryBtn.style.display = (http || mqttIn) ? 'none' : '';
 
         const filtered = allRegs.filter(reg => {
-            const matchesSearch = !searchQuery ||
-                reg.name.toLowerCase().includes(searchQuery) ||
-                reg.address.toString().includes(searchQuery) ||
-                (reg.unit && reg.unit.toLowerCase().includes(searchQuery)) ||
-                (reg.json_path && reg.json_path.toLowerCase().includes(searchQuery)) ||
-                (reg.description && reg.description.toLowerCase().includes(searchQuery));
+            const mine = searchQuery && this.selectedRegisters.find(s => this._rk(s) === this._rk(reg));      // its name once it is read
+            const matchesSearch = this._labelFound(searchQuery, mine?.label || reg.label || reg.description || reg.name, reg.name, reg.description, reg.address, reg.unit, reg.json_path);
             const matchesCategory = !categoryFilter || reg.category === categoryFilter;
             return matchesSearch && matchesCategory;
         });
@@ -220,9 +216,10 @@ Object.assign(JanitzaMonitor.prototype, {
             tr.dataset.address = this._rk(reg);
             if (isConfigured) tr.classList.add('configured');
             // the name it has in "Selected"
-            const label = configuredReg?.label || reg.label || reg.description || reg.name;
+            const label = this._labelWord(configuredReg?.label || reg.label || reg.description || reg.name, reg.name);
+            const editSay = isConfigured ? this.t('registers.editConfig', 'Edit how it is published') : this.t('registers.configureAdd', 'Configure & read');
             const queryBtnHtml = (http || mqttIn) ? '' :
-                `<button class="btn-action query" data-address="${this._rk(reg)}" title="${this.t('registers.queryNow', 'Query now')}" aria-label="${this.t('registers.queryNow', 'Query now')}">&#128269;</button>`;
+                `<button class="btn-action query" data-address="${this._rk(reg)}" title="${this.t('registers.queryNow', 'Query now')}" aria-label="${this._esc(this.t('registers.queryNow', 'Query now'))}: ${this._esc(label)}">&#128269;</button>`;
             tr.innerHTML = `
                 <td class="reg-tick"><label><input type="checkbox" ${isConfigured ? 'checked' : ''}
                         aria-label="${this.t('registers.readCol', 'Read')}: ${this._esc(label)}"></label></td>
@@ -234,8 +231,8 @@ Object.assign(JanitzaMonitor.prototype, {
                 <td class="value num" data-reg-name="${this._esc(reg.name)}">${this._regValueHtml(reg.name)}</td>
                 <td class="reg-interval">${isConfigured ? this._regIntervalText(configuredReg) : `<span style="color:var(--text-tertiary,#8a94a0);">${this.t('registers.notRead', 'not read')}</span>`}</td>
                 <td class="actions-cell">${queryBtnHtml}
-                    <button data-admin class="btn-action edit" data-address="${this._rk(reg)}" title="${isConfigured ? this.t('registers.editConfig', 'Edit how it is published') : this.t('registers.configureAdd', 'Configure & read')}"
-                            aria-label="${isConfigured ? this.t('registers.editConfig', 'Edit how it is published') : this.t('registers.configureAdd', 'Configure & read')}">&#9998;</button>
+                    <button data-admin class="btn-action edit" data-address="${this._rk(reg)}" title="${this._esc(editSay)}"
+                            aria-label="${this._esc(editSay)}: ${this._esc(label)}">&#9998;</button>
                 </td>`;
             tr.querySelector('input[type=checkbox]').addEventListener('change', (ev) => {
                 if (ev.target.checked) this.quickAddRegister(reg);
@@ -255,7 +252,9 @@ Object.assign(JanitzaMonitor.prototype, {
     _updateRegTabCounts() {
         const sel = document.getElementById('regTabSelCount');
         const all = document.getElementById('regTabAllCount');
-        if (sel) sel.textContent = `(${(this.selectedRegisters || []).length})`;
+        const all2 = this.selectedRegisters || [], calc = all2.filter(r => r.calculated).length;
+        // the same total as on the device's tab, and what it is made of (UI-17)
+        if (sel) sel.textContent = calc ? `(${all2.length}: ${this.t('registers.readCalc', '{r} read + {c} calculated', { r: all2.length - calc, c: calc })})` : `(${all2.length})`;
         if (all) all.textContent = `(${this.flattenRegisters().length})`;
     },
 
@@ -392,7 +391,9 @@ Object.assign(JanitzaMonitor.prototype, {
         });
     },
 
-    async queryRegisterNow(reg) {
+    queryRegisterNow(reg) { return this._askOnce(`query ${this._regDeviceIdOrNull()} ${this._rk(reg)}`, () => this._queryRegisterNow(reg)); },
+
+    async _queryRegisterNow(reg) {
         try {
             const response = await fetch('/api/query/register', {
                 method: 'POST',
@@ -409,7 +410,7 @@ Object.assign(JanitzaMonitor.prototype, {
             const data = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(this._respError(response, data));
             const displayValue = typeof data.value === 'number'
-                ? data.value.toFixed(4)
+                ? this._fixed(data.value, 4)
                 : data.value;
 
             this.showToast('info', reg.name, `${displayValue} ${reg.unit || ''}`);
@@ -718,7 +719,7 @@ Object.assign(JanitzaMonitor.prototype, {
             if (dl) {
                 dl.innerHTML = this._canonicalNames.map(n => {
                     const f = this._canonicalFields[n];
-                    return `<option value="${this._esc(n)}">${this._esc(f.description || '')}</option>`;
+                    return `<option value="${this._esc(n)}">${this._esc(this._labelWord(f.description, n))}</option>`;
                 }).join('');
             }
             // once the user edits topic/measurement/unit/category by hand, stop auto-filling it
@@ -783,7 +784,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (f) {
             hint.className = 'field-hint canon-ok';
             hint.textContent = '✓ ' + this.t('registers.canon.ok', 'Canonical field') +
-                (f.description ? ' — ' + f.description : '');
+                (f.description ? ' — ' + this._labelWord(f.description, name) : '');
             // auto-fill what the name promises — topic, measurement, unit,
             // category — unless the user typed their own
             this._canonFill(topicEl, f.mqtt_topic);
@@ -946,7 +947,7 @@ Object.assign(JanitzaMonitor.prototype, {
         if (_keyLabel) _keyLabel.textContent = _isHttp ? this.t('registers.custom.jsonPath', 'JSON path') + ':' : this.t('lbl.address', 'Address') + ':';
         document.getElementById('addAddressDisplay').textContent =
             _isHttp ? (reg.json_path || '—') : reg.address;
-        document.getElementById('addNameDisplay').textContent = reg.description || reg.name;
+        document.getElementById('addNameDisplay').textContent = this._labelWord(reg.description || reg.name, reg.name);
 
         // Set defaults from smart generation
         document.getElementById('addLabel').value = defaults.label;
@@ -982,6 +983,7 @@ Object.assign(JanitzaMonitor.prototype, {
         document.getElementById('queryRegType').value = '';
         document.getElementById('queryResultContainer').style.display = 'none';
         document.getElementById('queryResult').innerHTML = '';
+        document.getElementById('queryBtn').disabled = false;
         this.openModal('queryModal', { focus: document.getElementById('queryAddress') });
     },
 
@@ -1129,6 +1131,9 @@ Object.assign(JanitzaMonitor.prototype, {
             return;
         }
 
+        const btn = document.getElementById('queryBtn');
+        if (btn.disabled) return;                 // Enter in the address as well: one read at a time (B04)
+        btn.disabled = true;
         const resultContainer = document.getElementById('queryResultContainer');
         const resultDiv = document.getElementById('queryResult');
         const mine = this._turn('queryModal');
@@ -1159,7 +1164,7 @@ Object.assign(JanitzaMonitor.prototype, {
             if (!response.ok) throw new Error(this._respError(response, data));
 
             const displayValue = typeof data.value === 'number' ?
-                data.value.toFixed(4) : data.value;
+                this._fixed(data.value, 4) : data.value;
 
             // Build detailed result HTML
             let html = `
@@ -1174,7 +1179,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     <div class="result-details">
                         <div class="detail-row">
                             <span class="detail-label">${this.t('lbl.description', "Description")}</span>
-                            <span class="detail-value">${this._esc(regInfo.description || '-')}</span>
+                            <span class="detail-value">${this._esc(this._labelWord(regInfo.description || '-', regInfo.name))}</span>
                         </div>
                         <div class="detail-row">
                             <span class="detail-label">${this.t('lbl.name', "Name")}</span>
@@ -1249,7 +1254,7 @@ Object.assign(JanitzaMonitor.prototype, {
         } catch (error) {
             if (!mine()) return;
             resultDiv.innerHTML = `<div class="result-error"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(this.t('common.error', 'Error'))}: ${this._esc(this._errMsg(error))}</div>`;
-        }
+        } finally { if (mine()) btn.disabled = false; }
     },
 
     renderSelectedRegistersList() {
@@ -1259,8 +1264,7 @@ Object.assign(JanitzaMonitor.prototype, {
         let filtered = this.selectedRegisters.filter(reg => {
             if (this.configTab !== 'all' && (reg.category || reg._category) !== this.configTab) return false;
             if (this.configSearch) {
-                const searchStr = `${reg.address} ${reg.label} ${reg.name} ${reg.description || ''} ${reg.unit || ''} ${reg.poll_group} ${reg.json_path || ''}`.toLowerCase();
-                if (!searchStr.includes(this.configSearch)) return false;
+                if (!this._labelFound(this.configSearch, reg.label || reg.description || reg.name, reg.name, reg.description, reg.address, reg.unit, reg.poll_group, reg.json_path)) return false;
             }
             return true;
         });
@@ -1315,10 +1319,12 @@ Object.assign(JanitzaMonitor.prototype, {
                 }
             }
             const custom = !this._regInCatalog(reg);
+            // one name of the row, in the page's language: seen, and said by each of its controls (UI-20)
+            const label = this._esc(this._labelWord(reg.label || reg.description || reg.name, reg.name));
             tr.innerHTML = `
-                <td class="reg-tick"><label><input type="checkbox" checked aria-label="${t('registers.readCol', 'Read')}: ${this._esc(reg.label || reg.name)}"></label></td>
+                <td class="reg-tick"><label><input type="checkbox" checked aria-label="${t('registers.readCol', 'Read')}: ${label}"></label></td>
                 <td class="label-cell">
-                    <span class="reg-label">${this._esc(this._labelWord(reg.label || reg.description || reg.name, reg.name))}</span>
+                    <span class="reg-label">${label}</span>
                     <span class="reg-name">${this._esc(reg.name)}</span>
                 </td>
                 <td>${this._regWhere(reg)}</td>
@@ -1327,9 +1333,9 @@ Object.assign(JanitzaMonitor.prototype, {
                 <td class="center"><span class="status-icon ${reg.mqtt_enabled ? 'active' : ''}" title="${this._esc(mqttTooltip)}">${reg.mqtt_enabled ? '&#10003;' : '&#10005;'}</span></td>
                 <td class="center"><span class="status-icon ${reg.influxdb_enabled ? 'active' : ''}" title="${this._esc(influxTooltip)}">${reg.influxdb_enabled ? '&#10003;' : '&#10005;'}</span></td>
                 <td class="actions-cell">
-                    <button data-admin class="btn-action edit" title="${t('registers.editConfig', 'Edit how it is published')}" aria-label="${t('registers.editConfig', 'Edit how it is published')}">&#9998;</button>
+                    <button data-admin class="btn-action edit" title="${t('registers.editConfig', 'Edit how it is published')}" aria-label="${t('registers.editConfig', 'Edit how it is published')}: ${label}">&#9998;</button>
                     ${custom
-                        ? `<button data-admin class="btn-action remove" title="${t('common.delete', 'Delete')}" aria-label="${t('common.delete', 'Delete')}">&#10006;</button>`
+                        ? `<button data-admin class="btn-action remove" title="${t('common.delete', 'Delete')}" aria-label="${t('common.delete', 'Delete')}: ${label}">&#10006;</button>`
                         : `<span class="reg-lock" title="${t('registers.fromTemplate', 'From the template — untick it instead of deleting')}" aria-label="${t('registers.fromTemplate', 'From the template — untick it instead of deleting')}"><i aria-hidden="true" class="bi bi-lock"></i></span>`}
                 </td>`;
             tr.querySelector('input[type=checkbox]').addEventListener('change', () => this.removeRegisterFromTable(this._rk(reg)));

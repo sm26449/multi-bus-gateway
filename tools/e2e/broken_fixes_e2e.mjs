@@ -82,7 +82,7 @@ try {
   await ruleAction(page, 'ov-inv1', 'setRuleEnabled');
   await page.waitForTimeout(500);
   check('rule page: disabling an armed rule asks, names the safe values; "no" keeps it',
-        page.said().some(m => /value=100/.test(m)) && (await rule('ov-inv1')).enabled === true, page.said().join(' | '));
+        page.said().some(m => /safe values now: 100 %/.test(m)) && (await rule('ov-inv1')).enabled === true, page.said().join(' | '));
   page.dlg.answer = true;
   await ruleAction(page, 'ov-inv1', 'setRuleEnabled');
   await page.waitForTimeout(800);

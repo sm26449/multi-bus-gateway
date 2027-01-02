@@ -9,20 +9,27 @@ kept for as long as the process runs, and after a restart it is taken from the h
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import os
 import threading
 import time
 from typing import Any, Callable, Dict, Tuple
 
 from multibus.codec.counter_filter import DayKnown
+from multibus.codec.register_parser import RegisterParser
 from multibus.core import clock
 
 logger = logging.getLogger(__name__)
 TRIES, AGAIN_S = 10, 30.0
 WAIT_S = 2.0            # what a poller's first read waits for the answer, all its counters together
 FIRST_S = 900.0         # a large total this early in the day is yesterday's
+SINCE_FILE = 'day_counters.json'     # beside config.yaml
 _known: Dict[Tuple, DayKnown] = {}
 _lock = threading.Lock()
+_since: Dict[str, list] = {}         # device/source/name → [what reads it, since when (0: always), order of its words]
+_since_path: list = []               # the one file, once the configuration's place is known
 
 
 def _where(src: Any) -> Tuple:
@@ -33,20 +40,90 @@ def _where(src: Any) -> Tuple:
             str(getattr(conn, 'bus', '')), str(getattr(conn, 'unit_id', '')))
 
 
-def _key(device_id: str, src: Any, reg: Any) -> Tuple:
+def _order(byte_order: str) -> str:
+    """One word for each way of putting the registers together ('abcd' is 'big')."""
+    swap, words = RegisterParser.resolve_order(byte_order)
+    return f"{int(swap)}{int(words)}"
+
+
+def _key(device_id: str, src: Any, reg: Any, byte_order: str = 'big') -> Tuple:
     # what turns the raw value into this one is part of it: a corrected scale begins anew,
     # or the total of the wrong one would be held until midnight
     return (device_id, str(getattr(src, 'id', '')), *_where(src), reg.name, str(getattr(reg, 'unit', '') or ''),
             *(str(getattr(reg, k, None)) for k in ('scale', 'offset', 'scale_from', 'address', 'json_path', 'topic',
-                                                      'data_type', 'register_type', 'valid_min', 'valid_max')))
+                                                      'data_type', 'register_type', 'valid_min', 'valid_max')),
+            _order(byte_order))              # last: ``_slot`` keeps it apart
 
 
-def keeper(device_id: str, src: Any) -> Callable[[Any], DayKnown]:
-    """What one source's driver asks for each of its day counters."""
+def keeper(device_id: str, src: Any, byte_order: str = 'big') -> Callable[[Any], DayKnown]:
+    """What one source's driver asks for each of its day counters. ``byte_order``: the one its
+    registers are decoded with (the template's)."""
     def of(reg: Any) -> DayKnown:
+        key = _key(device_id, src, reg, byte_order)
         with _lock:
-            return _known.setdefault(_key(device_id, src, reg), DayKnown())
+            if key not in _known:
+                _known[key] = DayKnown()
+                if _since_path and _note_since(key):
+                    _save_since()
+            return _known[key]
     return of
+
+
+# ── since when a name is read from where it is now (UPG-A11) ─────────────────
+# The history knows a counter by its name only. A register put under the same name during the day
+# must not take the other one's total for its own after a restart.
+
+def _slot(key: Tuple) -> Tuple[str, str, str]:
+    """(device, source and name; what it is read from and how; the order of its words) of a counter's key."""
+    how = hashlib.sha256(repr(key[:-1]).encode()).hexdigest()[:16]
+    return '/'.join((key[0], key[1], key[2 + len(_where(None))])), how, key[-1]
+
+
+def _note_since(key: Tuple) -> bool:
+    """Caller holds the lock. True when the record changed."""
+    slot, how, order = _slot(key)
+    was = _since.get(slot)
+    if was is not None and was[0] == how:
+        if was[2:] == [order]:
+            return False
+        if len(was) < 3:                     # from a version that did not write the order: it is learnt
+            was.append(order)
+            return True
+    _since[slot] = [how, 0.0 if was is None else clock.now(), order]
+    return True
+
+
+def _save_since() -> None:
+    path = _since_path[0]
+    try:
+        tmp = f'{path}.tmp'
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+            json.dump(_since, f)
+        os.replace(tmp, path)
+    except OSError as e:                     # without it a changed counter may be held too high until midnight
+        logger.warning("day counters: %s is not written: %s", path, e)
+
+
+def keep_in(path) -> None:
+    """Remember it in this file, and compare what runs already with what an earlier start left there."""
+    with _lock:
+        _since.clear()
+        _since_path[:] = [str(path)]
+        try:
+            with open(path, encoding='utf-8') as f:
+                _since.update({str(k): [str(v[0]), float(v[1]), *map(str, v[2:3])] for k, v in json.load(f).items()})
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError) as e:
+            _since.clear()
+            logger.warning("day counters: %s is not readable: %s", path, e)
+        if any([_note_since(key) for key in _known]):
+            _save_since()
+
+
+def _read_since(known: DayKnown) -> float:
+    with _lock:
+        return next((_since.get(_slot(key)[0], (None, 0.0))[1] for key, k in _known.items() if k is known), 0.0)
 
 
 def recall_all(publisher, devices) -> bool:
@@ -87,6 +164,9 @@ def _ask(publisher, left) -> None:
             if got is None:
                 again.append(row)
             else:
+                since = _read_since(known)
+                if since > midnight:            # what was recorded before is another register's
+                    got = {'before': None, 'values': [(v, t) for v, t in got.get('values') or [] if t >= since]}
                 v = highest(got, midnight, getattr(reg, 'valid_min', None), getattr(reg, 'valid_max', None))
                 if v is not None:
                     known.recall(v, day)

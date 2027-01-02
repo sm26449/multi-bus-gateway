@@ -222,6 +222,7 @@ def _fingerprint(tmp_path, legacy_defaults=False):
     cfg.save_yaml_config()
     saved = yaml.safe_load((tmp_path / "config.yaml").read_text())
     saved.pop("config_version", None)
+    assert saved.pop("has_end_mark") is True and saved.pop("end_of_file") is True        # RECON-TRUNC-1
     out["saved_primary_device"] = saved.pop("primary_device", "ABSENT")
     # ADR-0026 §3: a save writes the scope out (an existing install: legacy)
     out["saved_identity_scope"] = saved.pop("identity_scope", "ABSENT")

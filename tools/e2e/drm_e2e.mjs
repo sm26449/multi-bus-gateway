@@ -66,7 +66,7 @@ try {
   check('its board is in use', used.includes('drm_input'));
 
   // the live picture, with a plant that answers
-  const LIVE = { export_limit_w: 25000, connection_limit_w: 100000, order_pct: 25, order_active: 1, order_known: 1, stop: 1, disconnect: 0, export_w: 90000, meter: 'm', positive_is: 'import', missing: null, boards: [{ device, name: 'Input board', inputs: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({ field: 'input_' + n, label: 'Input ' + n })) }],
+  const LIVE = { export_limit_w: 25000, connection_limit_w: 100000, order_pct: 25, order_active: 1, order_known: 1, stop: 1, disconnect: 0, export_w: 90000, over: true, meter: 'm', positive_is: 'import', missing: null, boards: [{ device, name: 'Input board', inputs: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({ field: 'input_' + n, label: 'Input ' + n })) }],
     latched: { stop: { at: 1, by: 'Stop button' } }, configured_meter: '', points: [{ device: 'm', max_export_kw: 100 }], error: null, rules: [{ id: 'export-limit', label: 'Export limit', armed: false, reads: ['export_limit_w'] }],
     log: [{ at: Date.now() / 1000, pct: 25, limit_w: 25000, by: ['Contact 3'], export_w: 100000, met_s: 128, halt: null }],
     inputs: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({ device, field: 'input_' + n, label: 'Contact ' + n, active: 1, mode: n === 8 ? 'stop' : n === 1 ? 'reduce' : 'maximum', percent: n === 8 ? undefined : n === 1 ? 25 : 75 - 10 * n + 0, level: Number(n === 3), ordered: n === 3, since: 1, problem: null })) };

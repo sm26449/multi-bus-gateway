@@ -25,6 +25,7 @@ Object.assign(JanitzaMonitor.prototype, {
     },
 
     _histCategory(reg) {
+        if (reg.past) return 'past';
         if (reg.calculated) return 'calculated';
         const u = (reg.unit || '').toLowerCase();
         if (u === 'v') return 'voltage';
@@ -62,6 +63,7 @@ Object.assign(JanitzaMonitor.prototype, {
             // no month, no question: the figures on screen are of the month
             // and the device asked before, never of the ones named now
             this._energySeq = (this._energySeq || 0) + 1;
+            this._energyOf = '';
             if (info) info.textContent = this.t('energy.pickMonth', 'Choose a month.');
             if (totals) totals.innerHTML = '';
             this._energyDraw(null);
@@ -71,15 +73,21 @@ Object.assign(JanitzaMonitor.prototype, {
         const [y, m] = inp.value.split('-').map(Number);
         const py = m === 1 ? y - 1 : y, pm = m === 1 ? 12 : m - 1;
         if (info) info.textContent = this.t('common.loading');
+        const of = `${y}-${m}:${this._viewDeviceId()}`;
+        if (of !== this._energyOf) {              // the figures of another month or device do not wait under this name (UI-10)
+            if (totals) totals.innerHTML = '';
+            this._energyDraw(null);
+            this._renderEnergyTable(null);
+        }
+        this._energyOf = of;
         // the last question asked wins: a slow answer about another month or
         // device must not land under this one's name
         const seq = (this._energySeq = (this._energySeq || 0) + 1);
         try {
             const dq = this._viewDeviceQS('&');
-            const [r, rp] = await Promise.all([
-                fetch(`/api/energy/monthly?year=${y}&month=${m}${dq}`),
-                fetch(`/api/energy/monthly?year=${py}&month=${pm}${dq}`).then(x => x).catch(() => null),
-            ]);
+            // the month before only gives the comparison: a slow or failed one does not hold this month back
+            const before = fetch(`/api/energy/monthly?year=${py}&month=${pm}${dq}`).then(x => (x.ok ? x.json() : null)).catch(() => null);
+            const r = await fetch(`/api/energy/monthly?year=${y}&month=${m}${dq}`);
             if (!r.ok) {
                 const d = await r.json().catch(() => ({}));
                 if (seq !== this._energySeq) return;
@@ -96,10 +104,26 @@ Object.assign(JanitzaMonitor.prototype, {
                 return;
             }
             const d = await r.json();
-            const prev = {};
-            if (rp && rp.ok) { (await rp.json()).totals?.forEach(t => { prev[t.name] = t.delta; }); }
             if (seq !== this._energySeq) return;
-            if (totals) totals.innerHTML = (d.totals || []).map((t, i) => {
+            this._energyTotals(d, {});
+            if (info) info.textContent = new Date(y, m - 1, 1).toLocaleDateString(this._loc(), { month: 'long', year: 'numeric' });
+            this._energyDraw(d);
+            this._renderEnergyTable(d);
+            const prev = Object.fromEntries(((await before)?.totals || []).map(t => [t.name, t.delta]));
+            if (seq === this._energySeq && Object.keys(prev).length) this._energyTotals(d, prev);
+        } catch (e) {
+            if (seq !== this._energySeq) return;
+            if (info) info.textContent = `${this.t('history.queryFailed', 'Query failed')}: ${this._loadWhy(e)}`;
+            if (totals) totals.innerHTML = '';       // not another month's figures under this one
+            this._energyDraw(null);
+            this._renderEnergyTable(null);
+        }
+    },
+
+    // the month's figure of each counter, and how it compares with `prev` ({name: figure} of the month before)
+    _energyTotals(d, prev) {
+        const totals = document.getElementById('energyTotals');
+        if (totals) totals.innerHTML = (d.totals || []).map((t, i) => {
                 const pv = prev[t.name];
                 let trend = '<div style="font-size:12px;color:var(--text-secondary);margin-top:3px;">&nbsp;</div>';
                 if (t.delta != null && pv != null) {
@@ -118,17 +142,7 @@ Object.assign(JanitzaMonitor.prototype, {
                     <div style="color:var(--text-secondary);font-size:12px;">${this._esc(t.unit)}</div>${trend}
                     ${why ? `<div class="field-hint" style="margin-top:4px;"><i aria-hidden="true" class="bi bi-exclamation-triangle"></i> ${this._esc(why)}</div>` : ''}
                 </div>`;
-            }).join('');
-            if (info) info.textContent = new Date(y, m - 1, 1).toLocaleDateString(this._loc(), { month: 'long', year: 'numeric' });
-            this._energyDraw(d);
-            this._renderEnergyTable(d);
-        } catch (e) {
-            if (seq !== this._energySeq) return;
-            if (info) info.textContent = `${this.t('history.queryFailed', 'Query failed')}: ${this._loadWhy(e)}`;
-            if (totals) totals.innerHTML = '';       // not another month's figures under this one
-            this._energyDraw(null);
-            this._renderEnergyTable(null);
-        }
+        }).join('');
     },
 
     // why a month's figure is not the whole month, in words (ADR-0070)
@@ -387,15 +401,23 @@ Object.assign(JanitzaMonitor.prototype, {
     _renderHistoryDisabled() {
         const l = document.getElementById('histRegList');
         const info = document.getElementById('histInfo');
-        const leg = document.getElementById('histLegend');
-        const canvas = document.getElementById('historyCanvas');
         if (l) l.innerHTML = '<div style="padding:22px 16px;color:var(--text-secondary);font-size:13px;line-height:1.55;">'
             + '<i aria-hidden="true" class="bi bi-database-x" style="font-size:18px;"></i><br><br>'
             + `<b>${this._esc(this.t('history.notConfigured'))}</b><br>${this._esc(this.t('history.notConfiguredBody'))}${this._dbSettingsBtn()}</div>`;
         if (info) info.textContent = this.t('history.notConfigured');
-        if (leg) leg.innerHTML = '';
+        this._histClearPlot();
+    },
+
+    // nothing of what was asked before stays: not its curve, its legend, its
+    // value under the mouse, nor an answer still on its way (UI-01)
+    _histClearPlot() {
+        this._histSeq = (this._histSeq || 0) + 1;
         this._histSeries = null;
+        const canvas = document.getElementById('historyCanvas'), leg = document.getElementById('histLegend'), info = document.getElementById('histInfo');
         if (canvas) this._clearCanvas(canvas);
+        if (leg) leg.innerHTML = '';
+        if (info) info.classList.remove('history-mixed-units');
+        if (this._histTip) this._histTip.style.display = 'none';
     },
 
     initHistoryPage() {
@@ -429,7 +451,7 @@ Object.assign(JanitzaMonitor.prototype, {
         this._renderViewDeviceSelector('histViewDevice', () => this._reloadHistoryForDevice());
         // another device was looked at meanwhile (a device page, the Energy page):
         // its measurements are not this one's
-        if (this._histOf !== undefined && this._histOf !== this._viewDeviceId()) { this.histRegisters = []; this.histSelected = []; }
+        if (this._histOf !== undefined && this._histOf !== this._viewDeviceId()) { this._histForget(); }
         if (!this.histRegisters || !this.histRegisters.length) {
             this._loadHistoryRegisters();
         } else {
@@ -440,7 +462,9 @@ Object.assign(JanitzaMonitor.prototype, {
 
     _loadHistoryRegisters() {
         this._histOf = this._viewDeviceId();
-        const of = this._histOf;
+        const of = this._histOf, list = document.getElementById('histRegList'), info = document.getElementById('histInfo');
+        if (list) list.innerHTML = `<div style="padding:20px;color:var(--text-secondary);" role="status">${this._esc(this.t('common.loading', 'Loading…'))}</div>`;
+        if (info) info.textContent = '';
         this._getJson('/api/history/registers' + this._viewDeviceQS()).then(d => {
             if (of !== this._histOf) return;            // another device was picked meanwhile
             if (d.influx_enabled === false) { this._renderHistoryDisabled(); return; }
@@ -450,17 +474,38 @@ Object.assign(JanitzaMonitor.prototype, {
             if (!this.histSelected.length && this.histRegisters.length) this.histSelected = [this.histRegisters[0].name];
             this.renderHistoryRegisters();
             this.loadHistory();
+            this._loadHistoryPast(of);
         }).catch(e => {
             const l = document.getElementById('histRegList');
-            if (l && of === this._histOf) l.innerHTML = this._loadFailed(this.t('history.loadRegsFailed', 'Could not load measurements.').replace(/\.$/, ''), e,
+            if (of !== this._histOf) return;
+            if (info) info.textContent = this.t('history.loadRegsFailed', 'Could not load measurements.');
+            if (l) l.innerHTML = this._loadFailed(this.t('history.loadRegsFailed', 'Could not load measurements.').replace(/\.$/, ''), e,
                 `<button type="button" class="btn btn-ghost btn-sm" ${this._act('_reloadHistoryForDevice')}>${this._esc(this.t('common.retry', 'Try again'))}</button>`);
         });
     },
 
-    // Device changed → its register set (and history) differ; reload both.
-    _reloadHistoryForDevice() {
+    // what this device measured before its template was changed or the row was
+    // taken out: still in the database, so still offered, under its own heading (F12)
+    async _loadHistoryPast(of) {
+        let past;
+        try { past = (await this._getJson('/api/history/registers?past=true' + this._viewDeviceQS('&'), 20000)).past || []; } catch (e) { return; }
+        if (of !== this._histOf || !past.length) return;
+        this.histRegisters = [...(this.histRegisters || []).filter(r => !r.past), ...past.map(r => ({ ...r, past: true }))];
+        past.forEach(r => { this._histRegMeta[r.name] = { unit: r.unit || '', label: this._histPastLabel(r) }; });
+        this.renderHistoryRegisters();
+    },
+
+    _histPastLabel(r) { return r.label && r.label !== r.name ? r.label : this._humanizeKey(r.name); },
+
+    _histForget() {
         this.histRegisters = [];
         this.histSelected = [];
+        this._histClearPlot();
+    },
+
+    // Device changed → its register set (and history) differ; reload both.
+    _reloadHistoryForDevice() {
+        this._histForget();
         this._loadHistoryRegisters();
     },
 
@@ -477,19 +522,20 @@ Object.assign(JanitzaMonitor.prototype, {
             cats.get(cat).push(reg);
         });
         let html = '';
-        for (const catName of Array.from(cats.keys()).sort()) {
-            const items = cats.get(catName).filter(it =>
-                !this.histSearch || `${it.name} ${it.label || ''} ${it.unit || ''}`.toLowerCase().includes(this.histSearch));
+        // what is measured no more comes last
+        for (const catName of Array.from(cats.keys()).sort((a, b) => (a === 'past') - (b === 'past') || (a < b ? -1 : 1))) {
+            const items = cats.get(catName).filter(it => this._labelFound(this.histSearch, it.past ? this._histPastLabel(it) : it.label || it.name, it.name, it.label, it.unit));
             if (!items.length) continue;
-            const disp = this._catName(catName);
+            const disp = catName === 'past' ? this.t('history.past', 'No longer measured') : this._catName(catName);
             html += `<div class="monitor-category expanded" data-category="${this._esc(catName)}">
                 <div class="monitor-category-header" role="button" tabindex="0" aria-expanded="true"><span class="arrow">&#9654;</span><span>${this._esc(disp)}</span><span style="margin-left:auto;color:var(--text-tertiary);">(${items.length})</span></div>
                 <div class="monitor-category-items">
+                ${catName === 'past' ? `<p class="field-hint" style="margin:4px 12px 8px;">${this._esc(this.t('history.pastHint', 'Recorded before this device changed. Choose a period in which it was measured.'))}</p>` : ''}
                 ${items.map(it => {
                     const on = sel.has(it.name);
                     const dot = on ? `<span class="hist-dot" style="background:${colorOf(it.name)};"></span>`
                                    : '<span class="hist-dot hist-dot-empty"></span>';
-                    return `<div class="monitor-item hist-item ${on ? 'selected' : ''}" role="button" tabindex="0" aria-pressed="${on}" data-name="${this._esc(it.name)}" title="${this._esc(it.name)}">${dot}<span class="item-name">${this._esc(this._labelWord(it.label || it.name, it.name))}</span><span class="item-unit">${this._esc(it.unit || '')}</span></div>`;
+                    return `<div class="monitor-item hist-item ${on ? 'selected' : ''}" role="button" tabindex="0" aria-pressed="${on}" data-name="${this._esc(it.name)}" title="${this._esc(it.name)}">${dot}<span class="item-name">${this._esc(this._labelWord(it.past ? this._histPastLabel(it) : it.label || it.name, it.name))}</span><span class="item-unit">${this._esc(it.unit || '')}</span></div>`;
                 }).join('')}
                 </div></div>`;
         }
@@ -534,8 +580,8 @@ Object.assign(JanitzaMonitor.prototype, {
         const leg = document.getElementById('histLegend');
         if (!canvas) return;
         if (!names.length) {
+            this._histClearPlot();
             if (info) info.textContent = this.t('history.pickHint', 'Click measurements in the list to add them to the chart.');
-            this._histSeries = null; this._clearCanvas(canvas); if (leg) leg.innerHTML = '';
             return;
         }
         if (info) info.textContent = this.t('common.loading', 'Loading…');
@@ -552,10 +598,10 @@ Object.assign(JanitzaMonitor.prototype, {
             const series = [], empty = [];
             results.forEach((d, i) => {
                 const mean = d.series_mean || [];
-                if (!mean.length) { empty.push(((this._histRegMeta || {})[names[i]] || {}).label || names[i]); return; }
-                const meta = (this._histRegMeta || {})[names[i]] || {};
+                const meta = (this._histRegMeta || {})[names[i]] || {}, label = this._labelWord(meta.label || names[i], names[i]);
+                if (!mean.length) { empty.push(label); return; }
                 series.push({
-                    name: names[i], label: meta.label || names[i], unit: meta.unit || '',
+                    name: names[i], label, unit: meta.unit || '',
                     color: colors[i % colors.length], mean,
                     mins: single ? (d.series_min || mean) : null,
                     maxs: single ? (d.series_max || mean) : null,
@@ -650,7 +696,10 @@ Object.assign(JanitzaMonitor.prototype, {
         const commonUnit = units.size === 1 ? [...units][0] : '';
         // the unit sits ABOVE the top tick value, in a band of its own: the
         // top grid line (and its value) start below it
-        const { ml, mr, mt, mb, unitY } = this._histFrame(!!commonUnit);
+        const { ml: left, mr, mt, mb, unitY } = this._histFrame(!!commonUnit);
+        const words = [0, 1, 2, 3, 4].map(i => this._fmtNum(vlo + (vhi - vlo) * i / 4, dec, true));
+        ctx.font = '11px system-ui, sans-serif';
+        const ml = Math.max(left, Math.ceil(Math.max(...words.map(w => ctx.measureText(w).width))) + 14);
         const px = t => ml + (t - t0) / ((t1 - t0) || 1) * (W - ml - mr);
         const py = v => mt + (1 - (v - vlo) / ((vhi - vlo) || 1)) * (H - mt - mb);
         canvas._redraw = () => this._renderHistory(null, opts);
@@ -658,9 +707,9 @@ Object.assign(JanitzaMonitor.prototype, {
         ctx.font = '11px system-ui, sans-serif';
         ctx.strokeStyle = 'rgba(128,128,128,0.18)'; ctx.lineWidth = 1; ctx.fillStyle = muted; ctx.textAlign = 'left';
         for (let i = 0; i <= 4; i++) {
-            const v = vlo + (vhi - vlo) * i / 4, y = py(v);
+            const y = py(vlo + (vhi - vlo) * i / 4);
             ctx.beginPath(); ctx.moveTo(ml, y); ctx.lineTo(W - mr, y); ctx.stroke();
-            ctx.fillText(v.toFixed(dec), 6, y + 3);
+            ctx.fillText(words[i], 6, y + 3);
         }
         // unit label on the Y axis (meaningful because we only mix same-unit series)
         if (commonUnit) { ctx.font = '600 11px system-ui, sans-serif'; ctx.fillText(commonUnit, 6, unitY); ctx.font = '11px system-ui, sans-serif'; }
@@ -707,7 +756,7 @@ Object.assign(JanitzaMonitor.prototype, {
             if (bp) {
                 ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(bp.x, bp.y, 3.2, 0, 2 * Math.PI); ctx.fill();
                 ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.4; ctx.stroke();
-                rows.push(`<div style="display:flex;align-items:center;gap:6px;white-space:nowrap;"><span style="width:9px;height:9px;border-radius:2px;background:${s.color};display:inline-block;"></span><b>${bp.v.toFixed(2)}</b>${s.unit ? ' ' + this._esc(s.unit) : ''} <span style="color:rgba(255,255,255,.7);">${this._esc(s.label)}</span></div>`);
+                rows.push(`<div style="display:flex;align-items:center;gap:6px;white-space:nowrap;"><span style="width:9px;height:9px;border-radius:2px;background:${s.color};display:inline-block;"></span><b>${this._fmtNum(bp.v, 2, true)}</b>${s.unit ? ' ' + this._esc(s.unit) : ''} <span style="color:rgba(255,255,255,.7);">${this._esc(s.label)}</span></div>`);
             }
         });
         const canvas = hoverCanvas || document.getElementById('historyCanvas');

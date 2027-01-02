@@ -344,6 +344,14 @@ def test_set_up_read_and_removed(api):
     assert Config(str(cfg.config_path)).energy_overview == {}
 
 
+def test_the_same_inverter_by_two_ways_is_refused_at_the_second(api):
+    client, cfg, _app = api
+    did = cfg.devices[0].id
+    twice = {'solar': [{'device': did, 'power': 'x'}, {'device': did, 'power': 'x', 'energy': 'e'}]}
+    r = client.put('/api/overview/config', json=twice)
+    assert r.status_code == 422 and 'counted twice' in r.text
+
+
 def test_a_lone_inverter_at_night_through_the_api(api, monkeypatch):
     """The real night rule, on a device of no installation (its template sleeps with the sun)."""
     client, cfg, app = api
@@ -423,3 +431,32 @@ def test_a_unit_switched_off_at_noon_keeps_its_morning(monkeypatch, daily):
     cell = eo.today(rows, lambda r: hist[r['dev'].id], cfg, MID)['solar']['energy']
     assert cell['kwh'] == (54.0 if daily else 14.0) and cell['until'] == noon
     assert cell['of'] == cell['got'] == 2 and 'partial' not in cell          # c was off before today
+
+
+def test_a_device_named_by_itself_and_by_its_installation_counts_once():
+    cfg = {**FULL, 'solar': [{'endpoint': 'roof', 'power': 'p'}, {'device': 'pv', 'power': 'p'}]}
+    w = World(cfg, {'roof': ['pv', 'pv2']}).put('pv', p=20000).put('pv2', p=3500).put('m', p=-19800).put('bat', p=1200)
+    assert w.now()['roles']['solar']['w'] == 23500 and w.now()['roles']['load']['w'] == 2500
+    cfg['solar'].reverse()                                       # the other way round too
+    assert w.now()['roles']['solar']['w'] == 23500
+    assert 'PV is already in another source' in eo.Reader(w, w).counted_twice(cfg)['solar[1]']
+
+
+def test_the_energy_of_a_source_named_twice_is_asked_once():
+    cfg = {'solar': [{'endpoint': 'roof', 'power': 'p', 'energy': 'e'}, {'device': 'pv', 'power': 'p', 'energy': 'e'}]}
+    w = World(cfg, {'roof': ['pv', 'pv2']}).put('pv', p=1, e=5).put('pv2', p=1, e=5)
+    assert [r['dev'].id for r in eo.items(w, w, None, cfg, 0.0)] == ['pv', 'pv2']
+
+
+def test_two_powers_of_one_inverter_are_two_sources():
+    cfg = {'solar': [{'device': 'pv', 'power': 'p'}, {'device': 'pv', 'power': 'q'}]}
+    w = World(cfg).put('pv', p=1000, q=500)
+    assert w.now()['roles']['solar']['w'] == 1500 and eo.Reader(w, w).counted_twice(cfg) == {}
+
+
+def test_the_total_of_an_installation_beside_its_inverters_is_refused():
+    w = World({}, {'roof': ['site', 'pv']}).put('site', p=1).put('pv', p=1)
+    real = w._dev
+    w._dev = lambda did: SimpleNamespace(**{**vars(real(did)), 'role': {'site': 'site', 'pv': 'inverter'}.get(did, '')})
+    got = eo.Reader(w, w).counted_twice({'solar': [{'device': 'site', 'power': 'p'}, {'device': 'pv', 'power': 'p'}]})
+    assert 'total of its installation' in got['solar[1]']
